@@ -45,7 +45,11 @@ Honest boundary: code running inside the harness process with read
 access to the key file can mint stamps — the stamp separates
 *data/model/tool text* from *harness-verified human acts*, it is not
 a sandbox against the harness process itself. Key-file permissions
-(mode 0600, no symlink) are enforced on read and creation.
+(mode 0600 on POSIX, no symlink) are enforced on read and
+creation. On Windows (os.name == "nt") st_mode is synthesized
+(0666 files / 0777 dirs) and carries no ACL information, so the
+POSIX mode checks below are skipped there and the user-profile
+ACL is the boundary; every other check stays fail-closed.
 """
 from mothership_portable_lock import (
     O_NOFOLLOW, fchmod_if_available, flock_exclusive)
@@ -143,7 +147,8 @@ def _ensure_authority_parent(path):
         if (not parent.is_symlink()
                 and parent.resolve() == default_dir.resolve()):
             mode = stat.S_IMODE(parent.lstat().st_mode)
-            if mode & 0o077:
+            # nt: synthesized 0777, chmod cannot set an ACL; skip.
+            if os.name != "nt" and mode & 0o077:
                 os.chmod(parent, 0o700)
     except OSError:
         pass
@@ -164,6 +169,10 @@ def _parent_dir_ok(path):
         return False
     if parent.is_symlink() or not stat.S_ISDIR(info.st_mode):
         return False
+    if os.name == "nt":
+        # Synthesized 0777 would always fail 0o022; the
+        # user-profile ACL, not st_mode, is the boundary.
+        return True
     return not (stat.S_IMODE(info.st_mode) & 0o022)
 
 
@@ -190,7 +199,7 @@ def _audit_wildcard(event, actor, requested_scope, target,
             info = path.lstat()
             if not stat.S_ISREG(info.st_mode):
                 return False
-            if stat.S_IMODE(info.st_mode) & 0o077:
+            if os.name != "nt" and stat.S_IMODE(info.st_mode) & 0o077:
                 return False
             if not _private_owner_ok(info):
                 return False
@@ -271,7 +280,7 @@ def _spend_nonce_persistent(nonce, expires_at, consume):
             if not _parent_dir_ok(path):
                 return False
             mode = stat.S_IMODE(info.st_mode)
-            if mode & 0o077:
+            if os.name != "nt" and mode & 0o077:
                 return False
             data = json.loads(path.read_text())
             if not isinstance(data, dict) or not all(
@@ -331,7 +340,7 @@ def _resolve_key(create=False):
             raise AuthorityError(
                 "human-authority key file is not a regular file")
         mode = stat.S_IMODE(info.st_mode)
-        if mode & 0o077:
+        if os.name != "nt" and mode & 0o077:
             raise AuthorityError(
                 f"human-authority key file mode {mode:03o} is "
                 "broader than 600; refusing")

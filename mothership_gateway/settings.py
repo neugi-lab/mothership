@@ -1000,7 +1000,8 @@ class Vault:
                 raise SettingsError(
                     "vault key is not a regular file")
             mode = stat.S_IMODE(info.st_mode)
-            if mode & 0o077:
+            # nt: st_mode synthesized (0666); ACL is the boundary.
+            if os.name != "nt" and mode & 0o077:
                 raise SettingsError(
                     f"vault key mode {mode:03o} broader than 600")
             if info.st_size > 4096:

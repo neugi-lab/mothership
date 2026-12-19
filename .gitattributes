@@ -1,0 +1,25 @@
+# Line endings are part of the package integrity story:
+# SHA256SUMS hashes the files exactly as shipped, and
+# package_check.py rejects a CRLF SHA256SUMS. A Windows
+# checkout with core.autocrlf=true must therefore not
+# rewrite text files to CRLF (that breaks .sh shebangs,
+# the SHA256SUMS format, and every recorded hash).
+# Force LF for text everywhere; the two exceptions below
+# ship CRLF on purpose and their hashes record CRLF.
+* text=auto eol=lf
+
+# Windows scripts ship CRLF: cmd.exe label/goto handling
+# is unreliable in LF-only batch files, and the packaged
+# .ps1/.bat hashes in SHA256SUMS are CRLF hashes.
+*.bat text eol=crlf
+*.ps1 text eol=crlf
+
+# Bundled font licences ship CRLF as received.
+ui/assets/fonts/*.txt text eol=crlf
+
+# Binary assets: never normalise.
+*.ico binary
+*.png binary
+*.webm binary
+*.webp binary
+*.woff2 binary

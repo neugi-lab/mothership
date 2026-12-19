@@ -13,7 +13,7 @@ evolution log the user can audit.
 """
 import contextlib
 from mothership_portable_lock import (
-    O_NOFOLLOW, fchmod_if_available, flock_exclusive)
+    ConfinedDir, O_NOFOLLOW, fchmod_if_available, flock_exclusive)
 import hashlib
 import hmac as _hmac
 import json
@@ -78,7 +78,8 @@ def _store_key(root):
         if path.is_symlink():
             raise SkillGateError("skill store key file is a symlink")
         mode = stat.S_IMODE(path.stat().st_mode)
-        if mode & 0o077:
+        # nt: st_mode is synthesized (0666); ACL is the boundary.
+        if os.name != "nt" and mode & 0o077:
             raise SkillGateError(
                 f"skill store key file mode {mode:03o} broader "
                 "than 600; refusing")
@@ -365,63 +366,37 @@ class SkillStore:
         return self.root / "skills" / _slug(name)
 
     def _open_skill_dir(self, name, create=False):
-        """Pin root/skills/<slug> by fd (Savant run1 P1).
+        """Confine root/skills/<slug> (Savant run1 P1, P0-3).
 
         _save used write_text under a slug directory with no
-        O_NOFOLLOW/dir_fd confinement: a planted symlink at
-        skills/, the slug dir, meta.json or SKILL.md turned a
-        proposal/outcome into an arbitrary-file overwrite.
-        Walk each component with dir_fd + O_NOFOLLOW (creating
-        relative to the pinned parent when asked) and return
-        the pinned slug-dir fd; caller closes it. Returns None
-        when a component is missing and create is False.
+        confinement: a planted symlink at skills/, the slug
+        dir, meta.json or SKILL.md turned a proposal/outcome
+        into an arbitrary-file overwrite. ConfinedDir walks
+        each component with dir_fd + O_NOFOLLOW on POSIX
+        (creating relative to the pinned parent when asked);
+        Windows has no dir_fd, so it uses the realpath-
+        confined, reparse-refusing fallback there. Returns the
+        ConfinedDir (caller closes it), or None when a
+        component is missing and create is False.
         """
-        flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) \
-            | O_NOFOLLOW
         try:
-            fd = os.open(self.root, flags)
+            return ConfinedDir(self.root, ("skills", _slug(name)),
+                               create=create, create_root=create)
         except FileNotFoundError:
             if not create:
                 return None
-            self.root.mkdir(parents=True, exist_ok=True)
-            fd = os.open(self.root, flags)
+            raise SkillGateError(
+                f"skill store root refused: {self.root}")
         except OSError as exc:
             raise SkillGateError(
-                f"skill store root refused: {exc}") from exc
-        try:
-            for seg in ("skills", _slug(name)):
-                try:
-                    nxt = os.open(seg, flags, dir_fd=fd)
-                except FileNotFoundError:
-                    if not create:
-                        os.close(fd)
-                        return None
-                    try:
-                        os.mkdir(seg, 0o755, dir_fd=fd)
-                    except FileExistsError:
-                        pass  # raced creation; open judges it
-                    nxt = os.open(seg, flags, dir_fd=fd)
-                except OSError as exc:
-                    raise SkillGateError(
-                        f"skill path component refused "
-                        f"(symlink or not a directory): "
-                        f"{seg}: {exc}") from exc
-                os.close(fd)
-                fd = nxt
-        except BaseException:
-            try:
-                os.close(fd)
-            except OSError:
-                pass
-            raise
-        return fd
+                f"skill path component refused "
+                f"(symlink or not a directory): "
+                f"{_slug(name)}: {exc}") from exc
 
     @staticmethod
-    def _read_pinned(dir_fd, filename):
+    def _read_pinned(skill_dir, filename):
         try:
-            fd = os.open(filename, os.O_RDONLY
-                         | O_NOFOLLOW,
-                         dir_fd=dir_fd)
+            fd = skill_dir.open_file(filename, os.O_RDONLY)
         except FileNotFoundError:
             return None
         except OSError as exc:
@@ -436,10 +411,9 @@ class SkillStore:
             return handle.read()
 
     @staticmethod
-    def _write_pinned(dir_fd, filename, text):
+    def _write_pinned(skill_dir, filename, text):
         try:
-            info = os.stat(filename, dir_fd=dir_fd,
-                           follow_symlinks=False)
+            info = skill_dir.stat(filename)
         except FileNotFoundError:
             info = None
         if info is not None and not stat.S_ISREG(info.st_mode):
@@ -450,10 +424,9 @@ class SkillStore:
         for _attempt in range(16):
             tmp = f".skill-{secrets.token_hex(8)}.tmp"
             try:
-                fd = os.open(
-                    tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL
-                    | O_NOFOLLOW,
-                    0o600, dir_fd=dir_fd)
+                fd = skill_dir.open_file(
+                    tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL,
+                    0o600)
                 break
             except FileExistsError:
                 continue
@@ -465,38 +438,37 @@ class SkillStore:
                 handle.write(text)
                 handle.flush()
                 os.fsync(handle.fileno())
-            os.rename(tmp, filename, src_dir_fd=dir_fd,
-                      dst_dir_fd=dir_fd)
+            skill_dir.rename(tmp, filename)
             tmp = None
-            os.fsync(dir_fd)
+            skill_dir.fsync()
         except BaseException:
             if tmp is not None:
                 try:
-                    os.unlink(tmp, dir_fd=dir_fd)
+                    skill_dir.unlink(tmp)
                 except OSError:
                     pass
             raise
 
     def _meta(self, name):
-        dir_fd = self._open_skill_dir(name)
-        if dir_fd is None:
+        skill_dir = self._open_skill_dir(name)
+        if skill_dir is None:
             return None
         try:
-            raw = self._read_pinned(dir_fd, "meta.json")
+            raw = self._read_pinned(skill_dir, "meta.json")
         finally:
-            os.close(dir_fd)
+            skill_dir.close()
         if raw is None:
             return None
         return json.loads(raw.decode("utf-8"))
 
     def _skill_text(self, name):
-        dir_fd = self._open_skill_dir(name)
-        if dir_fd is None:
+        skill_dir = self._open_skill_dir(name)
+        if skill_dir is None:
             raise SkillGateError(f"skill not found: {name}")
         try:
-            raw = self._read_pinned(dir_fd, "SKILL.md")
+            raw = self._read_pinned(skill_dir, "SKILL.md")
         finally:
-            os.close(dir_fd)
+            skill_dir.close()
         if raw is None:
             raise SkillGateError(f"skill not found: {name}")
         return raw.decode("utf-8")
@@ -507,18 +479,18 @@ class SkillStore:
         meta["meta_hmac"] = _seal(
             self._key, "skill-meta",
             {k: v for k, v in meta.items() if k != "meta_hmac"})
-        dir_fd = self._open_skill_dir(meta["name"], create=True)
+        skill_dir = self._open_skill_dir(meta["name"], create=True)
         try:
             self._write_pinned(
-                dir_fd, "meta.json", json.dumps(meta, indent=1))
+                skill_dir, "meta.json", json.dumps(meta, indent=1))
             self._write_pinned(
-                dir_fd, "SKILL.md",
+                skill_dir, "SKILL.md",
                 f"---\nname: {meta['name']}\n"
                 f"description: {meta['description']}\n"
                 f"state: {meta['state']}\n---\n\n"
                 f"{body.rstrip()}\n")
         finally:
-            os.close(dir_fd)
+            skill_dir.close()
 
     def propose(self, *args, **kwargs):
         with self._store_lock():

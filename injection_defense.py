@@ -53,6 +53,7 @@ No secrets in this file.
 """
 import hashlib
 import json
+import os
 import pathlib
 import re
 import time
@@ -8395,7 +8396,9 @@ def load_scoped_key(key_file=None, env_value=None):
         if path.exists():
             mode = path.stat().st_mode & 0o777
             warning = None
-            if mode & 0o077:
+            # nt: st_mode synthesized (0666); a chmod-600 warning
+            # there is always-on noise, the ACL is the boundary.
+            if os.name != "nt" and mode & 0o077:
                 warning = (f"key file {path} is mode {mode:03o}; "
                            "chmod 600 recommended")
             return path.read_text().strip(), warning

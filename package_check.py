@@ -16,6 +16,13 @@ is exact:
 * no symlinks, FIFOs, or other non-regular files anywhere
   in the tree (a package must be plain files);
 * unreadable files/directories fail closed;
+* POSIX file-mode hazards (setuid/setgid/world-writable)
+  fail closed on POSIX; on Windows (``os.name == "nt"``)
+  the mode check is skipped, because Windows synthesises
+  ``st_mode`` (a writable file reports 0o666, so every
+  normal file would look world-writable) and the real
+  access control is the NTFS ACL, which ``st_mode``
+  does not describe;
 * bytecode caches (``__pycache__/*.pyc``) left by running the
   CLI/tests in the tree are ignored, labelled in the ok line
   count; any other file inside ``__pycache__`` still fails.
@@ -54,6 +61,25 @@ def _name_failures(rel):
             failures.append(
                 f"package: reserved device name {rel}")
     return failures
+
+
+def _mode_is_unsafe(mode, os_name=None):
+    """POSIX mode hazard check; skipped on Windows.
+
+    Windows has no POSIX permission bits: CPython synthesises
+    ``st_mode`` from the read-only attribute alone (writable
+    files report 0o666), so S_IWOTH is set on every normal
+    file and flagging it would fail every Windows install.
+    NTFS ACLs are the real control there and st_mode says
+    nothing about them, so the honest check is no check.
+    ``os_name`` is injectable so the nt branch is testable
+    on a POSIX host without patching ``os.name`` globally
+    (which would also flip pathlib to WindowsPath).
+    """
+    if (os.name if os_name is None else os_name) == "nt":
+        return False
+    return bool(mode & (stat.S_ISUID | stat.S_ISGID
+                        | stat.S_IWOTH))
 
 
 def verify(root, ignore_missing=(), _depth=0):
@@ -169,8 +195,7 @@ def verify(root, ignore_missing=(), _depth=0):
                 failures.append(
                     f"package: unreadable file {rel}")
                 continue
-            if mode & (stat.S_ISUID | stat.S_ISGID
-                       | stat.S_IWOTH):
+            if _mode_is_unsafe(mode):
                 failures.append(
                     f"package: unsafe file mode "
                     f"{oct(stat.S_IMODE(mode))} {rel}")

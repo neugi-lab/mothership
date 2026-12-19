@@ -21,6 +21,9 @@ import secrets
 import pathlib
 import stat
 
+from mothership_portable_lock import (
+    ConfinedDir, fchmod_if_available)
+
 from ._common import (CodingError, MAX_FILE_BYTES, redact_secrets,
                       require_approval, resolve_in_workspace,
                       safe_relpath, sha256_text)
@@ -90,68 +93,49 @@ class PatchSet:
                     raise CodingError(f"path outside allowlist: {p}")
         self._planned = None  # path -> (before_text|None, after_text|None)
 
-    # -- dir_fd confinement (Savant P1 #6) ---------------------------
+    # -- confined-parent IO (Savant P1 #6, P0-3 Windows) -------------
     # Name-based confinement + path-based write is a symlink-swap
     # TOCTOU: a directory component checked as real can be swapped
     # for a symlink before mkstemp/replace, redirecting the write
-    # outside the workspace. All IO below therefore walks from
-    # the workspace root one component at a time with
-    # O_NOFOLLOW|O_DIRECTORY dir_fds and creates/renames/unlinks
-    # relative to the pinned parent fd, so a swapped component
-    # is either refused (ELOOP) or simply not the directory the
-    # pinned fd names.
+    # outside the workspace. All IO below therefore goes through
+    # ConfinedDir: POSIX walks from the workspace root one
+    # component at a time with O_NOFOLLOW|O_DIRECTORY dir_fds and
+    # creates/renames/unlinks relative to the pinned parent fd,
+    # so a swapped component is either refused (ELOOP) or simply
+    # not the directory the pinned fd names. Windows has no
+    # dir_fd; there ConfinedDir uses the realpath-confined,
+    # reparse-refusing fallback (residual in its docstring).
     def _open_parent(self, rel, create=False):
-        """(parent_fd, basename) for rel; caller closes the fd.
+        """(ConfinedDir, basename) for rel; caller closes it.
 
         Returns (None, basename) when a parent component does
         not exist and ``create`` is False.
         """
         parts = rel.split("/")
-        flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) \
-            | getattr(os, "O_NOFOLLOW", 0)
         try:
-            fd = os.open(self.root, flags)
+            parent = ConfinedDir(self.root, parts[:-1],
+                                 create=create)
+        except FileNotFoundError:
+            if not create and self.root.is_dir():
+                return None, parts[-1]
+            raise CodingError(
+                f"workspace root cannot be opened safely: "
+                f"{self.root}")
         except OSError as exc:
             raise CodingError(
-                f"workspace root cannot be opened safely: {exc}")
-        try:
-            for seg in parts[:-1]:
-                try:
-                    nxt = os.open(seg, flags, dir_fd=fd)
-                except FileNotFoundError:
-                    if not create:
-                        os.close(fd)
-                        return None, parts[-1]
-                    try:
-                        os.mkdir(seg, 0o755, dir_fd=fd)
-                    except FileExistsError:
-                        pass  # raced creation; open below judges it
-                    nxt = os.open(seg, flags, dir_fd=fd)
-                except OSError as exc:
-                    raise CodingError(
-                        f"path component refused (symlink or not "
-                        f"a directory): {rel}: {exc}")
-                os.close(fd)
-                fd = nxt
-        except BaseException:
-            try:
-                os.close(fd)
-            except OSError:
-                pass
-            raise
-        return fd, parts[-1]
+                f"path component refused (symlink or not "
+                f"a directory): {rel}: {exc}")
+        return parent, parts[-1]
 
     # -- planning ----------------------------------------------------
     def _read(self, rel):
         resolve_in_workspace(self.root, rel)  # name-level pre-check
-        parent_fd, name = self._open_parent(rel)
-        if parent_fd is None:
+        parent, name = self._open_parent(rel)
+        if parent is None:
             return None
         try:
             try:
-                fd = os.open(name, os.O_RDONLY
-                             | getattr(os, "O_NOFOLLOW", 0),
-                             dir_fd=parent_fd)
+                fd = parent.open_file(name, os.O_RDONLY)
             except FileNotFoundError:
                 return None
             except OSError as exc:
@@ -162,7 +146,7 @@ class PatchSet:
                     raise CodingError(f"not a regular file: {rel}")
                 data = handle.read(MAX_FILE_BYTES + 1)
         finally:
-            os.close(parent_fd)
+            parent.close()
         if len(data) > MAX_FILE_BYTES:
             raise CodingError(f"file too large to patch safely: {rel}")
         if b"\x00" in data:
@@ -253,7 +237,7 @@ class PatchSet:
 
     # -- apply ---------------------------------------------------------
     def _atomic_write(self, rel, text):
-        parent_fd, name = self._open_parent(rel, create=True)
+        parent, name = self._open_parent(rel, create=True)
         tmp = None
         try:
             # Preserve the existing file mode (P2-3): a fresh
@@ -262,8 +246,7 @@ class PatchSet:
             # never followed or replaced through.
             mode = 0o644
             try:
-                info = os.stat(name, dir_fd=parent_fd,
-                               follow_symlinks=False)
+                info = parent.stat(name)
             except FileNotFoundError:
                 info = None
             if info is not None:
@@ -276,11 +259,10 @@ class PatchSet:
             for _attempt in range(16):
                 tmp = f".mothership-patch-{secrets.token_hex(8)}"
                 try:
-                    fd = os.open(
+                    fd = parent.open_file(
                         tmp,
-                        os.O_WRONLY | os.O_CREAT | os.O_EXCL
-                        | getattr(os, "O_NOFOLLOW", 0),
-                        0o600, dir_fd=parent_fd)
+                        os.O_WRONLY | os.O_CREAT | os.O_EXCL,
+                        0o600)
                     break
                 except FileExistsError:
                     continue
@@ -291,40 +273,37 @@ class PatchSet:
                 with os.fdopen(fd, "wb") as handle:
                     handle.write(text.encode("utf-8"))
                     handle.flush()
-                    os.fchmod(handle.fileno(), mode)
+                    # os.fchmod does not exist on Windows.
+                    fchmod_if_available(handle.fileno(), mode)
                     os.fsync(handle.fileno())
-                os.rename(tmp, name, src_dir_fd=parent_fd,
-                          dst_dir_fd=parent_fd)
+                parent.rename(tmp, name)
                 tmp = None
-                os.fsync(parent_fd)
+                parent.fsync()
             except BaseException:
                 if tmp is not None:
                     try:
-                        os.unlink(tmp, dir_fd=parent_fd)
+                        parent.unlink(tmp)
                     except OSError:
                         pass
                 raise
-            # Read back through the same pinned parent, nofollow.
-            fd = os.open(name, os.O_RDONLY
-                         | getattr(os, "O_NOFOLLOW", 0),
-                         dir_fd=parent_fd)
+            # Read back through the same confined parent.
+            fd = parent.open_file(name, os.O_RDONLY)
             with os.fdopen(fd, "rb") as handle:
                 data = handle.read()
             if sha256_text(data.decode("utf-8")) != sha256_text(text):
                 raise CodingError(f"read-back hash mismatch: {rel}")
         finally:
-            os.close(parent_fd)
+            parent.close()
 
     def _delete(self, rel, missing_ok=False):
-        parent_fd, name = self._open_parent(rel)
-        if parent_fd is None:
+        parent, name = self._open_parent(rel)
+        if parent is None:
             if missing_ok:
                 return
             raise CodingError(f"delete_file target missing: {rel}")
         try:
             try:
-                info = os.stat(name, dir_fd=parent_fd,
-                               follow_symlinks=False)
+                info = parent.stat(name)
             except FileNotFoundError:
                 if missing_ok:
                     return
@@ -333,10 +312,10 @@ class PatchSet:
             if not stat.S_ISREG(info.st_mode):
                 raise CodingError(
                     f"refusing to delete non-regular file: {rel}")
-            os.unlink(name, dir_fd=parent_fd)
-            os.fsync(parent_fd)
+            parent.unlink(name)
+            parent.fsync()
         finally:
-            os.close(parent_fd)
+            parent.close()
 
     def apply(self, provenance):
         """Apply all ops or none. `provenance` must be a human stamp

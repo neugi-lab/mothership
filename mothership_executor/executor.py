@@ -12,8 +12,10 @@ Security model (honest bounds):
   unavailable the result says so (`network_isolation="policy-only"`):
   network-capable programs are simply not on the allowlist. That is a
   policy bound, not kernel isolation, and is reported as such.
-- Hard timeout (whole process group killed), output byte cap, rlimits
-  (CPU seconds, file size, open files, process count where supported).
+- Hard timeout (whole process group killed on POSIX; the leader
+  only on Windows), output byte cap, rlimits where the platform
+  has them (CPU seconds, file size, open files, process count;
+  POSIX only, absent on Windows).
 - File writes are confined to the repo; `..` escapes and symlink escapes
   are rejected. Git state (status/diff/commit/rollback) is first-class so
   the harness can checkpoint and undo a task's work.
@@ -54,7 +56,6 @@ import json
 import math
 import os
 import re
-import resource
 import shutil
 import signal
 import stat
@@ -64,6 +65,16 @@ import time
 import hashlib
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+
+try:
+    import resource
+except ImportError:  # Windows: no rlimits, no preexec_fn
+    # The module must still import and run there; the
+    # timeout/output caps still apply, the rlimit fence
+    # does not (same pattern as git_executor.py).
+    resource = None
+
+from mothership_portable_lock import ConfinedDir
 
 from .isolation import ISOLATION_MODES, build_bwrap_argv, bwrap_available
 from .treehash import execution_state_sha256, tree_sha256
@@ -439,10 +450,13 @@ class GitSandbox:
         _confined() checks the path, but a check-then-open by name
         can be raced: a component swapped for a symlink between the
         check and the open would redirect the read/write outside
-        the workspace. Walking component by component with
-        dir_fd + O_NOFOLLOW closes that: every directory and the
-        final file are opened relative to an already-verified
-        parent fd, and any symlink component fails with ELOOP.
+        the workspace. ConfinedDir walks component by component
+        with dir_fd + O_NOFOLLOW on POSIX, closing that: every
+        directory and the final file are opened relative to an
+        already-verified parent fd, and any symlink component
+        fails with ELOOP. Windows has no dir_fd, so it uses the
+        realpath-confined, reparse-refusing fallback there (see
+        mothership_portable_lock.ConfinedDir for the residual).
         Hardlinked files (st_nlink > 1) are refused too: a hardlink
         inside the repo can name an inode outside it.
         """
@@ -450,35 +464,22 @@ class GitSandbox:
         parts = [p for p in Path(rel).parts if p not in (".", "")]
         if not parts:
             raise PolicyError(f"path is the sandbox root: {rel!r}")
-        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
-        dir_flags = flags | getattr(os, "O_DIRECTORY", 0)
-        fd = os.open(self.repo, dir_flags)
+        if write:
+            # No O_TRUNC yet: truncating before the hardlink
+            # check below would already destroy the outside
+            # inode a hardlink names.
+            final_flags = os.O_WRONLY | os.O_CREAT
+        else:
+            final_flags = os.O_RDONLY
         try:
-            for part in parts[:-1]:
-                if create_parents:
-                    try:
-                        os.mkdir(part, 0o755, dir_fd=fd)
-                    except FileExistsError:
-                        pass
-                next_fd = os.open(part, dir_flags, dir_fd=fd)
-                os.close(fd)
-                fd = next_fd
-            if write:
-                # No O_TRUNC yet: truncating before the hardlink
-                # check below would already destroy the outside
-                # inode a hardlink names.
-                final_flags = (os.O_WRONLY | os.O_CREAT
-                               | getattr(os, "O_NOFOLLOW", 0))
-            else:
-                final_flags = flags
-            file_fd = os.open(parts[-1], final_flags, 0o644,
-                              dir_fd=fd)
+            with ConfinedDir(self.repo, parts[:-1],
+                             create=create_parents) as parent:
+                file_fd = parent.open_file(parts[-1], final_flags,
+                                           0o644)
         except OSError as exc:
             raise PolicyError(
                 f"path not confined/openable in sandbox: {rel} "
                 f"({exc.strerror or exc})") from exc
-        finally:
-            os.close(fd)
         try:
             info = os.fstat(file_fd)
         except OSError as exc:
@@ -764,6 +765,8 @@ class GitSandbox:
         policy = self.policy
 
         def limits():
+            if resource is None:
+                return
             resource.setrlimit(resource.RLIMIT_CPU, (policy.cpu_seconds, policy.cpu_seconds + 5))
             resource.setrlimit(resource.RLIMIT_FSIZE, (policy.max_file_bytes, policy.max_file_bytes))
             resource.setrlimit(resource.RLIMIT_NOFILE, (policy.max_open_files, policy.max_open_files))
@@ -777,14 +780,25 @@ class GitSandbox:
             proc = subprocess.Popen(
                 cmd, cwd=self.repo, env=run_env, stdin=subprocess.DEVNULL,
                 stdout=out_f, stderr=err_f, start_new_session=True,
-                preexec_fn=limits)
+                # preexec_fn is POSIX-only (ValueError on
+                # Windows); without resource there are no
+                # rlimits to install anyway.
+                preexec_fn=limits if resource is not None else None)
             try:
                 exit_code = proc.wait(timeout=timeout)
             except subprocess.TimeoutExpired:
                 timed_out = True
-                try:
-                    os.killpg(proc.pid, signal.SIGKILL)
-                except (ProcessLookupError, PermissionError):
+                # os.killpg/signal.SIGKILL do not exist on
+                # Windows; there proc.kill() ends the leader
+                # (children it spawned are a labelled
+                # residual, no job-object fence yet).
+                if hasattr(os, "killpg") and hasattr(
+                        signal, "SIGKILL"):
+                    try:
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    except (ProcessLookupError, PermissionError):
+                        proc.kill()
+                else:
                     proc.kill()
                 exit_code = proc.wait()
         cap = self.policy.max_output_bytes

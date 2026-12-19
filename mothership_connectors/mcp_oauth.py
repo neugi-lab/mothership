@@ -302,7 +302,8 @@ class TokenStore:
         if info.st_size > 262144:
             raise OAuthError("token store is too large; refusing")
         mode = stat.S_IMODE(info.st_mode)
-        if mode & 0o077:
+        # nt: st_mode is synthesized (0666); ACL is the boundary.
+        if os.name != "nt" and mode & 0o077:
             raise OAuthError(
                 f"token store mode {mode:03o} is broader than "
                 "600; refusing")

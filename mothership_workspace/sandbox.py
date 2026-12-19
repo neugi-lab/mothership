@@ -53,9 +53,15 @@ def _bwrap_ok():
         return False
 
 
-def isolation_status():
+def isolation_status(_os_name=None):
+    # _os_name is injectable so the Windows branch is
+    # testable on a POSIX host without patching os.name.
+    is_windows = (os.name if _os_name is None
+                  else _os_name) == "nt"
     mode = requested_mode()
-    available = _bwrap_ok()
+    # Bubblewrap is Linux-only; do not probe for it (or
+    # tell a Windows user to install it) on Windows.
+    available = False if is_windows else _bwrap_ok()
     if mode == "none":
         effective = POLICY_ONLY
     elif available:
@@ -65,18 +71,30 @@ def isolation_status():
         effective = "bwrap-required-unavailable (code refused)"
     else:
         effective = POLICY_ONLY
+    if effective.startswith("bwrap ("):
+        warning = None
+    elif is_windows:
+        warning = (
+            "WARNING same-user: bubblewrap isolation is "
+            "Linux-only and is not available on Windows, "
+            "so workspace code execution is policy-only "
+            "here; approved code can read files your "
+            "Windows user can read and write outside the "
+            "workspace. Set "
+            "NEUGI_WORKSPACE_ISOLATION=bwrap to refuse "
+            "code execution instead.")
+    else:
+        warning = (
+            "WARNING same-uid: bubblewrap isolation is "
+            "not in force for workspace code execution; "
+            "approved code can read same-uid files "
+            "(including mode-0600 credentials) and write "
+            "outside the workspace. Install bubblewrap "
+            "and allow unprivileged user namespaces, or "
+            "set NEUGI_WORKSPACE_ISOLATION=bwrap to "
+            "refuse code execution until then.")
     return {"requested": mode, "bwrap_available": available,
-            "effective": effective,
-            "warning": None if effective.startswith("bwrap (")
-            else (
-                "WARNING same-uid: bubblewrap isolation is "
-                "not in force for workspace code execution; "
-                "approved code can read same-uid files "
-                "(including mode-0600 credentials) and write "
-                "outside the workspace. Install bubblewrap "
-                "and allow unprivileged user namespaces, or "
-                "set NEUGI_WORKSPACE_ISOLATION=bwrap to "
-                "refuse code execution until then.")}
+            "effective": effective, "warning": warning}
 
 
 def wrap_code_argv(argv, workspace_root, env, extra_ro_binds=()):

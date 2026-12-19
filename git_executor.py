@@ -72,7 +72,8 @@ import tempfile
 import threading
 import time
 
-from mothership_portable_lock import O_NOFOLLOW, flock_exclusive
+from mothership_portable_lock import (
+    ConfinedDir, O_NOFOLLOW, flock_exclusive)
 
 try:
     import resource
@@ -559,37 +560,26 @@ class GitSandboxExecutor:
 
         _safe_path() checks by name; a component swapped for a
         symlink between check and open would redirect the read or
-        write outside the repository. Walking with dir_fd +
-        O_NOFOLLOW verifies each component as it is opened.
-        Hardlinked files (st_nlink > 1) are refused on read: the
-        inode may live outside the repo. Returns an fd.
+        write outside the repository. ConfinedDir walks with
+        dir_fd + O_NOFOLLOW on POSIX (realpath-confined,
+        reparse-refusing fallback on Windows, which has no
+        dir_fd) verifying each component as it is opened.
+        Hardlinked files (st_nlink > 1) are refused: the inode
+        may live outside the repo. Returns an fd.
         """
         self._safe_path(rel)
         parts = pathlib.PurePosixPath(rel).parts
-        dir_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) \
-            | getattr(os, "O_DIRECTORY", 0)
-        fd = os.open(self.repo, dir_flags)
+        final_flags = (os.O_WRONLY | os.O_CREAT  # truncate after checks
+                       if write else os.O_RDONLY)
         try:
-            for part in parts[:-1]:
-                if create_parents:
-                    try:
-                        os.mkdir(part, 0o755, dir_fd=fd)
-                    except FileExistsError:
-                        pass
-                next_fd = os.open(part, dir_flags, dir_fd=fd)
-                os.close(fd)
-                fd = next_fd
-            final_flags = (os.O_WRONLY | os.O_CREAT  # truncate after checks
-                           if write else os.O_RDONLY) \
-                | getattr(os, "O_NOFOLLOW", 0)
-            file_fd = os.open(parts[-1], final_flags, 0o644,
-                              dir_fd=fd)
+            with ConfinedDir(self.repo, parts[:-1],
+                             create=create_parents) as parent:
+                file_fd = parent.open_file(parts[-1], final_flags,
+                                           0o644)
         except OSError as exc:
             raise GitExecutorError(
                 f"path not confined/openable in repository: "
                 f"{rel!r} ({exc.strerror or exc})") from exc
-        finally:
-            os.close(fd)
         info = os.fstat(file_fd)
         if not stat.S_ISREG(info.st_mode) or info.st_nlink > 1:
             os.close(file_fd)
@@ -602,36 +592,25 @@ class GitSandboxExecutor:
 
     @staticmethod
     def _open_under(root, parts, write=False, create_parents=False):
-        """fd-walk open of ``parts`` under ``root`` (O_NOFOLLOW)."""
-        dir_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) \
-            | getattr(os, "O_DIRECTORY", 0)
-        fd = os.open(root, dir_flags)
-        try:
-            for part in parts[:-1]:
-                if create_parents:
-                    try:
-                        os.mkdir(part, 0o755, dir_fd=fd)
-                    except FileExistsError:
-                        pass
-                next_fd = os.open(part, dir_flags, dir_fd=fd)
-                os.close(fd)
-                fd = next_fd
-            final_flags = (os.O_WRONLY | os.O_CREAT
-                           if write else os.O_RDONLY) \
-                | getattr(os, "O_NOFOLLOW", 0)
-            file_fd = os.open(parts[-1], final_flags, 0o644,
-                              dir_fd=fd)
-            info = os.fstat(file_fd)
-            if not stat.S_ISREG(info.st_mode) or info.st_nlink > 1:
-                os.close(file_fd)
-                raise GitExecutorError(
-                    "not a plain file (directory, device, or "
-                    "hardlink) under confined root")
-            if write:
-                os.ftruncate(file_fd, 0)
-            return file_fd
-        finally:
-            os.close(fd)
+        """Confined open of ``parts`` under ``root``.
+
+        POSIX fd-walk with O_NOFOLLOW; Windows realpath-confined
+        fallback (no dir_fd). OSError propagates to the caller.
+        """
+        final_flags = (os.O_WRONLY | os.O_CREAT
+                       if write else os.O_RDONLY)
+        with ConfinedDir(root, parts[:-1],
+                         create=create_parents) as parent:
+            file_fd = parent.open_file(parts[-1], final_flags, 0o644)
+        info = os.fstat(file_fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink > 1:
+            os.close(file_fd)
+            raise GitExecutorError(
+                "not a plain file (directory, device, or "
+                "hardlink) under confined root")
+        if write:
+            os.ftruncate(file_fd, 0)
+        return file_fd
 
     def _read_confined(self, rel):
         fd = self._open_confined(rel)
@@ -1199,63 +1178,54 @@ class GitSandboxExecutor:
 
     # ------------------------------------------------------------- apply --
     def _atomic_write(self, rel, text):
-        """Atomic confined write: temp file + rename, both relative
-        to a dir_fd walked with O_NOFOLLOW, so a parent component
+        """Atomic confined write: temp file + rename inside a
+        ConfinedDir (dir_fd + O_NOFOLLOW on POSIX, realpath-
+        confined fallback on Windows), so a parent component
         swapped for a symlink cannot redirect the write outside
         the repository (rename replaces a final symlink itself,
-        never its target)."""
+        never its target; the Windows fallback refuses one)."""
         data = text.encode()
         if len(data) > MAX_FILE_BYTES:
             raise GitExecutorError("write exceeds file size cap")
         self._safe_path(rel)
         parts = pathlib.PurePosixPath(rel).parts
-        dir_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) \
-            | getattr(os, "O_DIRECTORY", 0)
-        parent_fd = os.open(self.repo, dir_flags)
         tmp_name = None
         try:
-            for part in parts[:-1]:
+            with ConfinedDir(self.repo, parts[:-1],
+                             create=True) as parent:
                 try:
-                    os.mkdir(part, 0o755, dir_fd=parent_fd)
-                except FileExistsError:
-                    pass
-                next_fd = os.open(part, dir_flags, dir_fd=parent_fd)
-                os.close(parent_fd)
-                parent_fd = next_fd
-            for _ in range(100):
-                tmp_name = ".neugi-tmp-" + os.urandom(8).hex()
-                try:
-                    fd = os.open(
-                        tmp_name,
-                        os.O_WRONLY | os.O_CREAT | os.O_EXCL
-                        | getattr(os, "O_NOFOLLOW", 0),
-                        0o644, dir_fd=parent_fd)
-                    break
-                except FileExistsError:
-                    continue
-            else:
-                raise GitExecutorError("cannot create temp file")
-            try:
-                view = memoryview(data)
-                while view:
-                    view = view[os.write(fd, view):]
-                os.fsync(fd)
-            finally:
-                os.close(fd)
-            os.rename(tmp_name, parts[-1], src_dir_fd=parent_fd,
-                      dst_dir_fd=parent_fd)
-            tmp_name = None
+                    for _ in range(100):
+                        tmp_name = ".neugi-tmp-" + os.urandom(8).hex()
+                        try:
+                            fd = parent.open_file(
+                                tmp_name,
+                                os.O_WRONLY | os.O_CREAT | os.O_EXCL,
+                                0o644)
+                            break
+                        except FileExistsError:
+                            continue
+                    else:
+                        raise GitExecutorError(
+                            "cannot create temp file")
+                    try:
+                        view = memoryview(data)
+                        while view:
+                            view = view[os.write(fd, view):]
+                        os.fsync(fd)
+                    finally:
+                        os.close(fd)
+                    parent.rename(tmp_name, parts[-1])
+                    tmp_name = None
+                finally:
+                    if tmp_name is not None:
+                        try:
+                            parent.unlink(tmp_name)
+                        except OSError:
+                            pass
         except OSError as exc:
             raise GitExecutorError(
                 f"confined write failed for {rel!r}: "
                 f"{exc.strerror or exc}") from exc
-        finally:
-            if tmp_name is not None:
-                try:
-                    os.unlink(tmp_name, dir_fd=parent_fd)
-                except OSError:
-                    pass
-            os.close(parent_fd)
         if _sha(self._read_confined(rel)) != _sha(data):
             raise GitExecutorError(f"read-back hash mismatch for {rel}")
         return _sha(data)
@@ -1416,9 +1386,15 @@ class GitSandboxExecutor:
             returncode = proc.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
             timed_out = True
-            try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except (ProcessLookupError, PermissionError):
+            # os.killpg/signal.SIGKILL do not exist on
+            # Windows; proc.kill() ends the leader there.
+            if hasattr(os, "killpg") and hasattr(
+                    signal, "SIGKILL"):
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    proc.kill()
+            else:
                 proc.kill()
             returncode = -1
             proc.wait()

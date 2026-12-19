@@ -26,6 +26,8 @@ import shutil
 import stat
 import tempfile
 
+from mothership_portable_lock import ConfinedDir
+
 _KEY_RE = re.compile(r"^[a-z0-9_.-]+$")
 MAX_VALUE_CHARS = 512
 MAX_FILE_BYTES = 1_000_000
@@ -107,7 +109,7 @@ class SandboxExecutor:
             if path.is_file() and not path.is_symlink():
                 rel = path.relative_to(
                     self._snapshot_dir).as_posix()
-                # Restore through the pinned-parent atomic
+                # Restore through the confined-parent atomic
                 # write: a swapped symlink component cannot
                 # redirect rollback outside the sandbox.
                 self._atomic_write(rel, path.read_bytes())
@@ -154,61 +156,40 @@ class SandboxExecutor:
 
     # -------------------------------------------------------------- tools --
     def _open_parent(self, rel):
-        """Pin the parent directory of ``rel`` by fd (Savant run1 P1).
+        """Confine the parent directory of ``rel`` (Savant run1 P1).
 
         Name-level checks (_safe_path) cannot stop a component
         being swapped for a symlink between check and write.
-        Walk from the sandbox root with dir_fd + O_NOFOLLOW,
-        creating missing directories relative to the pinned
-        parent, so the temp file and the rename can only ever
-        land inside the directory that was actually opened.
-        Returns (parent_fd, final_name); caller closes the fd.
+        ConfinedDir walks from the sandbox root with dir_fd +
+        O_NOFOLLOW on POSIX, creating missing directories
+        relative to the pinned parent, so the temp file and the
+        rename can only ever land inside the directory that was
+        actually opened. Windows has no dir_fd; there it uses
+        the realpath-confined, reparse-refusing fallback.
+        Returns (ConfinedDir, final_name); caller closes it.
         """
         parts = pathlib.PurePosixPath(rel).parts
         if not parts or any(part in ("", ".", "..")
                             for part in parts):
             raise SandboxError(f"unsafe path {rel!r}")
-        flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) \
-            | getattr(os, "O_NOFOLLOW", 0)
         try:
-            fd = os.open(self.root, flags)
+            parent = ConfinedDir(self.root, parts[:-1],
+                                 create=True)
         except OSError as exc:
             raise SandboxError(
-                f"sandbox root refused: {exc}") from exc
-        try:
-            for seg in parts[:-1]:
-                try:
-                    nxt = os.open(seg, flags, dir_fd=fd)
-                except FileNotFoundError:
-                    try:
-                        os.mkdir(seg, 0o755, dir_fd=fd)
-                    except FileExistsError:
-                        pass  # raced creation; open judges it
-                    nxt = os.open(seg, flags, dir_fd=fd)
-                except OSError as exc:
-                    raise SandboxError(
-                        f"path component refused (symlink or "
-                        f"not a directory): {rel}: {exc}") from exc
-                os.close(fd)
-                fd = nxt
-        except BaseException:
-            try:
-                os.close(fd)
-            except OSError:
-                pass
-            raise
-        return fd, parts[-1]
+                f"path component refused (symlink or "
+                f"not a directory): {rel}: {exc}") from exc
+        return parent, parts[-1]
 
     def _atomic_write(self, rel, data: bytes):
         if len(data) > MAX_FILE_BYTES:
             raise SandboxError("write exceeds sandbox file size cap")
         self._safe_path(rel)  # name-level pre-check
-        parent_fd, name = self._open_parent(rel)
+        parent, name = self._open_parent(rel)
         tmp = None
         try:
             try:
-                info = os.stat(name, dir_fd=parent_fd,
-                               follow_symlinks=False)
+                info = parent.stat(name)
             except FileNotFoundError:
                 info = None
             if info is not None and not stat.S_ISREG(info.st_mode):
@@ -219,11 +200,10 @@ class SandboxExecutor:
             for _attempt in range(16):
                 tmp = f".tmp-{secrets.token_hex(8)}"
                 try:
-                    fd = os.open(
+                    fd = parent.open_file(
                         tmp,
-                        os.O_WRONLY | os.O_CREAT | os.O_EXCL
-                        | getattr(os, "O_NOFOLLOW", 0),
-                        0o600, dir_fd=parent_fd)
+                        os.O_WRONLY | os.O_CREAT | os.O_EXCL,
+                        0o600)
                     break
                 except FileExistsError:
                     continue
@@ -235,24 +215,21 @@ class SandboxExecutor:
                     fh.write(data)
                     fh.flush()
                     os.fsync(fh.fileno())
-                os.rename(tmp, name, src_dir_fd=parent_fd,
-                          dst_dir_fd=parent_fd)
+                parent.rename(tmp, name)
                 tmp = None
-                os.fsync(parent_fd)
+                parent.fsync()
             except BaseException:
                 if tmp is not None:
                     try:
-                        os.unlink(tmp, dir_fd=parent_fd)
+                        parent.unlink(tmp)
                     except OSError:
                         pass
                 raise
-            fd = os.open(name, os.O_RDONLY
-                         | getattr(os, "O_NOFOLLOW", 0),
-                         dir_fd=parent_fd)
+            fd = parent.open_file(name, os.O_RDONLY)
             with os.fdopen(fd, "rb") as fh:
                 readback = fh.read()
         finally:
-            os.close(parent_fd)
+            parent.close()
         if _sha(readback) != _sha(data):
             raise SandboxError(f"read-back hash mismatch for {rel}")
         return _sha(data)

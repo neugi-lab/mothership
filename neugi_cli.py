@@ -298,7 +298,9 @@ def read_key(args):
             if path.is_symlink():
                 raise SystemExit("key file is a symlink; refusing")
             mode = path.stat().st_mode & 0o777
-            if mode & 0o077:
+            # nt: st_mode synthesized (0666); ACL is the boundary,
+            # and "chmod 600" cannot fix a Windows ACL.
+            if os.name != "nt" and mode & 0o077:
                 raise SystemExit(
                     f"key file mode {mode:03o} is broader than 600; "
                     "chmod 600 it first")
@@ -4188,6 +4190,26 @@ def _config_type_problems(cfg):
     return problems
 
 
+def _isolation_doctor_check(iso, os_name=None):
+    """(label, ok) for the bubblewrap line in doctor.
+
+    ok is True/False/None (pass/fail/warning). Bubblewrap
+    is Linux-only, so on Windows its absence is the
+    expected state, not a broken install: warn honestly
+    that code execution is policy-only there, but never
+    fail doctor for it (a Windows doctor that always
+    exits 1 teaches users to ignore doctor). On POSIX a
+    missing fence stays a failure, as before. ``os_name``
+    is injectable so the nt branch is testable on Linux.
+    """
+    if not iso.get("warning"):
+        return ("Code execution isolation: "
+                + iso.get("effective", "unknown"), True)
+    if (os.name if os_name is None else os_name) == "nt":
+        return (iso["warning"], None)
+    return (iso["warning"], False)
+
+
 def cmd_doctor(args):
     """Plain-language health check: version, Python, git, UI files,
     config, default keyless brain, and optional opt-in key
@@ -4231,12 +4253,7 @@ def cmd_doctor(args):
         _iso = {"effective": "unknown", "warning":
                 "WARNING same-uid: isolation probe failed; "
                 "treat workspace code execution as policy-only"}
-    if _iso.get("warning"):
-        checks.append((_iso["warning"], False))
-    else:
-        checks.append((
-            "Code execution isolation: " + _iso["effective"],
-            True))
+    checks.append(_isolation_doctor_check(_iso))
     if args.config:
         cfg_path = pathlib.Path(args.config).expanduser()
         try:

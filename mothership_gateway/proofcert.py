@@ -564,7 +564,8 @@ def load_seal_key(path):
     if not p.is_file():
         raise ProofError(f"seal key file not found: {p}")
     mode = stat.S_IMODE(p.stat().st_mode)
-    if mode & 0o077:
+    # nt: st_mode is synthesized (0666); ACL is the boundary.
+    if os.name != "nt" and mode & 0o077:
         raise ProofError(
             f"seal key file permissions {oct(mode)} too open; "
             "require mode 0600")

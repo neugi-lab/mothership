@@ -572,7 +572,8 @@ def load_channel_secrets(path):
         raise GatewayError(
             "channel secrets file is not a regular file")
     mode = stat.S_IMODE(info.st_mode)
-    if mode & 0o077:
+    # nt: st_mode is synthesized (0666); ACL is the boundary.
+    if os.name != "nt" and mode & 0o077:
         raise GatewayError(
             f"channel secrets file mode {mode:03o} is broader "
             "than 600; refusing")
