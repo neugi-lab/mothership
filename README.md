@@ -44,8 +44,8 @@ and run the bundled installer yourself. Full details in
 
 ## Watch it work
 
-**[105-second demo](https://github.com/neugi-lab/mothership/releases/download/v0.9.3/mothership-demo-105s.mp4)**
-— MotherShip audits its own codebase in a single request.
+**[97-second product demo](https://github.com/neugi-lab/mothership/releases/download/v0.9.3/mothership-product-demo.mp4)**
+— Real capture: one-line install, connect, live Savant chat, Wingman, Drone, and approval.
 
 ## Why MotherShip
 
