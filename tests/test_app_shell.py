@@ -1,0 +1,98 @@
+"""App-shell regression tests (19 Dec 2026 follow-up).
+
+Sidebar retracts smoothly and persists, default density is the
+80% zoom equivalent, Run/Stop-class actions are icon+tooltip,
+Workspace IDE embeds inside the shell, every surface shares
+theme tokens + the same 9-link nav, TUI speaks one language.
+"""
+import pathlib
+import re
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+UI = ROOT / "ui"
+SURFACES = ["index.html", "app.html", "feed.html", "editor.html",
+            "workspace.html", "inspector.html", "memory.html",
+            "meter.html", "v050.html"]
+
+
+class AppShellTest(unittest.TestCase):
+    def test_density_sidebar_tooltip_css(self):
+        css = (UI / "app-shell.css").read_text(encoding="utf-8")
+        self.assertIn("font-size:12.8px", css)  # 80% zoom density
+        self.assertIn("--ctl-h:38px", css)
+        self.assertIn("sidebar-collapsed", css)
+        self.assertIn("transition:width 230ms", css)
+        self.assertIn("[data-tip]:hover::after", css)
+        self.assertIn(".icon-btn", css)
+        self.assertIn("prefers-reduced-motion", css)
+        # Colour only from theme tokens in the shell layer.
+        self.assertNotRegex(css, r"#[0-9a-fA-F]{6}")
+
+    def test_sidebar_toggle_persisted(self):
+        html = (UI / "app.html").read_text(encoding="utf-8")
+        js = (UI / "mothership-app.js").read_text(encoding="utf-8")
+        self.assertIn('id="sidebar-toggle"', html)
+        self.assertIn('aria-controls="thumb"', html)
+        self.assertIn('localStorage.setItem("ms-sidebar"', js)
+        self.assertIn("setSidebar", js)
+        for label in ("Chat", "Files", "Editor", "Terminal",
+                      "Artifacts", "Roles", "Settings"):
+            self.assertIn(f'data-tip="{label}"', html)
+            self.assertIn(f'<span class="nav-text">{label}</span>',
+                          html)
+
+    def test_icon_tooltip_actions(self):
+        html = (UI / "app.html").read_text(encoding="utf-8")
+        for bid in ("composer-stop", "fleet-stop", "fleet-resume",
+                    "demo-run", "proactive-tick"):
+            m = re.search(rf'<button[^>]*id="{bid}"[^>]*>', html)
+            self.assertIsNotNone(m, bid)
+            self.assertIn("icon-btn", m.group(0), bid)
+            self.assertIn("data-tip=", m.group(0), bid)
+            self.assertIn("aria-label=", m.group(0), bid)
+        self.assertNotIn(">Global stop</button>", html)
+        self.assertNotIn(">Run Drone</button>", html)
+
+    def test_workspace_inside_shell(self):
+        html = (UI / "app.html").read_text(encoding="utf-8")
+        js = (UI / "mothership-app.js").read_text(encoding="utf-8")
+        self.assertIn("frame-src 'self'", html)
+        self.assertEqual(
+            html.count('data-ide-src="editor.html"'), 3)
+        self.assertIn("iframe[data-ide-src]", js)
+        self.assertNotIn("Open Workspace IDE (real", html)
+
+    def test_all_surfaces_share_tokens_and_nav(self):
+        for page in sorted(UI.glob("*.html")):
+            html = page.read_text(encoding="utf-8")
+            self.assertIn('href="theme.css"', html, page.name)
+            self.assertIn('href="app-shell.css"', html, page.name)
+            self.assertIn("style-src 'self'", html, page.name)
+            for target in SURFACES:
+                self.assertIn(f'href="{target}"', html,
+                              f"{page.name} missing {target}")
+        sw = (UI / "sw.js").read_text(encoding="utf-8")
+        self.assertIn("./app-shell.css", sw)
+        self.assertIn("shell-18", sw)
+
+    def test_tui_one_language_and_q_quits(self):
+        from mothership_core_session import render_tui
+        en = render_tui({"model": None, "items": [
+            {"chip": "ANTRE", "lane": "discuss", "text": "hi"}]},
+            ansi=False)
+        self.assertIn("model=not selected", en)
+        self.assertIn("[QUEUED]", en)
+        self.assertIn("Enter: Discuss", en)
+        self.assertNotIn("Diskusi", en)
+        self.assertNotIn("belum terpasang", en)
+        idn = render_tui({"model": None, "language": "id",
+                          "items": []}, ansi=False)
+        self.assertIn("model=belum dipilih", idn)
+        self.assertIn("Enter: Diskusi", idn)
+        cli = (ROOT / "neugi_cli.py").read_text(encoding="utf-8")
+        self.assertIn('text in ("q", "quit", "exit", "/quit")', cli)
+
+
+if __name__ == "__main__":
+    unittest.main()

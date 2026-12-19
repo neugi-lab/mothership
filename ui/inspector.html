@@ -8,12 +8,15 @@
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#f97002">
 
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-yZJTfqmQoz/9o/Y6N4/eHK/U/8uPps2BoaBcQzhfNAo='; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'"><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-yZJTfqmQoz/9o/Y6N4/eHK/U/8uPps2BoaBcQzhfNAo='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="description" content="Evidence inspector and counterfactual replay audit: click any claim or pivotal fact to see its exact verbatim quote. Recorded run data.">
 <title>NeuGI MotherShip, Evidence Inspector</title>
+<link rel="stylesheet" href="theme.css">
+<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="app-shell.css">
 <style>
-:root{--accent:#ff7a1a;--bg:#0f1420;--panel:#182032;--line:#2a3550;--text:#e8ecf6;--muted:#9aa7c4;--ok:#3ecf8e;--warn:#ffb454;--bad:#ff6b6b;--quar:#b8a7e8;--hl:#ffe08a}
+/* palette: theme.css tokens only */
 *{box-sizing:border-box}body{margin:0;font-family:system-ui,sans-serif;background:var(--bg);color:var(--text)}
 header{padding:16px 20px;border-bottom:1px solid var(--line)}
 h1{font-size:22px;margin:0}.sub{color:var(--muted);margin:2px 0 10px;font-style:italic}

@@ -1,0 +1,138 @@
+/* MotherShip app shell polish (19 Dec 2026 reaudit follow-up).
+   Default visual density = 80% zoom equivalent: rem base 12.8px
+   plus tightened px controls, spacing and form sizing. Colour
+   comes only from theme tokens; no literal palette here.
+   Sidebar retracts smoothly (width + body offset, transform for
+   labels), icon buttons carry tooltips, Workspace IDE embeds
+   inside the shell instead of opening a separate page. */
+:root{
+  --shell-zoom:.8;
+  --ctl-h:38px;--ctl-h-sm:32px;--ctl-pad:7px 11px;
+  --card-pad:13px;--card-gap:10px;--radius:10px;
+  --sidebar-w:212px;--sidebar-w-collapsed:60px;
+  --shell-ease:cubic-bezier(.2,.7,.2,1);
+}
+html{font-size:12.8px}
+body.app-shell{line-height:1.45}
+body.app-shell header{padding:8px 14px;gap:10px}
+body.app-shell header img,body.app-shell .header-logo{height:36px}
+body.app-shell .subtitle{font-size:.78rem}
+body.app-shell main{padding:12px 16px 20px}
+body.app-shell .card{padding:var(--card-pad);margin:0 0 var(--card-gap);
+  border-radius:var(--radius)}
+body.app-shell .card h2{font-size:1.12rem;margin:0 0 6px}
+body.app-shell .card h3{font-size:.98rem;margin:0 0 6px}
+body.app-shell p{margin:0 0 8px}
+body.app-shell .hint{font-size:.86rem}
+body.app-shell .row{gap:7px}
+body.app-shell .grid{gap:var(--card-gap)}
+/* Controls + forms: one height, one padding, tight rhythm. */
+body.app-shell button,body.app-shell .btn{
+  min-height:var(--ctl-h);padding:var(--ctl-pad);
+  font-size:.92rem;border-radius:8px}
+body.app-shell input,body.app-shell select,body.app-shell textarea{
+  min-height:var(--ctl-h);padding:7px 10px;font-size:.94rem;
+  border-radius:8px}
+body.app-shell label{font-size:.86rem}
+body.app-shell .decision-form{gap:8px}
+body.app-shell .decision-form input{min-height:var(--ctl-h);
+  padding:7px 10px;width:100%}
+body.app-shell .composer{gap:7px}
+body.app-shell .composer input{min-height:var(--ctl-h);padding:7px 10px}
+body.app-shell .setting{padding:8px 0;gap:10px}
+body.app-shell .toggle{width:46px;height:28px}
+body.app-shell .toggle span::after{width:20px;height:20px}
+body.app-shell .toggle input:checked+span::after{transform:translateX(18px)}
+body.app-shell .badge,body.app-shell .demo-badge{font-size:.74rem;
+  padding:1px 8px}
+body.app-shell .msg{padding:9px 12px;border-radius:12px}
+body.app-shell .chat-log{gap:8px;margin-bottom:9px}
+body.app-shell .terminal{min-height:160px;padding:11px;font-size:.84rem}
+body.app-shell .editor textarea{min-height:220px;padding:10px}
+body.app-shell summary{padding:7px 0}
+body.app-shell details{margin-top:8px}
+/* Icon buttons + tooltip (Run / Stop / Resume / Refresh ...). */
+.icon-btn{position:relative;display:inline-flex;align-items:center;
+  justify-content:center;width:var(--ctl-h);height:var(--ctl-h);
+  min-height:var(--ctl-h);padding:0;flex:none}
+.icon-btn svg{width:18px;height:18px;fill:none;stroke:currentColor;
+  stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.icon-btn.danger{color:var(--bad)}
+.icon-btn.danger:hover{border-color:var(--bad)}
+[data-tip]{position:relative}
+[data-tip]::after{content:attr(data-tip);position:absolute;left:50%;
+  bottom:calc(100% + 7px);transform:translate(-50%,3px);z-index:40;
+  width:max-content;max-width:240px;padding:5px 9px;border-radius:6px;
+  background:var(--panel3,var(--surface2));color:var(--text);
+  border:1px solid var(--line2,var(--border));font-size:.78rem;
+  font-weight:500;line-height:1.35;white-space:normal;text-align:center;
+  opacity:0;visibility:hidden;pointer-events:none;
+  transition:opacity 140ms var(--shell-ease),
+    transform 140ms var(--shell-ease),visibility 0s linear 140ms}
+[data-tip]:hover::after,[data-tip]:focus-visible::after{
+  opacity:1;visibility:visible;transform:translate(-50%,0);
+  transition:opacity 140ms var(--shell-ease),
+    transform 140ms var(--shell-ease)}
+/* Sidebar: smooth retract, persisted, icon rail when collapsed. */
+@media(min-width:760px){
+  body.app-shell{transition:padding-left 230ms var(--shell-ease)}
+  body.app-shell nav.thumb{transition:width 230ms var(--shell-ease);
+    overflow-x:hidden}
+  body.app-shell nav.thumb button{white-space:nowrap;overflow:hidden}
+  body.app-shell nav.thumb button .nav-text{
+    transition:opacity 160ms var(--shell-ease)}
+  body.app-shell.sidebar-collapsed{padding-left:var(--sidebar-w-collapsed)}
+  body.app-shell.sidebar-collapsed nav.thumb{
+    width:var(--sidebar-w-collapsed);padding:14px 8px}
+  body.app-shell.sidebar-collapsed nav.thumb button{
+    justify-content:center;padding:10px 0;gap:0}
+  body.app-shell.sidebar-collapsed nav.thumb .nav-text,
+  body.app-shell.sidebar-collapsed .nav-label,
+  body.app-shell.sidebar-collapsed .nav-proof{display:none}
+  body.app-shell.sidebar-collapsed nav.thumb button[data-tip]::after{
+    left:calc(100% + 10px);bottom:auto;top:50%;
+    transform:translate(3px,-50%)}
+  body.app-shell.sidebar-collapsed
+    nav.thumb button[data-tip]:hover::after,
+  body.app-shell.sidebar-collapsed
+    nav.thumb button[data-tip]:focus-visible::after{
+    transform:translate(0,-50%)}
+}
+.sidebar-toggle svg{transition:transform 230ms var(--shell-ease)}
+body.app-shell.sidebar-collapsed .sidebar-toggle svg{
+  transform:rotate(180deg)}
+/* Workspace IDE inside the shell. */
+.ide-frame-wrap{border:1px solid var(--line,var(--border));
+  border-radius:var(--radius);overflow:hidden;background:var(--panel,var(--surface))}
+.ide-frame{display:block;width:100%;height:min(72vh,760px);border:0;
+  background:var(--bg)}
+.ide-frame-bar{display:flex;align-items:center;gap:8px;
+  padding:7px 10px;border-bottom:1px solid var(--line,var(--border))}
+.ide-frame-bar .hint{margin:0;flex:1;min-width:0}
+@media(max-width:759px){
+  html{font-size:13.6px}
+  body.app-shell main{padding:10px 10px 84px}
+  body.app-shell button,body.app-shell .btn,
+  body.app-shell input,body.app-shell select{min-height:42px}
+  .icon-btn{width:42px;height:42px;min-height:42px}
+  .ide-frame{height:62vh}
+  [data-tip]::after{display:none}
+}
+@media(prefers-reduced-motion:reduce){
+  body.app-shell,body.app-shell nav.thumb,
+  body.app-shell nav.thumb button .nav-text,
+  .sidebar-toggle svg,[data-tip]::after{transition:none}
+}
+/* Shared surfaces menu (editor header) + nav consistency. */
+.surfaces-menu{position:relative}
+.surfaces-menu summary{cursor:pointer;padding:6px 10px;border:1px solid var(--line,var(--border));border-radius:8px;list-style:none}
+.surfaces-menu .surfaces{position:absolute;right:0;top:calc(100% + 6px);z-index:50;
+  display:flex;flex-direction:column;gap:2px;min-width:210px;padding:6px;
+  background:var(--panel2,var(--surface2));border:1px solid var(--line2,var(--border));
+  border-radius:10px;box-shadow:0 14px 34px rgba(0,0,0,.42)}
+.surfaces-menu .surfaces a{padding:7px 10px;border-radius:6px;min-height:34px}
+@media(min-width:760px){
+  body.app-shell nav.thumb button{min-height:40px;padding:8px 12px}
+  body.app-shell .nav-proof .surfaces a{padding:7px 12px;min-height:34px}
+  body.app-shell .nav-label{margin:10px 0 4px}
+}

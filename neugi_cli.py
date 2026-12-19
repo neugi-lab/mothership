@@ -3411,7 +3411,7 @@ def cmd_massive(args):
         sys.stdout.flush()
         for line in sys.stdin:
             text = line.strip()
-            if text in ("quit", "exit", "/quit"):
+            if text in ("q", "quit", "exit", "/quit"):
                 break
             if text:
                 item = session.submit(text)

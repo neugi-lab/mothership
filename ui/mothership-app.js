@@ -45,11 +45,40 @@ function show(view){
      The Proof/surfaces list must not also highlight App. */
   $$(".surfaces a[aria-current]").forEach(a=>
     a.removeAttribute("aria-current"));
+  /* Workspace IDE embeds inside the shell (lazy, once per
+     frame); chat/status/token context stays alive. */
+  $$("#view-"+view+" iframe[data-ide-src]").forEach(f=>{
+    if(!f.src)f.src=f.dataset.ideSrc;});
   window.scrollTo(0,0);
   const head=$("#view-"+view+" h2, #view-"+view+" h3");
   if(head){head.setAttribute("tabindex","-1");
     head.focus({preventScroll:true});}
 }
+
+/* Retractable sidebar: smooth width transition in app-shell.css,
+   state persisted, [ toggles when not typing. */
+function setSidebar(collapsed){
+  document.body.classList.toggle("sidebar-collapsed",collapsed);
+  const t=$("#sidebar-toggle");
+  if(t){t.setAttribute("aria-expanded",collapsed?"false":"true");
+    t.setAttribute("aria-label",
+      collapsed?"Expand sidebar":"Collapse sidebar");
+    t.dataset.tip=(collapsed?"Expand":"Collapse")+" sidebar ( [ )";}
+  try{localStorage.setItem("ms-sidebar",
+    collapsed?"collapsed":"expanded");}catch(e){}}
+try{setSidebar(localStorage.getItem("ms-sidebar")==="collapsed");}
+catch(e){}
+document.addEventListener("click",e=>{
+  if(e.target.closest("#sidebar-toggle"))
+    setSidebar(!document.body.classList
+      .contains("sidebar-collapsed"));});
+document.addEventListener("keydown",e=>{
+  if(e.key!=="["||e.metaKey||e.ctrlKey||e.altKey)return;
+  const tag=(e.target&&e.target.tagName)||"";
+  if(tag==="INPUT"||tag==="TEXTAREA"||tag==="SELECT"||
+     (e.target&&e.target.isContentEditable))return;
+  setSidebar(!document.body.classList
+    .contains("sidebar-collapsed"));});
 document.addEventListener("click", e=>{
   const more=e.target.closest("#nav-more");
   if(more){const open=$("#thumb").classList.toggle("proof-open");

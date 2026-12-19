@@ -9,6 +9,7 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="description" content="NeuGI MotherShip workspace editor: confined local files, allowlisted terminal, Python LSP, breakpoint snapshots. Loopback web workspace, not a native IDE.">
 <title>NeuGI MotherShip, Editor</title><link rel="stylesheet" href="theme.css">
+<link rel="stylesheet" href="app-shell.css">
 <script src="theme.js"></script>
 <style>
 :root{--bg:#121110;--panel:#1a1815;--panel2:#23201b;--panel3:#2b2721;--line:#332f28;--line2:#474138;--text:#f3efe8;--muted:#c0b6a6;--faint:#9c9282;--ok:#43d69a;--warn:#ffb454;--bad:#ff7a7a;--blue:#9db8a6;--accent:#ff7a1a;--on-accent:#141005;--side-w:228px;--panel-w:300px;--term-h:168px;--grip1:6px;--grip2:6px;--font:"Space Grotesk","Helvetica Neue",Arial,sans-serif;--mono:ui-monospace,SFMono-Regular,Consolas,monospace;--serif:var(--font-display)}
@@ -318,9 +319,7 @@ button:disabled:active{transform:none}
  </div>
  <span class="pill" id="root-pill" data-tip="Files are confined to this root. Secret-shaped files and symlink escapes are refused.">no workspace open</span>
  <div class="sp"></div>
- <a href="workspace.html" data-tip="The recorded claim workspace. It never touches your files; real files live here in Cruiser.">Recorded workspace</a>
- <a href="app.html" data-tip="Settings, vault, connectors, approvals.">App</a>
- <a href="feed.html" data-tip="MotherShip feed surface.">Feed</a>
+ <details class="surfaces-menu"><summary data-tip="MotherShip surfaces">Surfaces</summary><nav class="surfaces" aria-label="MotherShip surfaces"><a href="index.html" target="_top">Overview</a><a href="app.html" target="_top">App</a><a href="feed.html" target="_top">Feed</a><a href="editor.html" target="_top" aria-current="page">Workspace IDE</a><a href="workspace.html" target="_top">Recorded workspace</a><a href="inspector.html" target="_top">Evidence inspector</a><a href="memory.html" target="_top">Memory</a><a href="meter.html" target="_top">Meter</a><a href="v050.html" target="_top">Measured leaps</a></nav></details>
  <button class="btn" id="palette-btn" aria-label="Palette" data-tip="Command palette: open files and run editor commands. Ctrl+P"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 6l5 6-5 6M12.5 18H19"/></svg>Palette <kbd>Ctrl+P</kbd></button>
  <button class="btn primary" id="connect-btn" data-tip="Paste the local token printed when the app started.">Connect</button>
 </header>

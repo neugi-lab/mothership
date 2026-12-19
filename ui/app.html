@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' data: blob:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' data: blob:; connect-src 'self'; frame-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
 <title>NeuGI MotherShip, a proof-carrying mothership powered by SubQ Savant + Snap reflex</title>
 <meta name="description" content="NeuGI MotherShip app: opened as a file it is a labelled demo; launch MotherShip and it connects automatically to settings, vault, connector consent, live state/events, blackboard evidence, and single-use approval cards on this machine (loopback-proven, live held). Chat transport is wired (dummy labelled until your SubQ key is connected); files and editor stay labelled previews; artifacts are a real hash-pinned registry once connected.">
 <link rel="icon" href="favicon.ico" sizes="any">
@@ -14,6 +14,7 @@
 <script src="theme.js"></script>
 <style>:root{--bg:#121110;--surface:#1b1916;--surface2:#25221d;--text:#f3efe8;--muted:#c0b6a6;--accent:#ff7a1a;--accent-ink:#2a1503;--border:#3b362e;--ok:#34d399;--warn:#fbbf24;--bad:#f87171;--radius:16px;--motion-fast:120ms;--motion-med:220ms;--motion-slow:280ms;--ease-out:cubic-bezier(.2,.7,.2,1);--ease-inout:cubic-bezier(.4,0,.2,1);--shadow:0 10px 28px rgba(2,6,17,.45);--ring:0 0 0 1px rgba(255,122,26,.0)}*{box-sizing:border-box}html,body{margin:0;padding:0}body{font-family:var(--font-body,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif);background:var(--bg);color:var(--text);line-height:1.5;padding-bottom:76px}header{display:flex;align-items:center;gap:12px;padding:14px 16px;border-bottom:1px solid var(--border);background:var(--bg)}header img{height:44px;width:auto}header h1{font-size:1.15rem;margin:0}.subtitle{color:var(--muted);font-size:.8rem;margin:0}main{max-width:1100px;margin:0 auto;padding:16px}.view{display:none}.view.active{display:block}.card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:16px;margin:0 0 14px}.card h2,.card h3{margin-top:0}.hint{color:var(--muted);font-size:.9rem}button,.btn{background:var(--surface2);color:var(--text);border:1px solid var(--border);border-radius:12px;padding:12px 16px;font-size:1rem;cursor:pointer;min-height:48px}button.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);font-weight:700}button:active{transform:scale(.98)}.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}.grid{display:grid;gap:14px;grid-template-columns:1fr}@media(min-width:760px){.grid{grid-template-columns:1fr 1fr}body{padding-bottom:0;padding-left:84px}nav.thumb{top:0;bottom:0;left:0;right:auto;width:84px;flex-direction:column;justify-content:flex-start;padding-top:18px}}nav.thumb{position:fixed;bottom:0;left:0;right:0;display:flex;background:var(--surface);border-top:1px solid var(--border);z-index:10;padding-bottom:env(safe-area-inset-bottom)}nav.thumb button{flex:1;background:none;border:none;border-radius:0;color:var(--muted);font-size:.72rem;padding:10px 2px;min-height:60px}nav.thumb button[aria-pressed="true"]{color:var(--accent);font-weight:700;box-shadow:inset 0 3px 0 var(--accent)}nav.thumb .ico{display:block;font-size:1.25rem;line-height:1.2}.chat-log{display:flex;flex-direction:column;gap:10px;margin-bottom:12px}.msg{max-width:88%;padding:12px 14px;border-radius:16px;background:var(--surface2)}.msg.me{align-self:flex-end;background:var(--accent);color:var(--accent-ink)}.msg .proof{font-size:.78rem;color:var(--ok);margin-top:6px}.msg.me .proof{color:var(--accent-ink)}.composer{display:flex;gap:8px}.composer input{flex:1;padding:14px;border-radius:12px;border:1px solid var(--border);background:var(--surface);color:var(--text);font-size:1rem;min-height:52px}.decision{border:2px solid var(--warn)}.tree{list-style:none;padding-left:18px;margin:0}.tree button{background:none;border:none;min-height:44px;padding:8px 6px;text-align:left;width:100%}.tree button:hover{color:var(--accent)}.editor{display:flex;background:#0d0c0a;border:1px solid var(--border);border-radius:12px;overflow:hidden}.editor .lines{padding:12px 8px;text-align:right;color:var(--muted);font-family:ui-monospace,monospace;font-size:.9rem;line-height:1.5;border-right:1px solid var(--border);user-select:none;overflow:hidden;white-space:pre}.editor textarea{flex:1;background:none;border:none;color:var(--text);font-family:ui-monospace,monospace;font-size:.9rem;line-height:1.5;padding:12px;min-height:280px;resize:vertical;white-space:pre;overflow:auto}.terminal{background:#0a0908;border:1px solid var(--border);border-radius:12px;padding:14px;font-family:ui-monospace,monospace;font-size:.88rem;white-space:pre-wrap;min-height:220px}.terminal .prompt{color:var(--accent)}.toggle{position:relative;width:58px;height:34px;flex:none}.toggle input{opacity:0;width:100%;height:100%;position:absolute;margin:0;cursor:pointer}.toggle span{position:absolute;inset:0;background:var(--surface2);border:1px solid var(--border);border-radius:999px;pointer-events:none}.toggle span::after{content:"";position:absolute;top:3px;left:3px;width:26px;height:26px;border-radius:50%;background:var(--muted);transition:transform 150ms ease-out,background-color 150ms ease-out}.toggle input:checked+span{background:var(--accent)}.toggle input:checked+span::after{transform:translateX(24px);background:#fff}.setting{display:flex;justify-content:space-between;gap:14px;align-items:center;padding:12px 0;border-bottom:1px solid var(--border)}.setting:last-child{border-bottom:none}select,input[type="password"]{padding:12px;border-radius:12px;border:1px solid var(--border);background:var(--surface2);color:var(--text);font-size:1rem;min-height:48px}.badge{display:inline-block;padding:2px 10px;border-radius:999px;background:var(--surface2);border:1px solid var(--border);font-size:.78rem;color:var(--muted)}.badge.on{color:var(--ok);border-color:var(--ok)}.steps{display:flex;gap:6px;margin-bottom:14px}.steps i{flex:1;height:6px;border-radius:3px;background:var(--surface2)}.steps i.done{background:var(--accent)}details{margin-top:12px}summary{cursor:pointer;color:var(--muted);padding:10px 0}pre.advanced{background:#0d0c0a;padding:12px;border-radius:12px;overflow:auto;font-size:.8rem}.role-dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--ok);margin-right:8px}.toast{position:fixed;left:16px;right:16px;bottom:88px;background:var(--surface2);border:1px solid var(--accent);border-radius:12px;padding:14px;display:none;z-index:20}@media(min-width:760px){.toast{left:auto;max-width:420px;bottom:24px}}:focus-visible{outline:3px solid var(--accent);outline-offset:2px}.toggle input:focus-visible+span{outline:3px solid var(--accent);outline-offset:2px}.demo-badge{display:inline-block;padding:2px 10px;border-radius:999px;border:1px solid var(--warn);color:var(--warn);font-size:.78rem;font-weight:700}.diff{background:#0d0c0a;padding:12px;border-radius:12px;overflow:auto;font-size:.85rem;white-space:pre-wrap}.skip-link{position:absolute;left:-9999px;top:0;z-index:30;background:var(--accent);color:var(--accent-ink);font-weight:700;padding:12px 18px;border-radius:0 0 12px 0}.skip-link:focus{left:0}.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}.surfaces{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}.surfaces a{color:var(--muted);border:1px solid var(--border);border-radius:999px;padding:8px 14px;text-decoration:none;min-height:44px;display:inline-flex;align-items:center}.surfaces a:hover{color:var(--accent);border-color:var(--accent)}.surfaces a[aria-current="page"]{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);font-weight:700}.wizard-progress{color:var(--muted);font-size:.9rem;margin:0 0 8px}@media(min-width:1100px){body{padding-left:196px}nav.thumb{width:196px;align-items:stretch;padding:18px 10px;gap:4px}nav.thumb button{flex:none;display:flex;align-items:center;gap:12px;text-align:left;font-size:.95rem;padding:12px 14px;border-radius:12px;min-height:52px}nav.thumb .ico{display:inline;font-size:1.15rem}nav.thumb button[aria-pressed="true"]{background:var(--surface2);box-shadow:inset 3px 0 0 var(--accent)}main{max-width:1280px}#view-chat.active,#view-roles.active{display:grid;gap:14px;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start}#view-chat .decision{grid-column:1/-1}#view-files.active,#view-editor.active{display:block}.editor textarea{min-height:420px}}.live-dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--muted);margin-right:8px}.live-dot.on{background:var(--ok)}.role-status{font-weight:700;text-transform:capitalize}.role-card.flash{border-color:var(--accent)}.event-stream{list-style:none;margin:0;padding:0;max-height:320px;overflow:auto}.event-stream li{padding:8px 0;border-bottom:1px solid var(--border)}.event-stream li:last-child{border-bottom:none}.evidence{background:#0d0c0a;border:1px solid var(--ok);border-radius:12px;padding:14px;white-space:pre-wrap;word-break:break-word}.decision-form{display:grid;gap:10px}.decision-form input{padding:12px;border-radius:12px;border:1px solid var(--border);background:var(--surface2);color:var(--text);font-size:1rem;min-height:48px;width:100%}@media(max-width:759px){nav.thumb button{min-height:64px}main{padding:12px}.decision-form input{min-height:52px}}/* desktop IDE layout */@media(min-width:1100px){#view-roles.active{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}#view-settings.active{display:grid;gap:14px;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start}#view-settings .card{margin:0}}body{background:var(--bg)}.card{background:var(--surface);box-shadow:var(--shadow)}button,.btn{transition:background-color var(--motion-fast),border-color var(--motion-fast),transform var(--motion-fast)}@keyframes pulse{50%{opacity:.35}}@media(max-width:759px){.ev-summary{white-space:normal}.rollup span{flex:1 1 42%}.ev-head{min-height:52px}}@media(min-width:1100px){.card{padding:20px}}@media(forced-colors:active){.status-chip,.ttl{border-color:ButtonText}.ttl i{background:Highlight}}@media(forced-colors:active){button,a,input,select,textarea{forced-color-adjust:auto}nav.thumb button[aria-pressed="true"]{outline:2px solid Highlight}}@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}button:active{transform:none}}</style>
 <link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="app-shell.css">
 </head>
 <body class="app-shell">
 <a class="skip-link" href="#main">Skip to main content</a>
@@ -35,6 +36,11 @@
     </details>
   </div>
   <div class="header-actions">
+    <button type="button" class="hdr-icon-btn sidebar-toggle" id="sidebar-toggle"
+      aria-expanded="true" aria-controls="thumb"
+      aria-label="Collapse sidebar" data-tip="Collapse sidebar ( [ )">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16M16 10l-3 2 3 2"/></svg>
+    </button>
     <span class="hdr-state" id="hdr-state" role="status">Demo</span>
     <button type="button" class="hdr-icon-btn" id="drawer-open"
       aria-expanded="false" aria-controls="browser-drawer"
@@ -165,7 +171,7 @@
       fact, I show the exact line it came from.
         <div class="proof">Demo line, proof-carrying memory is not live in this preview</div></div>
     </div>
-    <div class="row" id="composer-controls"><label>Model <select id="composer-model" data-tip="Model from connected key"><option value="">Default</option></select></label><label>Effort <select id="composer-effort" data-tip="Thinking budget"><option>default</option><option>low</option><option>high</option><option>max</option></select></label><label>Mode <select id="composer-mode" data-tip="Enter discuss, Ctrl+Enter build with approval"><option>hybrid</option><option>plan</option><option>build</option><option>discuss</option></select></label><label class="btn" data-tip="Attach text files (max 5, sent as fenced data; PDF/image attach is not wired, raw pixels bypass the text redactor so secret screenshots need transcript+redaction or explicit approval)">Attach<input id="composer-attach" type="file" multiple hidden accept="text/*,.md,.py,.js,.json,.csv,.log,.txt"></label><button type="button" id="composer-stop" data-tip="Stop the streaming reply" disabled>Stop</button><span class="badge" id="composer-lane">HYBRID</span></div>
+    <div class="row" id="composer-controls"><label>Model <select id="composer-model" data-tip="Model from connected key"><option value="">Default</option></select></label><label>Effort <select id="composer-effort" data-tip="Thinking budget"><option>default</option><option>low</option><option>high</option><option>max</option></select></label><label>Mode <select id="composer-mode" data-tip="Enter discuss, Ctrl+Enter build with approval"><option>hybrid</option><option>plan</option><option>build</option><option>discuss</option></select></label><label class="btn" data-tip="Attach text files (max 5, sent as fenced data; PDF/image attach is not wired, raw pixels bypass the text redactor so secret screenshots need transcript+redaction or explicit approval)">Attach<input id="composer-attach" type="file" multiple hidden accept="text/*,.md,.py,.js,.json,.csv,.log,.txt"></label><button type="button" class="icon-btn danger" id="composer-stop" aria-label="Stop" data-tip="Stop the streaming reply" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1"/></svg><span class="sr-only">Stop</span></button><span class="badge" id="composer-lane">HYBRID</span></div>
     <div class="row" id="composer-attachments" aria-live="polite"></div>
     <form class="composer" id="composer">
       <input id="composer-text" type="text" autocomplete="off"
@@ -238,9 +244,9 @@
       <input id="fleet-prompt" type="text" maxlength="4000"
         autocomplete="off" aria-label="Drone or Wingman task"
         placeholder="Task for a Drone, or pick a Wingman below">
-      <button type="submit">Run Drone</button>
-      <button type="button" id="fleet-stop">Global stop</button>
-      <button type="button" id="fleet-resume">Resume</button>
+      <button type="submit" class="icon-btn" aria-label="Run Drone" data-tip="Run Drone (one-shot background task)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg><span class="sr-only">Run Drone</span></button>
+      <button type="button" class="icon-btn danger" id="fleet-stop" aria-label="Global stop" data-tip="Global stop: halt Drone and Wingman lanes"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1"/></svg><span class="sr-only">Global stop</span></button>
+      <button type="button" class="icon-btn " id="fleet-resume" aria-label="Resume" data-tip="Resume fleet lanes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12a7 7 0 1 1 2 4.9M5 12V7m0 5h5"/></svg><span class="sr-only">Resume</span></button>
     </form>
     <div id="fleet-list" aria-live="polite"></div>
     <div id="fleet-tasks" aria-live="polite"></div>
@@ -254,8 +260,7 @@
     <div id="approval-rules" aria-live="polite">
       <p class="hint">Connect the local app to see and revoke
       always-allow rules.</p></div>
-    <div class="row"><button type="button"
-      id="approval-rules-refresh">Refresh rules</button></div>
+    <div class="row"><button type="button" class="icon-btn " id="approval-rules-refresh" aria-label="Refresh rules" data-tip="Refresh rules"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg><span class="sr-only">Refresh rules</span></button></div>
   </div>
   <div class="card" id="approval-history-card">
     <h3>Approval history</h3>
@@ -265,8 +270,7 @@
     <div id="approval-history" aria-live="polite">
       <p class="hint">Connect the local app to see approval
       history.</p></div>
-    <div class="row"><button type="button"
-      id="approval-history-refresh">Refresh history</button></div>
+    <div class="row"><button type="button" class="icon-btn " id="approval-history-refresh" aria-label="Refresh history" data-tip="Refresh history"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg><span class="sr-only">Refresh history</span></button></div>
   </div>
 </section>
 
@@ -274,13 +278,11 @@
 <section id="view-files" data-panel="explorer" aria-labelledby="files-title" class="view">
   <div class="card ide-launch">
     <h2>Files: real workspace</h2>
-    <p class="hint">Real files live in the Workspace IDE
-    (editor.html): confined folder, save, terminal, LSP.
+    <p class="hint">Real files live in the Workspace IDE below, inside this app: confined folder, save, terminal, LSP.
     Your local token carries over in this tab session only.
     The recorded workspace is a separate labelled surface,
     not the real editor.</p>
-    <div class="row"><a class="btn primary" href="editor.html">Open Workspace IDE (real files)</a>
-    <a class="btn" href="workspace.html">Recorded workspace (recorded data)</a></div>
+    <div class="ide-frame-wrap"><div class="ide-frame-bar"><p class="hint">Workspace IDE runs inside MotherShip; chat, status and token stay alive.</p><a class="btn" href="editor.html" data-tip="Open full page">Expand</a><a class="btn" href="workspace.html">Recorded</a></div><iframe class="ide-frame" title="Workspace IDE" data-ide-src="editor.html" loading="lazy"></iframe></div>
   </div>
   <div class="card demo-surface-card">
     <h2 id="files-title">Files <span class="demo-badge">Demo preview, not connected</span></h2>
@@ -294,12 +296,10 @@
 <section id="view-editor" data-panel="editor" aria-labelledby="editor-title" class="view">
   <div class="card ide-launch">
     <h2>Editor: real workspace</h2>
-    <p class="hint">The real editor is the Workspace IDE
-    (editor.html): open, edit and save real text files in one
+    <p class="hint">The real editor is the Workspace IDE below, inside this app: open, edit and save real text files in one
     confined folder, with terminal and Python LSP. Your local
     token carries over in this tab session only.</p>
-    <div class="row"><a class="btn primary" href="editor.html">Open Workspace IDE (real editor)</a>
-    <a class="btn" href="workspace.html">Recorded workspace (recorded data)</a></div>
+    <div class="ide-frame-wrap"><div class="ide-frame-bar"><p class="hint">Workspace IDE runs inside MotherShip; chat, status and token stay alive.</p><a class="btn" href="editor.html" data-tip="Open full page">Expand</a><a class="btn" href="workspace.html">Recorded</a></div><iframe class="ide-frame" title="Workspace IDE" data-ide-src="editor.html" loading="lazy"></iframe></div>
   </div>
   <div class="card demo-surface-card">
     <div class="row" style="justify-content:space-between">
@@ -330,13 +330,10 @@ Budget ceiling: 2,000,000.
 <section id="view-terminal" data-panel="terminal" aria-labelledby="terminal-title" class="view">
   <div class="card ide-launch">
     <h2>Terminal: real workspace</h2>
-    <p class="hint">The real allowlisted terminal lives in the
-    Workspace IDE (editor.html), beside the real files and
-    editor. Running workspace code there asks a single-use
+    <p class="hint">The real allowlisted terminal lives in the Workspace IDE below, inside this app, beside the real files and editor. Running workspace code there asks a single-use
     approval. Your local token carries over in this tab
     session only.</p>
-    <div class="row"><a class="btn primary" href="editor.html">Open Workspace IDE (real terminal)</a>
-    <a class="btn" href="workspace.html">Recorded workspace (recorded data)</a></div>
+    <div class="ide-frame-wrap"><div class="ide-frame-bar"><p class="hint">Workspace IDE runs inside MotherShip; chat, status and token stay alive.</p><a class="btn" href="editor.html" data-tip="Open full page">Expand</a><a class="btn" href="workspace.html">Recorded</a></div><iframe class="ide-frame" title="Workspace IDE" data-ide-src="editor.html" loading="lazy"></iframe></div>
   </div>
   <div class="card demo-surface-card">
     <h2 id="terminal-title">Terminal (advanced) <span class="demo-badge">Demo preview, not connected</span></h2>
@@ -350,7 +347,7 @@ Commands: help · status · roles · clear
     <form class="composer" id="terminal-form" style="margin-top:10px">
       <input id="terminal-text" type="text" autocomplete="off"
              placeholder="help" aria-label="Terminal command">
-      <button class="primary" type="submit">Run</button>
+      <button class="primary icon-btn" type="submit" aria-label="Run command" data-tip="Run command"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg><span class="sr-only">Run</span></button>
     </form>
   </div>
 </section>
@@ -386,7 +383,7 @@ Commands: help · status · roles · clear
     this panel polls the local server for real events:
     loopback-proven, live held.</p>
     <div class="row">
-      <button id="demo-run">Run local simulation (demo only, not a real run)</button>
+      <button type="button" class="icon-btn " id="demo-run" aria-label="Run local simulation" data-tip="Run local simulation (demo only)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg><span class="sr-only">Run local simulation</span></button>
     </div>
     <p class="hint" id="run-state">Run: idle. No run is in progress; role status below only changes from real server
     events, or from the labelled local simulation.</p>
@@ -405,10 +402,8 @@ Commands: help · status · roles · clear
     <p class="hint" id="proactive-status" role="status">Connect
     the local app for daemon status. The daemon ticks locally,
     delta-only, anti-spam; it sends nothing anywhere.</p>
-    <div class="row"><button type="button" id="proactive-tick">
-      Tick now</button>
-    <button type="button" id="surfaces-refresh">
-      Refresh surfaces</button></div>
+    <div class="row"><button type="button" class="icon-btn " id="proactive-tick" aria-label="Tick now" data-tip="Tick proactive daemon now"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2L4 14h6l-1 8 9-12h-6z"/></svg><span class="sr-only">Tick now</span></button>
+    <button type="button" class="icon-btn " id="surfaces-refresh" aria-label="Refresh surfaces" data-tip="Refresh surfaces"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg><span class="sr-only">Refresh surfaces</span></button></div>
   </div>
   <div class="card" id="goals-card">
     <h2>Goals and tracking</h2>
@@ -608,22 +603,22 @@ Commands: help · status · roles · clear
 
 <nav class="thumb" id="thumb" aria-label="App sections">
   <p class="nav-label">Work</p>
-  <button data-view-link="chat" aria-pressed="false">
-    <span class="ico"><svg viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-8 8H4l2-3a8 8 0 1 1 15-5z"/></svg></span>Chat</button>
-  <button data-view-link="files" aria-pressed="false">
-    <span class="ico"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span>Files</button>
-  <button data-view-link="editor" aria-pressed="false">
-    <span class="ico"><svg viewBox="0 0 24 24"><path d="M17 3l4 4L8 20l-5 1 1-5z"/></svg></span>Editor</button>
-  <button data-view-link="terminal" aria-pressed="false">
-    <span class="ico"><svg viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/></svg></span>Terminal</button>
-  <button data-view-link="artifacts" aria-pressed="false">
-    <span class="ico"><svg viewBox="0 0 24 24"><path d="M21 8l-9-5-9 5v8l9 5 9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg></span>Artifacts</button>
-  <button data-view-link="roles" aria-pressed="false">
-    <span class="ico"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M15 9l-2 5-4 1 2-5z"/></svg></span>Roles</button>
-  <button data-view-link="settings" aria-pressed="false">
-    <span class="ico"><svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg></span>Settings</button>
-  <button id="nav-more" aria-expanded="false" aria-controls="nav-proof">
-    <span class="ico"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg></span>Proof</button>
+  <button data-view-link="chat" aria-pressed="false" aria-label="Chat" data-tip="Chat">
+    <span class="ico"><svg viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-8 8H4l2-3a8 8 0 1 1 15-5z"/></svg></span><span class="nav-text">Chat</span></button>
+  <button data-view-link="files" aria-pressed="false" aria-label="Files" data-tip="Files">
+    <span class="ico"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span><span class="nav-text">Files</span></button>
+  <button data-view-link="editor" aria-pressed="false" aria-label="Editor" data-tip="Editor">
+    <span class="ico"><svg viewBox="0 0 24 24"><path d="M17 3l4 4L8 20l-5 1 1-5z"/></svg></span><span class="nav-text">Editor</span></button>
+  <button data-view-link="terminal" aria-pressed="false" aria-label="Terminal" data-tip="Terminal">
+    <span class="ico"><svg viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/></svg></span><span class="nav-text">Terminal</span></button>
+  <button data-view-link="artifacts" aria-pressed="false" aria-label="Artifacts" data-tip="Artifacts">
+    <span class="ico"><svg viewBox="0 0 24 24"><path d="M21 8l-9-5-9 5v8l9 5 9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg></span><span class="nav-text">Artifacts</span></button>
+  <button data-view-link="roles" aria-pressed="false" aria-label="Roles" data-tip="Roles">
+    <span class="ico"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M15 9l-2 5-4 1 2-5z"/></svg></span><span class="nav-text">Roles</span></button>
+  <button data-view-link="settings" aria-pressed="false" aria-label="Settings" data-tip="Settings">
+    <span class="ico"><svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg></span><span class="nav-text">Settings</span></button>
+  <button id="nav-more" aria-expanded="false" aria-controls="nav-proof" aria-label="Proof surfaces" data-tip="Proof surfaces">
+    <span class="ico"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg></span><span class="nav-text">Proof</span></button>
   <div class="nav-proof" id="nav-proof">
     <p class="nav-label">Proof</p>
     <nav class="surfaces" aria-label="MotherShip surfaces">

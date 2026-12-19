@@ -676,7 +676,7 @@ class CoreSession:
             raise CoreError("discuss_queue_cap minimal 1")
         self._clock = clock
         self._lock = threading.RLock()
-        self._model = self._valid_model(model)
+        self._model = "" if model is None else self._valid_model(model)
         self._effort = Effort.parse(effort)
         self._mode = Mode.parse(mode)
         self.trace_log = trace if trace is not None else TraceLog(trace_path, clock)
@@ -1279,8 +1279,14 @@ def render_tui(state: Mapping[str, Any], width: int = 80,
             return text
         return "".join(_ANSI[s] for s in styles) + text + _ANSI["reset"]
 
+    id_lang = str(state.get("language", "")).lower().startswith(
+        ("id", "bahasa", "indonesia"))
     scope = str(state.get("scope_hash", ""))[:8]
-    header = (f"MotherShip  model={state.get('model', '-')}  "
+    model = state.get("model")
+    if model in (None, "", "None"):
+        model = (
+        "belum dipilih" if id_lang else "not selected")
+    header = (f"MotherShip  model={model}  "
               f"effort={state.get('effort', '-')}  "
               f"mode={state.get('mode', '-')}  scope={scope}  "
               f"seq={state.get('seq', 0)}")
@@ -1288,18 +1294,31 @@ def render_tui(state: Mapping[str, Any], width: int = 80,
              paint("fleet: MotherShip captain · Drone one-shot · "
                    "Wingman lane (design)", "dim")]
     if state.get("cancelled"):
-        lines.append(paint("STOP: sesi dibatalkan, aksi berikutnya berhenti",
+        lines.append(paint(
+            "STOP: sesi dibatalkan, aksi berikutnya berhenti"
+            if id_lang else
+            "STOP: session cancelled, next actions halted",
                            "bold", "red"))
     browser = state.get("browser") or {}
     lines.append(paint(
-        "browser: " + ("tersedia" if browser.get("available")
-                       else "unavailable (provider belum terpasang)"), "dim"))
+        "browser: " + (
+            ("tersedia" if id_lang else "available")
+            if browser.get("available") else
+            ("tidak tersedia (provider belum terpasang)"
+             if id_lang else
+             "unavailable (provider not installed)")), "dim"))
     lines.append(paint("-" * min(width, 72), "dim"))
 
     items = list(state.get("items") or [])
     body_budget = max(1, height - 8)
     for item in items[-body_budget:]:
         chip = str(item.get("chip", "?"))
+        if not id_lang:
+            chip = {"DISKUSI": "DISCUSS", "ANTRE": "QUEUED",
+                    "DISETUJUI": "APPROVED",
+                    "DIJALANKAN": "RUNNING",
+                    "SELESAI": "DONE", "DITOLAK": "REJECTED",
+                    "DIBATALKAN": "CANCELLED"}.get(chip, chip)
         lane = str(item.get("lane", "?"))
         badge = "Discuss" if lane == "discuss" else "Direct"
         text = redact_text(str(item.get("text", ""))).replace("\n", " ")
@@ -1321,6 +1340,9 @@ def render_tui(state: Mapping[str, Any], width: int = 80,
 
     lines.append(paint("-" * min(width, 72), "dim"))
     lines.append(paint("> ", "bold"))
-    lines.append(paint("Enter: Diskusi · Ctrl+Enter: Direct ke Build "
-                       "(approval) · Ctrl+C: Stop", "dim"))
+    lines.append(paint(
+        "Enter: Diskusi · Ctrl+Enter: Direct ke Build "
+        "(approval) · q/Ctrl+C: Keluar" if id_lang else
+        "Enter: Discuss · Ctrl+Enter: Direct to Build "
+        "(approval) · q/Ctrl+C: Quit", "dim"))
     return "\n".join(lines[:height])
