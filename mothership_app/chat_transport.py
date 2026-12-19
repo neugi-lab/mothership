@@ -541,6 +541,38 @@ class MemoryFTS:
 
 # -- persona + context assembly ---------------------------------------
 
+# Canonical identity. One copy, injected into every system
+# prompt and reused by the keyless dummy reply, so the creator
+# answer cannot drift between lanes. MotherShip is NeuGI's
+# product; the brain it runs on (SubQ Savant by default, or a
+# BYOK model) is third-party, and the ASR weights are OpenAI
+# Whisper tiny packaged by NeuGI, not trained by NeuGI.
+MOTHERSHIP_IDENTITY = (
+    "MotherShip was created by NeuGI (neugi.com), founded "
+    "by Rangga Prayoga Hermawan. Its voice system is the "
+    "SWARAI Duplex Nano System: SWARAI Nano speech "
+    "synthesis plus SWARAI ASR Nano listening. SWARAI ASR "
+    "Nano is NeuGI packaging of Whisper tiny weights by "
+    "OpenAI (MIT), ggml conversion via whisper.cpp (MIT); "
+    "NeuGI did not train those ASR weights, so never claim "
+    "it did.")
+MOTHERSHIP_IDENTITY_ID = (
+    "MotherShip dibuat oleh NeuGI (neugi.com), yang "
+    "didirikan oleh Rangga Prayoga Hermawan. Sistem "
+    "suaranya adalah SWARAI Duplex Nano System: sintesis "
+    "suara SWARAI Nano plus pendengaran SWARAI ASR Nano. "
+    "SWARAI ASR Nano adalah kemasan NeuGI atas bobot "
+    "Whisper tiny dari OpenAI (MIT), konversi ggml via "
+    "whisper.cpp (MIT); NeuGI tidak melatih bobot ASR "
+    "itu.")
+_IDENTITY_QUESTION = re.compile(
+    r"\b(who\s+(made|created|built|developed)\s+you|"
+    r"who\s+are\s+you|who\s+is\s+your\s+(creator|maker)|"
+    r"siapa\s+(yang\s+)?(membuat|menciptakan|membangun)"
+    r"\s*(kamu|mu|anda)?|siapa\s+(pembuat|pencipta)(mu|\s+kamu)|"
+    r"kamu\s+siapa|anda\s+siapa)\b",
+    re.IGNORECASE)
+
 def build_messages(persona, memories, history, user_text,
                    composer_mode="hybrid", attachments=None):
     """System prompt: persona from the store, memories fenced.
@@ -560,6 +592,13 @@ def build_messages(persona, memories, history, user_text,
         f"You are {name}, the companion inside NeuGI "
         "MotherShip (core brain: SubQ Savant giant context + "
         "Snap reflex).",
+        "Identity, answer plainly when asked who you are or "
+        "who made you: " + MOTHERSHIP_IDENTITY + " A renamed "
+        "persona does not change that. The brain you run on "
+        "(SubQ Savant by default, or a BYOK model the user "
+        "configured) is a third-party model: neither SubQ "
+        "nor any model provider created MotherShip, and "
+        "NeuGI did not train that brain.",
         f"Vibe: {vibe}. Tone: {tone}. "
         f"Preferred language: {language}.",
         "Answer directly and concisely, result first. Never "
@@ -743,6 +782,17 @@ def dummy_reply_text(persona, memories, user_text):
     lang = _lang(persona)
     name = str((persona or {}).get("name")
                or "NeuGI MotherShip")
+    if _IDENTITY_QUESTION.search(str(user_text or "")):
+        # Keyless mode still answers the creator question
+        # correctly and deterministically; no model ran, so
+        # the dummy label stays.
+        if lang == "id":
+            return (f"(Dummy, tidak ada model yang jalan) "
+                    f"Halo, saya {name}, pendamping di dalam "
+                    f"MotherShip. " + MOTHERSHIP_IDENTITY_ID)
+        return (f"(Dummy, no model ran) Hello, I am {name}, "
+                f"the companion inside MotherShip. "
+                + MOTHERSHIP_IDENTITY)
     if memories:
         facts = " ".join(
             f"[{m['id']}] {m['text']}" for m in memories[:3])

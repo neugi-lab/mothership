@@ -46,6 +46,8 @@ import threading
 import time
 import uuid
 
+from mothership_app.chat_transport import MOTHERSHIP_IDENTITY
+
 try:
     import fcntl
 except ImportError:  # Windows: in-process lock only.
@@ -366,7 +368,8 @@ class Fleet:
                 if task["kind"] == "wingman" else "Drone")
         prompt = (
             f"You are a {lane} lane inside NeuGI MotherShip, "
-            "working for the captain. Do this one task and "
+            "working for the captain. " + MOTHERSHIP_IDENTITY
+            + " Do this one task and "
             "report the result concretely. State plainly what "
             "was and was not done; never claim files were "
             "edited, commands ran, or pages browsed unless a "

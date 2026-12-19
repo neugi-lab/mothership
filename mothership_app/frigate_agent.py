@@ -31,6 +31,8 @@ import time
 import urllib.error
 import urllib.request
 
+from mothership_app.chat_transport import MOTHERSHIP_IDENTITY
+
 HOST = "api.subq.ai"
 PATH = "/v1/chat/completions"
 # Live-measured 2026-12-15: "savant" 404s model_not_found;
@@ -53,7 +55,8 @@ SETUP_STEPS = (
 )
 
 _SYSTEM = (
-    "You are the Frigate agent inside NeuGI MotherShip. The "
+    "You are the Frigate agent inside NeuGI MotherShip. "
+    + MOTHERSHIP_IDENTITY + " The "
     "user approved this one run. Answer the request directly "
     "and concisely. If it asks for a code or HTML change, "
     "give the concrete change. Do not claim you edited files, "

@@ -654,6 +654,7 @@ const $$ = (s, r=document) => [...r.querySelectorAll(s)];
 const state = {settings:{language:"English",
   model_provider:"SubQ Savant", approval_mode:"Ask for risky things",
   channels_enabled:[], web_search:true, voice_replies:false,
+  voice_speaker:"Synthetic voice 1 (female)",
   media_generation:false, experimental_computer_use:false,
   experimental_voice_control:false,
   experimental_screen_watch:false,
@@ -1075,7 +1076,8 @@ const I18N={
   settingsTitle:"Pengaturan",
   labels:{language:"Bahasa",model_provider:"Otak (penyedia model)",
    approval_mode:"Persetujuan",channels_enabled:"Kanal obrolan",
-   web_search:"Pencarian web",voice_replies:"Balasan suara"},
+   web_search:"Pencarian web",voice_replies:"Balasan suara",
+   voice_speaker:"Suara pembicara"},
   help:{language:"Bahasa balasan dan menu aplikasi (demo)."}},
  English:{
   nav:{chat:"Chat",files:"Files",editor:"Editor",
@@ -1167,6 +1169,19 @@ const SETTINGS=[
    "voice control is ON; the status card names the "+
    "provider that will speak.",
   help:"Speak chat replies aloud."},
+ {key:"voice_speaker",label:"Voice speaker",kind:"choice",
+  badge:"SWARAI Nano synthetic voices 1-6",
+  wired:"Wired keyless: sent as the speaker to local "+
+   "SWARAI Nano TTS on every spoken reply (anonymous "+
+   "synthetic voices); the browser speechSynthesis "+
+   "fallback uses the browser/OS voice instead.",
+  help:"Which synthetic voice speaks voice replies.",
+  choices:["Synthetic voice 1 (female)",
+   "Synthetic voice 2 (female)",
+   "Synthetic voice 3 (female)",
+   "Synthetic voice 4 (male)",
+   "Synthetic voice 5 (male)",
+   "Synthetic voice 6 (male)"]},
  {key:"experimental_computer_use",
   label:"Experimental: computer use",kind:"toggle",
   badge:"Experimental, default OFF, warning",
@@ -2480,7 +2495,7 @@ $("#memory-form").addEventListener("submit", async e=>{
     toast("Memory saved for recall.");}
   catch(err){toast(err.message);}});
 let voiceStatusCache=null,voiceRecorder=null,voiceChunks=[];
-let voiceStarting=false,voiceRec=null;
+let voiceStarting=false,voiceRec=null,voicePcmStop=null;
 function insertTranscript(text){
   /* Append to the draft, never clobber what the human
      typed while transcription was running; an empty
@@ -2500,12 +2515,153 @@ $("#voice-btn").addEventListener("click",async ()=>{
     "Voice control is experimental and OFF (default). "+
     "Turn it on in Settings after reading the warning; "+
     "nothing was recorded.");return;}
+  if(voicePcmStop){voicePcmStop("manual");return;}
   if(voiceRecorder&&voiceRecorder.state==="recording"){
     voiceRecorder.stop();return;}
   if(voiceRec){voiceRec.stop();return;}
   if(voiceStarting)return; /* double-tap: one mic stream */
   voiceStarting=true;
   try{await startVoiceInput();}finally{voiceStarting=false;}});
+
+function bytesToB64(bytes){
+  let bin="";
+  for(let i=0;i<bytes.length;i+=8192)
+    bin+=String.fromCharCode.apply(null,
+      bytes.subarray(i,i+8192));
+  return btoa(bin);}
+async function transcribeLocalAudio(blob){
+  const buf=await blob.arrayBuffer();
+  toast("Transcribing locally (keyless)…");
+  try{
+    const data=await api("/api/voice/stt",
+      {audio_base64:bytesToB64(new Uint8Array(buf)),
+       mime:blob.type,language:null},null,180000);
+    if(!insertTranscript(data.text)){
+      toast("No speech heard (silence gated "+
+        "locally); draft unchanged, nothing sent.");
+      return;}
+    toast("Heard locally in "+
+      Math.round(data.latency_ms/100)/10+
+      "s ("+data.provider+"): "+data.text+
+      (data.gate&&data.gate.human_confirmation_required
+        ?" (command-like: review carefully; "+
+         "nothing runs without your confirmation)"
+        :" (review, then Send)"));
+  }catch(err){toast("Local transcription failed: "+
+    err.message+". Nothing was sent.");}}
+function pcmWavBlob(chunks,total){
+  /* 16 kHz mono PCM16 WAV: the format whisper-cli and
+     the server energy gate both accept. MediaRecorder
+     webm reached neither (ggml-only machines got 503,
+     silence bypassed the gate). */
+  const bytes=new Uint8Array(44+total*2);
+  const view=new DataView(bytes.buffer);
+  const tag=(off,text)=>{for(let i=0;i<text.length;i++)
+    view.setUint8(off+i,text.charCodeAt(i));};
+  tag(0,"RIFF");view.setUint32(4,36+total*2,true);
+  tag(8,"WAVE");tag(12,"fmt ");
+  view.setUint32(16,16,true);view.setUint16(20,1,true);
+  view.setUint16(22,1,true);view.setUint32(24,16000,true);
+  view.setUint32(28,32000,true);view.setUint16(32,2,true);
+  view.setUint16(34,16,true);tag(36,"data");
+  view.setUint32(40,total*2,true);
+  let off=44;
+  for(const chunk of chunks)
+    for(let i=0;i<chunk.length;i++,off+=2)
+      view.setInt16(off,chunk[i],true);
+  return new Blob([bytes],{type:"audio/wav"});}
+async function startPcmCapture(stream){
+  /* Tap-to-talk start, streaming-VAD end: PCM chunks go
+     to /api/voice/vad (judged locally, discarded) and
+     speech_end stops the turn hands-free. Returns false
+     when this browser has no AudioContext, so the
+     caller falls back to MediaRecorder. */
+  const AC=window.AudioContext||window.webkitAudioContext;
+  if(!AC)return false;
+  const ctx=new AC();
+  try{await ctx.resume();}catch(e){}
+  const source=ctx.createMediaStreamSource(stream);
+  const processor=ctx.createScriptProcessor(4096,1,1);
+  const mute=ctx.createGain();mute.gain.value=0;
+  const session="vad-"+Date.now()+"-"+
+    Math.random().toString(36).slice(2,10);
+  const chunks=[];let total=0,pending=[],pendingN=0;
+  let heard=false,vadOk=false,vadFails=0,first=true;
+  let chain=Promise.resolve(),done=false;
+  let carry=new Float32Array(0),phase=0;
+  const ratio=ctx.sampleRate/16000;
+  function flushVad(){
+    if(!pendingN||vadFails>3)return;
+    const merged=new Int16Array(pendingN);let at=0;
+    for(const c of pending){merged.set(c,at);at+=c.length;}
+    pending=[];pendingN=0;
+    const reset=first;first=false;
+    chain=chain.then(async ()=>{
+      if(done)return;
+      try{
+        const data=await api("/api/voice/vad",
+          {session_id:session,sample_rate:16000,
+           speaking_tts:false,reset:reset,
+           pcm16_base64:bytesToB64(
+             new Uint8Array(merged.buffer))},
+          null,10000);
+        vadOk=true;
+        for(const ev of (data.events||[])){
+          if(ev.event==="speech_start"||
+             ev.event==="barge_in")heard=true;
+          if(ev.event==="speech_end"&&heard)
+            finish("endpoint");}}
+      catch(e){vadFails++;}});}
+  function finish(reason){
+    if(done)return;done=true;voicePcmStop=null;
+    clearTimeout(noSpeechTimer);
+    try{processor.disconnect();}catch(e){}
+    try{source.disconnect();}catch(e){}
+    try{mute.disconnect();}catch(e){}
+    ctx.close().catch(()=>{});
+    stream.getTracks().forEach(t=>t.stop());
+    if(reason==="silence"){
+      toast("No speech heard in 15s (local VAD); "+
+        "microphone released, nothing sent.");return;}
+    if(reason==="off"){
+      toast("Voice off; recording discarded, "+
+        "nothing sent.");return;}
+    if(total<1600){
+      toast("Recording too short; nothing sent.");return;}
+    transcribeLocalAudio(pcmWavBlob(chunks,total));}
+  const noSpeechTimer=setTimeout(()=>{
+    /* Only auto-stop on silence when VAD answers; a
+       dead VAD endpoint must not kill manual recording. */
+    if(vadOk&&!heard)finish("silence");},15000);
+  processor.onaudioprocess=e=>{
+    if(done)return;
+    const input=e.inputBuffer.getChannelData(0);
+    const joined=new Float32Array(carry.length+
+      input.length);
+    joined.set(carry);joined.set(input,carry.length);
+    const out=[];
+    let pos=phase;
+    while(pos+1<joined.length){
+      const lo=Math.floor(pos),frac=pos-lo;
+      const v=joined[lo]*(1-frac)+joined[lo+1]*frac;
+      out.push(Math.max(-32768,Math.min(32767,
+        Math.round(v*32767))));
+      pos+=ratio;}
+    carry=joined.slice(Math.floor(pos));
+    phase=pos-Math.floor(pos);
+    if(!out.length)return;
+    const pcm=Int16Array.from(out);
+    chunks.push(pcm);total+=pcm.length;
+    pending.push(pcm);pendingN+=pcm.length;
+    if(pendingN>=3200)flushVad(); /* 200 ms chunks */
+    if(total>=16000*60)finish("max");};
+  source.connect(processor);
+  processor.connect(mute);mute.connect(ctx.destination);
+  voicePcmStop=finish;
+  toast("Recording for local keyless transcription; "+
+    "pause to finish (local VAD) or tap the mic to "+
+    "stop. Audio stays on this machine.");
+  return true;}
 async function startVoiceInput(){
   if(voiceAudio||("speechSynthesis" in window&&
      speechSynthesis.speaking)){bargeInVoice();}
@@ -2513,10 +2669,15 @@ async function startVoiceInput(){
   const localStt=status&&status.stt&&status.stt.available;
   if(localStt&&navigator.mediaDevices&&
      navigator.mediaDevices.getUserMedia&&
-     window.MediaRecorder){
+     (window.AudioContext||window.webkitAudioContext||
+      window.MediaRecorder)){
     try{
       const stream=await navigator.mediaDevices
         .getUserMedia({audio:true});
+      if(await startPcmCapture(stream))return;
+      if(!window.MediaRecorder){
+        stream.getTracks().forEach(t=>t.stop());
+        throw new Error("no PCM capture or MediaRecorder");}
       voiceChunks=[];
       voiceRecorder=new MediaRecorder(stream);
       voiceRecorder.ondataavailable=e=>{
@@ -2526,35 +2687,12 @@ async function startVoiceInput(){
         voiceRecorder=null;
         toast("Recording failed; microphone released. "+
           "Nothing was sent.");};
-      voiceRecorder.onstop=async ()=>{
+      voiceRecorder.onstop=()=>{
         stream.getTracks().forEach(t=>t.stop());
         const mimeType=voiceRecorder.mimeType||"audio/webm";
         voiceRecorder=null;
-        const blob=new Blob(voiceChunks,{type:mimeType});
-        const buf=await blob.arrayBuffer();
-        let bin="";const bytes=new Uint8Array(buf);
-        for(let i=0;i<bytes.length;i+=8192)
-          bin+=String.fromCharCode.apply(null,
-            bytes.subarray(i,i+8192));
-        toast("Transcribing locally (keyless)…");
-        try{
-          const data=await api("/api/voice/stt",
-            {audio_base64:btoa(bin),mime:blob.type,
-             language:null},
-            null,180000);
-          if(!insertTranscript(data.text)){
-            toast("No speech heard (silence gated "+
-              "locally); draft unchanged, nothing sent.");
-            return;}
-          toast("Heard locally in "+
-            Math.round(data.latency_ms/100)/10+
-            "s ("+data.provider+"): "+data.text+
-            (data.gate&&data.gate.human_confirmation_required
-              ?" (command-like: review carefully; "+
-               "nothing runs without your confirmation)"
-              :" (review, then Send)"));
-        }catch(err){toast("Local transcription failed: "+
-          err.message+". Nothing was sent.");}};
+        transcribeLocalAudio(
+          new Blob(voiceChunks,{type:mimeType}));};
       voiceRecorder.start();
       toast("Recording for local keyless transcription; "+
         "tap the mic again to stop. Audio stays on this "+
@@ -2987,7 +3125,25 @@ function renderExperimental(exp){
    `${"speechSynthesis" in window?"available":"not offered "+
      "by this browser"}; SpeechRecognition: `+
    `${(window.SpeechRecognition||window.webkitSpeechRecognition)
-     ?"available":"not offered by this browser"}.</p>`;
+     ?"available":"not offered by this browser"}.</p>`+
+   `<p class="hint" id="voice-pack-status"></p>`;
+  loadVoiceStatus().then(status=>{
+    const el=$("#voice-pack-status");
+    if(!el||!status||!status.voice_pack_status)return;
+    const pack=status.voice_pack_status;
+    const model=pack.model||{},cli=pack.whisper_cli||{};
+    el.textContent="SWARAI ASR Nano voice pack: "+
+      (pack.ready?"ready":"not ready")+" · model "+
+      (model.present
+        ?(model.verified?"present, SHA256 verified"
+          :"present, NOT verified against the pin")
+        :"missing")+" · whisper-cli "+
+      (cli.executable?"present, executable"
+        :cli.present?"present, not executable":"missing")+
+      ((pack.next_steps||[]).length
+        ?" · next: "+pack.next_steps.join("; "):"")+
+      " · speaker "+(status.speaker||"voice-1")+".";
+  }).catch(()=>{});
   refreshBrowser().catch(()=>{});}
 async function loadSurfaces(){
   if(!localConnected)return;
@@ -3079,6 +3235,15 @@ document.addEventListener("click",e=>{
    /api/voice/tts), browser speechSynthesis fallback,
    experimental-gated. Provider is named, never faked. */
 let voiceProviderNamed="",voiceAudio=null,voiceGen=0;
+const VOICE_SPEAKERS={"Synthetic voice 1 (female)":"voice-1",
+ "Synthetic voice 2 (female)":"voice-2",
+ "Synthetic voice 3 (female)":"voice-3",
+ "Synthetic voice 4 (male)":"voice-4",
+ "Synthetic voice 5 (male)":"voice-5",
+ "Synthetic voice 6 (male)":"voice-6"};
+function voiceSpeakerId(){
+  return VOICE_SPEAKERS[state.settings.voice_speaker]||
+    "voice-1";}
 let voicePlayResolve=null;
 function stopVoicePlayback(){
   voiceGen++;
@@ -3091,6 +3256,7 @@ function stopVoicePlayback(){
 function stopVoiceLocal(){
   /* Toggle OFF stops everything now, not at next reply. */
   stopVoicePlayback();
+  if(voicePcmStop)voicePcmStop("off");
   if(voiceRecorder&&voiceRecorder.state==="recording")
     voiceRecorder.stop();
   if(voiceRec){voiceRec.stop();voiceRec=null;}}
@@ -3111,7 +3277,7 @@ async function speakReply(text){
       const plan=await api("/api/voice/tts",
         {text:clean,plan:true},null,30000);
       const synth=i=>api("/api/voice/tts",
-        {text:plan.chunks[i],speaker:"voice-1"},
+        {text:plan.chunks[i],speaker:voiceSpeakerId()},
         null,120000);
       let next=synth(0),first=true;
       for(let i=0;i<plan.chunks.length;i++){

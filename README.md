@@ -150,11 +150,15 @@ drawer, so the main view stays clean on desktop and mobile alike.
   gate, with race-safe writes and idempotent dispatch
 - Voice in and out (experimental, off by default): SWARAI Duplex
   Nano System, local SWARAI Nano TTS + SWARAI ASR Nano, tap-to-talk
-  half-duplex today, browser fallback otherwise. SWARAI ASR Nano is
+  half-duplex today with local streaming voice-activity endpointing
+  and a choice of synthetic voices, browser fallback otherwise.
+  SWARAI ASR Nano is
   based on Whisper tiny by OpenAI (MIT), ggml conversion via
   whisper.cpp (MIT); NeuGI did not train the ASR weights, and
   Indonesian accuracy is limited. Models are not in the repo and
-  never download silently; install the ASR model explicitly with
+  never download silently; install the ASR model explicitly by
+  running, from the installed MotherShip folder (locations in
+  [docs/INSTALL.md](docs/INSTALL.md)),
   `python -m mothership_app.voice_keyless download-swarai-asr-nano`
   (SHA256-verified into `~/.neugi/voice-pack`, plus a whisper.cpp
   `whisper-cli` binary there or `NEUGI_WHISPER_CLI`)
@@ -219,5 +223,6 @@ redacts secret-shaped content before any model request.
 [MIT](LICENSE) © 2026 NeuGI contributors.
 
 <p align="center">
-  Built by <a href="https://neugi.com">NeuGI</a> · Laboratorium Riset AI
+  Built by <a href="https://neugi.com">NeuGI</a>, founded by
+  Rangga Prayoga Hermawan · Laboratorium Riset AI
 </p>

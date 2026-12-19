@@ -2,6 +2,9 @@
 
 MotherShip is one captain with a fleet behind it. You talk to a
 single face; orchestration, memory, and approvals happen behind it.
+MotherShip was created by NeuGI (neugi.com), founded by Rangga
+Prayoga Hermawan. The brain it runs on (SubQ Savant by default,
+or a BYOK model) is third-party; NeuGI did not train that brain.
 
 ## The two brains
 
@@ -50,4 +53,10 @@ sent with explicit approval.
 A pro-grade workspace outside, a companion inside: chat with
 streaming and one-tap options, floating drawer for activity,
 approvals, browser, and background progress, compact on mobile.
-Voice runs with local speech models and barge-in.
+Voice (experimental, off by default) is the SWARAI Duplex Nano
+System: local SWARAI Nano TTS plus SWARAI ASR Nano listening,
+tap-to-talk half-duplex today with a browser fallback. SWARAI
+ASR Nano is NeuGI packaging of Whisper tiny weights by OpenAI
+(MIT), ggml conversion via whisper.cpp (MIT); NeuGI did not
+train the ASR weights. Models are not in the repo and never
+download silently.

@@ -18,6 +18,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     strategy:
@@ -69,8 +73,6 @@ jobs:
         with:
           projectPath: src-tauri
           args: ${{ matrix.args }}
-          uploadWorkflowArtifacts: true
-          workflowArtifactNamePattern: "neugi-mothership-desktop-[platform]-[arch]-[bundle]"
 
       - name: Upload bundles (belt and braces)
         if: always()

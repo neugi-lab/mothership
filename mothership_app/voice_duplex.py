@@ -446,8 +446,30 @@ class EnergyVAD:
     def __init__(self, sample_rate=16000, frame_ms=20,
                  hangover_ms=300, endpoint_ms=700,
                  min_speech_ms=120, barge_in_ms=180):
+        if not isinstance(sample_rate, int) \
+                or isinstance(sample_rate, bool) \
+                or not 4000 <= sample_rate <= 96000:
+            raise ValueError(
+                "sample_rate must be an int in 4000..96000")
+        if not isinstance(frame_ms, int) \
+                or isinstance(frame_ms, bool) \
+                or not 5 <= frame_ms <= 100:
+            raise ValueError(
+                "frame_ms must be an int in 5..100")
+        for name, value in (
+                ("hangover_ms", hangover_ms),
+                ("endpoint_ms", endpoint_ms),
+                ("min_speech_ms", min_speech_ms),
+                ("barge_in_ms", barge_in_ms)):
+            if not isinstance(value, int) \
+                    or isinstance(value, bool) \
+                    or not 0 <= value <= 10000:
+                raise ValueError(
+                    f"{name} must be an int in 0..10000")
         self.sr, self.frame_ms = sample_rate, frame_ms
         self.frame = sample_rate * frame_ms // 1000
+        if self.frame < 1:
+            raise ValueError("frame shorter than one sample")
         self.hangover = hangover_ms // frame_ms
         self.endpoint = endpoint_ms // frame_ms
         self.min_speech = max(1, min_speech_ms // frame_ms)
@@ -458,16 +480,38 @@ class EnergyVAD:
         self._above = self._below = 0
         self._t_ms = 0
         self._speech_start = None
+        self._barge_sent = False
+        self._tts_prev = False
         self._buf = b""  # partial frame carried across feeds
 
+    def reset(self):
+        """Back to silence; noise floor and clock restart."""
+        self.noise_db = -60.0
+        self.state = "silence"
+        self._above = self._below = 0
+        self._t_ms = 0
+        self._speech_start = None
+        self._barge_sent = False
+        self._buf = b""
+
     def threshold_db(self):
-        base = max(-50.0, self.noise_db + 12.0)
+        # Capped like wav_energy_gate: in a loud room the
+        # adaptive floor must not raise the bar above real
+        # (quiet) speech and endpoint it as silence.
+        base = max(-50.0, min(self.noise_db + 12.0, -32.0))
         return base + (8.0 if self.speaking_tts else 0.0)
 
     def feed(self, pcm16):
         """Return list of (event, t_ms): speech_start,
-        speech_end, barge_in."""
+        speech_end, barge_in. t_ms is the acoustic edge,
+        not the detection time: speech_start/barge_in point
+        at the first above-threshold frame, speech_end at
+        the end of the last one (detection lags both by
+        min_speech / endpoint frames)."""
         events = []
+        if self.speaking_tts and not self._tts_prev:
+            self._barge_sent = False  # new TTS turn
+        self._tts_prev = bool(self.speaking_tts)
         # Buffer partial frames: a caller feeding 10 ms
         # frames must not have every frame silently dropped.
         data = self._buf + bytes(pcm16 or b"")
@@ -483,15 +527,31 @@ class EnergyVAD:
                 self._below = 0
                 need = (self.barge_frames if self.speaking_tts
                         else self.min_speech)
+                onset = self._t_ms - need * self.frame_ms
                 if self.state == "silence" and \
                         self._above >= need:
                     self.state = "speech"
-                    self._speech_start = self._t_ms
+                    self._speech_start = onset
+                    if self.speaking_tts:
+                        self._barge_sent = True
                     events.append((
                         "barge_in" if self.speaking_tts
-                        else "speech_start", self._t_ms))
+                        else "speech_start", onset))
+                elif self.speaking_tts and \
+                        self.state == "speech" and \
+                        not self._barge_sent and \
+                        self._above >= self.barge_frames:
+                    # TTS started (or resumed) while the user
+                    # was already speaking: the silence ->
+                    # speech edge never fires, so barge-in
+                    # must fire from inside speech, once.
+                    self._barge_sent = True
+                    events.append(("barge_in", onset))
             else:
-                if db > -999:
+                # Adapt the floor only in silence: adapting
+                # on dips inside speech walks the floor up
+                # toward speech level and endpoints early.
+                if db > -999 and self.state == "silence":
                     self.noise_db = (0.95 * self.noise_db
                                      + 0.05 * db)
                 self._below += 1
@@ -500,7 +560,10 @@ class EnergyVAD:
                         self._below >= max(
                             self.hangover, self.endpoint):
                     self.state = "silence"
-                    events.append(("speech_end", self._t_ms))
+                    events.append((
+                        "speech_end",
+                        self._t_ms
+                        - self._below * self.frame_ms))
         return events
 
 

@@ -352,6 +352,11 @@ class KeylessFallback(unittest.TestCase):
         env = {"NEUGI_SWARAI_NANO_DIR": "/nonexistent-voice",
                "HF_HOME": tempfile.mkdtemp(),
                "NEUGI_STT_MODEL": "",
+               "NEUGI_VOICE_PACK_DIR": tempfile.mkdtemp(),
+               "NEUGI_WHISPER_CLI": "",
+               "NEUGI_WHISPER_MODEL": "",
+               "NEUGI_SWARAI_ASR_NANO_MODEL": "",
+               "PATH": tempfile.mkdtemp(),
                "NEUGI_VOICE_IDLE_S": "3600"}
         patcher = mock.patch.dict(os.environ, env)
         patcher.start()
@@ -525,9 +530,11 @@ class SwaraiAsrNanoPack(unittest.TestCase):
     def setUp(self):
         self.pack = pathlib.Path(tempfile.mkdtemp())
         (self.pack / "whisper-cli").write_bytes(b"cli")
+        (self.pack / "whisper-cli").chmod(0o755)
         env = {"NEUGI_VOICE_PACK_DIR": str(self.pack),
                "NEUGI_WHISPER_CLI": "",
                "NEUGI_WHISPER_MODEL": "",
+               "PATH": str(self.pack / "empty-path"),
                "NEUGI_SWARAI_ASR_NANO_MODEL": ""}
         patcher = mock.patch.dict(os.environ, env)
         patcher.start()
@@ -690,6 +697,250 @@ class SeamStores(unittest.TestCase):
                 str(pathlib.Path(home) / "v"))
             with self.assertRaises(PatternError):
                 session.start(provenance=None)
+
+
+class StreamingVad(unittest.TestCase):
+    """EnergyVAD wired through VoiceKeyless.vad_feed:
+    endpointing, barge-in, session bounds."""
+
+    def setUp(self):
+        env = {"NEUGI_VOICE_IDLE_S": "3600"}
+        patcher = mock.patch.dict(os.environ, env)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.voice = VoiceKeyless(tempfile.mkdtemp())
+        self.addCleanup(self.voice.stop)
+
+    @staticmethod
+    def _pcm(amplitude, ms):
+        count = 16000 * ms // 1000
+        return base64.b64encode(struct.pack(
+            "<%dh" % count, *([amplitude] * count))).decode()
+
+    def test_endpoint_after_speech_then_silence(self):
+        out = self.voice.vad_feed(
+            "s1", self._pcm(10000, 500), reset=True)
+        self.assertEqual(
+            [e["event"] for e in out["events"]],
+            ["speech_start"])
+        # onset points at the first loud frame, not at
+        # detection time (min_speech frames later)
+        self.assertEqual(out["events"][0]["t_ms"], 0)
+        out = self.voice.vad_feed("s1", self._pcm(0, 1000))
+        self.assertTrue(out["endpoint"])
+        self.assertEqual(out["state"], "silence")
+        end = [e for e in out["events"]
+               if e["event"] == "speech_end"][0]
+        self.assertEqual(end["t_ms"], 500)
+
+    def test_barge_in_while_tts_and_inside_speech(self):
+        out = self.voice.vad_feed(
+            "s2", self._pcm(10000, 500),
+            speaking_tts=True, reset=True)
+        self.assertTrue(out["barge_in"])
+        # TTS starts while the user is already speaking:
+        # barge-in fires from inside speech, once.
+        self.voice.vad_feed("s3", self._pcm(10000, 500),
+                            reset=True)
+        out = self.voice.vad_feed(
+            "s3", self._pcm(10000, 500), speaking_tts=True)
+        self.assertTrue(out["barge_in"])
+        out = self.voice.vad_feed(
+            "s3", self._pcm(10000, 500), speaking_tts=True)
+        self.assertFalse(out["barge_in"])
+
+    def test_validation_and_session_bound(self):
+        with self.assertRaises(VoiceError):
+            self.voice.vad_feed("bad id!", self._pcm(0, 20))
+        with self.assertRaises(VoiceError):
+            self.voice.vad_feed("s", "bukan base64!!")
+        with self.assertRaises(VoiceError):
+            self.voice.vad_feed(
+                "s", base64.b64encode(
+                    b"\0" * (256 * 1024 + 2)).decode())
+        with self.assertRaises(VoiceError):
+            self.voice.vad_feed(
+                "s", self._pcm(0, 20), sample_rate=123)
+        for i in range(12):
+            self.voice.vad_feed(f"sess-{i}", self._pcm(0, 20))
+        self.assertLessEqual(
+            len(self.voice._vad_sessions), 8)
+
+    def test_vad_constructor_validation_and_threshold_cap(self):
+        with self.assertRaises(ValueError):
+            EnergyVAD(sample_rate=0)
+        with self.assertRaises(ValueError):
+            EnergyVAD(frame_ms=0)
+        vad = EnergyVAD()
+        vad.noise_db = -20.0  # very loud room
+        self.assertLessEqual(vad.threshold_db(), -32.0)
+        vad.speaking_tts = True
+        self.assertLessEqual(vad.threshold_db(), -24.0)
+
+
+class VoicePackStatus(unittest.TestCase):
+    def setUp(self):
+        self.pack = pathlib.Path(tempfile.mkdtemp())
+        env = {"NEUGI_VOICE_PACK_DIR": str(self.pack),
+               "NEUGI_WHISPER_CLI": "",
+               "NEUGI_WHISPER_MODEL": "",
+               "PATH": str(self.pack / "empty-path"),
+               "NEUGI_SWARAI_ASR_NANO_MODEL": ""}
+        patcher = mock.patch.dict(os.environ, env)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_missing_pieces_named_with_next_steps(self):
+        status = voice_keyless.voice_pack_status(
+            verify=True)
+        self.assertFalse(status["ready"])
+        self.assertFalse(status["model"]["present"])
+        self.assertFalse(status["whisper_cli"]["present"])
+        joined = " ".join(status["next_steps"])
+        self.assertIn("download-swarai-asr-nano", joined)
+        self.assertIn("whisper-cli", joined)
+        self.assertIn("does not download binaries", joined)
+
+    def test_non_executable_cli_is_not_ready(self):
+        (self.pack / "swarai-asr-nano-ggml-q5_1.bin"
+         ).write_bytes(b"lmgg" + b"\0" * 100)
+        (self.pack / "whisper-cli").write_bytes(b"cli")
+        (self.pack / "whisper-cli").chmod(0o644)
+        self.assertEqual(voice_keyless._ggml_stt(),
+                         (None, None))
+        status = voice_keyless.voice_pack_status(
+            verify=True)
+        self.assertFalse(status["ready"])
+        self.assertTrue(status["whisper_cli"]["present"])
+        self.assertFalse(
+            status["whisper_cli"]["executable"])
+        self.assertIn("chmod +x",
+                      " ".join(status["next_steps"]))
+        # model present but not the pinned artifact
+        self.assertFalse(status["model"]["verified"])
+        self.assertIn("--force",
+                      " ".join(status["next_steps"]))
+        (self.pack / "whisper-cli").chmod(0o755)
+        cli, _model = voice_keyless._ggml_stt()
+        self.assertTrue(cli.endswith("whisper-cli"))
+
+    def test_cli_on_path_is_discovered(self):
+        bindir = self.pack / "bin"
+        bindir.mkdir()
+        (bindir / "whisper-cli").write_bytes(b"cli")
+        (bindir / "whisper-cli").chmod(0o755)
+        (self.pack / "swarai-asr-nano-ggml-q5_1.bin"
+         ).write_bytes(b"lmgg" + b"\0" * 100)
+        with mock.patch.dict(
+                os.environ, {"PATH": str(bindir)}):
+            cli, model = voice_keyless._ggml_stt()
+        self.assertEqual(cli, str(bindir / "whisper-cli"))
+        self.assertTrue(model.endswith(
+            "swarai-asr-nano-ggml-q5_1.bin"))
+
+    def test_cli_status_exit_codes(self):
+        import contextlib
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = voice_keyless.main(["status"])
+        self.assertEqual(code, 3)
+        self.assertFalse(json.loads(out.getvalue())["ready"])
+
+
+class SpeakerSetting(unittest.TestCase):
+    def test_schema_choices_match_speakers(self):
+        from mothership_gateway.settings import (
+            SETTINGS_SCHEMA)
+        spec = SETTINGS_SCHEMA["voice_speaker"]
+        self.assertEqual(
+            spec["choices"],
+            [s["label"] for s in voice_keyless.SPEAKERS])
+        self.assertEqual(spec["default"],
+                         voice_keyless.SPEAKERS[0]["label"])
+        self.assertIn("SWARAI Nano", spec["wired"])
+
+    def test_ui_wires_speaker_and_vad(self):
+        ui = (pathlib.Path(__file__).resolve().parent.parent
+              / "ui" / "app.html").read_text()
+        self.assertIn('key:"voice_speaker"', ui)
+        self.assertIn("voiceSpeakerId()", ui)
+        self.assertIn("/api/voice/vad", ui)
+        self.assertIn("startPcmCapture", ui)
+        self.assertIn("audio/wav", ui)
+        for speaker in voice_keyless.SPEAKERS:
+            self.assertIn(speaker["label"], ui)
+            self.assertIn(speaker["id"], ui)
+
+
+class AppVoiceRoutes(unittest.TestCase):
+    """App-level voice: born OFF, VAD gated, speaker
+    setting honoured, ggml pack counted as provider."""
+
+    def setUp(self):
+        env = {"NEUGI_SWARAI_NANO_DIR": "/nonexistent-voice",
+               "HF_HOME": tempfile.mkdtemp(),
+               "NEUGI_STT_MODEL": "",
+               "NEUGI_VOICE_PACK_DIR": tempfile.mkdtemp(),
+               "NEUGI_WHISPER_CLI": "",
+               "NEUGI_WHISPER_MODEL": "",
+               "NEUGI_SWARAI_ASR_NANO_MODEL": "",
+               "PATH": tempfile.mkdtemp(),
+               "NEUGI_VOICE_IDLE_S": "3600"}
+        patcher = mock.patch.dict(os.environ, env)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        from mothership_app.app_server import MotherShipApp
+        self.app = MotherShipApp(tempfile.mkdtemp())
+        self.addCleanup(self.app._voice.stop)
+
+    @staticmethod
+    def _pcm(amplitude, ms):
+        count = 16000 * ms // 1000
+        return base64.b64encode(struct.pack(
+            "<%dh" % count, *([amplitude] * count))).decode()
+
+    def test_vad_gated_off_then_endpoints_on(self):
+        from mothership_app.app_server import AppServerError
+        body = {"session_id": "app1", "reset": True,
+                "pcm16_base64": self._pcm(10000, 500)}
+        with self.assertRaises(AppServerError) as ctx:
+            self.app.voice_vad(body)
+        self.assertEqual(ctx.exception.status, 403)
+        self.app.set_setting(
+            "experimental_voice_control", True)
+        out = self.app.voice_vad(body)
+        self.assertEqual(out["state"], "speech")
+        out = self.app.voice_vad(
+            {"session_id": "app1",
+             "pcm16_base64": self._pcm(0, 1000)})
+        self.assertTrue(out["endpoint"])
+
+    def test_speaker_setting_round_trip(self):
+        self.assertEqual(self.app._voice_speaker({}),
+                         "voice-1")
+        self.app.set_setting(
+            "voice_speaker", "Synthetic voice 5 (male)")
+        self.assertEqual(self.app._voice_speaker({}),
+                         "voice-5")
+        # explicit body speaker still wins
+        self.assertEqual(
+            self.app._voice_speaker(
+                {"speaker": "voice-3"}), "voice-3")
+        status = self.app.voice_status()
+        self.assertEqual(status["speaker"], "voice-5")
+        self.assertIn("voice_pack_status", status)
+        self.assertFalse(
+            status["voice_pack_status"]["ready"])
+
+    def test_ggml_pack_counts_as_local_provider(self):
+        with mock.patch.object(
+                voice_keyless, "_ggml_stt",
+                return_value=("/fake/whisper-cli",
+                              "/fake/model.bin")):
+            provider = self.app._voice_provider()
+        self.assertTrue(provider["available"])
+        self.assertIn("SWARAI ASR Nano voice pack",
+                      provider["reason"])
 
 
 if __name__ == "__main__":

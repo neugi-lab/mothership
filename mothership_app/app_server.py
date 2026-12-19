@@ -69,6 +69,7 @@ from .browser_control import (
 from . import byok_drive
 from .discuss_flow import DiscussFlow
 from .wingman import Fleet, FleetError
+from .voice_keyless import SPEAKERS as VOICE_SPEAKERS
 from .voice_keyless import VoiceError, VoiceKeyless
 
 MAX_BODY = 64 * 1024
@@ -1285,6 +1286,12 @@ class MotherShipApp:
             local.append("SWARAI Nano TTS")
         if stt["provider"] == "faster-whisper-local-keyless":
             local.append("faster-whisper STT")
+        if stt["provider"] == \
+                "whisper-cpp-tiny-q5-local-keyless":
+            # The ggml voice pack is a real local provider;
+            # omitting it reported "no local install" on
+            # pack-only machines.
+            local.append("SWARAI ASR Nano voice pack")
         if local:
             return {"available": True,
                     "provider": "keyless-local",
@@ -1466,12 +1473,27 @@ class MotherShipApp:
                 "result": result}
 
     # -- keyless voice (experimental) ----------------------
+    def _voice_speaker(self, body):
+        """Explicit body speaker wins; else the persisted
+        voice_speaker setting (a SPEAKERS label); else
+        voice-1. An unknown explicit speaker is refused
+        by synthesize(), never silently remapped."""
+        speaker = body.get("speaker")
+        if speaker:
+            return speaker
+        label = self.settings.get("voice_speaker")
+        for entry in VOICE_SPEAKERS:
+            if entry["label"] == label:
+                return entry["id"]
+        return "voice-1"
+
     def voice_status(self):
         status = self._voice.status(probe=True)
         status["experimental_on"] = bool(self.settings.get(
             "experimental_voice_control"))
         status["voice_replies"] = bool(
             self.settings.get("voice_replies"))
+        status["speaker"] = self._voice_speaker({})
         return status
 
     def _require_voice_on(self):
@@ -1492,7 +1514,7 @@ class MotherShipApp:
         if body.get("stream"):
             result = self._voice.synthesize_chunks(
                 body.get("text"),
-                speaker=body.get("speaker") or "voice-1")
+                speaker=self._voice_speaker(body))
             self._emit(
                 "voice.action",
                 f"Voice reply chunked keyless locally "
@@ -1502,7 +1524,7 @@ class MotherShipApp:
             return result
         result = self._voice.synthesize(
             body.get("text"),
-            speaker=body.get("speaker") or "voice-1")
+            speaker=self._voice_speaker(body))
         self._emit(
             "voice.action",
             f"Voice reply spoken keyless locally "
@@ -1525,6 +1547,21 @@ class MotherShipApp:
             f"({result['audio_duration_s']}s audio, "
             f"{result['latency_ms']}ms)")
         return result
+
+    def voice_vad(self, body):
+        if not isinstance(body, dict):
+            raise AppServerError(
+                "voice body must be an object", 400)
+        self._require_voice_on()
+        # Streaming energy VAD: PCM judged locally and
+        # discarded; speech_end ends the turn hands-free,
+        # barge_in fires while TTS speaks.
+        return self._voice.vad_feed(
+            body.get("session_id"),
+            body.get("pcm16_base64"),
+            sample_rate=body.get("sample_rate") or 16000,
+            speaking_tts=bool(body.get("speaking_tts")),
+            reset=bool(body.get("reset")))
 
     def voice_barge_in(self, body):
         self._require_voice_on()
@@ -2400,7 +2437,8 @@ def make_server(app, port=0):
                    if path == "/api/voice/stt"
                    else 256 * 1024
                    if path in ("/api/browser",
-                               "/api/voice/tts")
+                               "/api/voice/tts",
+                               "/api/voice/vad")
                    else MAX_BODY_WORKSPACE if path in (
                        "/api/ws/file", "/api/ws/lsp")
                    else MAX_BODY)
@@ -2464,6 +2502,7 @@ def make_server(app, port=0):
                             "/api/voice/tts",
                             "/api/voice/stt",
                             "/api/voice/barge-in",
+                            "/api/voice/vad",
                             "/api/voice/cancel"):
                     try:
                         handler = {
@@ -2473,6 +2512,8 @@ def make_server(app, port=0):
                             "/api/voice/stt": app.voice_stt,
                             "/api/voice/barge-in":
                                 app.voice_barge_in,
+                            "/api/voice/vad":
+                                app.voice_vad,
                             "/api/voice/cancel":
                                 app.voice_cancel,
                         }[path]

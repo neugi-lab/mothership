@@ -221,6 +221,26 @@ SETTINGS_SCHEMA = {
                                "is ON. Models are not in the "
                                "repo and never download "
                                "silently"},
+    "voice_speaker": {
+        "label": "Voice speaker", "kind": "choice",
+        "choices": ["Synthetic voice 1 (female)",
+                    "Synthetic voice 2 (female)",
+                    "Synthetic voice 3 (female)",
+                    "Synthetic voice 4 (male)",
+                    "Synthetic voice 5 (male)",
+                    "Synthetic voice 6 (male)"],
+        "default": "Synthetic voice 1 (female)",
+        "help": "Which synthetic SWARAI Nano voice speaks "
+                "voice replies. Anonymous synthetic "
+                "voices; only used while experimental "
+                "voice control and voice replies are ON "
+                "and the local SWARAI Nano TTS is "
+                "present (browser speechSynthesis "
+                "fallback uses the browser/OS voice).",
+        "wired": "wired keyless: sent as the speaker to "
+                 "local SWARAI Nano TTS on every spoken "
+                 "reply; no effect on the browser "
+                 "fallback voice"},
     # Generative media seam (owner 14 Dec 2026): optional
     # BYO-key connector plug only. Default OFF, never a
     # requirement for core/input multimodal, not live until

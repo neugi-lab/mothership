@@ -136,14 +136,25 @@ hash are recorded in approval history.
 ## Voice (experimental)
 
 Voice is off by default. Enable it in Settings under
-Experimental. Today it is tap-to-talk half-duplex: microphone to
-SWARAI ASR Nano (based on Whisper tiny, MIT), transcript through
-the redaction gate into the composer for you to send, replies
-spoken by SWARAI Nano TTS. Models are not in the repo and never
+Experimental. The voice system is the SWARAI Duplex Nano
+System. Today it is tap-to-talk half-duplex: tap the mic to
+start, local streaming voice-activity detection ends the turn
+when you stop speaking (tap again to stop sooner), then
+SWARAI ASR Nano transcribes through the redaction gate into
+the composer for you to send, and replies are spoken by
+SWARAI Nano TTS in the synthetic voice you pick in Settings,
+with a browser fallback otherwise. It is not always-listening
+full duplex. SWARAI ASR Nano is
+NeuGI packaging of Whisper tiny weights by OpenAI (MIT),
+ggml conversion via whisper.cpp (MIT); NeuGI did not train
+the ASR weights. Models are not in the repo and never
 download silently; the explicit download command and its
-licence notes are in the README. Indonesian recognition accuracy
-is limited; check the transcript before sending anything that
-acts.
+licence notes are in the README. From the installed
+MotherShip folder, `python -m mothership_app.voice_keyless
+status` reports exactly what is present in the voice pack
+(model, checksum, `whisper-cli`) and the next step; it makes
+no network call. Indonesian recognition accuracy is limited;
+check the transcript before sending anything that acts.
 
 ## Update, rollback, uninstall
 

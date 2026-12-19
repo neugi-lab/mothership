@@ -36,6 +36,11 @@ The installer, in order:
    launcher, and runs the built-in doctor.
 4. Runs the offline keyless demo as a smoke test
    (skip with `NEUGI_SKIP_SMOKE=1`).
+5. Installs a desktop shortcut with the MotherShip icon
+   (applications menu on Linux, Start Menu on Windows,
+   `~/Applications` on macOS; skip with `NEUGI_NO_SHORTCUT=1`)
+   and opens the app window (skip with `NEUGI_NO_OPEN=1`; CI
+   and non-terminal runs skip auto-open automatically).
 
 Re-running the one-liner is safe: the installer is idempotent,
 keeps a rollback checkpoint, and never touches your data folder.

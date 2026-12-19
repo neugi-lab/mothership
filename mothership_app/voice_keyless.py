@@ -47,6 +47,8 @@ import json
 import os
 import pathlib
 import queue
+import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -55,7 +57,8 @@ import urllib.request
 import uuid
 
 from .voice_duplex import (ASR_ATTRIBUTION, ASR_DISPLAY_NAME,
-                           DuplexSession, IdleUnload,
+                           DuplexSession, EnergyVAD,
+                           IdleUnload,
                            TTS_DISPLAY_NAME,
                            VOICE_DISCLAIMER, VOICE_LABEL,
                            VOICE_PACK_LABEL,
@@ -179,6 +182,61 @@ def _voice_pack_dir():
     return pathlib.Path.home() / ".neugi" / "voice-pack"
 
 
+def _cli_candidates():
+    """[(path, source)] whisper-cli candidates in order:
+    NEUGI_WHISPER_CLI, the voice pack, then PATH (a
+    whisper.cpp install via a package manager puts
+    whisper-cli on PATH; ignoring it left those machines
+    on the browser fallback for no reason)."""
+    pack = _voice_pack_dir()
+    out = []
+    cli_env = (os.environ.get("NEUGI_WHISPER_CLI")
+               or "").strip()
+    if cli_env:
+        out.append((cli_env, "NEUGI_WHISPER_CLI"))
+    out.append((str(pack / "whisper-cli"), "voice-pack"))
+    out.append((str(pack / "whisper-cli.exe"),
+                "voice-pack"))
+    on_path = shutil.which("whisper-cli")
+    if on_path:
+        out.append((on_path, "PATH"))
+    return out
+
+
+def _model_candidates():
+    """[(path, source)] SWARAI ASR Nano model candidates:
+    NEUGI_SWARAI_ASR_NANO_MODEL, pack SWARAI name, legacy
+    NEUGI_WHISPER_MODEL, legacy pack name."""
+    pack = _voice_pack_dir()
+    out = []
+    env_model = (os.environ.get(
+        "NEUGI_SWARAI_ASR_NANO_MODEL") or "").strip()
+    if env_model:
+        out.append((env_model,
+                    "NEUGI_SWARAI_ASR_NANO_MODEL"))
+    out.append((str(pack / SWARAI_ASR_NANO_FILENAME),
+                "voice-pack"))
+    legacy_env = (os.environ.get("NEUGI_WHISPER_MODEL")
+                  or "").strip()
+    if legacy_env:
+        out.append((legacy_env, "NEUGI_WHISPER_MODEL"))
+    out.append((str(pack / LEGACY_GGML_FILENAME),
+                "voice-pack-legacy"))
+    return out
+
+
+def _executable(path):
+    """A whisper-cli that exists but is not executable
+    (unzipped without +x) used to count as ready and
+    then fail every transcription at exec time."""
+    candidate = pathlib.Path(path)
+    if not candidate.is_file():
+        return False
+    if os.name == "nt":
+        return True
+    return os.access(candidate, os.X_OK)
+
+
 def _ggml_stt():
     """(cli, model) for the SWARAI ASR Nano ggml pack.
 
@@ -186,29 +244,20 @@ def _ggml_stt():
     ~/.neugi/voice-pack/swarai-asr-nano-ggml-q5_1.bin,
     then legacy NEUGI_WHISPER_MODEL, then legacy
     ~/.neugi/voice-pack/ggml-tiny-q5_1.bin. CLI:
-    NEUGI_WHISPER_CLI, else whisper-cli(.exe) in the pack.
-    Process-per-utterance is slower than warm
-    faster-whisper (measured 6-8s/call under load vs ~1s),
-    so this path serves machines without the Python stack
-    until the pack ships a persistent whisper server."""
-    pack = _voice_pack_dir()
-    cli_env = (os.environ.get("NEUGI_WHISPER_CLI")
-               or "").strip()
-    clis = [cli_env,
-            str(pack / "whisper-cli"),
-            str(pack / "whisper-cli.exe")]
-    models = [
-        (os.environ.get("NEUGI_SWARAI_ASR_NANO_MODEL")
-         or "").strip(),
-        str(pack / SWARAI_ASR_NANO_FILENAME),
-        (os.environ.get("NEUGI_WHISPER_MODEL")
-         or "").strip(),
-        str(pack / LEGACY_GGML_FILENAME),
-    ]
-    cli = next((c for c in clis
-                if c and pathlib.Path(c).is_file()), None)
-    model = next((m for m in models
-                  if m and pathlib.Path(m).is_file()), None)
+    NEUGI_WHISPER_CLI, else whisper-cli(.exe) in the
+    pack, else whisper-cli on PATH; the binary must be
+    executable. Process-per-utterance is slower than
+    warm faster-whisper (measured 6-8s/call under load
+    vs ~1s), so this path serves machines without the
+    Python stack until the pack ships a persistent
+    whisper server."""
+    cli = next((path for path, _source in
+                _cli_candidates() if _executable(path)),
+               None)
+    model = next((path for path, _source in
+                  _model_candidates()
+                  if path and pathlib.Path(path).is_file()),
+                 None)
     if cli and model:
         return cli, model
     return None, None
@@ -229,6 +278,98 @@ def _known_artifact(sha256, size, known):
                 entry["bytes"] == size:
             return entry
     return None
+
+
+_VERIFY_CACHE = {}
+_VERIFY_LOCK = threading.Lock()
+
+
+def _verify_model(path, known=None):
+    """(verified, sha256, origin) against the pinned
+    artifact, cached on (path, size, mtime) so status
+    polls do not re-hash 32 MB every time."""
+    known = SWARAI_ASR_NANO_KNOWN if known is None else known
+    candidate = pathlib.Path(path)
+    try:
+        stat = candidate.stat()
+    except OSError:
+        return False, None, None
+    key = (str(candidate), stat.st_size, stat.st_mtime_ns,
+           tuple(entry["sha256"] for entry in known))
+    with _VERIFY_LOCK:
+        cached = _VERIFY_CACHE.get(key)
+    if cached is not None:
+        return cached
+    sha256 = _sha256_file(candidate)
+    entry = _known_artifact(sha256, stat.st_size, known)
+    result = (entry is not None, sha256,
+              entry["origin"] if entry else None)
+    with _VERIFY_LOCK:
+        if len(_VERIFY_CACHE) > 16:
+            _VERIFY_CACHE.clear()
+        _VERIFY_CACHE[key] = result
+    return result
+
+
+def voice_pack_status(verify=False):
+    """What the SWARAI ASR Nano voice pack actually has:
+    model file, whisper-cli binary, and the exact next
+    step for whatever is missing. Offline: reads local
+    files only, downloads nothing. verify=True also
+    checks the model against the pinned SHA256."""
+    pack = _voice_pack_dir()
+    model_path = next(
+        (path for path, _s in _model_candidates()
+         if pathlib.Path(path).is_file()), None)
+    cli_path = next(
+        (path for path, _s in _cli_candidates()
+         if _executable(path)), None)
+    cli_present = next(
+        (path for path, _s in _cli_candidates()
+         if pathlib.Path(path).is_file()), None)
+    model = {"present": model_path is not None,
+             "path": model_path,
+             "bytes": (pathlib.Path(model_path).stat().st_size
+                       if model_path else None),
+             "verified": None, "origin": None}
+    if model_path and verify:
+        verified, _sha, origin = _verify_model(model_path)
+        model["verified"] = verified
+        model["origin"] = origin
+    cli = {"present": cli_present is not None,
+           "path": cli_path or cli_present,
+           "executable": cli_path is not None}
+    next_steps = []
+    if not model_path:
+        next_steps.append(
+            "download the SWARAI ASR Nano model "
+            "(explicit action, SHA256-verified): "
+            + SWARAI_ASR_NANO_INSTALL_COMMAND)
+    elif verify and model["verified"] is False:
+        next_steps.append(
+            "model file does not match the pinned SHA256; "
+            "re-download with --force: "
+            + SWARAI_ASR_NANO_INSTALL_COMMAND + " --force")
+    if cli_present and not cli_path:
+        next_steps.append(
+            f"whisper-cli at {cli_present} is not "
+            "executable; chmod +x it (or set "
+            "NEUGI_WHISPER_CLI to an executable binary)")
+    elif not cli_path:
+        next_steps.append(
+            "install a whisper.cpp whisper-cli binary "
+            "into " + str(pack) + " or on PATH, or set "
+            "NEUGI_WHISPER_CLI (MotherShip does not "
+            "download binaries)")
+    return {
+        "dir": str(pack),
+        "ready": bool(model_path and cli_path),
+        "model": model,
+        "whisper_cli": cli,
+        "install_command": SWARAI_ASR_NANO_INSTALL_COMMAND,
+        "next_steps": next_steps,
+        "attribution": ASR_ATTRIBUTION,
+    }
 
 
 def _fetch_url(url):
@@ -282,7 +423,11 @@ def download_swarai_asr_nano(dest_dir=None, *,
             "SWARAI ASR Nano SHA256; refusing to overwrite "
             "without force", 409)
     dest_dir.mkdir(parents=True, exist_ok=True)
-    part = dest_dir / (SWARAI_ASR_NANO_FILENAME + ".part")
+    # Unique per call: two concurrent downloads sharing
+    # one .part path interleaved writes and both failed
+    # verification (or one deleted the other's file).
+    part = dest_dir / (SWARAI_ASR_NANO_FILENAME
+                       + f".{uuid.uuid4().hex}.part")
     digest = hashlib.sha256()
     size = 0
     magic = b""
@@ -301,6 +446,8 @@ def download_swarai_asr_nano(dest_dir=None, *,
                         "aborted, nothing installed", 502)
                 digest.update(chunk)
                 handle.write(chunk)
+            handle.flush()
+            os.fsync(handle.fileno())
         if magic != _GGML_MAGIC:
             raise VoiceError(
                 "downloaded file is not a ggml model "
@@ -374,6 +521,8 @@ class VoiceKeyless:
         self._inflight = 0
         self._inflight_lock = threading.Lock()
         self.duplex = DuplexSession()
+        self._vad_sessions = {}  # id -> (EnergyVAD, touched)
+        self._vad_lock = threading.Lock()
         try:
             idle_s = int(os.environ.get(
                 "NEUGI_VOICE_IDLE_S", "180"))
@@ -555,11 +704,17 @@ class VoiceKeyless:
             "label": VOICE_LABEL,
             "disclaimer": VOICE_DISCLAIMER,
             "voice_pack": VOICE_PACK_LABEL,
+            "voice_pack_status": voice_pack_status(
+                verify=probe),
             "duplex": {"state": self.duplex.state,
                        "generation": self.duplex.generation,
-                       "vad": "own energy VAD (adaptive "
-                              "noise floor, hangover, "
-                              "barge-in echo guard)",
+                       "vad": "own energy VAD, streaming "
+                              "via /api/voice/vad "
+                              "(adaptive noise floor, "
+                              "hangover, endpointing, "
+                              "barge-in echo guard); "
+                              "tap-to-talk starts the "
+                              "mic, VAD ends the turn",
                        "idle_unload_s": self._idle.idle_s,
                        "auto_dispatch": False},
         }
@@ -775,11 +930,19 @@ class VoiceKeyless:
         # faster-whisper load that could never succeed.
         is_wav = audio[:4] == b"RIFF" and \
             audio[8:12] == b"WAVE"
-        if ggml_cli and not is_wav:
+        ggml_needs_wav = bool(ggml_cli) and not is_wav
+        if ggml_needs_wav:
             ggml_cli = ggml_model = None
         if ggml_cli:
             stt_name = "tiny-q5_1"
         if stt_name is None:
+            if ggml_needs_wav:
+                raise VoiceError(
+                    "SWARAI ASR Nano voice pack is ready "
+                    "but whisper-cli needs WAV audio and "
+                    "this recording is not WAV; record as "
+                    "WAV/PCM or use browser "
+                    "SpeechRecognition fallback", 503)
             raise VoiceError(
                 f"{stt_why}; use browser SpeechRecognition "
                 "fallback", 503)
@@ -904,6 +1067,77 @@ class VoiceKeyless:
                          "audio latency; synthetic "
                          "anonymous voice."}
 
+    # -- streaming VAD (endpointing / barge-in) -------------
+    def vad_feed(self, session_id, pcm16_base64,
+                 sample_rate=16000, speaking_tts=False,
+                 reset=False):
+        """Feed one PCM16 mono chunk to a per-session
+        EnergyVAD and return its events. This is what
+        ends a tap-to-talk turn hands-free (speech_end)
+        and what detects barge-in while TTS speaks; the
+        audio itself is judged locally and discarded,
+        never stored. Sessions are bounded and expire."""
+        if not isinstance(session_id, str) or not (
+                re.fullmatch(r"[A-Za-z0-9_-]{1,64}",
+                             session_id)):
+            raise VoiceError(
+                "session_id must be 1..64 chars of "
+                "[A-Za-z0-9_-]")
+        if not isinstance(pcm16_base64, str):
+            raise VoiceError("pcm16_base64 must be a string")
+        try:
+            pcm = base64.b64decode(pcm16_base64,
+                                   validate=True)
+        except ValueError:
+            raise VoiceError(
+                "pcm16_base64 is not valid base64") from None
+        if len(pcm) > 256 * 1024:
+            raise VoiceError(
+                "VAD chunk too large (max 256 KiB, about "
+                "8 s at 16 kHz); stream smaller chunks")
+        now = time.monotonic()
+        with self._vad_lock:
+            expired = [key for key, (_vad, touched)
+                       in self._vad_sessions.items()
+                       if now - touched > 120]
+            for key in expired:
+                del self._vad_sessions[key]
+            entry = self._vad_sessions.get(session_id)
+            if entry is None or reset \
+                    or entry[0].sr != sample_rate:
+                if entry is None and len(
+                        self._vad_sessions) >= 8:
+                    oldest = min(
+                        self._vad_sessions,
+                        key=lambda k:
+                        self._vad_sessions[k][1])
+                    del self._vad_sessions[oldest]
+                try:
+                    vad = EnergyVAD(
+                        sample_rate=sample_rate)
+                except ValueError as exc:
+                    raise VoiceError(str(exc)) from None
+                entry = (vad, now)
+            vad = entry[0]
+            vad.speaking_tts = bool(speaking_tts)
+            events = vad.feed(pcm)
+            self._vad_sessions[session_id] = (vad, now)
+            return {
+                "session_id": session_id,
+                "events": [{"event": name, "t_ms": t_ms}
+                           for name, t_ms in events],
+                "state": vad.state,
+                "threshold_db": round(
+                    vad.threshold_db(), 1),
+                "noise_db": round(vad.noise_db, 1),
+                "endpoint": any(
+                    name == "speech_end"
+                    for name, _t in events),
+                "barge_in": any(
+                    name == "barge_in"
+                    for name, _t in events),
+            }
+
     def barge_in(self):
         return self.duplex.barge_in()
 
@@ -947,7 +1181,19 @@ def main(argv=None):
         "--force", action="store_true",
         help="replace an existing unverified model file "
              "after the download verifies")
+    sub.add_parser(
+        "status",
+        help="offline voice-pack status as JSON: model "
+             "present + SHA256-verified against the pin, "
+             "whisper-cli present + executable, exact "
+             "next steps; downloads nothing. Exit 0 when "
+             "the pack is ready, 3 when a piece is "
+             "missing")
     args = parser.parse_args(argv)
+    if args.command == "status":
+        result = voice_pack_status(verify=True)
+        print(json.dumps(result, indent=2))
+        return 0 if result["ready"] else 3
     if args.command == "download-swarai-asr-nano":
         try:
             result = download_swarai_asr_nano(
