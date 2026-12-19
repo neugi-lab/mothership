@@ -251,7 +251,7 @@ function consentHtml(c,srv){
     }else h+=`<br>Granted scopes: not reported by the `+
      `server payload, audit with settings list on this machine`;
   }else if(srv)h+=`<br>Granted scopes: none (not enabled)`;
-  else h+=`<br>Granted scopes: none (demo, nothing enabled)`;
+  else h+=`<br>Granted scopes: none (preview, nothing enabled)`;
   h+=
    `<br>Provider hosts: ${esc(hosts.length?hosts.join(", "):"none (no provider host; local only)")}`;
   if(setup.length)h+=`<br>Setup: ${esc(setup.join("; "))}`;
@@ -315,17 +315,17 @@ function connectorCard(c){
   }
   const on=state.connectors[c.name];
   return `<article class="conn-row"><div class="conn-main"><h3>${esc(c.label)}
-   <span class="badge ${on?"on":""}">${on?"demo on":"off"}</span></h3>
-   <p class="hint">${esc(c.help)} Demo: nothing is enabled or stored.
+   <span class="badge ${on?"on":""}">${on?"preview on":"off"}</span></h3>
+   <p class="hint">${esc(c.help)} Preview: nothing is enabled or stored.
    Connect via <code>neugi-mothership app</code> to store keys in
    the vault and record consent.</p>
    ${consentHtml(c,null)}</div><div class="conn-side">
    ${c.needsKey&&!on?`<input type="password" autocomplete="new-password"
      data-key-for="${esc(c.name)}"
-     placeholder="Paste API key (demo: not stored)"
+     placeholder="Paste API key (preview: not stored)"
      aria-label="${esc(c.label)} API key">`:""}
-   <button data-connector="${esc(c.name)}" aria-label="${on?"Turn off ":"Enable "}${esc(c.label)} (demo)">
-   ${on?"Turn off (demo)":"Enable (demo)"}</button></div></article>`;
+   <button data-connector="${esc(c.name)}" aria-label="${on?"Turn off ":"Enable "}${esc(c.label)} (preview)">
+   ${on?"Turn off (preview)":"Enable (preview)"}</button></div></article>`;
 }
 function captureFocus(){
   // Rebuilding cards via innerHTML drops the focused control to
@@ -412,7 +412,7 @@ document.addEventListener("click", async e=>{
         renderCards();renderSettings();
         refreshConnectedState().catch(()=>{});}}
     else{settingsSaveInFlight.delete("channels_enabled");
-      toast("Demo: "+n+" was not "+
+      toast("Preview: "+n+" was not "+
       (state.channels[n]?"connected":"disconnected")+
       ". Nothing changed outside this page.");}
     return;}
@@ -499,17 +499,17 @@ document.addEventListener("click", async e=>{
       const field=cn.closest(".card")
         .querySelector("input[data-key-for]");
       if(!field || !field.value.trim()){
-        toast("Demo: paste a key first, Enable does nothing "+
-          "without one, and no key is stored in this demo.");
+        toast(Preview: paste a key first, Enable does nothing "+
+          "without one, and no key is stored in this preview.");
         if(field)field.focus();
         return;}
       field.value="";}
     state.connectors[n]=!state.connectors[n];
     renderCards(n);
     toast(state.connectors[n]
-      ? "Demo: nothing was enabled and no key was stored. "+
+      ? "Preview: nothing was enabled and no key was stored. "+
         "The key field was cleared."
-      : "Demo: turned off on this page only. No key was "+
+      : "Preview: turned off on this page only. No key was "+
         "removed from any vault.");}
 });
 /* Settings: visual controls only. The non-English strings in
@@ -528,7 +528,7 @@ const I18N={
    approval_mode:"Persetujuan",channels_enabled:"Kanal obrolan",
    web_search:"Pencarian web",voice_replies:"Balasan suara",
    voice_speaker:"Suara pembicara"},
-  help:{language:"Bahasa balasan dan menu aplikasi (demo)."}},
+  help:{language:"Bahasa balasan dan menu aplikasi (preview)."}},
  English:{
   nav:{chat:"Chat",files:"Files",editor:"Editor",
    terminal:"Terminal",artifacts:"Artifacts",roles:"Roles",
@@ -953,15 +953,15 @@ function setDemoLabels(){
      live state, drawer (mirrored from the header). */
   document.body.classList.remove("ms-connected");
   const wizState=$("#wizard-connect-state");
-  if(wizState)wizState.textContent="Not connected, demo mode.";
+  if(wizState)wizState.textContent="Not connected, preview mode.";
   const wizBtn=$("#wizard-connect");
   if(wizBtn)wizBtn.textContent="Connect";
   const badge=$("#demo-badge");
-  if(badge)badge.textContent="Demo: not connected, nothing here is "+
+  if(badge)badge.textContent="Preview: not connected, nothing here is "+
     "stored, connected, or sent.";
   const det=$("#demo-detail");
   if(det)det.textContent=(location.protocol==="file:"?
-    "Opened as a file this page is a labelled demo. ":"Not connected to the local server yet. ")+
+    "Opened as a file this page is a labelled preview. ":"Not connected to the local server yet. ")+
     "Launch MotherShip from its shortcut or run neugi-mothership desktop; it connects automatically. Manual token paste in Settings is only a fallback. Connected, "+"settings, vault, connector consent, "+
     "live state and events, blackboard evidence, and single-use "+
     "approval cards real on this machine (loopback only). "+
@@ -972,39 +972,39 @@ function setDemoLabels(){
   const sl=$("#status-line");
   if(sl)sl.classList.remove("connected");
   const hs=$("#hdr-state");
-  if(hs){hs.textContent="Demo";hs.classList.remove("on");}
+  if(hs){hs.textContent="Preview";hs.classList.remove("on");}
   const mode=$("#settings-mode");
-  if(mode)mode.textContent="Demo settings: changes not saved, keys not stored. Launch MotherShip from its shortcut or run neugi-mothership desktop to connect automatically. "+
+  if(mode)mode.textContent="Preview settings: changes not saved, keys not stored. Launch MotherShip from its shortcut or run neugi-mothership desktop to connect automatically. "+
     "Channels not wired yet, disabled, unsavable.";
   const ch=$("#connectors-hint");
-  if(ch)ch.textContent="Demo connectors. Demo mode: nothing "+
+  if(ch)ch.textContent="Preview connectors. Preview mode: nothing "+
     "is enabled and no key is stored.";
   const chan=$("#channels-hint");
   if(chan)chan.textContent="Not wired yet, cannot be "+
     "saved: no chat transport exists and these controls "+
     "are disabled.";
   const raw=$("#raw-config-hint");
-  if(raw)raw.textContent="Demo state only, this is not a "+
+  if(raw)raw.textContent="Preview state only, this is not a "+
     "saved configuration. You never need to edit this.";
   const w1=$("#wizard-1-copy");
-  if(w1)w1.textContent="This wizard is a demo preview: opened "+
+  if(w1)w1.textContent="This wizard is a preview: opened "+
     "as a file it connects nothing. To connect for real, run "+
     "MotherShip from its shortcut or run neugi-mothership desktop; it connects automatically.";
   const w2=$("#wizard-2-hint");
-  if(w2)w2.textContent="Demo: scopes and hosts are shown for "+
+  if(w2)w2.textContent="Preview: scopes and hosts are shown for "+
     "review; nothing is enabled and keys typed here are not "+
-    "stored anywhere in demo mode.";
+    "stored anywhere in preview mode.";
   const w3=$("#wizard-3-hint");
-  if(w3)w3.textContent="Demo: granted scopes, none. Chat "+
+  if(w3)w3.textContent="Preview: granted scopes, none. Chat "+
     "channels are not wired yet and disabled; no live "+
     "channel is connected by this page.";
   const chat=$("#chat-hint");
-  if(chat)chat.textContent="Demo surface: replies here are "+
+  if(chat)chat.textContent="Preview: replies here are "+
     "local previews and nothing is sent. Connect the local "+
     "app and this chat streams for real: labelled dummy "+
     "until your SubQ key is connected.";
   $$("[data-still-demo]").forEach(el=>{
-    el.style.display="";el.textContent="Demo preview";});}
+    el.style.display="";el.textContent="Preview";});}
 async function refreshConnectedState(){
   const health=await api("/api/health",null);
   const data=await api("/api/settings",null);
@@ -1078,7 +1078,7 @@ async function connectLocal(opts){
       localToken="";storeToken("");}
     $("#connect-state").textContent="Not connected: "+e.message;
     const ws=$("#wizard-connect-state");
-    if(ws)ws.textContent="Not connected, demo mode. "+
+    if(ws)ws.textContent="Not connected, preview mode. "+
       e.message;
     toast("Connect failed: "+e.message);
   }finally{connectInFlight=false;btn.disabled=false;}}
@@ -1149,7 +1149,7 @@ document.addEventListener("change", e=>{
         // Authoritative resync: the control must end on
         // the server value even if local state drifted.
         refreshConnectedState().catch(()=>{});}
-      else if(r==="demo")toast("Demo: not saved, settings reset on reload. Connect the local app to persist.");});
+      else if(r==="demo")toast("Preview: not saved, settings reset on reload. Connect the local app to persist.");});
     return;}
   const el=e.target.closest("[data-setting]");if(!el)return;
   const settingKey=el.dataset.setting;
@@ -1183,7 +1183,7 @@ document.addEventListener("change", e=>{
         "instead of silently sending workspace to Savant; "+
         "code does not stay on this machine; --live overrides.");
     else if(r==="demo")
-      toast("Demo: not saved, settings reset on reload. Connect the local app to persist.");
+      toast("Preview: not saved, settings reset on reload. Connect the local app to persist.");
     if(el.dataset.setting==="experimental_browser_control")
       renderBrowser();
     if(el.dataset.setting.startsWith("experimental_")||
@@ -1205,11 +1205,11 @@ const ROLE_INFO=[["Planner","Breaks goals into steps"],
  ["Executor","Applies approved diffs only"]];
 const DEMO_BOARD=[
  {key:"booking.status",value:"confirmed for Friday",
-  evidence:"“The booking is confirmed for Friday.”, notes.md (demo sample)",
-  source:"demo sample"},
+  evidence:"“The booking is confirmed for Friday.”, notes.md (sample)",
+  source:"sample"},
  {key:"budget.ceiling",value:"2,000,000",
-  evidence:"“Budget ceiling: 2,000,000.”, notes.md (demo sample)",
-  source:"demo sample"}];
+  evidence:"“Budget ceiling: 2,000,000.”, notes.md (sample)",
+  source:"sample"}];
 let liveSeq=0;
 let liveTimer=null;
 let liveDelay=2000;
@@ -1250,7 +1250,7 @@ uiTrack.costN+" of "+uiTrack.seen+" reported":"cost: not reported";
 c[4].textContent=uiTrack.spanN?"span time "+uiTrack.spanSum.toFixed(1)+
 "s · "+uiTrack.spanN+" of "+uiTrack.seen+" reported":"span time: not reported";}
 function roleMetaText(name,mode){
-if(mode!=="live")return"demo sample";
+if(mode!=="live")return"sample";
 const n=uiTrack.counts[name]||0;
 if(!n&&!uiTrack.lastAt[name])return"no recorded activity yet";
 return n+" recorded event"+(n===1?"":"s")+" · last "+
@@ -1259,8 +1259,8 @@ document.addEventListener("visibilitychange",()=>document.body.classList.toggle(
 function renderWizardGranted(){
   const box=$("#wizard-granted");if(!box)return;
   if(!localConnected){
-    box.innerHTML=`<p class="hint">Demo: granted scopes, none. `+
-     `Nothing is enabled, stored, or granted in demo mode.</p>`;
+    box.innerHTML=`<p class="hint">Preview: granted scopes, none. `+
+     `Nothing is enabled, stored, or granted in preview mode.</p>`;
     return;}
   const rows=Object.keys(connectorServer).sort().map(name=>{
     const srv=connectorServer[name];
@@ -1298,7 +1298,7 @@ card.querySelector("[data-role-meta]").textContent=
 roleMetaText(r.name,mode);
 card.querySelector("[data-role-last]").textContent=mode==="live"
 ?"Last recorded activity: "+(r.last_summary||"none")
-:"Demo sample, connect for real role activity.";
+:"Sample data, connect for real role activity.";
 if(mode==="live"&&Number.isFinite(r.last_at)&&r.last_at)
 uiTrack.lastAt[r.name]=Math.max(uiTrack.lastAt[r.name]||0,r.last_at);}
 patchRollup();
@@ -1334,7 +1334,7 @@ if(row)row.setAttribute("aria-current","true");}
 panel.textContent=entry.evidence+"\n, source: "+
 (entry.source||"unknown")+
 (localConnected?" (loopback-proven; live held)"
-:" (demo sample, not live)");
+:" (sample, not live)");
 if(!reducedMotion()&&panel.animate)panel.animate([{opacity:0},{opacity:1}],{duration:120});}
 function evBodyText(e){
 const bits=["Recorded action","kind: "+e.kind,
@@ -1436,7 +1436,7 @@ Math.floor(Date.now()/1000));
 return `<div class="card" style="margin:12px 0" `+
 `data-decision="${esc(d.id)}" data-expires="${esc(d.expires_at||0)}" `+
 `data-created="${esc(d.created_at||0)}"><h3>${esc(d.action)} `+
-`<span class="badge">${esc(mode==="live"?"single-use":"demo simulation")}</span></h3>`+
+`<span class="badge">${esc(mode==="live"?"single-use":"sample simulation")}</span></h3>`+
 `<p>Detail: ${esc(d.detail)}<br><span class="badge ${/send|spending|public|write|delete/i.test(d.scope||"")?"scope-risk":"scope-read"}">scope: ${esc(d.scope)}</span><br>`+
 `Status: <strong>${esc(d.status)}</strong>`+
 (d.status==="pending"
@@ -1582,18 +1582,18 @@ function renderDemoDynamic(){
   $("#live-dot").classList.remove("on");
   $("#decision-card").hidden=false;
   $("#decision-mode").textContent=
-    "Demo simulation, not connected";
-  $("#roles-badge").textContent="Demo preview, roles and "+
+    "Sample simulation, not connected";
+  $("#roles-badge").textContent="Preview, roles and "+
     "blackboard are sample data; connect the local app for "+
     "real state";
-  $("#live-state").textContent="Demo mode, no server state. "+
+  $("#live-state").textContent="Preview mode, no server state. "+
     "Connect in Settings (or the setup wizard) and this panel "+
     "polls the local server for real events: loopback-proven, "+
     "live held.";
-  $("#run-state").textContent="Run: idle (demo). No run is in "+
+  $("#run-state").textContent="Run: idle (sample). No run is in "+
     "progress; the simulation button below is local and "+
     "labelled, never a real run.";
-  $("#event-stream").innerHTML=`<li class="hint">Demo mode, `+
+  $("#event-stream").innerHTML=`<li class="hint">Preview mode, `+
    `no server events. Connect to stream real events here.</li>`;
   renderRoles(ROLE_INFO.map(([name])=>({name:name,
     status:"idle",last_summary:""})),"demo");
@@ -1634,7 +1634,7 @@ document.addEventListener("click",async e=>{
       const d=demoDecisions.find(x=>x.id===id);
       if(d&&d.status==="pending"){
         d.status=verdict==="reject"?"rejected":"approved";
-        toast("Demo simulation: card "+d.status+" once on "+
+        toast("Sample simulation: card "+d.status+" once on "+
           "this page only. Nothing was sent or executed.");}
       renderDecisions(demoDecisions.filter(
         x=>x.status==="pending"),"demo");}
@@ -1661,28 +1661,28 @@ $("#decision-create").addEventListener("click",async ()=>{
       action:action,detail:detail,scope:scope,
       status:"pending",created_at:Math.floor(Date.now()/1000),
       expires_at:Math.floor(Date.now()/1000)+300,
-      effect:"Demo simulation: approving records nothing "+
+      effect:"Sample simulation: approving records nothing "+
         "outside this page; no live action exists here."});
     renderDecisions(demoDecisions.filter(
       d=>d.status==="pending"),"demo");
-    toast("Demo simulation card created locally. Connect "+
+    toast("Sample simulation card created locally. Connect "+
       "the local app for a real single-use card.");}});
 $("#demo-run").addEventListener("click",()=>{
   if(simulationTimer)return;
   const order=["Planner","Reviewer","Critic","Executor"];
   let step=0;
   $("#run-state").textContent="Local simulation running "+
-    "(demo only, not a real run, no server or model "+
+    "(sample only, not a real run, no server or model "+
     "involved).";
   const tick=()=>{
     renderRoles(ROLE_INFO.map(([name])=>({name:name,
-      status:name===order[step]?"simulating (demo)":"idle",
+      status:name===order[step]?"simulating (sample)":"idle",
       last_summary:""})),localConnected?"live":"demo");
     step+=1;
     if(step>order.length){
       clearInterval(simulationTimer);simulationTimer=null;
       $("#run-state").textContent="Local simulation finished "+
-        "(demo only). Run: idle, no real run happened.";
+        "(sample only). Run: idle, no real run happened.";
       if(localConnected)refreshLiveState().catch(()=>{});
       else renderDemoDynamic();
       return;}};
@@ -1695,7 +1695,7 @@ $("#wizard-connect").addEventListener("click",()=>{
       ?"Connected, settings, consent, live state, and "+
        "approval cards are real on this machine "+
        "(loopback-proven; live held)."
-      :"Not connected, demo mode. Check the token and retry.";
+      :"Not connected, preview mode. Check the token and retry.";
     if(localConnected)
       document.querySelector('[data-wizard="2"]').click();});});
 /* Composer + persona + always-allow rules wiring (app-usable):
@@ -1813,7 +1813,7 @@ async function loadApprovalRules(){
     `Revoke</button></div>`).join("");}
 $("#approval-rules-refresh").addEventListener("click",()=>{
   if(!localConnected){toast(
-    "Demo: connect the local app to load always-allow rules.");
+    "Preview: connect the local app to load always-allow rules.");
     return;}
   loadApprovalRules().then(()=>toast("Rules refreshed."))
     .catch(err=>toast("Rules not loaded: "+err.message));});
@@ -1837,7 +1837,7 @@ async function loadApprovalHistory(){
     `</div></div></div>`).join("");}
 $("#approval-history-refresh").addEventListener("click",()=>{
   if(!localConnected){toast(
-    "Demo: connect the local app to load approval history.");
+    "Preview: connect the local app to load approval history.");
     return;}
   loadApprovalHistory().then(()=>toast("History refreshed."))
     .catch(err=>toast("History not loaded: "+err.message));});
@@ -1854,7 +1854,7 @@ document.addEventListener("click",async e=>{
 $("#persona-form").addEventListener("submit",async e=>{
   e.preventDefault();
   if(!localConnected){toast(
-    "Demo: connect the local app to save the persona.");return;}
+    "Preview: connect the local app to save the persona.");return;}
   const fields={};
   for(const key of ["name","vibe","tone","language"]){
     const value=$("#persona-field-"+key).value.trim();
@@ -2333,7 +2333,7 @@ $("#composer").addEventListener("submit", async e=>{
   if(!localConnected){
     setTimeout(()=>{$("#chat-log").insertAdjacentHTML("beforeend",
       `<div class="msg">Noted. Connect the local app to chat
-       for real.<div class="proof">Demo reply, local only, `+
+       for real.<div class="proof">Preview reply, local only, `+
        `nothing sent.</div></div>`);
       window.scrollTo(0,document.body.scrollHeight);},350);
     return;}
@@ -2347,7 +2347,7 @@ $("#memory-form").addEventListener("submit", async e=>{
   const input=$("#memory-text"), text=input.value.trim();
   if(!text)return;
   if(!localConnected){toast(
-    "Demo: connect the local app to save memories.");return;}
+    "Preview: connect the local app to save memories.");return;}
   try{
     /* One idempotency key per unsaved text: a double submit
        or retry after a lost response dedupes server-side. */
@@ -2626,10 +2626,10 @@ function finishDecision(text){
   $("#decision-result").textContent=text;
   toast(text);}
 $("#decision-approve").addEventListener("click",()=>
-  finishDecision("Demo: approved once on this page only. "+
+  finishDecision("Preview: approved once on this page only. "+
     "Nothing was sent."));
 $("#decision-deny").addEventListener("click",()=>
-  finishDecision("Demo: denied. Nothing was sent."));
+  finishDecision("Preview: denied. Nothing was sent."));
 setInterval(()=>{
   if(decisionDone)return;
   decisionSeconds-=1;
@@ -2637,7 +2637,7 @@ setInterval(()=>{
     $("#decision-expiry").textContent="Expired";
     $("#decision-expiry").setAttribute("aria-label",
       "This example card has expired");
-    finishDecision("Demo: this example card expired. "+
+    finishDecision("Preview: this example card expired. "+
       "Nothing was sent.");
     return;}
   const m=Math.floor(decisionSeconds/60);
@@ -2699,7 +2699,7 @@ $("#discuss-form").addEventListener("submit",async e=>{
   e.preventDefault();
   const input=$("#discuss-text"), text=input.value.trim();
   if(!text)return;
-  if(!localConnected){toast("Demo: connect the local app to discuss for real; nothing was executed.");return;}
+  if(!localConnected){toast("Preview: connect the local app to discuss for real; nothing was executed.");return;}
   $("#discuss-send").disabled=true;
   try{
     const data=await api("/api/discuss",{message:text});
@@ -2771,7 +2771,7 @@ async function loadFleet(){
   if(!localConnected)return;
   renderFleet(await api("/api/fleet",null));}
 async function fleetAction(body){
-  if(!localConnected){toast("Demo: connect the local app to use the fleet; nothing ran.");return null;}
+  if(!localConnected){toast("Preview: connect the local app to use the fleet; nothing ran.");return null;}
   try{const data=await api("/api/fleet",body);
     if(data.label)toast(data.label);
     await loadFleet(); return data;}
@@ -2823,7 +2823,7 @@ function lcsDiff(before,after){
   // not every line after it. The DP table is O(n*m) memory, so
   // a huge paste is refused by name instead of freezing the tab.
   if(before.length*after.length>4000000)
-    return ["(too large to diff in this demo: "+
+    return ["(too large to diff in this preview: "+
       before.length+" x "+after.length+" lines)"];
   const dp=Array.from({length:before.length+1},
     ()=>new Array(after.length+1).fill(0));
@@ -2842,7 +2842,7 @@ function lcsDiff(before,after){
   return lines;
 }
 $("#editor-text").addEventListener("input",()=>{
-  syncLines();$("#editor-state").textContent="unsaved demo changes";
+  syncLines();$("#editor-state").textContent="unsaved sample changes";
   $("#editor-state").classList.remove("on");});
 function editorDirty(){
   return $("#editor-text").value!==
@@ -2850,12 +2850,12 @@ function editorDirty(){
 document.addEventListener("click",e=>{
   const f=e.target.closest("[data-file]");if(!f)return;
   if(editorDirty() && !window.confirm(
-      "Discard unsaved demo edits to "+
+      "Discard unsaved sample edits to "+
       $("#editor-title").textContent+"?"))return;
   $("#editor-title").textContent=f.dataset.file;
   $("#editor-text").value=FILES[f.dataset.file];syncLines();
   $("#editor-diff").hidden=true;
-  $("#editor-state").textContent="demo file, unmodified";
+  $("#editor-state").textContent="sample file, unmodified";
   $("#editor-state").classList.add("on");show("editor");});
 $("#editor-propose").addEventListener("click",()=>{
   const before=(FILES[$("#editor-title").textContent]||"")
@@ -2867,12 +2867,12 @@ $("#editor-propose").addEventListener("click",()=>{
     ? lines.join("\n")
     : "No changes to propose.";
   diff.hidden=false;
-  toast("Demo: local diff shown above. Nothing was written, "+
+  toast("Preview: local diff shown above. Nothing was written, "+
     "saved, or sent for approval.");});
 $("#editor-revert").addEventListener("click",()=>{
   $("#editor-text").value=FILES[$("#editor-title").textContent]||"";
   syncLines();$("#editor-diff").hidden=true;
-  $("#editor-state").textContent="demo file, unmodified";
+  $("#editor-state").textContent="sample file, unmodified";
   $("#editor-state").classList.add("on");});
 syncLines();
 /* Terminal (demo shell) */
@@ -2880,7 +2880,7 @@ $("#terminal-form").addEventListener("submit",async e=>{
   e.preventDefault();
   const input=$("#terminal-text"), cmd=input.value.trim();
   input.value="";const out=$("#terminal-out");
-  let statusLine="Demo terminal · NeuGI MotherShip · "+
+  let statusLine="Sample terminal · NeuGI MotherShip · "+
     "nothing here runs";
   if(cmd==="status"&&localConnected){
     try{const st=validatedLiveState(
@@ -2911,11 +2911,11 @@ let surfacesData=null;
 function renderArtifacts(){
   const box=$("#artifact-cards");if(!box)return;
   if(!localConnected||!surfacesData){
-    $("#artifacts-badge").textContent="Demo preview";
+    $("#artifacts-badge").textContent="Preview";
     box.innerHTML=[
-     ["Trip report","HTML · demo artifact"],["Budget sheet",
-      "Spreadsheet · demo artifact"],["Proof bundle",
-      "Demo only · no certificates in this page"]]
+     ["Trip report","HTML · sample artifact"],["Budget sheet",
+      "Spreadsheet · sample artifact"],["Proof bundle",
+      "Preview only · no certificates in this page"]]
      .map(([t,d])=>`<div class="card" style="margin:0">`+
       `<h3>${esc(t)}</h3><p class="hint">${esc(d)}</p>`+
       `<button data-artifact="${esc(t)}">Open</button></div>`)
@@ -3042,7 +3042,7 @@ async function loadSurfaces(){
   renderSurfaces();}
 async function surfaceAction(body,okText){
   if(!localConnected){toast(
-    "Demo: connect the local app; nothing was saved.");return;}
+    "Preview: connect the local app; nothing was saved.");return;}
   try{
     const data=await api("/api/surfaces",body);
     surfacesData=data.surfaces;renderSurfaces();
@@ -3050,13 +3050,13 @@ async function surfaceAction(body,okText){
   }catch(err){toast("Not saved: "+err.message);}}
 $("#surfaces-refresh").addEventListener("click",()=>{
   if(!localConnected){toast(
-    "Demo: connect the local app to load real surfaces.");
+    "Preview: connect the local app to load real surfaces.");
     return;}
   loadSurfaces().then(()=>toast("Surfaces refreshed."))
    .catch(err=>toast("Surfaces not loaded: "+err.message));});
 $("#proactive-tick").addEventListener("click",async ()=>{
   if(!localConnected){toast(
-    "Demo: connect the local app to tick the daemon.");return;}
+    "Preview: connect the local app to tick the daemon.");return;}
   try{
     const data=await api("/api/proactive/tick",{});
     toast("Tick done: "+
@@ -3231,7 +3231,7 @@ function renderBrowser(){
       :"Already enabled. Settings holds the toggle to "+
        "turn it off.";}
   badge.textContent=!localConnected
-    ?"Demo: connect the local app"
+    ?"Preview: connect the local app"
     :!on?"Experimental, born OFF"
     :!running?"Experimental ON, browser not started"
     :takeover?"You have taken over, agent paused"
@@ -3284,7 +3284,7 @@ async function refreshBrowser(){
   browserState=data;renderBrowser();}
 async function browserAction(body,okText){
   if(!localConnected){toast(
-    "Demo: connect the local app; no browser was driven.");
+    "Preview: connect the local app; no browser was driven.");
     return null;}
   try{
     const data=await api("/api/browser",body,null,90000);
@@ -3381,7 +3381,7 @@ function wireBrowserDrawer(){
     }else{
       state.settings.experimental_browser_control=false;
       renderSettings();renderBrowser();
-      if(r==="demo")toast("Demo: browser control was "+
+      if(r==="demo")toast("Preview: browser control was "+
         "not enabled. Connect the local app first.");
     }
     if(btn)btn.disabled=false;});
@@ -3443,11 +3443,11 @@ document.addEventListener("DOMContentLoaded",
 renderArtifacts();
 document.addEventListener("click",e=>{
   const a=e.target.closest("[data-artifact]");
-  if(a)toast("Demo: "+a.dataset.artifact+
+  if(a)toast("Preview: "+a.dataset.artifact+
     " does not open here; nothing was loaded.");});
 renderDemoDynamic();
 $("#custom-connector").addEventListener("click",()=>toast(
-  "Demo: no connector was built here, connected or not. "
+  "Preview: no connector was built here, connected or not. "
   +"Custom connectors are built from the CLI today: draft, "
   +"quarantine, mock test, then your approval."));
 document.addEventListener("keydown", e=>{

@@ -184,7 +184,7 @@ class InitAndDoctor(unittest.TestCase):
         text = buf.getvalue()
         self.assertNotIn("not consumed", text)
         self.assertIn("fix_defaults", text)
-        cfg = json.loads(out.read_text())
+        cfg = json.loads(out.read_text(encoding="utf-8"))
         self.assertNotIn("not consumed", cfg["_comment"])
         # The written template loads and routes cleanly.
         loaded, _ = neugi_cli._load_starter_config(
@@ -306,13 +306,13 @@ class FixConsumesConfig(unittest.TestCase):
         self.assertIn("allow_prefix", proc.stdout)
         self.assertIn("test_cmds", proc.stdout)
         self.assertIn("return a + b",
-                      (self.repo / "src" / "calc.py").read_text())
+                      (self.repo / "src" / "calc.py").read_text(encoding="utf-8"))
 
     def test_explicit_flag_wins_over_config(self):
         # Config prefix would refuse the src/ edit; the explicit
         # flag must win and the fix must still land.
         cfg = json.loads(
-            (self.repo / "neugi-mothership.json").read_text())
+            (self.repo / "neugi-mothership.json").read_text(encoding="utf-8"))
         cfg["fix_defaults"]["allow_prefix"] = ["docs/"]
         _write(self.repo / "neugi-mothership.json",
                json.dumps(cfg))
@@ -320,7 +320,7 @@ class FixConsumesConfig(unittest.TestCase):
         self.assertEqual(proc.returncode, 0,
                          proc.stdout + proc.stderr)
         self.assertIn("return a + b",
-                      (self.repo / "src" / "calc.py").read_text())
+                      (self.repo / "src" / "calc.py").read_text(encoding="utf-8"))
 
     def test_fix_lf_plan_on_crlf_checkout(self):
         # Windows checkout: calc.py CRLF, plan old-text LF.

@@ -58,6 +58,19 @@ def _nt_os():
     return mock.patch.object(settings, "os", _NtOsShim())
 
 
+class _PosixOsShim:
+    """settings.os with name == "posix" (legacy key creation),
+    so the legacy-then-upgrade tests also work on real Windows,
+    where an unpatched _put() already writes a DPAPI envelope."""
+    name = "posix"
+    def __getattr__(self, item):
+        return getattr(os, item)
+
+
+def _posix_os():
+    return mock.patch.object(settings, "os", _PosixOsShim())
+
+
 def _nt_sim():
     """Simulate Windows + working DPAPI around a block."""
     return mock.patch.multiple(
@@ -164,7 +177,8 @@ class WindowsSimulated(_VaultCase):
 
     def test_legacy_key_readable_then_upgraded(self):
         # Legacy vault created the old way (plaintext key).
-        self._put()
+        with _posix_os():
+            self._put()
         legacy = self.key_path.read_bytes()
         self.assertIsNone(
             settings._decode_dpapi_envelope(legacy.strip()))
@@ -181,7 +195,7 @@ class WindowsSimulated(_VaultCase):
         on_disk = self.key_path.read_bytes()
         self.assertTrue(on_disk.startswith(b"dpapi1:"))
         self.assertNotIn(legacy_key, on_disk)
-        audit = (self.home / "vault-audit.jsonl").read_text()
+        audit = (self.home / "vault-audit.jsonl").read_text(encoding="utf-8")
         self.assertIn("vault_key_upgraded", audit)
 
     def test_create_fails_closed_when_dpapi_unavailable(self):
@@ -197,7 +211,8 @@ class WindowsSimulated(_VaultCase):
         self.assertFalse(self.key_path.exists())
 
     def test_failed_upgrade_keeps_legacy_readable(self):
-        self._put()
+        with _posix_os():
+            self._put()
         legacy = self.key_path.read_bytes()
 
         def boom(_plaintext):
@@ -212,7 +227,7 @@ class WindowsSimulated(_VaultCase):
                 self.vault._decrypt("demo_key", item), DUMMY)
         # File untouched, failure audit-logged, not silent.
         self.assertEqual(self.key_path.read_bytes(), legacy)
-        audit = (self.home / "vault-audit.jsonl").read_text()
+        audit = (self.home / "vault-audit.jsonl").read_text(encoding="utf-8")
         self.assertIn("vault_key_upgrade_failed", audit)
 
     def test_tampered_envelope_refused_labelled(self):

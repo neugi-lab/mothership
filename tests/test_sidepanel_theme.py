@@ -72,6 +72,42 @@ class SidepanelThemeTest(unittest.TestCase):
                 self.assertIn(token, block.group(1),
                               f"{name} {token}")
 
+    def test_animated_webm_logo_every_theme(self):
+        # Rangga 20 Dec 2026: animated WebM on all logos, a
+        # filter per theme instead of hiding it on
+        # Daylight/Monogram. WebM bg is baked black, no alpha.
+        styles = _read("styles.css")
+        self.assertNotIn(
+            'html[data-theme="daylight"] body.app-shell header '
+            'video.header-logo,\n'
+            'html[data-theme="monogram"] body.app-shell header '
+            'video.header-logo{\n  display:none!important;',
+            styles)
+        self.assertIn("mix-blend-mode:screen", styles)
+        self.assertIn(
+            'html[data-theme="daylight"] body.app-shell header '
+            'video.header-logo{\n'
+            '  filter:invert(1) hue-rotate(180deg);\n'
+            '  mix-blend-mode:multiply;',
+            styles)
+        self.assertIn(
+            'html[data-theme="monogram"] body.app-shell header '
+            'video.header-logo{\n'
+            '  filter:grayscale(1) contrast(1.1);',
+            styles)
+        html = _read("app.html")
+        self.assertIn(
+            "assets/mothership-header-dot-pixel.webm", html)
+
+    def test_demo_surface_copy_not_visible_in_chatbox(self):
+        # Rangga 20 Dec 2026: the demo-surface sentence does
+        # not belong in the chatbox; status is the small pill
+        # plus About popover detail, copy stays sr-only.
+        html = _read("app.html")
+        self.assertIn('class="hint sr-only" id="chat-hint"', html)
+        self.assertIn('id="chat-mode-badge"', html)
+        self.assertIn('id="about-popover"', html)
+
     def test_logo_survives_daylight_and_monogram(self):
         theme_js = _read("theme.js")
         self.assertIn(

@@ -786,18 +786,26 @@ body.app-shell header img.header-logo{flex:0 0 auto}
 .drawer-approval p{margin:0 0 10px;font-size:.92rem}
 .drawer-check{display:inline-flex;gap:7px;align-items:center;font-size:.9rem;color:var(--muted);min-height:44px}
 
+/* Animated WebM logo on every theme (Rangga 20 Dec 2026).
+   The WebM has a baked black background and no alpha, so a
+   per-theme filter + blend makes it match instead of hiding
+   it: screen drops the black on dark themes, Daylight
+   inverts (hue-rotate keeps the orange orange, silver
+   becomes dark) and multiply drops the resulting white,
+   Monogram goes grayscale. Static img stays only as the
+   reduced-motion / load-error fallback. */
 body.app-shell header video.header-logo{
   height:32px!important;width:auto;max-width:min(256px,72vw);
   display:block;flex:0 0 auto;object-fit:contain;
+  mix-blend-mode:screen;
 }
 body.app-shell header img.header-logo-static{display:none!important}
-html[data-theme="daylight"] body.app-shell header video.header-logo,
-html[data-theme="monogram"] body.app-shell header video.header-logo{
-  display:none!important;
+html[data-theme="daylight"] body.app-shell header video.header-logo{
+  filter:invert(1) hue-rotate(180deg);
+  mix-blend-mode:multiply;
 }
-html[data-theme="daylight"] body.app-shell header img.header-logo-static,
-html[data-theme="monogram"] body.app-shell header img.header-logo-static{
-  display:block!important;
+html[data-theme="monogram"] body.app-shell header video.header-logo{
+  filter:grayscale(1) contrast(1.1);
 }
 @media(max-width:759px){
   body.app-shell header video.header-logo{

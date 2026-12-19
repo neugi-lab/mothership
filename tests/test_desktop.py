@@ -72,7 +72,7 @@ class ShortcutFiles(unittest.TestCase):
                 tmp, system="Linux", python="/usr/bin/python3")
             entry = pathlib.Path(tmp) / "neugi-mothership.desktop"
             self.assertIn(entry, written)
-            text = entry.read_text()
+            text = entry.read_text(encoding="utf-8")
             self.assertIn("Name=NeuGI MotherShip", text)
             self.assertIn("mothership_desktop.py", text)
             self.assertIn("Icon=", text)
@@ -83,9 +83,9 @@ class ShortcutFiles(unittest.TestCase):
             desktop.shortcut_files(tmp, system="Windows",
                                    python=r"C:\Python312\python.exe")
             bat = (pathlib.Path(tmp)
-                   / "NeuGI MotherShip.bat").read_text()
+                   / "NeuGI MotherShip.bat").read_text(encoding="utf-8")
             ps1 = (pathlib.Path(tmp)
-                   / "install-start-menu-shortcut.ps1").read_text()
+                   / "install-start-menu-shortcut.ps1").read_text(encoding="utf-8")
             self.assertIn("mothership_desktop.py", bat)
             self.assertIn("WScript.Shell", ps1)
             self.assertIn("Start Menu", ps1)
@@ -96,7 +96,7 @@ class ShortcutFiles(unittest.TestCase):
             written = desktop.shortcut_files(
                 tmp, system="Darwin", python="/usr/bin/python3")
             app = pathlib.Path(tmp) / "NeuGI MotherShip.app"
-            plist = (app / "Contents" / "Info.plist").read_text()
+            plist = (app / "Contents" / "Info.plist").read_text(encoding="utf-8")
             launcher = app / "Contents" / "MacOS" / "launcher"
             icon = app / "Contents" / "Resources" / "icon.icns"
             self.assertIn("com.neugi.mothership", plist)
@@ -121,7 +121,7 @@ class InstallShortcut(unittest.TestCase):
             self.assertEqual(report["path"], str(entry))
             self.assertTrue(entry.is_file())
             self.assertTrue(icon.is_file())
-            self.assertIn(str(icon), entry.read_text())
+            self.assertIn(str(icon), entry.read_text(encoding="utf-8"))
             # Idempotent: reinstall overwrites, never raises.
             desktop.install_shortcut(
                 package_dir=ROOT, python="/usr/bin/python3",
@@ -299,7 +299,7 @@ class InstallerLogic(unittest.TestCase):
 
 class OneLinerGuards(unittest.TestCase):
     def test_get_sh_auto_open_guards(self):
-        text = (ROOT / "get.sh").read_text()
+        text = (ROOT / "get.sh").read_text(encoding="utf-8")
         self.assertIn("NEUGI_NO_OPEN", text)
         self.assertIn("NEUGI_NO_SHORTCUT", text)
         self.assertIn('case "${CI:-}"', text)
@@ -307,7 +307,7 @@ class OneLinerGuards(unittest.TestCase):
         self.assertIn("desktop --detach", text)
 
     def test_get_ps1_auto_open_guards_and_no_exit(self):
-        text = (ROOT / "get.ps1").read_text()
+        text = (ROOT / "get.ps1").read_text(encoding="utf-8")
         self.assertIn("NEUGI_NO_OPEN", text)
         self.assertIn("NEUGI_NO_SHORTCUT", text)
         self.assertIn("$env:CI", text)
@@ -323,7 +323,7 @@ class OneLinerGuards(unittest.TestCase):
 class TauriScaffold(unittest.TestCase):
     def test_conf_shape(self):
         conf = json.loads(
-            (ROOT / "src-tauri" / "tauri.conf.json").read_text())
+            (ROOT / "src-tauri" / "tauri.conf.json").read_text(encoding="utf-8"))
         self.assertEqual(conf["productName"], "NeuGI MotherShip")
         self.assertEqual(conf["identifier"],
                          "com.neugi.mothership")
@@ -338,10 +338,10 @@ class TauriScaffold(unittest.TestCase):
                             icon)
 
     def test_cargo_and_main_rs(self):
-        cargo = (ROOT / "src-tauri" / "Cargo.toml").read_text()
+        cargo = (ROOT / "src-tauri" / "Cargo.toml").read_text(encoding="utf-8")
         self.assertIn('tauri = { version = "2"', cargo)
         self.assertIn("tauri-build", cargo)
-        main = (ROOT / "src-tauri" / "src" / "main.rs").read_text()
+        main = (ROOT / "src-tauri" / "src" / "main.rs").read_text(encoding="utf-8")
         self.assertIn("neugi-mothership", main)
         self.assertIn('"app", "--port", "0"', main)
         self.assertIn("127.0.0.1", main)
@@ -350,7 +350,7 @@ class TauriScaffold(unittest.TestCase):
         self.assertTrue(
             (ROOT / "src-tauri" / "build.rs").is_file())
         caps = json.loads((ROOT / "src-tauri" / "capabilities"
-                           / "default.json").read_text())
+                           / "default.json").read_text(encoding="utf-8"))
         self.assertEqual(caps["windows"], ["main"])
 
     def test_icons_real_sizes(self):
@@ -373,14 +373,14 @@ class TauriScaffold(unittest.TestCase):
 
     def test_workflow_matrix_unsigned(self):
         text = (ROOT / ".github" / "workflows"
-                / "desktop.yml").read_text()
+                / "desktop.yml").read_text(encoding="utf-8")
         for needle in ("ubuntu-22.04", "macos-latest",
                        "windows-latest", "tauri-action",
                        "workflow_dispatch", "unsigned"):
             self.assertIn(needle, text)
 
     def test_docs_honest_status(self):
-        text = (ROOT / "docs" / "DESKTOP.md").read_text()
+        text = (ROOT / "docs" / "DESKTOP.md").read_text(encoding="utf-8")
         for needle in ("NEUGI_NO_OPEN=1",
                        "Unsigned and not notarized",
                        "Tauri", "deferred", "install-shortcut"):

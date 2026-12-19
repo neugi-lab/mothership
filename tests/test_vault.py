@@ -50,7 +50,7 @@ class VaultHmac(unittest.TestCase):
         item = self.vault._item("demo_key")
         self.assertEqual(self.vault._decrypt("demo_key", item), DUMMY)
         # Ciphertext at rest is not the plaintext.
-        raw = (self.home / "vault.json").read_text()
+        raw = (self.home / "vault.json").read_text(encoding="utf-8")
         self.assertNotIn(DUMMY, raw)
 
     def test_put_without_human_stamp_refused(self):

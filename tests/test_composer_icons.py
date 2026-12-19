@@ -3,8 +3,8 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 class ComposerIcons(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.html = (ROOT/"ui/app.html").read_text()
-        cls.css = (ROOT/"ui/app-shell.css").read_text()
+        cls.html = (ROOT/"ui/app.html").read_text(encoding="utf-8")
+        cls.css = (ROOT/"ui/app-shell.css").read_text(encoding="utf-8")
     def test_no_wide_text_composer_buttons(self):
         for label in ("Attach","Send","Remember","Discuss",
                       "Create Wingman","Propose change","Revert"):
@@ -48,16 +48,16 @@ class ReauditV096Residuals(unittest.TestCase):
     """Theme picker parity + copy drift + form icon submits."""
     @classmethod
     def setUpClass(cls):
-        cls.html=(ROOT/"ui/app.html").read_text()
-        cls.theme_js=(ROOT/"ui/theme.js").read_text()
-        cls.theme_css=(ROOT/"ui/theme.css").read_text()
-        cls.css=(ROOT/"ui/app-shell.css").read_text()
+        cls.html=(ROOT/"ui/app.html").read_text(encoding="utf-8")
+        cls.theme_js=(ROOT/"ui/theme.js").read_text(encoding="utf-8")
+        cls.theme_css=(ROOT/"ui/theme.css").read_text(encoding="utf-8")
+        cls.css=(ROOT/"ui/app-shell.css").read_text(encoding="utf-8")
     def test_theme_picker_every_surface(self):
         # app Settings + workspace keep their own; theme.js injects
         # the compact select on every other surface.
         self.assertIn('id="theme-picker"',self.html)
         self.assertIn('id="theme-dd"',
-            (ROOT/"ui/workspace.html").read_text())
+            (ROOT/"ui/workspace.html").read_text(encoding="utf-8"))
         self.assertIn("theme-quick",self.theme_js)
         self.assertIn('picker.id = "theme-picker"',self.theme_js)
         for name in ("Hull Signal","Graphite Deck",
@@ -68,12 +68,12 @@ class ReauditV096Residuals(unittest.TestCase):
         for page in ("editor","feed","index","inspector",
                      "memory","meter","v050"):
             self.assertIn("theme.js",
-                (ROOT/f"ui/{page}.html").read_text(),page)
+                (ROOT/f"ui/{page}.html").read_text(encoding="utf-8"),page)
     def test_copy_drift_meter_and_titles(self):
-        meter=(ROOT/"ui/meter.html").read_text()
+        meter=(ROOT/"ui/meter.html").read_text(encoding="utf-8")
         self.assertIn("<title>NeuGI MotherShip, Routing &amp; Meter</title>",meter)
         self.assertIn("<h2>Routing &amp; Meter</h2>",meter)
-        v050=(ROOT/"ui/v050.html").read_text()
+        v050=(ROOT/"ui/v050.html").read_text(encoding="utf-8")
         self.assertIn("<title>NeuGI MotherShip, Measured leaps</title>",v050)
     def test_decision_form_icon_submits(self):
         for label in ("Request approval card","Save persona",
@@ -96,9 +96,9 @@ class ComposerFixedAndSwFresh(unittest.TestCase):
     streams; reaudit v0.9.6: SW must not serve a stale shell."""
     @classmethod
     def setUpClass(cls):
-        cls.css=(ROOT/"ui/app-shell.css").read_text()
-        cls.js=(ROOT/"ui/mothership-app.js").read_text()
-        cls.sw=(ROOT/"ui/sw.js").read_text()
+        cls.css=(ROOT/"ui/app-shell.css").read_text(encoding="utf-8")
+        cls.js=(ROOT/"ui/mothership-app.js").read_text(encoding="utf-8")
+        cls.sw=(ROOT/"ui/sw.js").read_text(encoding="utf-8")
     def test_composer_fixed_log_scrolls(self):
         self.assertIn(".chat-card{display:flex;flex-direction:column",
                       self.css)
@@ -117,4 +117,4 @@ class ComposerFixedAndSwFresh(unittest.TestCase):
         for page in ("feed","index","inspector","memory",
                      "meter","v050","workspace"):
             self.assertIn('updateViaCache:"none"',
-                (ROOT/f"ui/{page}.html").read_text(),page)
+                (ROOT/f"ui/{page}.html").read_text(encoding="utf-8"),page)

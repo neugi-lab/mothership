@@ -178,7 +178,7 @@ class TokenGuardTest(unittest.TestCase):
                                  errors="replace")
             self.assertNotRegex(
                 src, r"logging\.\w+\([^)]*\.token\b",
-                str(path.relative_to(ROOT)))
+                path.relative_to(ROOT).as_posix())
             try:
                 tree = ast.parse(src)
             except SyntaxError:
@@ -191,7 +191,7 @@ class TokenGuardTest(unittest.TestCase):
                         or ""
                     if ".token" in seg:
                         hits.append(
-                            str(path.relative_to(ROOT)))
+                            path.relative_to(ROOT).as_posix())
         self.assertEqual(
             hits,
             ["mothership_app/app_server.py"] * 3 +

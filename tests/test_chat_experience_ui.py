@@ -39,9 +39,9 @@ def chat_block(js):
 class ChatExperienceUi(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.js = (ROOT / "ui/mothership-app.js").read_text()
-        cls.css = (ROOT / "ui/app-shell.css").read_text()
-        cls.html = (ROOT / "ui/app.html").read_text()
+        cls.js = (ROOT / "ui/mothership-app.js").read_text(encoding="utf-8")
+        cls.css = (ROOT / "ui/app-shell.css").read_text(encoding="utf-8")
+        cls.html = (ROOT / "ui/app.html").read_text(encoding="utf-8")
         cls.block = chat_block(cls.js)
         css_start = cls.css.index("/* Chat experience")
         cls.chat_css = cls.css[css_start:]

@@ -58,7 +58,7 @@ class DiscoveryWindows(unittest.TestCase):
 class LaunchContract(unittest.TestCase):
     def test_no_devtools_active_port_dependency(self):
         src = (ROOT / "mothership_app"
-               / "browser_control.py").read_text()
+               / "browser_control.py").read_text(encoding="utf-8")
         self.assertNotIn('"--remote-debugging-port=0"', src)
         self.assertIn("/json/version", src)
         self.assertIn("browser-launch.log", src)
@@ -66,7 +66,7 @@ class LaunchContract(unittest.TestCase):
 
 class TokenStaleUi(unittest.TestCase):
     def test_hashchange_and_401_reset_wired(self):
-        js = (ROOT / "ui" / "mothership-app.js").read_text()
+        js = (ROOT / "ui" / "mothership-app.js").read_text(encoding="utf-8")
         self.assertIn('addEventListener("hashchange"', js)
         self.assertIn("markTokenStale", js)
         self.assertIn("localToken===candidate", js)

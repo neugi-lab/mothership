@@ -510,6 +510,17 @@ body.app-shell .stream-cursor{display:inline-block;width:7px;
   @keyframes stream-blink{50%{opacity:.15}}}
 @media(prefers-reduced-motion:reduce){
   body.app-shell .thoughts-summary::after{transition:none}}
+/* Light streaming motion (Rangga 20 Dec): messages land with a
+   short fade-rise, thoughts fade in on open, proof line fades
+   in when the reply settles. Transform/opacity only, nothing
+   moves the fixed composer, reduced motion gets none of it. */
+@media(prefers-reduced-motion:no-preference){
+  body.app-shell .msg{animation:msg-in 180ms var(--shell-ease)}
+  @keyframes msg-in{from{opacity:0;transform:translateY(4px)}}
+  body.app-shell .thoughts[open] .thoughts-body{
+    animation:msg-in 160ms var(--shell-ease)}
+  body.app-shell .msg:not(.streaming) .msg-foot{
+    animation:msg-in 220ms var(--shell-ease)}}
 @media(max-width:759px){
   body.app-shell .msg-assistant{max-width:100%}
   body.app-shell .md-code pre code{font-size:.8rem}

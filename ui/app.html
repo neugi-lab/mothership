@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' data: blob:; connect-src 'self'; frame-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
 <title>NeuGI MotherShip</title>
-<meta name="description" content="NeuGI MotherShip app: opened as a file it is a labelled demo; launch MotherShip and it connects automatically to settings, vault, connector consent, live state/events, blackboard evidence, and single-use approval cards on this machine (loopback-proven, live held). Chat transport is wired (dummy labelled until your SubQ key is connected); files and editor stay labelled previews; artifacts are a real hash-pinned registry once connected.">
+<meta name="description" content="NeuGI MotherShip app: opened as a file it is a labelled preview; launch MotherShip and it connects automatically to settings, vault, connector consent, live state/events, blackboard evidence, and single-use approval cards on this machine (loopback-proven, live held). Chat transport is wired (dummy labelled until your SubQ key is connected); files and editor stay labelled previews; artifacts are a real hash-pinned registry once connected.">
 <link rel="icon" href="favicon.ico" sizes="any">
 <link rel="apple-touch-icon" href="neugi-mothership-icon-180.png">
 <link rel="manifest" href="manifest.webmanifest">
@@ -23,7 +23,7 @@
   <img class="header-logo header-logo-static" src="assets/mothership-header-64.png" srcset="assets/mothership-header-64.png 521w, assets/mothership-header-96.png 781w" sizes="(max-width:759px) 225px, 260px" alt="MotherShip" width="521" height="64" decoding="async">
   <h1 class="sr-only">NeuGI MotherShip</h1>
   <div class="hdr-meta">
-    <span class="hdr-state" id="hdr-state" role="status">Demo</span>
+    <span class="hdr-state" id="hdr-state" role="status">Preview</span>
     <span class="hdr-version" id="hdr-version">v0.9.7</span>
   </div>
   <div class="header-actions">
@@ -52,8 +52,8 @@
     <p class="about-tagline">A proof-carrying mothership powered by
     SubQ Savant + Snap reflex · <span id="about-version">v0.9.7</span></p>
     <div class="status-line" id="status-line">
-      <p class="about-status"><span class="status-dot" aria-hidden="true"></span><span id="demo-badge">Demo: not connected, nothing here is stored, connected, or sent.</span></p>
-      <p id="demo-detail">Opened as a file this page is a labelled demo. Run
+      <p class="about-status"><span class="status-dot" aria-hidden="true"></span><span id="demo-badge">Not connected, nothing here is stored, connected, or sent.</span></p>
+      <p id="demo-detail">Opened as a file this page is a labelled preview. Run
       the MotherShip shortcut (or <code>neugi-mothership desktop</code>); it connects automatically to make
       settings, vault, connector consent, live state and events, blackboard
       evidence, and single-use approval cards real on this machine
@@ -76,16 +76,16 @@
     </div>
     <div id="wizard-1">
       <h2 id="welcome-title">Connect this machine</h2>
-      <p><span class="demo-badge" data-still-demo>Demo setup</span></p>
+      <p><span class="demo-badge" data-still-demo>Preview setup</span></p>
       <p id="wizard-1-copy">MotherShip is a team of specialist helpers
       that share one memory, and every fact they remember carries
-      its proof. Opened as a file this page is a labelled demo and
+      its proof. Opened as a file this page is a labelled preview and
       connects nothing. Launch MotherShip from its shortcut or run <code>neugi-mothership desktop</code> and this page connects automatically, no token to copy. Manual paste below is only a fallback.</p>
       <details><summary>Manual token fallback</summary><div class="row"><label>Local token
         <input id="wizard-token" type="password" autocomplete="off"
          placeholder="Manual fallback only">
       </label><button class="primary" id="wizard-connect">Connect</button></div></details>
-      <p class="hint" id="wizard-connect-state" role="status">Not connected, demo mode.</p>
+      <p class="hint" id="wizard-connect-state" role="status">Not connected, preview mode.</p>
       <div class="row">
         <button data-wizard="2">Start setup</button>
         <button data-view-link="chat">Skip, just chat</button>
@@ -93,10 +93,10 @@
     </div>
     <div id="wizard-2" hidden>
       <h2 id="wizard-2-title">Connector consent: scopes and hosts</h2>
-      <p class="hint" id="wizard-2-hint"><span class="demo-badge" data-still-demo>Demo</span>
+      <p class="hint" id="wizard-2-hint"><span class="demo-badge" data-still-demo>Preview</span>
       Each row shows the scopes offered and provider hosts before
       you enable anything. Enable grants read-only by default;
-      send/write are separate opt-ins. In demo mode nothing is
+      send/write are separate opt-ins. In preview mode nothing is
       enabled or stored.</p>
       <div class="conn-list" id="wizard-connectors"></div>
       <div class="row">
@@ -106,8 +106,8 @@
     </div>
     <div id="wizard-3" hidden>
       <h2 id="wizard-3-title">Granted scopes: review and finish</h2>
-      <p class="hint" id="wizard-3-hint"><span class="demo-badge" data-still-demo>Demo</span>
-      What consent was actually recorded. In demo mode nothing is
+      <p class="hint" id="wizard-3-hint"><span class="demo-badge" data-still-demo>Preview</span>
+      What consent was actually recorded. In preview mode nothing is
       granted; when connected this list comes from the server
       payload, never guessed from the offered scopes.</p>
       <div id="wizard-granted" aria-live="polite"></div>
@@ -128,25 +128,25 @@
 <section id="view-chat" aria-labelledby="chat-title" class="view">
   <h2 id="chat-title" class="sr-only">Chat</h2>
   <div class="card decision" id="decision-card">
-    <h3>Example approval card <span class="demo-badge">Demo</span></h3>
+    <h3>Example approval card <span class="demo-badge">Preview</span></h3>
     <p>You did not ask for this, it is only an example. In the
     live app, approval cards appear only for actions you
     requested, show the exact detail, work once, and expire.</p>
-    <p>Action: send email<br>To: team@example.com (demo detail)<br>
+    <p>Action: send email<br>To: team@example.com (sample detail)<br>
     Subject: Summary<br>
     <span id="decision-expiry" aria-label="This example card expires in five minutes">Expires in 5:00</span></p>
     <div class="row">
-      <button class="primary" id="decision-approve">Approve (demo)</button>
-      <button id="decision-deny">Deny (demo)</button>
+      <button class="primary" id="decision-approve">Approve (sample)</button>
+      <button id="decision-deny">Deny (sample)</button>
     </div>
     <p class="hint" id="decision-result" aria-live="polite"></p>
   </div>
   <div class="card decision" id="decision-live">
-    <h3>Approval cards <span class="badge" id="decision-mode">Demo simulation, not connected</span></h3>
+    <h3>Approval cards <span class="badge" id="decision-mode">Sample simulation, not connected</span></h3>
     <p class="hint" id="decision-live-hint">Request an approval
     card for an action. Cards show the exact scope, work once,
     and expire in five minutes. Approving records the approval
-    only, no live action is executed (live held). In demo mode
+    only, no live action is executed (live held). In preview mode
     the card is a local simulation and nothing leaves this page.</p>
     <div class="decision-form">
       <label>Action <input id="decision-action" type="text"
@@ -177,11 +177,11 @@
     <div id="discuss-tasks" aria-live="polite"></div>
   </div>
   <div class="card chat-card">
-    <p class="chat-status"><span class="demo-badge" id="chat-mode-badge">Demo chat preview</span></p>
+    <p class="chat-status"><span class="demo-badge" id="chat-mode-badge">Preview</span></p>
     <div class="chat-log" id="chat-log" role="log" aria-live="polite" aria-label="Conversation">
       <div class="msg">Hello. Ask me anything, when I state a
       fact, I show the exact line it came from.
-        <div class="proof">Demo line, proof-carrying memory is not live in this preview</div></div>
+        <div class="proof">Sample line, proof-carrying memory is not live in this preview</div></div>
     </div>
     <div class="composer-shell">
     <div class="row composer-attachments" id="composer-attachments" aria-live="polite"></div>
@@ -195,7 +195,7 @@
     </form>
     <div class="composer-controls" id="composer-controls"><select class="ctl-select ctl-model" id="composer-model" aria-label="Model" data-tip="Model from connected key"><option value="">Default</option></select><select class="ctl-select" id="composer-effort" aria-label="Effort" data-tip="Thinking budget"><option>default</option><option>low</option><option>high</option><option>max</option></select><select class="ctl-select" id="composer-mode" aria-label="Mode" data-tip="Enter discuss, Ctrl+Enter build with approval"><option>hybrid</option><option>plan</option><option>build</option><option>discuss</option></select><span class="ctl-spacer"></span><span class="ctl-lane" id="composer-lane">HYBRID</span><button type="button" class="icon-btn ghost-btn danger" id="composer-stop" aria-label="Stop" data-tip="Stop the streaming reply" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1"/></svg><span class="sr-only">Stop</span></button></div>
     </div>
-    <p class="hint sr-only" id="chat-hint">Demo surface: replies here are
+    <p class="hint sr-only" id="chat-hint">Preview: replies here are
     local previews and nothing is sent. Connect the local app and
     this chat streams for real: labelled dummy until your SubQ key
     is connected, then Savant answers on your key.</p>
@@ -272,9 +272,9 @@
     <div class="ide-frame-wrap"><div class="ide-frame-bar"><p class="hint">Workspace IDE runs inside MotherShip; chat, status and token stay alive.</p><a class="btn" href="editor.html" data-tip="Open full page">Expand</a><a class="btn" href="workspace.html">Recorded</a></div><iframe class="ide-frame" title="Workspace IDE" data-ide-src="editor.html" loading="lazy"></iframe></div>
   </div>
   <div class="card demo-surface-card">
-    <h2 id="files-title">Files <span class="demo-badge" data-still-demo>Demo preview, not connected</span></h2>
-    <p class="hint">Demo files, even when settings are connected.
-    Tap a file to open it in the demo editor.</p>
+    <h2 id="files-title">Files <span class="demo-badge" data-still-demo>Preview, not connected</span></h2>
+    <p class="hint">Sample files, even when settings are connected.
+    Tap a file to open it in the sample editor.</p>
     <ul class="tree" id="file-tree"></ul>
   </div>
 </section>
@@ -291,10 +291,10 @@
   <div class="card demo-surface-card">
     <div class="row" style="justify-content:space-between">
       <h2 id="editor-title" style="margin:0">notes.md</h2>
-      <span class="badge on" id="editor-state">demo file, unmodified</span>
+      <span class="badge on" id="editor-state">sample file, unmodified</span>
     </div>
     <p class="hint"><span class="demo-badge" data-still-demo>Demo preview</span>
-    Demo editor, even when settings are connected: Propose change
+    Sample editor, even when settings are connected: Propose change
     shows a local diff. Nothing is written or saved anywhere.</p>
     <div class="editor">
       <div class="lines" id="editor-lines" aria-hidden="true">1</div>
@@ -322,8 +322,8 @@ Budget ceiling: 2,000,000.
     <div class="ide-frame-wrap"><div class="ide-frame-bar"><p class="hint">Workspace IDE runs inside MotherShip; chat, status and token stay alive.</p><a class="btn" href="editor.html" data-tip="Open full page">Expand</a><a class="btn" href="workspace.html">Recorded</a></div><iframe class="ide-frame" title="Workspace IDE" data-ide-src="editor.html" loading="lazy"></iframe></div>
   </div>
   <div class="card demo-surface-card">
-    <h2 id="terminal-title">Terminal (advanced) <span class="demo-badge" data-still-demo>Demo preview, not connected</span></h2>
-    <p class="hint">Demo terminal, even when settings are
+    <h2 id="terminal-title">Terminal (advanced) <span class="demo-badge" data-still-demo>Preview, not connected</span></h2>
+    <p class="hint">Sample terminal, even when settings are
     connected: commands here run nothing. For power users;
     everything real is also available as buttons elsewhere.</p>
     <div class="terminal" id="terminal-out" role="log" aria-label="Terminal output"><span
@@ -342,7 +342,7 @@ Commands: help · status · roles · clear
 <section id="view-artifacts" data-panel="artifacts" aria-labelledby="artifacts-title" class="view">
   <div class="card">
     <h2 id="artifacts-title">Artifacts <span class="demo-badge" id="artifacts-badge">Demo preview</span></h2>
-    <p class="hint" id="artifacts-hint">Demo artifacts until
+    <p class="hint" id="artifacts-hint">Sample artifacts until
     connected. Connected: the real hash-pinned registry on
     this machine, verified byte-for-byte.</p>
     <div class="grid" id="artifact-cards"></div>
@@ -360,15 +360,15 @@ Commands: help · status · roles · clear
 <!-- Roles / blackboard -->
 <section id="view-roles" aria-labelledby="roles-title" class="view">
   <h2 id="roles-title" class="sr-only">Roles and blackboard</h2>
-  <p><span class="demo-badge" id="roles-badge">Demo preview, roles and blackboard are sample data; connect the local app for real state</span></p>
+  <p><span class="demo-badge" id="roles-badge">Preview, roles and blackboard are sample data; connect the local app for real state</span></p>
   <div class="card" data-panel="live-state">
     <h2><span class="live-dot" id="live-dot" aria-hidden="true"></span>Live state</h2>
-    <p class="hint" id="live-state" role="status">Demo mode, no
+    <p class="hint" id="live-state" role="status">Preview mode, no
     server state. Connect in Settings (or the setup wizard) and
     this panel polls the local server for real events:
     loopback-proven, live held.</p>
     <div class="row">
-      <button type="button" class="icon-btn " id="demo-run" aria-label="Run local simulation" data-tip="Run local simulation (demo only)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg><span class="sr-only">Run local simulation</span></button>
+      <button type="button" class="icon-btn " id="demo-run" aria-label="Run local simulation" data-tip="Run local simulation (sample only)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg><span class="sr-only">Run local simulation</span></button>
     </div>
     <p class="hint" id="run-state">Run: idle. No run is in progress; role status below only changes from real server
     events, or from the labelled local simulation.</p>
@@ -472,8 +472,8 @@ Commands: help · status · roles · clear
 <section id="view-settings" aria-labelledby="settings-title" class="view">
   <div class="card">
     <h2 id="settings-title">Settings</h2>
-    <p class="hint" id="settings-mode"><span class="demo-badge">Demo settings</span>
-    Two states. Opened as a file: demo, changes are not saved,
+    <p class="hint" id="settings-mode"><span class="demo-badge">Preview settings</span>
+    Two states. Opened as a file: preview, changes are not saved,
     keys are not stored. Connected: run
     the MotherShip shortcut and it connects automatically; settings then persist on this machine, connector
     keys go to the encrypted vault and are never displayed.
@@ -537,13 +537,13 @@ Commands: help · status · roles · clear
     docs/EXPERIMENTAL-FEATURES.md.</p>
     <div id="experimental-status" aria-live="polite">
     <p class="hint">Connect the local app for provider
-    status. In demo mode every experimental feature is OFF
+    status. In preview mode every experimental feature is OFF
     and nothing runs.</p></div>
   </div>
   <div class="card">
     <h2>Connectors</h2>
     <p class="hint" id="connectors-hint"><span class="demo-badge">Demo connectors</span>
-    Demo mode: nothing is enabled and no key is stored. When
+    Preview mode: nothing is enabled and no key is stored. When
     connected, Enable stores the key in the encrypted vault
     (never displayed, removable any time) and records connector
     consent on this machine; connectors whose provider host is
@@ -614,7 +614,7 @@ Commands: help · status · roles · clear
   <details class="card">
     <summary>Advanced (hidden by default): raw configuration</summary>
     <pre class="advanced" id="raw-config">{}</pre>
-    <p class="hint" id="raw-config-hint">Demo state only, this
+    <p class="hint" id="raw-config-hint">Preview state only, this
     is not a saved configuration. You never need to edit this.</p>
   </details>
 </section>

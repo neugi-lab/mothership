@@ -74,7 +74,7 @@ class HeaderDesignTest(unittest.TestCase):
         self.assertIn('closest("#about-open")', js)
         # Connected/demo labels still flip badge + header pill.
         self.assertIn('hs.textContent="Connected"', js)
-        self.assertIn('hs.textContent="Demo"', js)
+        self.assertIn('hs.textContent="Preview"', js)
         self.assertIn('"#hdr-version","#about-version"', js)
 
     def test_collapse_toggle_first_in_sidebar(self):

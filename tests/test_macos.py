@@ -51,7 +51,7 @@ class MacBundleIcon(unittest.TestCase):
             app = (pathlib.Path(tmp) / "Applications"
                    / "NeuGI MotherShip.app")
             plist = (app / "Contents" / "Info.plist") \
-                .read_text()
+                .read_text(encoding="utf-8")
             self.assertIn("icon.icns", plist)
             self.assertTrue(
                 (app / "Contents" / "Resources"
