@@ -44,8 +44,8 @@ class DrawerSlider(unittest.TestCase):
         srv = read("mothership_app/app_server.py")
         self.assertIn('"back", "forward"', srv)
     def test_version(self):
-        self.assertIn('__version__ = "0.9.9"', read("version.py"))
-        self.assertIn("shell-v0.9.9", read("ui/sw.js"))
+        self.assertIn('__version__ = "0.10.0"', read("version.py"))
+        self.assertIn("shell-v0.10.0", read("ui/sw.js"))
 
 if __name__ == "__main__":
     unittest.main()

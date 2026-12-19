@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/neugi-lab/mothership/releases/tag/v0.9.9"><img alt="Release v0.9.9" src="https://img.shields.io/badge/release-v0.9.9-orange"></a>
+  <a href="https://github.com/neugi-lab/mothership/releases/tag/v0.10.0"><img alt="Release v0.10.0" src="https://img.shields.io/badge/release-v0.10.0-orange"></a>
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-blue"></a>
   <img alt="Linux, macOS, Windows" src="https://img.shields.io/badge/platform-Linux%20%7C%20macOS%20%7C%20Windows-lightgrey">
   <img alt="Python 3.10+" src="https://img.shields.io/badge/python-3.10%2B-yellow">
@@ -38,7 +38,7 @@ Windows (PowerShell):
 irm https://raw.githubusercontent.com/neugi-lab/mothership/main/get.ps1 | iex
 ```
 
-No administrator rights. The installer downloads the pinned v0.9.9
+No administrator rights. The installer downloads the pinned v0.10.0
 release archive, verifies its SHA-256 checksum, installs per-user,
 runs a health check, finishes with an offline smoke test, installs a
 desktop shortcut with the MotherShip icon (applications menu on Linux,
@@ -51,7 +51,7 @@ Re-running is safe: installs are idempotent, your data folder is
 never touched, and uninstall keeps your data unless you purge it.
 
 Prefer to inspect first? Download the archive and its `.sha256`
-sidecar from the [v0.9.9 release](https://github.com/neugi-lab/mothership/releases/tag/v0.9.9)
+sidecar from the [v0.10.0 release](https://github.com/neugi-lab/mothership/releases/tag/v0.10.0)
 and run the bundled installer yourself. Full details in
 [docs/INSTALL.md](docs/INSTALL.md).
 
@@ -80,6 +80,45 @@ Wingmen and Drones, voice, update and uninstall),
 troubleshooting), [docs/DESKTOP.md](docs/DESKTOP.md) (shortcut,
 auto-open, Tauri shell status),
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+## What you can do in the first minute
+
+Five things work from the one shell, no second app to open:
+
+- **Start from a chip, not a blank box.** Starter chips offer
+  concrete first moves (scan this repo, explain a file, plan a
+  fix); after each reply, follow-up chips suggest the next
+  question. One tap puts it in the composer for you to edit
+  and send; typing your own always wins.
+- **Ask about this page.** Open the browser drawer, load a page,
+  tap Ask about this page: the page title, URL, and screenshot
+  status join the composer as structured context, so the agent
+  knows which page you mean. Page pixels and page text are not
+  pasted into chat; it does not click, submit, or log in.
+- **Connect tools through one MCP card.** Settings carries a
+  single MCP card: the built-in evidence server (read-only) plus
+  your own custom servers over stdio or HTTP. Test runs
+  `tools/list` only, so you see exactly which tools a server
+  offers. The UI never calls `tools/call`; a tool runs only
+  through the agent, behind the same approval gate as writes.
+- **Talk, and cut in.** With voice on (experimental, off by
+  default), a state pill always shows Listening, Thinking, or
+  Speaking. Speak over a reply and barge-in stops playback;
+  echo cancellation is requested first and the app reports what
+  the browser actually applied, not what it asked for.
+- **Clear approvals in one place.** Proof is the single review
+  door: pending approvals, history, and handoffs in one list,
+  with a pending-count badge on the rail so waiting work is
+  visible without opening anything. Approve or send back from
+  the same list; the decision stays hash-bound and single-use.
+
+Honest limits, current label PARTIAL: voice is tap-to-talk
+half-duplex, not always-listening; physical mic and speaker
+(ear gate), a real Mac install, and code signing are not yet
+proven on hardware. Indonesian speech recognition accuracy is
+limited, so check the transcript before sending. Details:
+[docs/USAGE.md](docs/USAGE.md) and
+[docs/INNOVATIONS.md](docs/INNOVATIONS.md).
 
 ## Watch it work
 
@@ -192,9 +231,9 @@ matters: whole-project reasoning in a single pass.
 
 The full source is in this repository: the harness, Snap reflex
 layer, Wingman and Drone lanes, UI, installer, and examples.
-The same source ships in the v0.9.9 release archive
-(`mothership-v0.9.9.tar.xz` for Linux/macOS,
-`mothership-v0.9.9-windows.zip` for Windows), checksum-pinned and
+The same source ships in the v0.10.0 release archive
+(`mothership-v0.10.0.tar.xz` for Linux/macOS,
+`mothership-v0.10.0-windows.zip` for Windows), checksum-pinned and
 verified by the installer file by file.
 
 ## Repository layout

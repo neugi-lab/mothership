@@ -566,3 +566,107 @@ body.app-shell .proof-frame{height:min(78vh,820px)}
     border:1px solid var(--line2,var(--border));
     box-shadow:var(--shadow)}
 }
+
+/* Companion surface (v0.10.0): one chip component for starter
+   and follow-up suggestions, voice state pill beside the mic,
+   Proof pending badge, MCP server rows. Theme tokens only,
+   transform/opacity motion, composer stays fixed. */
+body.app-shell .chat-chips{display:flex;flex-wrap:wrap;gap:6px;
+  flex:none;padding:2px 0 8px}
+body.app-shell .chat-chips:empty{display:none}
+body.app-shell .chat-chip{min-height:34px;padding:6px 12px;
+  border-radius:999px;background:transparent;
+  border:1px solid var(--border);color:var(--muted);
+  font-size:.85rem;font-weight:500;cursor:pointer;
+  transition:color 140ms var(--shell-ease),
+    border-color 140ms var(--shell-ease),
+    transform 140ms var(--shell-ease)}
+body.app-shell .chat-chip:hover{color:var(--text);
+  border-color:var(--accent)}
+body.app-shell .chat-chip:active{transform:scale(.97)}
+body.app-shell .chat-chip:focus-visible{
+  outline:2px solid var(--accent);outline-offset:2px}
+body.app-shell .voice-pill{display:inline-flex;align-items:center;
+  gap:6px;flex:none;padding:3px 9px;border-radius:999px;
+  border:1px solid var(--border);color:var(--muted);
+  font-size:.72rem;font-weight:600;letter-spacing:.02em;
+  line-height:1.2;white-space:nowrap}
+body.app-shell .voice-pill-dot{width:8px;height:8px;flex:none;
+  border-radius:50%;background:var(--muted)}
+body.app-shell .voice-pill[data-state="listening"]{
+  color:var(--accent);border-color:var(--accent)}
+body.app-shell .voice-pill[data-state="listening"]
+  .voice-pill-dot{background:var(--accent)}
+body.app-shell .voice-pill[data-state="thinking"]{color:var(--text)}
+body.app-shell .voice-pill[data-state="thinking"]
+  .voice-pill-dot{background:var(--warn,var(--accent))}
+body.app-shell .voice-pill[data-state="speaking"]{
+  color:var(--ok,var(--text));border-color:var(--ok,var(--border))}
+body.app-shell .voice-pill[data-state="speaking"]
+  .voice-pill-dot{background:var(--ok,var(--accent))}
+@media(prefers-reduced-motion:no-preference){
+  body.app-shell .voice-pill[data-state="listening"]
+    .voice-pill-dot,
+  body.app-shell .voice-pill[data-state="speaking"]
+    .voice-pill-dot{animation:voice-pill-pulse 1.4s
+      ease-in-out infinite}
+  body.app-shell .voice-pill[data-state="thinking"]
+    .voice-pill-dot{animation:voice-pill-pulse 1.1s
+      ease-in-out infinite}
+  @keyframes voice-pill-pulse{
+    50%{opacity:.35;transform:scale(.78)}}}
+@media(prefers-reduced-motion:reduce){
+  body.app-shell .chat-chip{transition:none}
+  body.app-shell .chat-chip:active{transform:none}}
+body.app-shell #nav-more{position:relative}
+body.app-shell .proof-badge{position:absolute;top:4px;right:6px;
+  min-width:19px;height:19px;padding:0 5px;border-radius:999px;
+  display:inline-flex;align-items:center;justify-content:center;
+  background:var(--accent);color:var(--accent-ink);
+  font-size:.7rem;font-weight:800;line-height:1}
+body.app-shell .proof-badge[hidden]{display:none}
+body.app-shell .mcp-head{display:flex;align-items:center;gap:8px}
+body.app-shell .mcp-head h2{margin:0;flex:1;min-width:0}
+body.app-shell .mcp-list{border-top:1px solid var(--border);
+  margin-top:6px}
+body.app-shell .mcp-row{display:flex;align-items:center;gap:10px;
+  padding:9px 0;border-bottom:1px solid var(--border)}
+body.app-shell .mcp-row:last-child{border-bottom:0}
+body.app-shell .mcp-main{flex:1;min-width:0}
+body.app-shell .mcp-name{display:flex;align-items:center;gap:8px;
+  flex-wrap:wrap;font-weight:650}
+body.app-shell .mcp-meta{color:var(--muted);font-size:.84rem;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+body.app-shell .mcp-status-dot{width:9px;height:9px;flex:none;
+  border-radius:50%;background:var(--muted)}
+body.app-shell .mcp-status-dot.on{background:var(--ok)}
+body.app-shell .mcp-status-dot.error{background:var(--bad)}
+body.app-shell .mcp-actions{display:flex;gap:4px;flex:none}
+body.app-shell .mcp-actions .icon-btn{width:36px;height:36px;
+  min-height:36px;border-radius:8px}
+body.app-shell .mcp-actions .icon-btn[aria-pressed="true"]{
+  color:var(--accent);border-color:var(--accent)}
+body.app-shell .mcp-actions .icon-btn:disabled{opacity:.4;
+  cursor:not-allowed}
+body.app-shell .mcp-form{display:grid;gap:7px;margin-top:12px;
+  grid-template-columns:minmax(0,1fr) auto minmax(0,1.5fr) auto;
+  align-items:center}
+body.app-shell .mcp-form input,body.app-shell .mcp-form select{
+  min-width:0;min-height:var(--ctl-h);padding:7px 10px;
+  border-radius:9px;border:1px solid var(--border);
+  background:var(--surface2);color:var(--text);font-size:.92rem}
+body.app-shell .mcp-form select{cursor:pointer}
+body.app-shell .mcp-form .icon-btn{width:var(--ctl-h);
+  height:var(--ctl-h);min-height:var(--ctl-h);border-radius:9px}
+body.app-shell .mcp-form :disabled{opacity:.45;cursor:not-allowed}
+@media(max-width:759px){
+  body.app-shell .chat-chip{min-height:42px}
+  body.app-shell .voice-pill{padding:3px 7px}
+  body.app-shell .mcp-form{grid-template-columns:minmax(0,1fr) auto;
+    grid-template-rows:auto auto}
+  body.app-shell .mcp-form #mcp-target{grid-column:1}
+  body.app-shell .mcp-form #mcp-add{grid-column:2}
+  body.app-shell .mcp-actions .icon-btn{width:42px;height:42px;
+    min-height:42px}}
+body.app-shell .nav-label .proof-badge{position:static;
+  margin-left:7px;vertical-align:2px}

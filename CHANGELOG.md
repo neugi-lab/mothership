@@ -1,5 +1,44 @@
 # Changelog
 
+## v0.10.0
+
+Label stays PARTIAL. Residual, unproven on hardware: physical
+Windows reaudit of this batch, mic and speaker ear gate, real
+Mac install and Gatekeeper, SmartScreen and code signing.
+
+- MCP, one door: a single MCP card in Settings lists the
+  built-in evidence server (read-only) beside custom servers
+  you add over stdio or HTTP. Test connects and runs
+  `tools/list` only, then shows the tool names it found. The
+  UI never sends `tools/call`; tools run only through the
+  agent behind the existing approval gate. Toggle a server
+  off to keep its config without connecting; remove deletes
+  the entry. A stdio command runs on your machine with your
+  permissions, so add only commands you would run yourself.
+- Companion chips: starter chips on an empty chat and
+  follow-up chips under a reply. One tap puts the chip text
+  in the composer to edit and send; typing is never blocked
+  or replaced.
+- Ask about this page: one button in the browser drawer puts
+  the page title, URL, and screenshot status into the
+  composer as structured context. Page text and pixels are
+  not pasted into chat. Read only: no click, no form submit,
+  no use of your logins.
+- Voice state pill: Listening, Thinking, or Speaking is always
+  visible while voice is on, so a silent wait is never a
+  mystery state. Barge-in stays AEC-first (echo cancellation,
+  noise suppression, gain control requested, applied settings
+  reported honestly, plain-audio fallback only when the
+  browser rejects the constraints).
+- Proof, one review door, now with a pending-count badge on
+  the rail. The review list, approve, and send-back reuse the
+  existing approval cards and decision endpoint; no second
+  approval system was added.
+- Docs: README first-minute section, USAGE walkthroughs for
+  the MCP card, chips, Ask about this page, and the voice
+  pill, and an INNOVATIONS update with the next shortlist,
+  its measured gates, and what was rejected and why.
+
 ## v0.9.9
 
 - Innovation batch, no race / no duplicate components

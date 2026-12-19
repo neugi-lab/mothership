@@ -24,7 +24,7 @@
   <h1 class="sr-only">NeuGI MotherShip</h1>
   <div class="hdr-meta">
     <span class="hdr-state" id="hdr-state" role="status">Preview</span>
-    <span class="hdr-version" id="hdr-version">v0.9.9</span>
+    <span class="hdr-version" id="hdr-version">v0.10.0</span>
   </div>
   <div class="header-actions">
     <button type="button" class="hdr-icon-btn" id="about-open"
@@ -50,7 +50,7 @@
       </button>
     </div>
     <p class="about-tagline">A proof-carrying mothership powered by
-    SubQ Savant + Snap reflex · <span id="about-version">v0.9.9</span></p>
+    SubQ Savant + Snap reflex · <span id="about-version">v0.10.0</span></p>
     <div class="status-line" id="status-line">
       <p class="about-status"><span class="status-dot" aria-hidden="true"></span><span id="demo-badge">Not connected, nothing here is stored, connected, or sent.</span></p>
       <p id="demo-detail">Opened as a file this page is a labelled preview. Run
@@ -183,12 +183,18 @@
       fact, I show the exact line it came from.
         <div class="proof">Sample line, proof-carrying memory is not live in this preview</div></div>
     </div>
+    <div class="chat-chips" id="chat-chips" role="group"
+      aria-label="Suggested messages"></div>
     <div class="composer-shell">
     <div class="row composer-attachments" id="composer-attachments" aria-live="polite"></div>
     <form class="composer" id="composer">
       <label class="btn icon-btn ghost-btn" tabindex="0" role="button" aria-label="Attach text files" data-tip="Attach text files (max 5, sent as fenced data; PDF/image attach is not wired, raw pixels bypass the text redactor so secret screenshots need transcript+redaction or explicit approval)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12.5l-8.2 8.2a5 5 0 0 1-7-7L13 5.5a3.3 3.3 0 0 1 4.7 4.7l-8.2 8.2a1.7 1.7 0 0 1-2.4-2.4l7.4-7.4"/></svg><span class="sr-only">Attach</span><input id="composer-attach" type="file" multiple hidden accept="text/*,.md,.py,.js,.json,.csv,.log,.txt"></label>
       <input id="composer-text" type="text" autocomplete="off"
              placeholder="Type a message…" aria-label="Message">
+      <span class="voice-pill" id="voice-pill" data-state="off"
+        role="status" aria-label="Voice state: off"><span
+        class="voice-pill-dot" aria-hidden="true"></span><span
+        id="voice-pill-text">Off</span></span>
       <button type="button" class="icon-btn ghost-btn" id="voice-btn"
               aria-label="Voice note" data-tip="Voice note (tap to talk)"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
       <button class="primary icon-btn" type="submit" aria-label="Send" data-tip="Send message"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg><span class="sr-only">Send</span></button>
@@ -564,6 +570,41 @@ Commands: help · status · roles · clear
       </div>
     </details>
   </div>
+  <div class="card" id="mcp-card">
+    <div class="mcp-head">
+      <h2>MCP servers</h2>
+      <span class="demo-badge" id="mcp-mode">Preview</span>
+      <button type="button" class="icon-btn ghost-btn"
+        id="mcp-refresh" aria-label="Refresh MCP servers"
+        data-tip="Refresh MCP server list"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg><span class="sr-only">Refresh MCP servers</span></button>
+    </div>
+    <p class="hint">Built-in servers are read-only. Custom
+    servers are yours: test, toggle, or remove them here.
+    Test runs the command you chose on this machine and only
+    lists its tools; this UI never calls tools/call.</p>
+    <div class="mcp-list" id="mcp-list" aria-live="polite">
+      <p class="hint">Preview: connect the local app to see
+      built-in and custom MCP servers. Nothing is listed,
+      tested, or stored here.</p>
+    </div>
+    <form class="mcp-form" id="mcp-form">
+      <input id="mcp-name" type="text" maxlength="80"
+        autocomplete="off" placeholder="Name" disabled
+        aria-label="Custom MCP server name">
+      <select id="mcp-transport" disabled
+        aria-label="Custom MCP server transport">
+        <option value="stdio">stdio</option>
+        <option value="http">http</option>
+      </select>
+      <input id="mcp-target" type="text" maxlength="500"
+        autocomplete="off" disabled
+        placeholder="Command (stdio) or URL (http)"
+        aria-label="Custom MCP server command or URL">
+      <button type="submit" class="primary icon-btn"
+        id="mcp-add" disabled aria-label="Add custom MCP server"
+        data-tip="Add custom MCP server"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span class="sr-only">Add custom MCP server</span></button>
+    </form>
+  </div>
   <div class="card">
     <h2>Chat channels</h2>
     <p class="hint" id="channels-hint"><span class="demo-badge">Not wired yet, cannot be saved</span>
@@ -662,9 +703,10 @@ Commands: help · status · roles · clear
   <button data-view-link="settings" aria-pressed="false" aria-label="Settings" data-tip="Settings">
     <span class="ico"><svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg></span><span class="nav-text">Settings</span></button>
   <button id="nav-more" aria-expanded="false" aria-controls="nav-proof" aria-label="Proof surfaces" data-tip="Proof surfaces">
-    <span class="ico"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg></span><span class="nav-text">Proof</span></button>
+    <span class="ico"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg></span><span class="nav-text">Proof</span><span class="proof-badge" id="proof-badge" hidden></span></button>
   <div class="nav-proof" id="nav-proof">
-    <p class="nav-label">Proof</p>
+    <p class="nav-label">Proof<span class="proof-badge"
+      id="proof-badge-side" hidden></span></p>
     <nav class="surfaces" aria-label="MotherShip surfaces">
       <a href="index.html" data-proof="index.html">Overview</a>
       <a href="app.html" aria-current="page">App</a>

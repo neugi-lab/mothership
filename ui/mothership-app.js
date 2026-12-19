@@ -51,6 +51,12 @@ function show(view){
      frame); chat/status/token context stays alive. */
   $$("#view-"+view+" iframe[data-ide-src]").forEach(f=>{
     if(!f.src)f.src=f.dataset.ideSrc;});
+  if(view==="settings"&&typeof loadMcpServers==="function")
+    loadMcpServers().catch(err=>{
+      const list=$("#mcp-list");
+      if(list&&localConnected)list.replaceChildren(
+        mcpEl("p","hint","MCP servers not loaded: "+
+          err.message+". Use refresh to retry."));});
   window.scrollTo(0,0);
   const head=$("#view-"+view+" h2, #view-"+view+" h3");
   if(head){head.setAttribute("tabindex","-1");
@@ -1031,7 +1037,10 @@ function setDemoLabels(){
     "app and this chat streams for real: labelled dummy "+
     "until your SubQ key is connected.";
   $$("[data-still-demo]").forEach(el=>{
-    el.style.display="";el.textContent="Preview";});}
+    el.style.display="";el.textContent="Preview";});
+  if(typeof setProofBadge==="function")setProofBadge(0);
+  if(typeof renderMcpPreview==="function")
+    renderMcpPreview();}
 async function refreshConnectedState(){
   const health=await api("/api/health",null);
   const data=await api("/api/settings",null);
@@ -1050,6 +1059,8 @@ async function refreshConnectedState(){
       :"Chat wired: dummy until SubQ key connected";}
   catch(err){/* persona display is cosmetic; chat still works */}
   loadComposerState().catch(()=>{});
+  loadMcpServers().catch(()=>{});
+  loadReview().catch(()=>{});
   loadApprovalRules().catch(()=>{});
   loadApprovalHistory().catch(()=>{});
   loadSurfaces().catch(()=>{});}
@@ -1675,7 +1686,7 @@ document.addEventListener("click",async e=>{
         toast("Approval card "+r.status+
           (verdict==="always"?" and remembered.": " once.")+
           " No live action ran (live held).");
-        await refreshApprovals();
+        await refreshApprovals();loadReview().catch(()=>{});
       }catch(err){toast("Card not resolved: "+err.message+
         " (cards work once and expire).");
         refreshApprovals().catch(()=>{});}
@@ -2002,16 +2013,7 @@ function appendInline(parent,text,depth){
     document.createTextNode(text.slice(last)));}
 const COPY_PATHS=["M9 9h11v11H9z",
   "M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"];
-function copyIcon(){
-  const svg=document.createElementNS(
-    "http://www.w3.org/2000/svg","svg");
-  svg.setAttribute("viewBox","0 0 24 24");
-  svg.setAttribute("aria-hidden","true");
-  for(const d of COPY_PATHS){
-    const p=document.createElementNS(
-      "http://www.w3.org/2000/svg","path");
-    p.setAttribute("d",d);svg.appendChild(p);}
-  return svg;}
+function copyIcon(){return svgIcon(COPY_PATHS);}
 async function copyTextToClipboard(text){
   try{
     if(navigator.clipboard&&window.isSecureContext){
@@ -2229,6 +2231,7 @@ async function streamChat(text){
     bubble.classList.remove("streaming");
     paint();
     copyAnswer.hidden=!answer;
+    if(answer)renderFollowupChips();
     if(thoughtText){
       const end=thoughtEndAt||performance.now();
       thoughtsMeta.textContent="Thought for "+
@@ -2375,6 +2378,7 @@ $("#composer").addEventListener("submit", async e=>{
   e.preventDefault();
   const input=$("#composer-text"), text=input.value.trim();
   if(!text||chatInFlight)return;
+  clearChips();
   $("#chat-log").insertAdjacentHTML("beforeend",
     `<div class="msg me"></div>`);
   $("#chat-log").lastElementChild.textContent=text;
@@ -2384,12 +2388,13 @@ $("#composer").addEventListener("submit", async e=>{
       `<div class="msg">Noted. Connect the local app to chat
        for real.<div class="proof">Preview reply, local only, `+
        `nothing sent.</div></div>`);
+      renderFollowupChips();
       window.scrollTo(0,document.body.scrollHeight);},350);
     return;}
-  chatInFlight=true;
+  chatInFlight=true;syncVoicePill();
   try{await streamChat(text);
     composerAttachments=[];renderAttachments();
-  }finally{chatInFlight=false;}
+  }finally{chatInFlight=false;syncVoicePill();}
 });
 $("#memory-form").addEventListener("submit", async e=>{
   e.preventDefault();
@@ -2480,8 +2485,10 @@ document.addEventListener("click",async e=>{
    GET /api/review. Approve/revise reuse the existing
    single-use decision endpoint; plan revise annotates. */
 async function loadReview(){
-  const box=$("#review-strip");if(!box||!localConnected)return;
+  const box=$("#review-strip");
+  if(!box||!localConnected){setProofBadge(0);return;}
   const data=await api("/api/review",null);
+  setProofBadge(data.pending_count);
   const items=Array.isArray(data.items)?data.items:[];
   const head=`<div class="row" style="justify-content:space-between">`+
    `<strong>Review</strong><span class="hint">`+
@@ -2557,6 +2564,351 @@ document.addEventListener("click",async e=>{
     await refreshApprovals();await loadReview();
   }catch(err){btn.disabled=false;
     toast("Card not resolved: "+err.message);}});
+/* Companion surface (v0.10.0): starter + follow-up chips (one
+   component, two lists), Proof pending badge, MCP server card,
+   voice state pill, browser co-pilot ask. Everything reuses
+   the existing api()/toast()/show() and the existing voice and
+   browser state machines; no second pipeline is started here.
+   MCP contract (backend lane): GET /api/mcp/servers ->
+   {servers:[{id,name,kind:"default"|"custom",transport,
+   target,enabled,status,tools:[...]}]}; mutations POST
+   /api/mcp/servers (add {name,transport,command|url}) and
+   /api/mcp/servers/{id}/test|toggle|remove (toggle body is
+   exactly {enabled:boolean}; test/remove take {}).
+   Server data is rendered with DOM nodes + textContent only,
+   never innerHTML. */
+const STARTER_CHIPS=[
+ {label:"Audit workspace saya",
+  fill:"Audit workspace saya: temukan risiko terbesar, "+
+   "tunjukkan bukti barisnya, lalu beri langkah perbaikan "+
+   "paling aman."},
+ {label:"Jelaskan halaman browser",
+  fill:"Jelaskan halaman yang sedang terbuka di browser "+
+   "drawer: isi pentingnya, risikonya, dan langkah "+
+   "berikutnya."},
+ {label:"Review bukti terakhir",
+  fill:"Review bukti terakhir di Proof: apa yang pending, "+
+   "apa yang sudah terbukti, dan apa yang masih kurang."},
+ {label:"Rencanakan tugas",
+  fill:"Bantu rencanakan tugas berikutnya: pecah jadi "+
+   "langkah kecil, urutkan prioritasnya, dan tandai yang "+
+   "butuh approval saya."}];
+const FOLLOWUP_CHIPS=[
+ {label:"Beri bukti barisnya",
+  fill:"Beri bukti barisnya untuk klaim utama di jawaban "+
+   "terakhir."},
+ {label:"Buat rencana langkahnya",
+  fill:"Buat rencana langkahnya dari jawaban terakhir, "+
+   "urut dan bisa dieksekusi."},
+ {label:"Jalankan sebagai Drone",
+  fill:"Jalankan sebagai Drone: kerjakan jawaban terakhir "+
+   "di background dan laporkan hasilnya ke chat ini."}];
+function fillComposer(text){
+  const box=$("#composer-text");if(!box)return;
+  box.value=box.value.trim()
+    ?box.value.replace(/\s+$/,"")+" "+text:text;
+  box.focus({preventScroll:true});
+  try{box.setSelectionRange(box.value.length,
+    box.value.length);}catch(e){}}
+function renderChips(chips){
+  const host=$("#chat-chips");if(!host)return;
+  host.replaceChildren();
+  for(const chip of chips){
+    const btn=document.createElement("button");
+    btn.type="button";btn.className="chat-chip";
+    btn.textContent=chip.label;
+    btn.setAttribute("aria-label",
+      "Isi composer: "+chip.label);
+    btn.dataset.tip="Isi composer, belum terkirim";
+    btn.addEventListener("click",()=>fillComposer(chip.fill));
+    host.appendChild(btn);}}
+function clearChips(){renderChips([]);}
+function renderStarterChips(){
+  const log=$("#chat-log");
+  /* Starter chips only while the log is still the greeting:
+     any user bubble means the conversation already started. */
+  if(log&&log.querySelector(".msg.me")){clearChips();return;}
+  renderChips(STARTER_CHIPS);}
+function renderFollowupChips(){renderChips(FOLLOWUP_CHIPS);}
+renderStarterChips();
+
+/* Proof badge: pending approvals from the same GET /api/review
+   payload the review strip renders (pending_count). Hidden at
+   zero and in preview; refreshed when Proof opens (existing
+   loadReview call), after an approval decision (existing
+   loadReview calls) and once on connect. */
+function setProofBadge(count){
+  const n=Number(count)||0;
+  const showBadge=localConnected&&n>0;
+  /* One badge, two placements: the Proof rail button
+     (mobile/collapsed) and the sidebar Proof label
+     (desktop, where the rail button is hidden). */
+  for(const badge of $$(".proof-badge")){
+    badge.hidden=!showBadge;
+    badge.textContent=showBadge?String(n):"";}
+  const btn=$("#nav-more");
+  if(btn)btn.setAttribute("aria-label",showBadge
+    ?"Proof surfaces, "+n+" pending approval"+
+     (n===1?"":"s"):"Proof surfaces");}
+
+/* Voice pill: one derivation over the existing state machine.
+   Listening = mic capture live, speaking = TTS playback live
+   (local audio or browser speech), thinking = reply streaming
+   or local transcription running, otherwise off. Callers are
+   the existing transition points; the pill starts nothing. */
+let voiceTranscribing=false,voiceSpeaking=false;
+function syncVoicePill(){
+  const pill=$("#voice-pill");if(!pill)return;
+  const listening=!!(voiceStarting||voicePcmStop||
+    (voiceRecorder&&voiceRecorder.state==="recording")||
+    voiceRec);
+  const speaking=!listening&&(voiceSpeaking||!!voiceAudio||
+    ("speechSynthesis" in window&&speechSynthesis.speaking));
+  const thinking=!listening&&!speaking&&
+    (chatInFlight||voiceTranscribing);
+  const stateName=listening?"listening"
+    :speaking?"speaking":thinking?"thinking":"off";
+  if(pill.dataset.state===stateName)return;
+  pill.dataset.state=stateName;
+  const label=stateName[0].toUpperCase()+stateName.slice(1);
+  $("#voice-pill-text").textContent=label;
+  pill.setAttribute("aria-label","Voice state: "+stateName);}
+
+/* Browser co-pilot: reuse the drawer session state already in
+   this page (browserState + screenshot element). No endpoint,
+   no second browser, screenshot pixels are never pasted into
+   the composer: only its captured/not-captured state. */
+function askAboutPage(){
+  if(!localConnected){toast(
+    "Preview: connect the local app and open a page in the "+
+    "browser drawer first; nothing was sent.");return;}
+  const url=browserState&&browserState.url;
+  if(!browserState||!browserState.running||!url||
+     url==="about:blank"){toast(
+    "No page open in the browser drawer yet. Start the "+
+    "browser, open a page, then ask about it.");return;}
+  const view=browserEl("#drawer-view"),
+        img=browserEl("#drawer-img");
+  const shot=!!(view&&!view.hidden&&img&&
+    img.getAttribute("src"));
+  const context="Jelaskan halaman browser ini.\n"+
+    "[Browser page]\n"+
+    "Title: "+(browserState.title||"(untitled)")+"\n"+
+    "URL: "+url+"\n"+
+    "Screenshot: "+(shot
+      ?"captured in the drawer (not attached)"
+      :"not captured yet")+"\n"+
+    "[/Browser page]\n"+
+    "Apa isi pentingnya, risikonya, dan langkah berikutnya?";
+  const close=browserEl("#drawer-close");
+  if(close)close.click();
+  show("chat");
+  const box=$("#composer-text");
+  if(box){box.value=box.value.trim()
+      ?box.value.replace(/\s+$/,"")+"\n\n"+context:context;
+    box.focus({preventScroll:true});
+    try{box.setSelectionRange(box.value.length,
+      box.value.length);}catch(e){}}
+  toast("Page context is in the composer. Review it, then "+
+    "Send; nothing was sent yet.");}
+
+/* MCP servers card (Settings). Built-in rows get Test/Toggle, never Remove.
+   Custom rows get all three icon actions with
+   tooltip + aria. Test only lists tools server-side; this UI
+   never calls tools/call. */
+const MCP_ICONS={
+ test:["M9 3H7a2 2 0 0 0-2 2v4a2 2 0 0 1-2 2 2 2 0 0 1 2 2v4a2 2 0 0 0 2 2h2",
+       "M15 3h2a2 2 0 0 1 2 2v4a2 2 0 0 0 2 2 2 2 0 0 0-2 2v4a2 2 0 0 1-2 2h-2"],
+ toggle:["M4 7h10M18 7h2M4 17h4M12 17h8",
+         "M16 4.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z",
+         "M10 14.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z"],
+ remove:["M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13",
+         "M10 11v6M14 11v6"]};
+function svgIcon(paths){
+  const svg=document.createElementNS(
+    "http://www.w3.org/2000/svg","svg");
+  svg.setAttribute("viewBox","0 0 24 24");
+  svg.setAttribute("aria-hidden","true");
+  for(const d of paths){
+    const p=document.createElementNS(
+      "http://www.w3.org/2000/svg","path");
+    p.setAttribute("d",d);svg.appendChild(p);}
+  return svg;}
+function mcpEl(tag,cls,text){
+  const n=document.createElement(tag);
+  if(cls)n.className=cls;
+  if(text!=null)n.textContent=text;return n;}
+function setMcpFormEnabled(on){
+  for(const id of ["#mcp-name","#mcp-transport",
+      "#mcp-target","#mcp-add"]){
+    const el=$(id);if(el)el.disabled=!on;}}
+function renderMcpPreview(){
+  const list=$("#mcp-list");if(!list)return;
+  const mode=$("#mcp-mode");
+  if(mode)mode.textContent="Preview";
+  setMcpFormEnabled(false);
+  list.replaceChildren(mcpEl("p","hint",
+    "Preview: connect the local app to see built-in and "+
+    "custom MCP servers. Nothing is listed, tested, or "+
+    "stored here."));}
+function mcpIsBuiltin(s){
+  return s.kind==="default"||s.builtin===true||
+    s.kind==="builtin"||s.source==="builtin"||
+    s.custom===false;}
+function mcpToolCount(s){
+  if(Number.isInteger(s.tool_count))return s.tool_count;
+  if(Number.isInteger(s.tools_count))return s.tools_count;
+  if(Array.isArray(s.tools))return s.tools.length;
+  return null;}
+function mcpTarget(s){
+  if(typeof s.target==="string"&&s.target)return s.target;
+  if(typeof s.url==="string"&&s.url)return s.url;
+  const cmd=typeof s.command==="string"?s.command:"";
+  const args=Array.isArray(s.args)
+    ?s.args.filter(a=>typeof a==="string").join(" "):"";
+  return (cmd+(args?" "+args:"")).trim();}
+function mcpIconButton(action,server,label,tip,pressed){
+  const btn=mcpEl("button","icon-btn"+
+    (action==="remove"?" danger":""));
+  btn.type="button";
+  btn.dataset.mcpAction=action;
+  btn.dataset.mcpId=String(server.id);
+  btn.setAttribute("aria-label",label);
+  btn.dataset.tip=tip;
+  if(pressed!=null)btn.setAttribute("aria-pressed",
+    pressed?"true":"false");
+  btn.appendChild(svgIcon(MCP_ICONS[action]));
+  btn.appendChild(mcpEl("span","sr-only",label));
+  return btn;}
+function renderMcpServers(servers){
+  const list=$("#mcp-list");if(!list)return;
+  const mode=$("#mcp-mode");
+  if(mode)mode.textContent="Connected · this machine";
+  setMcpFormEnabled(true);
+  list.replaceChildren();
+  if(!servers.length){
+    list.appendChild(mcpEl("p","hint",
+      "No MCP servers reported by the local app yet. Add a "+
+      "custom server below."));return;}
+  for(const s of servers){
+    const builtin=mcpIsBuiltin(s);
+    const enabled=s.enabled!==false;
+    const status=typeof s.status==="string"&&s.status
+      ?s.status:(enabled?"enabled":"disabled");
+    const tools=status==="untested"?null:mcpToolCount(s);
+    const row=mcpEl("div","mcp-row");
+    const dot=mcpEl("span","mcp-status-dot"+
+      (/error|fail|down/i.test(status)?" error"
+        :enabled?" on":""));
+    dot.setAttribute("aria-hidden","true");
+    row.appendChild(dot);
+    const main=mcpEl("div","mcp-main");
+    const nameRow=mcpEl("div","mcp-name");
+    nameRow.appendChild(mcpEl("span",null,
+      String(s.name||s.id||"unnamed")));
+    nameRow.appendChild(mcpEl("span","badge",
+      builtin?"Built-in · read-only":"Custom"));
+    main.appendChild(nameRow);
+    const target=mcpTarget(s);
+    const meta=mcpEl("div","mcp-meta",
+      [String(s.transport||"stdio"),target,status,
+       tools==null?"tools not listed yet"
+         :tools+" tool"+(tools===1?"":"s")]
+        .filter(Boolean).join(" · "));
+    if(target)meta.title=target;
+    main.appendChild(meta);
+    row.appendChild(main);
+    {const actions=mcpEl("div","mcp-actions");
+      actions.appendChild(mcpIconButton("test",s,
+        "Test "+(s.name||s.id),
+        "Test: list tools only, never tools/call"));
+      const toggleBtn=mcpIconButton("toggle",s,
+        (enabled?"Disable ":"Enable ")+(s.name||s.id),
+        enabled?"Disable this server":"Enable this server",
+        enabled);
+      toggleBtn.dataset.mcpEnabled=enabled?"1":"0";
+      actions.appendChild(toggleBtn);
+      if(!builtin)actions.appendChild(mcpIconButton("remove",s,
+        "Remove "+(s.name||s.id),
+        "Remove this custom server"));
+      row.appendChild(actions);}
+    list.appendChild(row);}}
+async function loadMcpServers(){
+  if(!localConnected){renderMcpPreview();return;}
+  const data=await api("/api/mcp/servers",null);
+  const servers=Array.isArray(data.servers)?data.servers
+    :Array.isArray(data)?data:[];
+  renderMcpServers(servers.filter(
+    s=>s&&typeof s==="object"));}
+async function mcpAction(action,id,btn){
+  if(btn)btn.disabled=true;
+  const body=action==="toggle"
+    ?{enabled:btn.dataset.mcpEnabled!=="1"}:{};
+  try{
+    const data=await api("/api/mcp/servers/"+
+      encodeURIComponent(id)+"/"+action,
+      body,null,action==="test"?60000:15000);
+    if(action==="test"){
+      const status=data&&typeof data.status==="string"
+        ?data.status:"";
+      if(/^error/i.test(status))
+        toast("MCP test failed: "+status+
+          ". No tool was called.");
+      else{
+        const n=data?mcpToolCount(data):null;
+        toast("MCP test ok"+(n==null?""
+          :": "+n+" tool"+(n===1?"":"s")+" listed")+
+          ". Review, then enable. No tool was called.");}}
+    else toast(action==="remove"
+      ?"Custom MCP server removed."
+      :"MCP server "+(body.enabled?"enabled":"disabled")+".");
+    await loadMcpServers();
+  }catch(err){
+    if(btn)btn.disabled=false;
+    toast("MCP "+action+" failed: "+err.message);}}
+const mcpListEl=$("#mcp-list");
+if(mcpListEl)mcpListEl.addEventListener("click",e=>{
+  const btn=e.target.closest("[data-mcp-action]");
+  if(!btn||btn.disabled)return;
+  if(!localConnected){toast(
+    "Preview: connect the local app first; nothing ran.");
+    return;}
+  mcpAction(btn.dataset.mcpAction,btn.dataset.mcpId,btn);});
+const mcpFormEl=$("#mcp-form");
+if(mcpFormEl)mcpFormEl.addEventListener("submit",async e=>{
+  e.preventDefault();
+  if(!localConnected){toast(
+    "Preview: connect the local app to add a custom MCP "+
+    "server; nothing was stored.");return;}
+  const name=$("#mcp-name").value.trim();
+  const transport=$("#mcp-transport").value;
+  const target=$("#mcp-target").value.trim();
+  if(!name||!target){toast(
+    "Name and "+(transport==="http"?"URL":"command")+
+    " are both required.");return;}
+  const body={name:name,transport:transport};
+  if(transport==="http")body.url=target;
+  else body.command=target;
+  const add=$("#mcp-add");add.disabled=true;
+  try{
+    await api("/api/mcp/servers",body,null,15000);
+    $("#mcp-name").value="";$("#mcp-target").value="";
+    toast("Custom MCP server added, born disabled. Test "+
+      "it to list its tools, review, then enable; nothing "+
+      "was called.");
+    await loadMcpServers();
+  }catch(err){toast("MCP server not added: "+err.message);}
+  finally{add.disabled=!localConnected;}});
+const mcpRefreshEl=$("#mcp-refresh");
+if(mcpRefreshEl)mcpRefreshEl.addEventListener("click",()=>{
+  if(!localConnected){renderMcpPreview();toast(
+    "Preview: connect the local app to list MCP servers.");
+    return;}
+  loadMcpServers()
+    .then(()=>toast("MCP server list refreshed."))
+    .catch(err=>toast(
+      "MCP servers not loaded: "+err.message));});
+renderMcpPreview();
 let voiceStatusCache=null,voiceRecorder=null,voiceChunks=[];
 let voiceStarting=false,voiceRec=null,voicePcmStop=null;
 /* AEC-first barge-in: the browser cancels its own TTS
@@ -2618,7 +2970,8 @@ function aecStatusText(){
       "fallback)":"");}
 function setVoiceBtn(on){const b=$("#voice-btn");if(!b)return;
   b.setAttribute("aria-pressed",on?"true":"false");
-  b.classList.toggle("recording",!!on);}
+  b.classList.toggle("recording",!!on);
+  syncVoicePill();}
 function insertTranscript(text){
   /* Append to the draft, never clobber what the human
      typed while transcription was running; an empty
@@ -2677,6 +3030,7 @@ function bytesToB64(bytes){
       bytes.subarray(i,i+8192));
   return btoa(bin);}
 async function transcribeLocalAudio(blob){
+  voiceTranscribing=true;syncVoicePill();
   const buf=await blob.arrayBuffer();
   toast("Transcribing locally (keyless)…");
   try{
@@ -2695,7 +3049,8 @@ async function transcribeLocalAudio(blob){
          "nothing runs without your confirmation)"
         :" (review, then Send)"));
   }catch(err){toast("Local transcription failed: "+
-    err.message+". Nothing was sent.");}}
+    err.message+". Nothing was sent.");}
+  finally{voiceTranscribing=false;syncVoicePill();}}
 function pcmWavBlob(chunks,total){
   /* 16 kHz mono PCM16 WAV: the format whisper-cli and
      the server energy gate both accept. MediaRecorder
@@ -2976,6 +3331,7 @@ $("#discuss-form").addEventListener("submit",async e=>{
     $("#chat-log").insertAdjacentHTML("beforeend",
       `<div class="msg me"></div>`);
     $("#chat-log").lastElementChild.textContent="Discuss: "+text;
+    clearChips();
     const ans=$("#discuss-answer");
     ans.innerHTML=`<div class="msg" style="max-width:100%;margin:8px 0"><span></span>
       <div class="proof">${esc(data.label)} Mode ${esc(data.mode)}, options source ${esc(data.options_source)}.</div></div>`;
@@ -3409,7 +3765,8 @@ function stopVoicePlayback(){
      playback promise or speakReply hangs forever. */
   if(voicePlayResolve){const res=voicePlayResolve;
     voicePlayResolve=null;res();}
-  if("speechSynthesis" in window)speechSynthesis.cancel();}
+  if("speechSynthesis" in window)speechSynthesis.cancel();
+  syncVoicePill();}
 function stopVoiceLocal(){
   /* Toggle OFF stops everything now, not at next reply. */
   stopVoicePlayback();
@@ -3441,6 +3798,10 @@ async function bargeInVoice(){
 async function speakReply(text){
   if(!state.settings.experimental_voice_control||
      !state.settings.voice_replies)return;
+  voiceSpeaking=true;syncVoicePill();
+  try{await speakReplyInner(text);}
+  finally{voiceSpeaking=false;syncVoicePill();}}
+async function speakReplyInner(text){
   const clean=String(text||"").slice(0,2400);
   if(!clean.trim())return;
   const gen=++voiceGen;
@@ -3476,7 +3837,8 @@ async function speakReply(text){
           voicePlayResolve=res;
           voiceAudio=new Audio(
             "data:audio/wav;base64,"+data.audio_base64);
-          voiceAudio.onended=res;voiceAudio.onerror=res;
+          voiceAudio.onended=()=>{res();syncVoicePill();};
+          voiceAudio.onerror=()=>{res();syncVoicePill();};
           voiceAudio.ontimeupdate=()=>{
             if(voiceAudio&&voiceAudio.duration>0)
               voiceSpoken.heard_chars=heardBase+Math.floor(
@@ -3486,6 +3848,7 @@ async function speakReply(text){
           playedAny=true;
           voiceAudio.play().catch(res);});
         voiceAudio=null;voicePlayResolve=null;
+        syncVoicePill();
         if(gen!==voiceGen)return;
         heardBase+=chunkLen+(i+1<plan.chunks.length?1:0);
         voiceSpoken.heard_chars=heardBase;}
@@ -3502,7 +3865,9 @@ async function speakReply(text){
     if(Number.isInteger(e.charIndex))
       voiceSpoken.heard_chars=Math.min(
         clean.length,e.charIndex);};
-  speechSynthesis.speak(utter);
+  utter.onend=()=>syncVoicePill();
+  utter.onerror=()=>syncVoicePill();
+  speechSynthesis.speak(utter);syncVoicePill();
   if(voiceProviderNamed!=="browser"){
     voiceProviderNamed="browser";
     toast("Speaking with browser speechSynthesis "+
@@ -3654,6 +4019,7 @@ async function browserAction(body,okText){
                 {id:data.card.id,verdict:"approve"});
               box.hidden=true;
               refreshApprovals().catch(()=>{});
+              loadReview().catch(()=>{});
               await browserAction(Object.assign({},
                 pendingBrowserAction,
                 {approval_id:data.card.id}),
@@ -3668,6 +4034,7 @@ async function browserAction(body,okText){
             catch(err){}
             box.hidden=true;pendingBrowserAction=null;
             refreshApprovals().catch(()=>{});
+            loadReview().catch(()=>{});
             toast("Rejected; nothing was navigated, "+
               "clicked or typed.");});}
       toast(data.label);renderBrowser();return data;}
@@ -3778,6 +4145,7 @@ function wireBrowserDrawer(){
       "Page loaded in the drawer browser.");
     if(data&&!data.needs_approval)await browserShot();});
   on("#drawer-shot",browserShot);
+  on("#drawer-ask",askAboutPage);
   ["back","forward","reload"].forEach(kind=>{
     on("#drawer-"+kind,async ()=>{
       const data=await browserAction(

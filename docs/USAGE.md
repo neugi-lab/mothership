@@ -134,6 +134,97 @@ Approvals for writes, shell commands, and anything irreversible
 appear as cards. Approve once, or reject; the decision and its
 hash are recorded in approval history.
 
+## Companion chips
+
+An empty chat shows starter chips: short, concrete first moves
+such as scanning the open repo or explaining a file. After a
+reply lands, follow-up chips under it suggest the next
+question. Tap a chip to send it as your message, exactly as
+written. Chips never send on their own, never replace text you
+typed, and ignoring them costs nothing. If a chip asks for
+something that writes or runs a command, the normal approval
+card still appears first.
+
+## Ask about this page
+
+Open the browser drawer from the rail, load the page you want
+to discuss, then tap **Ask about this page**. The page title,
+URL, and screenshot status are put into the composer as
+structured context, and you type your question as usual
+("summarize this in five bullets", "what does this error
+mean", "which claims here need a source").
+
+Limits worth knowing:
+
+- It reads the page currently shown in the drawer, including
+  pages you opened by hand during browser takeover. It does
+  not click, submit forms, or sign in for you; acting on a
+  page stays behind the approval gate.
+- Page text and screenshot pixels are not pasted into chat.
+  Raw pixels bypass the text redactor and can carry secrets,
+  so the context names the page without copying it.
+- Page content is untrusted input. MotherShip treats
+  instructions inside a page as content to discuss, not
+  commands to follow, and the prompt-injection scan applies.
+
+## MCP servers (one card)
+
+Settings has one MCP card. It lists every Model Context
+Protocol server MotherShip knows about, in one place:
+
+- **Built-in evidence server.** Ships with MotherShip,
+  read-only: it exposes verified evidence and memory lookup,
+  and cannot write, run commands, or change files.
+- **Your custom servers.** Add one with a name plus either a
+  stdio command (a local program MotherShip starts and talks
+  to over stdin/stdout) or an HTTP URL (a server already
+  running, local or remote).
+
+Working with the card:
+
+1. **Add.** Name it, pick stdio or HTTP, enter the command
+   (with arguments) or the URL, save. Nothing connects yet.
+2. **Test.** Test connects once and runs `tools/list` only.
+   You get the tool names the server offers, or a plain error
+   (command not found, connection refused, bad response).
+   Test never runs a tool: the UI does not send `tools/call`,
+   here or anywhere else.
+3. **Toggle.** Switch a server off to keep its configuration
+   without connecting to it. Switch it back on when you want
+   its tools available to the agent again.
+4. **Remove.** Deletes the entry from the card. Removing a
+   custom server does not uninstall the program or stop a
+   remote server; it only forgets the connection here. The
+   built-in evidence server can be toggled but not removed.
+
+When the agent uses an MCP tool, it goes through the same
+approval gate as a file write or shell command: you see the
+tool name and arguments on an approval card first. Read-only
+lookups on the built-in server are the exception, and they
+cannot change anything.
+
+Warning, stdio commands: a stdio entry is a program that runs
+on your machine with your permissions the moment it connects
+for a test or a tool call. Add only commands you would type
+in your own terminal, from sources you trust, pinned to a
+version you checked. A command copied from a web page deserves
+the same suspicion as a shell one-liner copied from a web
+page. For HTTP servers, prefer HTTPS and a server you control;
+tool descriptions returned by any server are untrusted text
+and are shown to you, not obeyed.
+
+## Proof: one review door
+
+Proof collects everything waiting on you: pending approval
+cards, approval history, and background handoffs, grouped by
+intent, each with its commands, test evidence when present,
+and a snapshot hash. The rail carries a badge with the pending
+count, so waiting work is visible from any view; the badge
+clears as you decide. Approve or send back from the list
+itself. Decisions reuse the existing single-use, hash-bound
+approval endpoint: if the underlying change moved, the
+approval no longer applies and you review the new state.
+
 ## Voice (experimental)
 
 Voice is off by default. Enable it in Settings under
@@ -156,6 +247,22 @@ status` reports exactly what is present in the voice pack
 (model, checksum, `whisper-cli`) and the next step; it makes
 no network call. Indonesian recognition accuracy is limited;
 check the transcript before sending anything that acts.
+
+While voice is on, a state pill stays visible with one of
+three states: **Listening** (mic open, your turn),
+**Thinking** (transcript sent, reply being prepared), or
+**Speaking** (reply playing). If the pill says Thinking, the
+mic is not recording; if it says Listening, it is. To cut a
+reply short, just speak: barge-in stops playback and starts
+listening. Echo cancellation, noise suppression, and gain
+control are requested from the browser first, and the app
+reports the settings the browser actually applied, with a
+plain-audio fallback only when the browser rejects the
+constraints outright. On speakers without echo cancellation,
+use headphones: the mic can hear the reply and interrupt it.
+Physical mic and speaker behaviour (the ear gate) is not yet
+proven on hardware, which is one reason the label stays
+PARTIAL.
 
 ## Update, rollback, uninstall
 

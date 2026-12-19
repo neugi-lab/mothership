@@ -75,6 +75,7 @@ from .discuss_flow import DiscussFlow
 from .wingman import Fleet, FleetError
 from .voice_keyless import SPEAKERS as VOICE_SPEAKERS
 from .voice_keyless import VoiceError, VoiceKeyless
+from .mcp_registry import McpRegistry, McpRegistryError
 
 MAX_BODY = 64 * 1024
 # Editor save / LSP bridge carry file text; still capped.
@@ -138,6 +139,10 @@ _EVENT_ROLE = {
     "fleet.task_done": "Executor",
     "fleet.task_failed": "Critic",
     "fleet.task_cancelled": "Critic",
+    "mcp.server_added": "Executor",
+    "mcp.server_tested": "Executor",
+    "mcp.server_toggled": "Executor",
+    "mcp.server_removed": "Executor",
 }
 _STATIC_EXT = {".html", ".js", ".css", ".webp", ".png", ".ico",
                ".webmanifest", ".svg", ".woff2", ".webm"}
@@ -307,6 +312,10 @@ class MotherShipApp:
         # moment their toggle goes OFF.
         self._browser = BrowserController(self.home)
         self._voice = VoiceKeyless(self.home)
+        # MCP registry: lazy file under the app home; the
+        # default evidence server is seeded on first read,
+        # custom servers are born disabled (mcp_registry.py).
+        self.mcp_registry = McpRegistry(self.home)
 
     # -- API ------------------------------------------------------
     def health(self):
@@ -963,6 +972,47 @@ class MotherShipApp:
             "fleet action must be create_wingman, "
             "rename_wingman, kill_wingman, dispatch, "
             "global_stop, or resume")
+
+    # -- MCP registry (default evidence + custom servers) -----
+    def _mcp_stamp(self, scope, payload, target):
+        # Minted only inside token-authenticated handlers: the
+        # per-run token is the human-act evidence, and each
+        # stamp binds the exact launch/descriptor payload.
+        return mint_human_stamp(scope, target=target,
+                                payload=payload)
+
+    def mcp_servers(self):
+        return self.mcp_registry.list_servers()
+
+    def mcp_add_server(self, body):
+        server = self.mcp_registry.add_server(body)
+        self._emit("mcp.server_added",
+                   f"MCP server added (disabled): "
+                   f"{server['name']} via {server['transport']}")
+        return server
+
+    def mcp_test_server(self, server_id):
+        server = self.mcp_registry.test_server(
+            server_id, self._mcp_stamp)
+        self._emit("mcp.server_tested",
+                   f"MCP server tested: {server['name']} "
+                   f"({server['status']}, "
+                   f"{len(server['tools'])} tools listed)")
+        return server
+
+    def mcp_toggle_server(self, server_id, body):
+        server = self.mcp_registry.toggle_server(
+            server_id, body, self._mcp_stamp)
+        self._emit("mcp.server_toggled",
+                   f"MCP server {server['name']} "
+                   f"{'enabled' if server['enabled'] else 'disabled'}")
+        return server
+
+    def mcp_remove_server(self, server_id):
+        result = self.mcp_registry.remove_server(server_id)
+        self._emit("mcp.server_removed",
+                   f"MCP server removed: {server_id}")
+        return result
 
     def _decision_view(self, record):
         if record["scope"] == "frigate:agent-run":
@@ -2704,6 +2754,13 @@ def make_server(app, port=0):
                 if path == "/api/voice":
                     return self._send(
                         200, app.voice_status())
+                if path == "/api/mcp/servers":
+                    try:
+                        return self._send(
+                            200, app.mcp_servers())
+                    except McpRegistryError as exc:
+                        return self._send(
+                            exc.status, {"error": str(exc)})
                 if path.startswith("/api/ws/"):
                     query = parse_qs(parsed.query)
                     rel = (query.get("path") or [""])[0]
@@ -2881,6 +2938,39 @@ def make_server(app, port=0):
                         return self._send(
                             getattr(exc, "status", 400),
                             {"error": str(exc)})
+                if path == "/api/mcp/servers" or path.startswith(
+                        "/api/mcp/servers/"):
+                    try:
+                        if path == "/api/mcp/servers":
+                            return self._send(
+                                201, app.mcp_add_server(body))
+                        parts = path.split("/")
+                        if len(parts) != 6 or parts[5] not in (
+                                "test", "toggle", "remove"):
+                            return self._send(
+                                404, {"error": "unknown api"})
+                        server_id = unquote(parts[4])
+                        action = parts[5]
+                        if action == "test":
+                            # initialize + tools/list, bounded
+                            # per request in the registry; the
+                            # socket must outlive two requests.
+                            try:
+                                self.connection.settimeout(30)
+                            except OSError:
+                                pass
+                            return self._send(
+                                200, app.mcp_test_server(
+                                    server_id))
+                        if action == "toggle":
+                            return self._send(
+                                200, app.mcp_toggle_server(
+                                    server_id, body))
+                        return self._send(
+                            200, app.mcp_remove_server(server_id))
+                    except McpRegistryError as exc:
+                        return self._send(
+                            exc.status, {"error": str(exc)})
                 if path == "/api/memory":
                     return self._send(200, app.remember_memory(
                         body))
