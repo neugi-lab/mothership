@@ -97,7 +97,11 @@ class SandboxExecProfile(unittest.TestCase):
             # never granted.
             self.assertNotIn(f'(subpath "{pathlib.Path(td).resolve()}")',
                              profile)
-            self.assertNotIn(str(pathlib.Path.home()), profile)
+            # Exact grant check: the sandbox may live under
+            # home (Windows temp), but home itself is not a
+            # granted subpath.
+            self.assertNotIn(
+                f'(subpath "{pathlib.Path.home()}")', profile)
 
     def test_extra_ro_is_read_only(self):
         with tempfile.TemporaryDirectory() as td:
