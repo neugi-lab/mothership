@@ -88,6 +88,9 @@ class SandboxExecProfile(unittest.TestCase):
             repo = pathlib.Path(td) / "repo"
             profile = isolation.build_sandbox_profile(
                 ["/usr/bin/python3", "x.py"], repo, repo, repo)
+            # SBPL escapes backslashes; normalise so path
+            # assertions read the same on Windows temp paths.
+            profile = profile.replace("\\\\", "\\")
             self.assertIn("(deny default)", profile)
             self.assertIn("(deny network*)", profile)
             self.assertNotIn("allow network", profile)
