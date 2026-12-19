@@ -1361,7 +1361,8 @@ class MotherShipApp:
         if action == "navigate":
             external = is_external_url(body.get("url") or "")
             target = (body.get("url") or "")[:160]
-        elif action in ("click", "type"):
+        elif action in ("click", "type", "back",
+                        "forward", "reload"):
             external = is_external_url(
                 self._browser.status().get("url") or "")
             target = self._browser.status().get("url") or ""
@@ -1464,11 +1465,12 @@ class MotherShipApp:
             self._emit("browser.action", "Browser closed")
             return {"browser": self.browser_status()}
         if action not in ("navigate", "click", "type",
-                          "screenshot"):
+                          "screenshot", "back", "forward",
+                          "reload"):
             raise AppServerError(
                 "action must be start, navigate, click, "
-                "type, screenshot, takeover, resume, "
-                "close or state", 400)
+                "type, screenshot, back, forward, reload, "
+                "takeover, resume, close or state", 400)
         if browser.mode == "takeover" and source == "agent":
             raise AppServerError(
                 "you have taken over the browser; agent "
@@ -1487,6 +1489,8 @@ class MotherShipApp:
         if action == "navigate":
             result = browser.navigate(
                 body.get("url"), source=source)
+        elif action in ("back", "forward", "reload"):
+            result = browser.history(action, source=source)
         elif action == "click":
             result = browser.click(
                 selector=body.get("selector"),

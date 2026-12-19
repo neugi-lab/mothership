@@ -317,6 +317,7 @@ class _CDP:
         self._next_id = 0
         self._lock = threading.Lock()
         self._pending = {}
+        self._event_waiters = {}
         self._dead = None
         self._reader = threading.Thread(
             target=self._read_loop, daemon=True)
@@ -328,7 +329,17 @@ class _CDP:
                 message = json.loads(self.ws.recv_text())
                 msg_id = message.get("id")
                 if msg_id is None:
-                    continue  # event; state is polled instead
+                    # CDP event (Page.loadEventFired etc.):
+                    # wake anyone waiting on it instead of
+                    # dropping it and polling evaluate in a
+                    # destroyed execution context, which hung
+                    # navigate on the reaudit machine.
+                    waiters = self._event_waiters.pop(
+                        message.get("method"), [])
+                    for slot in waiters:
+                        slot[1].append(message)
+                        slot[0].set()
+                    continue
                 slot = self._pending.pop(msg_id, None)
                 if slot is not None:
                     slot[1].append(message)
@@ -367,6 +378,16 @@ class _CDP:
                 502)
         return message.get("result") or {}
 
+    def expect_event(self, method):
+        """Register before the triggering call; returns a
+        slot to wait on. One-shot, like a promise."""
+        slot = (threading.Event(), [])
+        self._event_waiters.setdefault(method, []).append(slot)
+        return slot
+
+    def wait_event(self, slot, timeout):
+        return slot[0].wait(timeout)
+
     def close(self):
         self.ws.close()
 
@@ -385,6 +406,9 @@ class BrowserController:
         self._browser_name = None
         self._url = None
         self._title = None
+        self._base = None       # loopback CDP http base
+        self._can_back = False
+        self._can_forward = False
         self._log = []
         self._lock = threading.RLock()
 
@@ -447,6 +471,9 @@ class BrowserController:
             "browser": self._browser_name,
             "url": self._url,
             "title": self._title,
+            "can_back": self._can_back,
+            "can_forward": self._can_forward,
+            "session_persistent": True,
             "external": is_external_url(self._url or ""),
             "log": list(self._log[-12:]),
             "label": (
@@ -513,6 +540,7 @@ class BrowserController:
             page = _http_json(
                 base + "/json/new?about:blank", method="PUT")
         self._cdp = _CDP(page["webSocketDebuggerUrl"])
+        self._base = base
         self._provider = "cdp-attach"
         self._launched = False
         self._browser_name = str(
@@ -613,6 +641,7 @@ class BrowserController:
                 "CDP answered /json/version but no page "
                 f"target could be opened ({exc})", 502) from None
         self._cdp = _CDP(page["webSocketDebuggerUrl"])
+        self._base = base
         self._provider = "cdp-launched"
         self._launched = True
         self._binary = binary
@@ -636,6 +665,8 @@ class BrowserController:
         self._provider = None
         self._url = None
         self._title = None
+        self._base = None
+        self._can_back = self._can_forward = False
 
     def close(self, source="manual"):
         with self._lock:
@@ -661,15 +692,51 @@ class BrowserController:
             return self.status()
 
     # -- page state / actions --------------------------------
+    def _reconnect(self):
+        """Persistent session recovery: the drawer closing,
+        a dropped CDP socket, or a page crash must not lose
+        the browser session (profile, history, page). If
+        the Chromium process / CDP endpoint still answers,
+        reattach to its page target and keep driving."""
+        if not self._base:
+            return False
+        if self._launched and self._proc is not None \
+                and self._proc.poll() is not None:
+            return False
+        try:
+            targets = _http_json(
+                self._base + "/json/list", timeout=2.0)
+            page = next(
+                (t for t in targets
+                 if t.get("type") == "page"
+                 and t.get("webSocketDebuggerUrl")), None)
+            if page is None:
+                page = _http_json(
+                    self._base + "/json/new?about:blank",
+                    method="PUT", timeout=2.0)
+            old, self._cdp = self._cdp, _CDP(
+                page["webSocketDebuggerUrl"])
+            if old is not None:
+                old.close()
+            self._cdp.call("Page.enable", timeout=5)
+            self._cdp.call("Runtime.enable", timeout=5)
+            self._refresh_state(timeout=3)
+            self._note("system", "reconnect",
+                       "CDP reattached; session kept")
+            return True
+        except Exception:
+            return False
+
     def _require(self):
-        if not self.running:
+        if not self.running and not self._reconnect():
             raise BrowserError(
                 "browser is not started; start it first", 409)
 
-    def _evaluate(self, expression):
+    def _evaluate(self, expression, timeout=20.0):
         result = self._cdp.call("Runtime.evaluate", {
             "expression": expression,
-            "returnByValue": True, "awaitPromise": True})
+            "returnByValue": True, "awaitPromise": True},
+            timeout=timeout)
         if result.get("exceptionDetails"):
             detail = result["exceptionDetails"].get(
                 "text", "page script error")
@@ -677,10 +744,11 @@ class BrowserController:
                 f"page evaluation failed: {detail}", 502)
         return (result.get("result") or {}).get("value")
 
-    def _refresh_state(self):
+    def _refresh_state(self, timeout=20.0):
         state = self._evaluate(
             "({url: location.href, title: document.title,"
-            " ready: document.readyState})") or {}
+            " ready: document.readyState})",
+            timeout=timeout) or {}
         self._url = state.get("url")
         self._title = state.get("title")
         return state
@@ -700,12 +768,26 @@ class BrowserController:
                     ".slice(0, 4000) : ''") or ""
             return out
 
+    def _sync_history(self):
+        try:
+            hist = self._cdp.call(
+                "Page.getNavigationHistory", timeout=3)
+            idx = hist.get("currentIndex", 0)
+            entries = hist.get("entries") or []
+            self._can_back = idx > 0
+            self._can_forward = idx < len(entries) - 1
+        except BrowserError:
+            pass
+
     def _wait_ready(self, timeout=15.0):
         deadline = time.monotonic() + timeout
         state = {}
         while time.monotonic() < deadline:
             try:
-                state = self._refresh_state()
+                # Short evaluate timeout: mid-navigation the
+                # execution context is destroyed and a 20s
+                # evaluate is exactly what hung Go.
+                state = self._refresh_state(timeout=2.5)
             except BrowserError:
                 time.sleep(0.15)
                 continue
@@ -720,18 +802,62 @@ class BrowserController:
         with self._lock:
             self._require()
             started = time.monotonic()
+            loaded = self._cdp.expect_event(
+                "Page.loadEventFired")
             result = self._cdp.call(
-                "Page.navigate", {"url": url}, timeout=30)
+                "Page.navigate", {"url": url}, timeout=20)
             if result.get("errorText"):
                 raise BrowserError(
                     f"navigation failed: {result['errorText']}",
                     502)
-            state = self._wait_ready()
+            # Event first, poll as backstop: return as soon
+            # as the page is interactive, never hang the
+            # drawer on a slow subresource.
+            self._cdp.wait_event(loaded, timeout=10)
+            state = self._wait_ready(timeout=6)
+            self._sync_history()
             self._note(source, "navigate", url[:160])
             return {"url": state.get("url") or url,
                     "title": state.get("title"),
                     "ready": state.get("ready"),
                     "external": is_external_url(url),
+                    "latency_ms": round(
+                        (time.monotonic() - started) * 1000)}
+
+    def history(self, direction, source="agent"):
+        """Back / forward / reload on the persistent
+        session, same wait discipline as navigate."""
+        with self._lock:
+            self._require()
+            started = time.monotonic()
+            loaded = self._cdp.expect_event(
+                "Page.loadEventFired")
+            if direction == "reload":
+                self._cdp.call("Page.reload", timeout=10)
+            else:
+                hist = self._cdp.call(
+                    "Page.getNavigationHistory", timeout=5)
+                idx = hist.get("currentIndex", 0)
+                entries = hist.get("entries") or []
+                target = idx - 1 if direction == "back" \
+                    else idx + 1
+                if not 0 <= target < len(entries):
+                    raise BrowserError(
+                        f"no page {direction} in history", 409)
+                self._cdp.call(
+                    "Page.navigateToHistoryEntry",
+                    {"entryId": entries[target]["id"]},
+                    timeout=15)
+            self._cdp.wait_event(loaded, timeout=10)
+            state = self._wait_ready(timeout=6)
+            self._sync_history()
+            self._note(source, direction,
+                       state.get("url") or "")
+            return {"url": state.get("url"),
+                    "title": state.get("title"),
+                    "ready": state.get("ready"),
+                    "can_back": self._can_back,
+                    "can_forward": self._can_forward,
                     "latency_ms": round(
                         (time.monotonic() - started) * 1000)}
 

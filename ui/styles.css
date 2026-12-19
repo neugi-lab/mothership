@@ -874,3 +874,69 @@ body.app-shell .ide-launch .btn{display:inline-flex;align-items:center;
 body.app-shell .ide-launch .btn.primary{background:var(--accent);
   color:var(--accent-ink);border-color:var(--accent);font-weight:700}
 body.app-shell.ms-connected .demo-surface-card{display:none}
+
+/* Browser panel v0.9.8 (Rangga: mechanism was swapped).
+   Left floating rail = bridge/menu. Browser panel slides
+   in from the right and PUSHES the chat area aside on
+   desktop (no scrim, chat stays usable beside it),
+   overlays only on small screens. Drag the left edge to
+   resize; width persists; session persists server-side. */
+:root{--drawer-w:560px}
+.browser-drawer{width:min(var(--drawer-w),96vw)}
+.drawer-resize{position:absolute;left:-5px;top:0;bottom:0;
+  width:10px;cursor:ew-resize;z-index:3;touch-action:none}
+.drawer-resize::after{content:"";position:absolute;left:4px;
+  top:50%;width:2px;height:44px;transform:translateY(-50%);
+  border-radius:2px;background:var(--line2);opacity:0;
+  transition:opacity 140ms ease-out}
+.browser-drawer:hover .drawer-resize::after,
+.drawer-resize:focus-visible::after{opacity:1}
+.drawer-resize:focus-visible{outline:2px solid var(--accent);
+  outline-offset:-2px}
+body.drawer-resizing{cursor:ew-resize;user-select:none}
+body.drawer-resizing .browser-drawer,
+body.drawer-resizing{transition:none!important}
+.drawer-nav-row{align-items:center}
+.drawer-nav-row .icon-btn{width:40px;height:40px;min-height:40px;
+  padding:0;display:inline-flex;align-items:center;
+  justify-content:center}
+.drawer-nav-row .icon-btn svg{width:18px;height:18px;fill:none;
+  stroke:currentColor;stroke-width:1.9;stroke-linecap:round;
+  stroke-linejoin:round}
+@media(min-width:1100px){
+  body.app-shell{transition:padding-right 280ms cubic-bezier(.2,.7,.2,1)}
+  body.app-shell.drawer-open{padding-right:var(--drawer-w)}
+  body.app-shell.drawer-open .drawer-scrim{display:none}
+  body.app-shell.drawer-open .progress-dock{
+    right:calc(var(--drawer-w) + 18px)}
+}
+@media(prefers-reduced-motion:reduce){
+  body.app-shell{transition:none}}
+
+/* Command palette (Ctrl/Cmd+K). */
+.ms-palette{position:fixed;inset:0;z-index:190;
+  background:rgba(6,5,4,.55);display:flex;
+  align-items:flex-start;justify-content:center;
+  padding:12dvh 16px 16px}
+.ms-palette[hidden]{display:none}
+.ms-palette-card{width:min(520px,100%);
+  background:var(--panel);color:var(--text);
+  border:1px solid var(--line2);border-radius:14px;
+  box-shadow:0 24px 60px rgba(0,0,0,.5);overflow:hidden}
+.ms-palette-card input{width:100%;border:0;outline:none;
+  background:transparent;color:var(--text);font:inherit;
+  font-size:1rem;padding:15px 17px;
+  border-bottom:1px solid var(--line)}
+.ms-palette-list{list-style:none;margin:0;padding:6px;
+  max-height:46dvh;overflow-y:auto}
+.ms-palette-list li{padding:10px 12px;border-radius:8px;
+  cursor:pointer;color:var(--muted)}
+.ms-palette-list li.sel{background:var(--panel2);
+  color:var(--text);box-shadow:inset 3px 0 0 var(--accent)}
+
+.ms-highlight{outline:2px solid var(--accent);
+  outline-offset:3px;border-radius:8px;
+  transition:outline-color 300ms ease-out}
+@media(min-width:1100px){
+  body.app-shell.drawer-open .ms-palette{
+    padding-right:calc(var(--drawer-w) + 16px)}}

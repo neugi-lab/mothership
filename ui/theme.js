@@ -119,6 +119,10 @@ document.addEventListener("DOMContentLoaded", function () {
     '<div class="drawer-scrim" id="drawer-scrim" hidden></div>'
     + '<aside class="browser-drawer" id="browser-drawer" role="dialog"'
     + ' aria-labelledby="drawer-title" aria-hidden="true" inert>'
+    + '<div class="drawer-resize" id="drawer-resize" role="separator"'
+    + ' aria-orientation="vertical" tabindex="0"'
+    + ' aria-label="Resize browser panel"'
+    + ' data-tip="Drag to resize the browser panel"></div>'
     + '<div class="drawer-head"><div>'
     + '<p class="drawer-kicker">MotherShip surface</p>'
     + '<h2 id="drawer-title">Browser</h2></div>'
@@ -148,7 +152,16 @@ document.addEventListener("DOMContentLoaded", function () {
     + '<input type="text" id="drawer-address" autocomplete="off"'
     + ' placeholder="https://example.org (take over to drive)" disabled'
     + ' aria-describedby="drawer-browser-note"></span></label>'
-    + '<div class="drawer-controls">'
+    + '<div class="drawer-controls drawer-nav-row">'
+    + '<button type="button" class="icon-btn" id="drawer-back" disabled'
+    + ' aria-label="Back" data-tip="Back"><svg viewBox="0 0 24 24"'
+    + ' aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>'
+    + '<button type="button" class="icon-btn" id="drawer-forward" disabled'
+    + ' aria-label="Forward" data-tip="Forward"><svg viewBox="0 0 24 24"'
+    + ' aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>'
+    + '<button type="button" class="icon-btn" id="drawer-reload" disabled'
+    + ' aria-label="Reload" data-tip="Reload page"><svg viewBox="0 0 24 24"'
+    + ' aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg></button>'
     + '<button type="button" class="primary" id="drawer-go" disabled>Go</button>'
     + '<button type="button" id="drawer-shot" disabled>Screenshot</button>'
     + '</div>'
@@ -175,22 +188,70 @@ document.addEventListener("DOMContentLoaded", function () {
     + '<p class="hint" id="drawer-status" role="status"></p>'
     + '<h3 class="drawer-section">Session</h3>'
     + '<p class="drawer-session" id="drawer-session" role="status">'
-    + 'Demo: not connected.</p>'
-    + '<h3 class="drawer-section">Surfaces</h3>'
-    + '<nav class="drawer-surfaces" aria-label="MotherShip surfaces">'
-    + '<a href="index.html">Overview</a>'
-    + '<a href="app.html">App</a>'
-    + '<a href="feed.html">Feed</a>'
-    + '<a href="editor.html">Workspace IDE</a><a href="workspace.html">Recorded workspace</a>'
-    + '<a href="inspector.html">Evidence inspector</a>'
-    + '<a href="memory.html">Memory</a>'
-    + '<a href="meter.html">Meter</a>'
-    + '<a href="v050.html">Measured leaps</a></nav>'
+    + 'Preview: not connected.</p>'
+    + '<p class="hint">Session is persistent: closing this panel'
+    + ' keeps the browser, its page and history alive; reopen'
+    + ' to pick up exactly where you left off. Only Close'
+    + ' browser ends the session.</p>'
     + '</div></aside>';
   while (host.firstChild) document.body.appendChild(host.firstChild);
 
   var drawer = $("#browser-drawer"), scrim = $("#drawer-scrim"),
       closeBtn = $("#drawer-close"), lastFocus = null;
+  /* Browser panel slides the chat area aside on desktop
+     (push, no scrim, chat stays usable) and overlays on
+     small screens. Width is drag-resizable and persisted;
+     the session itself lives server-side and survives the
+     panel closing. Left floating rail is the bridge; this
+     panel is a workspace, not a menu. */
+  function clampDrawerW(w) {
+    return Math.max(340, Math.min(w,
+      Math.min(880, Math.round(window.innerWidth * 0.8))));
+  }
+  function setDrawerW(w, save) {
+    var px = clampDrawerW(Math.round(w));
+    document.documentElement.style.setProperty(
+      "--drawer-w", px + "px");
+    if (save) {
+      try { localStorage.setItem("ms-drawer-w", String(px)); }
+      catch (e) {}
+    }
+    return px;
+  }
+  try {
+    var savedW = parseInt(localStorage.getItem("ms-drawer-w"), 10);
+    if (savedW) setDrawerW(savedW, false);
+  } catch (e) {}
+  var grip = $("#drawer-resize");
+  if (grip) {
+    grip.addEventListener("pointerdown", function (e) {
+      e.preventDefault();
+      grip.setPointerCapture(e.pointerId);
+      document.body.classList.add("drawer-resizing");
+      function move(ev) {
+        setDrawerW(window.innerWidth - ev.clientX, false);
+      }
+      function up(ev) {
+        grip.removeEventListener("pointermove", move);
+        grip.removeEventListener("pointerup", up);
+        document.body.classList.remove("drawer-resizing");
+        setDrawerW(window.innerWidth - ev.clientX, true);
+      }
+      grip.addEventListener("pointermove", move);
+      grip.addEventListener("pointerup", up);
+    });
+    grip.addEventListener("keydown", function (e) {
+      var cur = drawer.getBoundingClientRect().width;
+      if (e.key === "ArrowLeft") {
+        e.preventDefault(); setDrawerW(cur + 32, true);
+      } else if (e.key === "ArrowRight") {
+        e.preventDefault(); setDrawerW(cur - 32, true);
+      }
+    });
+    grip.addEventListener("dblclick", function () {
+      setDrawerW(560, true);
+    });
+  }
   function setDrawer(open) {
     document.body.classList.toggle("drawer-open", open);
     drawer.setAttribute("aria-hidden", String(!open));
@@ -200,6 +261,11 @@ document.addEventListener("DOMContentLoaded", function () {
     openBtn.setAttribute("aria-expanded", String(open));
     if (open) {
       lastFocus = document.activeElement;
+      /* Persistent session: reopening re-reads live state
+         (page, history, screenshot) instead of a blank
+         drawer. mothership-app.js owns the API. */
+      document.dispatchEvent(
+        new CustomEvent("ms-browser-open"));
       closeBtn.focus({ preventScroll: true });
     } else if (lastFocus && lastFocus.focus) {
       lastFocus.focus({ preventScroll: true });
@@ -229,7 +295,7 @@ document.addEventListener("DOMContentLoaded", function () {
     var connected = !!(statusLine
       && statusLine.classList.contains("connected"));
     if (hdrState) {
-      hdrState.textContent = connected ? "Connected" : "Demo";
+      hdrState.textContent = connected ? "Connected" : "Preview";
       hdrState.classList.toggle("on", connected);
     }
     if (drawerSession && badge && badge.textContent.trim()) {
@@ -606,7 +672,7 @@ document.addEventListener("DOMContentLoaded", function () {
   function item(href, label, icon) {
     var current = page === href ? ' aria-current="page"' : "";
     return '<a href="' + href + '"' + current
-      + ' aria-label="' + label + '" title="' + label + '">'
+      + ' aria-label="' + label + '" data-tip="' + label + '">'
       + '<svg viewBox="0 0 24 24" aria-hidden="true">'
       + ICONS[icon] + '</svg>'
       + '<span class="ms-rail-label">' + label + '</span></a>';
@@ -617,7 +683,7 @@ document.addEventListener("DOMContentLoaded", function () {
   rail.innerHTML =
     '<button type="button" class="ms-rail-toggle"'
     + ' aria-expanded="false" aria-label="Expand sidepanel"'
-    + ' title="Sidepanel"><svg viewBox="0 0 24 24"'
+    + ' data-tip="Expand sidepanel"><svg viewBox="0 0 24 24"'
     + ' aria-hidden="true">' + ICONS.collapse + '</svg>'
     + '<span class="ms-rail-label">Collapse</span></button>'
     + '<p class="ms-rail-group">Work</p>'
@@ -638,6 +704,8 @@ document.addEventListener("DOMContentLoaded", function () {
     toggle.setAttribute("aria-expanded", String(open));
     toggle.setAttribute("aria-label",
       open ? "Collapse sidepanel" : "Expand sidepanel");
+    toggle.setAttribute("data-tip",
+      open ? "Collapse sidepanel" : "Expand sidepanel");
     toggle.querySelector(".ms-rail-label").textContent =
       open ? "Collapse" : "Expand";
     try {
@@ -649,5 +717,212 @@ document.addEventListener("DOMContentLoaded", function () {
   setOpen(saved === "open");
   toggle.addEventListener("click", function () {
     setOpen(!rail.classList.contains("open"));
+  });
+});
+
+/* Global tooltip layer (20 Dec 2026, Rangga: left rail icons
+   had no visible tooltip). The CSS pseudo-element tooltip
+   was clipped by the rail's overflow, so tooltips now live
+   in one fixed layer above everything: side-aware (rail ->
+   right, header -> below, drawer -> left, else above),
+   delayed on hover, instant on keyboard focus, Esc/scroll
+   dismisses. Works for every [data-tip] on every surface. */
+document.addEventListener("DOMContentLoaded", function () {
+  var tip = document.createElement("div");
+  tip.className = "ms-tooltip";
+  tip.id = "ms-tooltip";
+  tip.setAttribute("role", "tooltip");
+  tip.hidden = true;
+  document.body.appendChild(tip);
+  document.body.classList.add("ms-tip-layer");
+  var current = null, timer = null;
+  function place(el) {
+    var r = el.getBoundingClientRect();
+    tip.hidden = false;
+    var tw = tip.offsetWidth, th = tip.offsetHeight;
+    var inRail = el.closest("nav.thumb, .ms-rail");
+    var inDrawer = el.closest(".browser-drawer, .float-panel");
+    var inHeader = el.closest("header");
+    var x, y;
+    if (inRail && window.innerWidth > 759) {
+      x = r.right + 10; y = r.top + r.height / 2 - th / 2;
+    } else if (inDrawer) {
+      x = r.left - tw - 10; y = r.top + r.height / 2 - th / 2;
+      if (x < 8) { x = r.left; y = r.bottom + 8; }
+    } else if (inHeader || r.top < th + 16) {
+      x = r.left + r.width / 2 - tw / 2; y = r.bottom + 8;
+    } else {
+      x = r.left + r.width / 2 - tw / 2; y = r.top - th - 8;
+    }
+    x = Math.max(8, Math.min(x, window.innerWidth - tw - 8));
+    y = Math.max(8, Math.min(y, window.innerHeight - th - 8));
+    tip.style.left = x + "px";
+    tip.style.top = y + "px";
+  }
+  function show(el) {
+    var text = el.getAttribute("data-tip");
+    if (!text) return;
+    current = el;
+    tip.textContent = text;
+    el.setAttribute("aria-describedby", "ms-tooltip");
+    place(el);
+    requestAnimationFrame(function () {
+      tip.classList.add("on");
+    });
+  }
+  function hide() {
+    clearTimeout(timer);
+    if (current) current.removeAttribute("aria-describedby");
+    current = null;
+    tip.classList.remove("on");
+    tip.hidden = true;
+  }
+  document.addEventListener("mouseover", function (e) {
+    var el = e.target.closest("[data-tip]");
+    if (!el || el === current) return;
+    clearTimeout(timer);
+    timer = setTimeout(function () { show(el); }, 350);
+  });
+  document.addEventListener("mouseout", function (e) {
+    var el = e.target.closest("[data-tip]");
+    if (el && (el === current || timer)) hide();
+  });
+  document.addEventListener("focusin", function (e) {
+    var el = e.target.closest("[data-tip]");
+    if (el) show(el);
+  });
+  document.addEventListener("focusout", hide);
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape") hide();
+  });
+  window.addEventListener("scroll", hide, true);
+  window.addEventListener("resize", hide);
+});
+
+/* Logo never breaks (20 Dec 2026, Rangga screenshot: broken
+   glyph + alt text, no animated WebM). Fallback chain for
+   every header logo img: theme asset -> root logo webp ->
+   styled wordmark. A broken-image glyph is never shown. */
+document.addEventListener("error", function (e) {
+  var img = e.target;
+  if (!img || img.tagName !== "IMG"
+      || !img.classList.contains("header-logo")) return;
+  if (!img.dataset.logoFallback) {
+    img.dataset.logoFallback = "1";
+    img.removeAttribute("srcset");
+    img.src = "neugi-mothership-logo.webp";
+    return;
+  }
+  var mark = document.createElement("span");
+  mark.className = "header-wordmark";
+  mark.textContent = "MotherShip";
+  mark.setAttribute("role", "img");
+  mark.setAttribute("aria-label", "MotherShip");
+  img.replaceWith(mark);
+}, true);
+
+/* Command palette (innovation, 20 Dec 2026): Ctrl/Cmd+K
+   jumps anywhere in the shell, keyboard only, no mouse
+   hunting through rails. App surface only; actions reuse
+   the same buttons the human would click. */
+document.addEventListener("DOMContentLoaded", function () {
+  if (!document.querySelector("nav.thumb")) return;
+  var ITEMS = [
+    ["Chat", "chat"], ["Files", "files"], ["Editor", "editor"],
+    ["Terminal", "terminal"], ["Artifacts", "artifacts"],
+    ["Roles", "roles"], ["Settings", "settings"],
+    ["Proof surfaces", "proof"]
+  ];
+  var box = document.createElement("div");
+  box.className = "ms-palette";
+  box.hidden = true;
+  box.innerHTML = '<div class="ms-palette-card" role="dialog"'
+    + ' aria-label="Command palette">'
+    + '<input type="text" id="ms-palette-input"'
+    + ' placeholder="Jump to… (Esc closes)"'
+    + ' aria-label="Jump to">'
+    + '<ul class="ms-palette-list" role="listbox"></ul></div>';
+  document.body.appendChild(box);
+  var input = box.querySelector("input");
+  var list = box.querySelector("ul");
+  var actions = ITEMS.map(function (pair) {
+    return { label: pair[0], run: function () {
+      if (pair[1] === "proof") {
+        var more = document.querySelector("#nav-more");
+        if (more) more.click();
+        return;
+      }
+      var btn = document.querySelector(
+        '[data-view-link="' + pair[1] + '"]');
+      if (btn) btn.click();
+    } };
+  });
+  actions.push({ label: "Browser panel (Ctrl+B)", run: function () {
+    var b = document.querySelector("#drawer-open");
+    if (b) b.click();
+  } });
+  actions.push({ label: "Cycle theme", run: function () {
+    if (!window.MSTheme) return;
+    var themes = window.MSTheme.themes;
+    var next = themes[(themes.indexOf(
+      window.MSTheme.get()) + 1) % themes.length];
+    window.MSTheme.set(next);
+    var picker = document.querySelector("#theme-picker");
+    if (picker) picker.value = next;
+  } });
+  actions.push({ label: "Collapse / expand sidepanel",
+    run: function () {
+      var t = document.querySelector("#sidebar-toggle");
+      if (t) t.click();
+    } });
+  var shown = actions, sel = 0;
+  function render() {
+    list.innerHTML = "";
+    shown.forEach(function (a, i) {
+      var li = document.createElement("li");
+      li.textContent = a.label;
+      li.setAttribute("role", "option");
+      li.className = i === sel ? "sel" : "";
+      li.addEventListener("click", function () {
+        close(); a.run();
+      });
+      list.appendChild(li);
+    });
+  }
+  function open() {
+    box.hidden = false;
+    input.value = "";
+    shown = actions; sel = 0;
+    render();
+    input.focus();
+  }
+  function close() { box.hidden = true; }
+  input.addEventListener("input", function () {
+    var q = input.value.toLowerCase();
+    shown = actions.filter(function (a) {
+      return a.label.toLowerCase().includes(q);
+    });
+    sel = 0; render();
+  });
+  input.addEventListener("keydown", function (e) {
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      sel = Math.min(sel + 1, shown.length - 1); render();
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      sel = Math.max(sel - 1, 0); render();
+    } else if (e.key === "Enter" && shown[sel]) {
+      var a = shown[sel]; close(); a.run();
+    } else if (e.key === "Escape") close();
+  });
+  box.addEventListener("click", function (e) {
+    if (e.target === box) close();
+  });
+  document.addEventListener("keydown", function (e) {
+    if ((e.metaKey || e.ctrlKey)
+        && e.key.toLowerCase() === "k") {
+      e.preventDefault();
+      if (box.hidden) open(); else close();
+    }
   });
 });

@@ -234,3 +234,24 @@ nav.site-nav a{padding:8px 9px;min-height:38px}
   .ms-rail,.ms-rail .ms-rail-label,.ms-rail .ms-rail-group,
   .ms-rail .ms-rail-toggle svg{transition:none}
 }
+
+/* Global tooltip layer + logo wordmark fallback (20 Dec
+   2026). Fixed layer, never clipped by rail overflow. */
+.ms-tooltip{position:fixed;z-index:200;max-width:260px;
+  padding:5px 9px;border-radius:6px;pointer-events:none;
+  background:var(--panel3,var(--panel2,#25221d));
+  color:var(--text,#f3efe8);
+  border:1px solid var(--line2,var(--line,#3b362e));
+  font-size:.78rem;font-weight:500;line-height:1.35;
+  box-shadow:0 10px 28px rgba(0,0,0,.45);
+  opacity:0;transform:translateY(2px);
+  transition:opacity 130ms ease-out,transform 130ms ease-out}
+.ms-tooltip.on{opacity:1;transform:none}
+.ms-tooltip[hidden]{display:none}
+body.ms-tip-layer [data-tip]::after{display:none!important}
+.header-wordmark{font-family:var(--font-display,"Archivo Black",sans-serif);
+  font-size:1.3rem;letter-spacing:.01em;color:var(--text);
+  white-space:nowrap}
+.header-wordmark::first-letter{color:var(--accent)}
+@media(prefers-reduced-motion:reduce){
+  .ms-tooltip{transition:none}}

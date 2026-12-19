@@ -1,5 +1,40 @@
 # Changelog
 
+## v0.9.8
+
+- Browser panel mechanism un-swapped (20 Dec, Rangga): the
+  left floating rail is the bridge/menu with tooltips on
+  every icon; the browser panel slides in from the right
+  and pushes the chat area aside on desktop (no scrim,
+  chat stays usable), overlays on small screens, drag-
+  resizes by its left edge (width persisted, double-click
+  resets), and its session is persistent: closing the
+  panel keeps browser, page and history alive, reopening
+  re-reads live state and screenshot. Back/forward/reload
+  added. Duplicate 'MotherShip surfaces' nav removed from
+  the drawer (reaudit v0.9.7 a11y minor).
+- Global tooltip layer: CSS pseudo tooltips were clipped
+  by the rail overflow, so every [data-tip] now renders
+  in one fixed side-aware layer (rail right, header below,
+  drawer left), hover-delayed, focus-instant, Esc/scroll
+  dismisses, aria-describedby wired.
+- Logo never breaks: autoplay rejection no longer swaps
+  the animated WebM for a static img (retry on first
+  gesture); img fallback chain theme asset -> root logo
+  -> styled wordmark, never a broken glyph.
+- Browser Go reliability: navigate waits on
+  Page.loadEventFired with short evaluate timeouts
+  instead of polling a destroyed execution context;
+  dropped CDP sockets reattach to the same session.
+- Mic never dead-clicks: with voice control OFF the mic
+  lands on the exact Settings toggle, highlighted.
+- Innovation: Ctrl/Cmd+K command palette jumps anywhere
+  in the shell keyboard-only; browser history controls;
+  persistent drawer width/session restore.
+- Label stays PARTIAL: mic/speaker ear gate, physical
+  Mac/Gatekeeper, SmartScreen/signing, and physical
+  Windows reaudit of this commit remain unproven.
+
 ## v0.9.7
 
 - Floating sidepanel, one shell (20 Dec, Rangga): the sidebar

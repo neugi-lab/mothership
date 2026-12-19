@@ -116,7 +116,15 @@ document.addEventListener("keydown",e=>{
     if(reduced.matches||document.hidden){v.pause();return;}
     const played=v.play();
     if(played&&played.catch)played.catch(()=>{
-      document.body.classList.add("logo-static-only");});}
+      /* Autoplay blocked is not a broken logo: keep the
+         WebM (poster/first frame) visible and retry on
+         the first human gesture instead of swapping to
+         a static img that may itself fail. */
+      const retry=()=>{v.play().catch(()=>{});};
+      document.addEventListener("pointerdown",retry,
+        {once:true});
+      document.addEventListener("keydown",retry,
+        {once:true});});}
   v.addEventListener("error",()=>{
     document.body.classList.add("logo-static-only");},true);
   document.addEventListener("visibilitychange",sync);
@@ -2384,10 +2392,22 @@ async function loadVoiceStatus(){
   catch(e){voiceStatusCache=null;}
   return voiceStatusCache;}
 $("#voice-btn").addEventListener("click",async ()=>{
-  if(!state.settings.experimental_voice_control){toast(
-    "Voice control is experimental and OFF (default). "+
-    "Turn it on in Settings after reading the warning; "+
-    "nothing was recorded.");return;}
+  if(!state.settings.experimental_voice_control){
+    /* Never a dead click: land on the exact toggle,
+       highlighted, with the warning beside it. */
+    show("settings");
+    const toggle=document.querySelector(
+      '[data-setting="experimental_voice_control"]');
+    if(toggle){toggle.scrollIntoView({block:"center"});
+      toggle.focus({preventScroll:true});
+      const row=toggle.closest(".setting")||toggle;
+      row.classList.add("ms-highlight");
+      setTimeout(()=>row.classList.remove(
+        "ms-highlight"),2400);}
+    toast("Voice control is experimental and OFF "+
+      "(default). Read the warning and flip this "+
+      "toggle, then tap the mic again; nothing was "+
+      "recorded.");return;}
   if(voicePcmStop){voicePcmStop("manual");return;}
   if(voiceRecorder&&voiceRecorder.state==="recording"){
     voiceRecorder.stop();return;}
@@ -3269,6 +3289,16 @@ function renderBrowser(){
    "#drawer-click","#drawer-type-text","#drawer-type"]
    .forEach(id=>dis(id,drive));
   dis("#drawer-shot",!localConnected||!on||!running);
+  dis("#drawer-back",drive||!(browserState&&
+    browserState.can_back));
+  dis("#drawer-forward",drive||!(browserState&&
+    browserState.can_forward));
+  dis("#drawer-reload",drive);
+  const addrEl=browserEl("#drawer-address");
+  if(addrEl&&browserState&&browserState.url&&
+     document.activeElement!==addrEl&&
+     browserState.url!=="about:blank")
+    addrEl.value=browserState.url;
   const take=browserEl("#drawer-takeover");
   if(take)take.textContent=takeover
     ?"Resume agent":"Take over";
@@ -3413,6 +3443,23 @@ function wireBrowserDrawer(){
       "Page loaded in the drawer browser.");
     if(data&&!data.needs_approval)await browserShot();});
   on("#drawer-shot",browserShot);
+  ["back","forward","reload"].forEach(kind=>{
+    on("#drawer-"+kind,async ()=>{
+      const data=await browserAction(
+        {action:kind,source:"manual"},
+        kind==="reload"?"Page reloaded.":
+        "Went "+kind+".");
+      if(data&&!data.needs_approval)await browserShot();
+    });});
+  /* Persistent session: reopening the panel re-reads the
+     live page and refreshes the screenshot; closing the
+     panel never closed the browser. */
+  document.addEventListener("ms-browser-open",async ()=>{
+    if(!localConnected){renderBrowser();return;}
+    try{await refreshBrowser();
+      if(browserState&&browserState.running)
+        await browserShot();
+    }catch(e){renderBrowser();}});
   on("#drawer-click",async ()=>{
     const sel=browserEl("#drawer-selector").value.trim();
     if(!sel){toast("Type a selector or visible text.");
