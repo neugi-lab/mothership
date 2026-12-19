@@ -6,8 +6,8 @@
 
 <p align="center">
   <strong>One captain. A whole fleet behind it.</strong><br>
-  The local-first AI harness that points a million-token brain at your
-  entire codebase, and only lets verified evidence into memory.
+  The SubQ Savant-powered AI harness that points a million-token brain
+  at your entire codebase, and only lets verified evidence into memory.
 </p>
 
 <p align="center">
@@ -62,8 +62,9 @@ model can hold the whole thing, give it the whole thing.
 - **Approval where it matters.** Reads and analysis run freely.
   Writes, shell commands, and anything irreversible wait for a
   one-tap approval bound to the exact change by hash.
-- **Local-first by design.** Your workspace, memory, and keys stay on
-  your machine. Secrets are redacted before anything leaves it.
+- **Savant at the center.** MotherShip is built around SubQ Savant's
+  million-token context, with Snap handling fast reflex decisions and
+  secrets redacted before any model request.
 - **Bring your own key.** Savant is the default brain. Other model
   providers plug in through settings, per lane, with keys held in a
   local vault.
