@@ -32,6 +32,9 @@ from mothership_app.voice_duplex import (
     wav_energy_gate)
 from mothership_app.voice_keyless import VoiceError, VoiceKeyless
 
+CLI_NAME = ("whisper-cli.exe" if os.name == "nt"
+            else "whisper-cli")
+
 
 def _wav(samples, channels=1, width=2, rate=16000):
     buf = io.BytesIO()
@@ -529,8 +532,8 @@ class SwaraiAsrNanoPack(unittest.TestCase):
 
     def setUp(self):
         self.pack = pathlib.Path(tempfile.mkdtemp())
-        (self.pack / "whisper-cli").write_bytes(b"cli")
-        (self.pack / "whisper-cli").chmod(0o755)
+        (self.pack / CLI_NAME).write_bytes(b"cli")
+        (self.pack / CLI_NAME).chmod(0o755)
         env = {"NEUGI_VOICE_PACK_DIR": str(self.pack),
                "NEUGI_WHISPER_CLI": "",
                "NEUGI_WHISPER_MODEL": "",
@@ -554,7 +557,7 @@ class SwaraiAsrNanoPack(unittest.TestCase):
         cli, model = voice_keyless._ggml_stt()
         self.assertTrue(model.endswith(
             "swarai-asr-nano-ggml-q5_1.bin"))
-        self.assertTrue(cli.endswith("whisper-cli"))
+        self.assertTrue(cli.endswith(CLI_NAME))
 
     def test_discovery_legacy_fallback(self):
         (self.pack / "ggml-tiny-q5_1.bin").write_bytes(b"x")
@@ -573,7 +576,7 @@ class SwaraiAsrNanoPack(unittest.TestCase):
         self.assertEqual(model, str(elsewhere))
 
     def test_discovery_missing_cli_is_none(self):
-        (self.pack / "whisper-cli").unlink()
+        (self.pack / CLI_NAME).unlink()
         (self.pack / "swarai-asr-nano-ggml-q5_1.bin"
          ).write_bytes(b"y")
         self.assertEqual(voice_keyless._ggml_stt(),
@@ -843,7 +846,9 @@ class VoicePackStatus(unittest.TestCase):
         with mock.patch.dict(
                 os.environ, {"PATH": str(bindir)}):
             cli, model = voice_keyless._ggml_stt()
-        self.assertEqual(cli, str(bindir / cli_name))
+        # shutil.which may return .EXE on Windows.
+        self.assertEqual(cli.lower(),
+                         str(bindir / cli_name).lower())
         self.assertTrue(model.endswith(
             "swarai-asr-nano-ggml-q5_1.bin"))
 
