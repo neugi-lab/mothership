@@ -233,7 +233,11 @@ def _executable(path):
     if not candidate.is_file():
         return False
     if os.name == "nt":
-        return True
+        # Windows has no +x bit: an extensionless file in
+        # the pack cannot be launched, however readable it
+        # is. Only PATHEXT-style binaries count.
+        return candidate.suffix.lower() in (
+            ".exe", ".com", ".bat", ".cmd")
     return os.access(candidate, os.X_OK)
 
 
@@ -351,9 +355,11 @@ def voice_pack_status(verify=False):
             "re-download with --force: "
             + SWARAI_ASR_NANO_INSTALL_COMMAND + " --force")
     if cli_present and not cli_path:
+        fix = ("use the Windows whisper-cli.exe build"
+               if os.name == "nt" else "chmod +x it")
         next_steps.append(
             f"whisper-cli at {cli_present} is not "
-            "executable; chmod +x it (or set "
+            f"executable; {fix} (or set "
             "NEUGI_WHISPER_CLI to an executable binary)")
     elif not cli_path:
         next_steps.append(

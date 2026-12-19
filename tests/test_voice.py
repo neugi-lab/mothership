@@ -814,27 +814,36 @@ class VoicePackStatus(unittest.TestCase):
         self.assertTrue(status["whisper_cli"]["present"])
         self.assertFalse(
             status["whisper_cli"]["executable"])
-        self.assertIn("chmod +x",
-                      " ".join(status["next_steps"]))
+        self.assertIn(
+            "whisper-cli.exe" if os.name == "nt"
+            else "chmod +x",
+            " ".join(status["next_steps"]))
         # model present but not the pinned artifact
         self.assertFalse(status["model"]["verified"])
         self.assertIn("--force",
                       " ".join(status["next_steps"]))
         (self.pack / "whisper-cli").chmod(0o755)
+        if os.name == "nt":
+            (self.pack / "whisper-cli.exe").write_bytes(
+                b"cli")
         cli, _model = voice_keyless._ggml_stt()
-        self.assertTrue(cli.endswith("whisper-cli"))
+        self.assertTrue(cli.endswith(
+            "whisper-cli.exe" if os.name == "nt"
+            else "whisper-cli"))
 
     def test_cli_on_path_is_discovered(self):
         bindir = self.pack / "bin"
         bindir.mkdir()
-        (bindir / "whisper-cli").write_bytes(b"cli")
-        (bindir / "whisper-cli").chmod(0o755)
+        cli_name = ("whisper-cli.exe" if os.name == "nt"
+                    else "whisper-cli")
+        (bindir / cli_name).write_bytes(b"cli")
+        (bindir / cli_name).chmod(0o755)
         (self.pack / "swarai-asr-nano-ggml-q5_1.bin"
          ).write_bytes(b"lmgg" + b"\0" * 100)
         with mock.patch.dict(
                 os.environ, {"PATH": str(bindir)}):
             cli, model = voice_keyless._ggml_stt()
-        self.assertEqual(cli, str(bindir / "whisper-cli"))
+        self.assertEqual(cli, str(bindir / cli_name))
         self.assertTrue(model.endswith(
             "swarai-asr-nano-ggml-q5_1.bin"))
 
@@ -861,7 +870,8 @@ class SpeakerSetting(unittest.TestCase):
 
     def test_ui_wires_speaker_and_vad(self):
         ui = (pathlib.Path(__file__).resolve().parent.parent
-              / "ui" / "app.html").read_text()
+              / "ui" / "app.html").read_text(
+                  encoding="utf-8")
         self.assertIn('key:"voice_speaker"', ui)
         self.assertIn("voiceSpeakerId()", ui)
         self.assertIn("/api/voice/vad", ui)
