@@ -1,0 +1,3 @@
+# Rust build output and Tauri-generated schemas stay out of git.
+/target/
+gen/

@@ -58,7 +58,11 @@ class VoiceWorker:
         self.load_ms = {}
 
     def _load_tts(self, nano_dir, model_path):
-        if self._tts is not None:
+        # Cache keyed by install+model: a changed env/model
+        # must reload, not silently keep the old voice.
+        if self._tts is not None and \
+                self._tts[3] == (str(nano_dir),
+                                 str(model_path)):
             return self._tts
         started = time.monotonic()
         import numpy as np  # noqa: F401  (checked early)
@@ -71,18 +75,22 @@ class VoiceWorker:
         stoi = {s: i for i, s in enumerate(symbols)}
         session = ort.InferenceSession(
             str(model_path), providers=["CPUExecutionProvider"])
-        self._tts = (session, g2p, stoi)
+        self._tts = (session, g2p, stoi,
+                     (str(nano_dir), str(model_path)))
         self.load_ms["tts"] = round(
             (time.monotonic() - started) * 1000)
         return self._tts
 
     def tts(self, req):
         import numpy as np
-        session, g2p, stoi = self._load_tts(
-            req["nano_dir"], req["model_path"])
         speaker = next(
             (s for s in SPEAKERS
-             if s["id"] == req.get("speaker")), SPEAKERS[0])
+             if s["id"] == req.get("speaker")), None)
+        if speaker is None:
+            raise ValueError(
+                f"unknown speaker {req.get('speaker')!r}")
+        session, g2p, stoi, _key = self._load_tts(
+            req["nano_dir"], req["model_path"])
         text = req["text"]
         words = g2p.normalize(text).replace(
             ",", " ,").replace(".", " .").split()

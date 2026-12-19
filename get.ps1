@@ -16,7 +16,14 @@
 #      SHA256SUMS, writes the neugi-mothership launcher,
 #      adds it to your user PATH, and runs doctor;
 #   4. runs the offline keyless demo as a smoke test
-#      (skip with $env:NEUGI_SKIP_SMOKE = "1").
+#      (skip with $env:NEUGI_SKIP_SMOKE = "1");
+#   5. opens the desktop shell in its own console window
+#      so you land in the app (skip with
+#      $env:NEUGI_NO_OPEN = "1"; also skipped in CI and
+#      when output is redirected, so automation never
+#      hangs). The installer also put a shortcut in your
+#      Start Menu (unsigned; opt out with
+#      $env:NEUGI_NO_SHORTCUT = "1").
 #
 # Re-running is safe: the installer is idempotent and keeps
 # a rollback checkpoint. Your data folder is never touched.
@@ -27,7 +34,7 @@
 # Overrides: NEUGI_VERSION (default v0.9.3), NEUGI_REPO
 # (default neugi-lab/mothership), NEUGI_BASE_URL (release
 # download base, for mirrors), NEUGI_EXPECTED_SHA256,
-# NEUGI_SKIP_SMOKE=1.
+# NEUGI_SKIP_SMOKE=1, NEUGI_NO_OPEN=1, NEUGI_NO_SHORTCUT=1.
 #
 # The package is unsigned, so Windows SmartScreen may warn
 # on first run of downloaded files. That warning is about
@@ -99,8 +106,12 @@ try {
         Fail "install.ps1 was not found inside $Archive. Nothing was installed."
     }
 
+    $InstallerArgs = @()
+    if ($env:NEUGI_NO_SHORTCUT -eq "1") {
+        $InstallerArgs += "--no-shortcut"
+    }
     & powershell -NoProfile -ExecutionPolicy Bypass `
-        -File (Join-Path $Pkg "install.ps1")
+        -File (Join-Path $Pkg "install.ps1") @InstallerArgs
     if ($LASTEXITCODE -ne 0) {
         Fail "installer failed with exit code $LASTEXITCODE. Nothing more was run."
     }
@@ -116,9 +127,30 @@ try {
         Write-Host "Smoke test passed."
     }
     Write-Host "Done. Open a new terminal, then:"
+    Write-Host "  neugi-mothership desktop  # desktop shell window"
     Write-Host "  neugi-mothership doctor   # health check"
     Write-Host "  neugi-mothership app      # local app in your browser"
     Write-Host "  neugi-mothership demo     # offline demo, no key"
+    # Auto-open the desktop shell in its own console: a human
+    # running the one-liner lands in the app; automation never
+    # hangs. Guards: NEUGI_NO_OPEN=1, CI=true/1, redirected
+    # output. Start-Process detaches, so this host (irm | iex)
+    # stays alive and returns to its prompt.
+    $AutoOpen = $true
+    if ($env:NEUGI_NO_OPEN -eq "1") { $AutoOpen = $false }
+    if ($env:CI -eq "true" -or $env:CI -eq "1") {
+        $AutoOpen = $false
+    }
+    if ([Console]::IsOutputRedirected) { $AutoOpen = $false }
+    if ($AutoOpen -and (Test-Path $Launcher)) {
+        Write-Host "Opening the desktop shell (NEUGI_NO_OPEN=1 skips this)..."
+        try {
+            Start-Process -FilePath $Launcher `
+                -ArgumentList "desktop"
+        } catch {
+            Write-Host "note: desktop shell did not auto-open; run: $Launcher desktop"
+        }
+    }
 } finally {
     Remove-Item -Recurse -Force $Tmp -ErrorAction SilentlyContinue
 }

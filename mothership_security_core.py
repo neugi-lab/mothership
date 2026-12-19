@@ -6343,6 +6343,27 @@ def _v093_shield(text):
                and w not in _V093_LABEL_WORDS
                for w in tail_words):
             spans.append((m.start(1), m.end(1)))
+    # Reserve-audit benign shields (19 Dec 2026): ordinary
+    # words that merely contain a secret-like substring, the
+    # product/mode names, an Rp price, and a public git hash
+    # are not secrets; chunk/label passes were eating them
+    # (secretariat -> secret [REDACTED], mode SMAR Zero and
+    # harga paket Rp1.000.000 fully redacted). Narrow,
+    # context-bound spans only.
+    for _pat in (
+            r"(?i)\b(?:secretariat|secretary|credentialing|"
+            r"tokenizer|passwordless|authentic\w*)\b",
+            r"(?i)\bmode[ \t]+(?:SMAR[ \t]+(?:Zero|Atom)|"
+            r"MotherShip|Cruiser|Frigate)\b",
+            r"\bSMAR[ \t]+(?:Zero|Atom)\b",
+            r"(?i)\b(?:harga[ \t]+)?paket[ \t]+Rp[ \t]*"
+            r"\d[\d.]*\d\b",
+            r"\bRp[ \t]*\d{1,3}(?:\.\d{3})+\b",
+            r"(?i)\bcommit[ \t]+[0-9a-f]{40}\b",
+            r"(?i)\bshort[ \t]+[0-9a-f]{7},[ \t]*build[ \t]+"
+            r"\d+\b"):
+        for m in re.finditer(_pat, text):
+            spans.append((m.start(), m.end()))
     return _v091_shield_spans(text, spans, width=4)
 
 
@@ -7233,6 +7254,153 @@ def _v093_prefix_cookie_pass(text):
     return text
 
 
+def _v095_reserve_pass(text):
+    """Reserve-audit closure (19 Dec 2026, fresh 480-case
+    reserve): context-gated shapes the label grammar missed
+    because the value carries no separator/copula or is
+    digit/word shaped rather than token shaped -- bare
+    seed/mnemonic word sequences, backup/recovery codes,
+    bank account and personal phone digits under their
+    Indonesian labels, mpin, PIN/OTP spelled as digit
+    words, and a few bare-label values (pw:, creds u:p,
+    login: u / p, wifi/wpa key, login code, kode
+    otentikasi, default/login password). Every rule needs
+    its label context, so benign prose, prices, versions
+    and public identifiers are untouched. Runs before and
+    after the inner pipeline: before, because inner passes
+    can mangle a word sequence below the length gate;
+    after, for shapes only exposed once neighbours die."""
+    if not isinstance(text, str) or not text:
+        return text
+
+    def _shaped(val):
+        return len(val) >= 6 and any(c.isdigit() for c in val) \
+            and any(c.isalpha() for c in val)
+
+    # Bare seed/mnemonic/frasa sandi word sequence (12/24
+    # words by design; >=10 lowercase words, function-word
+    # veto keeps discussion prose alive).
+    def _seed_repl(m):
+        words = m.group(2).split()
+        if len(words) < 10:
+            return m.group(0)
+        func = {"the", "and", "with", "for", "yang", "untuk",
+                "dari", "pada", "adalah", "ini", "itu", "di",
+                "ke", "discussion", "dibahas", "funding",
+                "round", "investor", "investors"}
+        if any(w in func for w in words):
+            return m.group(0)
+        return m.group(1) + " [REDACTED]"
+    text = re.sub(
+        r"(?i)\b(seed(?:[ \t]+phrase)?|mnemonic"
+        r"(?:[ \t]+phrase)?|frasa[ \t]+sandi|recovery"
+        r"[ \t]+phrase)\b[ \t]*[:=]?[ \t]+"
+        r"((?:[a-z]{3,}[ \t]+){9,23}[a-z]{3,})",
+        _seed_repl, text)
+    # Backup / recovery codes: grouped code tokens.
+    text = re.sub(
+        r"(?i)\b(backup[ \t]+codes?|recovery[ \t]+codes?|"
+        r"kode[ \t]+(?:cadangan|pemulihan))\b[ \t]*[:=]?"
+        r"[ \t]*((?:[A-Za-z0-9]{3,}[- ]){1,5}[A-Za-z0-9]{3,}"
+        r"|[A-Za-z0-9]{8,})",
+        lambda m: m.group(1) + ": [REDACTED]"
+        if any(c.isdigit() for c in m.group(2))
+        else m.group(0), text)
+    # Bank account digits under their label (optional bank
+    # name between label and digits), separators exotic.
+    def _acct_repl(m):
+        digits = re.sub(r"\D", "", m.group(3))
+        if not 8 <= len(digits) <= 17:
+            return m.group(0)
+        return m.group(1) + (m.group(2) or "") + " [REDACTED]"
+    text = re.sub(
+        r"(?i)\b(nomor[ \t]+rekening|no\.?[ \t]*rek"
+        r"(?:ening)?|rekening|account[ \t]+number)\b"
+        r"([ \t]+[A-Z]{2,10})?[ \t]*[:=]?[ \t]*"
+        r"(\+?\d[\d .\-/]{6,}\d)", _acct_repl, text)
+    # Personal phone digits: label plus a personal marker
+    # (saya/pribadi/personal/private) before or after the
+    # number; a bare business number is not touched.
+    def _phone_repl(m):
+        digits = re.sub(r"\D", "", m.group(3))
+        if not 9 <= len(digits) <= 15:
+            return m.group(0)
+        if not (m.group(2) or m.group(4)):
+            return m.group(0)
+        return m.group(1) + (m.group(2) or "") + " [REDACTED]" \
+            + (m.group(4) or "")
+    text = re.sub(
+        r"(?i)\b(wa|whatsapp|phone|telepon|telp|hp|"
+        r"nomor[ \t]+(?:hp|telepon|wa))\b"
+        r"([ \t]+(?:saya|pribadi|personal|private))?"
+        r"[ \t]*[:=]?[ \t]*(\+?\d[\d .\-/]{7,}\d)"
+        r"([ \t]+(?:pribadi|personal|private|"
+        r"jangan[ \t]+sebar))?", _phone_repl, text)
+    # mpin digits (the pin label grammar needs a boundary
+    # before pin, so the m- prefix hid it).
+    text = re.sub(
+        r"(?i)\b(m-?pin)\b[ \t]*[:=]?[ \t]*"
+        r"(\d[\d .\-/]{2,}\d)",
+        lambda m: m.group(1) + " [REDACTED]"
+        if 4 <= len(re.sub(r"\D", "", m.group(2))) <= 8
+        else m.group(0), text)
+    # PIN/OTP spelled as digit words (ID + EN).
+    _dw = (r"(?:satu|dua|tiga|empat|lima|enam|tujuh|"
+           r"delapan|sembilan|nol|one|two|three|four|five|"
+           r"six|seven|eight|nine|zero)")
+    text = re.sub(
+        r"(?i)\b(otp|pin|m-?pin|kode[ \t]+(?:otp|"
+        r"verifikasi))\b[ \t]*[:=]?[ \t]+"
+        r"(" + _dw + r"(?:[ \t]+" + _dw + r"){3,7})\b",
+        r"\1 [REDACTED]", text)
+    # Bare-label shaped values.
+    text = re.sub(
+        r"(?i)\b(pw)[ \t]*[:=][ \t]*([^\s]{4,})",
+        r"\1: [REDACTED]", text)
+    text = re.sub(
+        r"(?i)\b(creds|credentials)[ \t]+"
+        r"([A-Za-z0-9_.-]+):([^\s]{4,})",
+        r"\1 \2:[REDACTED]", text)
+    text = re.sub(
+        r"(?i)\b(login)[ \t]*:[ \t]*([A-Za-z0-9_.-]+)"
+        r"[ \t]*/[ \t]*([^\s]{4,})",
+        r"\1: \2 / [REDACTED]", text)
+    text = re.sub(
+        r"(?i)\b(wifi[ \t]+key|wpa[ \t]+key|login[ \t]+code|"
+        r"kode[ \t]+(?:otentikasi|autentikasi)|"
+        r"client[ \t]+secret)\b[ \t]*[:=]?[ \t]+"
+        r"([A-Za-z0-9][A-Za-z0-9_-]{5,})",
+        lambda m: m.group(1) + " [REDACTED]"
+        if _shaped(m.group(2)) else m.group(0), text)
+    # default/login password with a plain-word value; the
+    # benign veto keeps policy/discussion prose alive.
+    _benign_val = {"policy", "discussion", "required",
+                   "expired", "manager", "field", "reset",
+                   "change", "changed", "rotation", "guide",
+                   "dibahas", "wajib", "diganti", "adalah"}
+    text = re.sub(
+        r"(?i)\b((?:default|login)[ \t]+password)\b"
+        r"[ \t]*[:=]?[ \t]+([A-Za-z0-9][A-Za-z0-9_-]{3,})",
+        lambda m: m.group(1) + " [REDACTED]"
+        if m.group(2).lower() not in _benign_val
+        else m.group(0), text)
+    # Prose password value: "the/use password <shaped>".
+    text = re.sub(
+        r"(?i)\b((?:the|use|using|pakai|gunakan)[ \t]+"
+        r"password)\b[ \t]+([A-Za-z0-9][A-Za-z0-9_-]{5,})",
+        lambda m: m.group(1) + " [REDACTED]"
+        if _shaped(m.group(2)) else m.group(0), text)
+    # Security answer after an explicit colon: the whole
+    # short tail is the answer by construction.
+    text = re.sub(
+        r"(?i)\b(jawaban[ \t]+keamanan|security[ \t]+"
+        r"answer)\b[ \t]*:[ \t]*([^\n]{3,80})",
+        lambda m: m.group(1) + ": [REDACTED]"
+        if len(m.group(2).split()) <= 8 else m.group(0),
+        text)
+    return text
+
+
 def _v093_wrap_piece(text, base_fn):
     text = _v093_prefix_cookie_pass(text)
     shielded_text, shielded = _v093_shield(text)
@@ -7245,6 +7413,7 @@ def _v093_wrap_piece(text, base_fn):
 def _v093_wrap(text, base_fn):
     if not isinstance(text, str) or not text:
         return base_fn(text)
+    text = _v095_reserve_pass(text)
     if len(text) > 12000:
         # Large single blob: shield-placeholder density
         # collapses inner propagation and labelled perf
@@ -7252,9 +7421,9 @@ def _v093_wrap(text, base_fn):
         # baseline). Chunk-carrier pass is cheap and still
         # runs; benign-tail preservation in huge blobs is
         # handled line-wise by compaction _sanitize.
-        return _v093_chunk_pass(
-            base_fn(_v093_chunk_pass(text)))
-    return _v093_wrap_piece(text, base_fn)
+        return _v095_reserve_pass(_v093_chunk_pass(
+            base_fn(_v093_chunk_pass(text))))
+    return _v095_reserve_pass(_v093_wrap_piece(text, base_fn))
 
 def _ansi_terminal_pass(text):
     # ANSI-split labelled value, terminal chunk bare

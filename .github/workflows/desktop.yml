@@ -1,0 +1,80 @@
+# Native desktop shell (Tauri v2) builds, unsigned.
+#
+# Builds the src-tauri shell on Linux, macOS, and Windows and
+# uploads the bundles as workflow artifacts. There is no code
+# signing and no Apple notarization yet (deferred; see
+# docs/DESKTOP.md), so SmartScreen/Gatekeeper will warn, and
+# nothing here publishes a release: artifacts only, even on a
+# tag. The shell spawns the installed Python app server at
+# runtime; it does not embed Python.
+name: desktop
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            args: ""
+          - os: macos-latest
+            args: "--target universal-apple-darwin"
+          - os: windows-latest
+            args: ""
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux webview dependencies
+        if: matrix.os == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libappindicator3-dev \
+            librsvg2-dev \
+            patchelf
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.os == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Build unsigned desktop bundles
+        uses: tauri-apps/tauri-action@v0
+        env:
+          # No signing identity is configured anywhere in this
+          # workflow; the artifacts are unsigned on purpose
+          # until signing is set up (docs/DESKTOP.md).
+          TAURI_SIGNING_PRIVATE_KEY: ""
+        with:
+          projectPath: src-tauri
+          args: ${{ matrix.args }}
+          uploadWorkflowArtifacts: true
+          workflowArtifactNamePattern: "neugi-mothership-desktop-[platform]-[arch]-[bundle]"
+
+      - name: Upload bundles (belt and braces)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: neugi-mothership-desktop-${{ matrix.os }}
+          if-no-files-found: ignore
+          path: |
+            src-tauri/target/**/bundle/**/*.AppImage
+            src-tauri/target/**/bundle/**/*.deb
+            src-tauri/target/**/bundle/**/*.dmg
+            src-tauri/target/**/bundle/**/*.app
+            src-tauri/target/**/bundle/**/*.msi
+            src-tauri/target/**/bundle/**/*-setup.exe

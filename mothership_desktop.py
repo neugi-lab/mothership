@@ -11,18 +11,22 @@ like its own desktop app instead of a tab in the user's browser.
 When no Chromium-family browser is found it falls back to the
 default browser and says so.
 
-What this is NOT: not Electron, not Tauri, not a native IDE, not
-signed or notarized. It adds no dependency beyond the Python
-standard library and the browser the user already has. The honest
-claim for the submission package is "desktop shell over the local
-workspace", never "native desktop IDE". See DESKTOP.md.
+What this is NOT: not a native IDE, not signed or notarized. It
+adds no dependency beyond the Python standard library and the
+browser the user already has. A separate Tauri v2 shell lives in
+src-tauri/ and is built unsigned by CI (see docs/DESKTOP.md); this
+module is the shell that works today on every OS from the Python
+install alone. The honest claim is "desktop shell over the local
+workspace", never "native desktop IDE".
 
 Usage:
   python3 mothership_desktop.py                 # open the window
   python3 mothership_desktop.py --workspace .   # with the editor
   python3 mothership_desktop.py --check         # doctor-style probe
   python3 mothership_desktop.py --dry-run       # print the plan, launch nothing
+  python3 mothership_desktop.py --detach        # open detached, return at once
   python3 mothership_desktop.py shortcut --out DIR   # OS shortcut files
+  python3 mothership_desktop.py install-shortcut     # shortcut, standard OS place
 
 Security posture is inherited, not weakened: the server still binds
 loopback only, every API call still needs the per-run token printed
@@ -220,6 +224,13 @@ def check(home=None, system=None, which=shutil.which, exists=None):
                                  exists=exists)
     icons = {name: (here / "assets" / name).is_file() for name in (
         "neugi-mothership-icon-512.png", "favicon.ico")}
+    try:
+        target = shortcut_target(system=system)
+        shortcut = {"path": str(target["path"]),
+                    "kind": target["kind"],
+                    "installed": target["path"].exists()}
+    except ValueError:
+        shortcut = None
     return {
         "app": APP_NAME,
         "python": platform.python_version(),
@@ -228,6 +239,15 @@ def check(home=None, system=None, which=shutil.which, exists=None):
         "browser": browser,
         "window": kind or "default-browser-fallback",
         "icons": icons,
+        "shortcut": shortcut,
+        "tauri_shell": {
+            "scaffold": (here / "src-tauri" / "tauri.conf.json")
+            .is_file(),
+            "built_here": False,
+            "note": "native Tauri binaries are built unsigned "
+                    "by CI (.github/workflows/desktop.yml); "
+                    "signing/notarization deferred",
+        },
         "home": str(pathlib.Path(home).expanduser()
                     if home else default_home()),
         "native_ide": False,
@@ -266,24 +286,13 @@ def shortcut_files(out_dir, package_dir=None, python=None,
     icon = package / "assets" / "neugi-mothership-icon-512.png"
     written = []
     if system == "Linux":
-        entry = (
-            "[Desktop Entry]\n"
-            "Type=Application\n"
-            f"Name={APP_NAME}\n"
-            "Comment=Local agent workspace desktop shell "
-            "(loopback, unsigned)\n"
-            f'Exec="{python}" "{shell_py}"\n'
-            f"Icon={icon}\n"
-            "Terminal=false\n"
-            "Categories=Development;\n"
-            "StartupWMClass=NeuGI MotherShip\n")
         written.append(_write_new(
-            out / "neugi-mothership.desktop", entry, force))
+            out / "neugi-mothership.desktop",
+            _linux_entry(python, shell_py, icon), force))
     elif system == "Windows":
-        bat = ("@echo off\r\n"
-               f'"{python}" "{shell_py}" %*\r\n')
         written.append(_write_new(
-            out / "NeuGI MotherShip.bat", bat, force))
+            out / "NeuGI MotherShip.bat",
+            _windows_bat(python, shell_py), force))
         ps1 = (
             "# Creates a Start Menu shortcut for NeuGI MotherShip.\n"
             "# Unsigned desktop shell; SmartScreen may warn.\n"
@@ -298,24 +307,9 @@ def shortcut_files(out_dir, package_dir=None, python=None,
         written.append(_write_new(
             out / "install-start-menu-shortcut.ps1", ps1, force))
     elif system == "Darwin":
-        app = out / "NeuGI MotherShip.app"
-        plist = (
-            '<?xml version="1.0" encoding="UTF-8"?>\n'
-            '<plist version="1.0"><dict>\n'
-            "<key>CFBundleName</key><string>NeuGI MotherShip</string>\n"
-            "<key>CFBundleIdentifier</key>"
-            "<string>com.neugi.mothership</string>\n"
-            "<key>CFBundleExecutable</key><string>launcher</string>\n"
-            "<key>CFBundlePackageType</key><string>APPL</string>\n"
-            "</dict></plist>\n")
-        launcher = ("#!/bin/sh\n"
-                    f'exec "{python}" "{shell_py}" "$@"\n')
-        written.append(_write_new(
-            app / "Contents" / "Info.plist", plist, force))
-        path = _write_new(
-            app / "Contents" / "MacOS" / "launcher", launcher, force)
-        path.chmod(0o755)
-        written.append(path)
+        written.extend(_write_mac_bundle(
+            out / "NeuGI MotherShip.app", package, python,
+            shell_py, force))
     else:
         raise ValueError(f"unsupported system for shortcuts: {system}")
     note = (
@@ -327,6 +321,228 @@ def shortcut_files(out_dir, package_dir=None, python=None,
     written.append(_write_new(out / "DESKTOP-SHORTCUT.txt", note,
                               force))
     return written
+
+
+def shortcut_target(system=None, home=None, environ=None):
+    """Standard per-user shortcut location for this OS.
+
+    Linux: XDG applications folder. Windows: Start Menu Programs
+    (a real .lnk when PowerShell COM is available). macOS: the
+    per-user ~/Applications bundle folder. ``home``/``environ``
+    are test seams; production reads the real home/environment.
+    Returns {"path", "kind", "system"}; creates nothing.
+    """
+    system = system or platform.system()
+    environ = os.environ if environ is None else environ
+    home = pathlib.Path(home).expanduser() if home \
+        else pathlib.Path.home()
+    if system == "Linux":
+        xdg = environ.get("XDG_DATA_HOME", "").strip()
+        base = pathlib.Path(xdg).expanduser() if xdg \
+            else home / ".local" / "share"
+        return {"path": base / "applications"
+                / "neugi-mothership.desktop",
+                "kind": "xdg-desktop-entry", "system": system,
+                "icon_dir": base / "icons" / "hicolor"
+                / "512x512" / "apps"}
+    if system == "Windows":
+        appdata = environ.get("APPDATA", "").strip()
+        base = pathlib.Path(appdata) if appdata \
+            else home / "AppData" / "Roaming"
+        return {"path": base / "Microsoft" / "Windows"
+                / "Start Menu" / "Programs"
+                / "NeuGI MotherShip.lnk",
+                "kind": "start-menu-lnk", "system": system}
+    if system == "Darwin":
+        return {"path": home / "Applications"
+                / "NeuGI MotherShip.app",
+                "kind": "macos-app-bundle", "system": system}
+    raise ValueError(f"unsupported system for shortcuts: {system}")
+
+
+def _linux_entry(python, shell_py, icon):
+    return (
+        "[Desktop Entry]\n"
+        "Type=Application\n"
+        f"Name={APP_NAME}\n"
+        "Comment=Local agent workspace desktop shell "
+        "(loopback, unsigned)\n"
+        f'Exec="{python}" "{shell_py}"\n'
+        f"Icon={icon}\n"
+        "Terminal=false\n"
+        "Categories=Development;\n"
+        "StartupWMClass=NeuGI MotherShip\n")
+
+
+def _windows_bat(python, shell_py):
+    return f'@echo off\r\n"{python}" "{shell_py}" %*\r\n'
+
+
+def _write_mac_bundle(app, package, python, shell_py, force):
+    """Unsigned .app bundle: plist, launcher, icon when present."""
+    written = []
+    icon_src = package / "assets" / "neugi-mothership-icon-512.png"
+    icon_key = ""
+    if icon_src.is_file():
+        icon_key = ("<key>CFBundleIconFile</key>"
+                    "<string>icon.png</string>\n")
+    plist = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<plist version="1.0"><dict>\n'
+        "<key>CFBundleName</key><string>NeuGI MotherShip</string>\n"
+        "<key>CFBundleDisplayName</key>"
+        "<string>NeuGI MotherShip</string>\n"
+        "<key>CFBundleIdentifier</key>"
+        "<string>com.neugi.mothership</string>\n"
+        "<key>CFBundleExecutable</key><string>launcher</string>\n"
+        "<key>CFBundlePackageType</key><string>APPL</string>\n"
+        "<key>CFBundleShortVersionString</key>"
+        "<string>0.9.3</string>\n"
+        "<key>NSHighResolutionCapable</key><true/>\n"
+        f"{icon_key}"
+        "</dict></plist>\n")
+    launcher = ("#!/bin/sh\n"
+                f'exec "{python}" "{shell_py}" "$@"\n')
+    written.append(_write_new(
+        app / "Contents" / "Info.plist", plist, force))
+    path = _write_new(
+        app / "Contents" / "MacOS" / "launcher", launcher, force)
+    path.chmod(0o755)
+    written.append(path)
+    if icon_src.is_file():
+        icon_dst = app / "Contents" / "Resources" / "icon.png"
+        icon_dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(icon_src, icon_dst)
+        written.append(icon_dst)
+    return written
+
+
+def install_shortcut(package_dir=None, python=None, system=None,
+                     home=None, environ=None, which=shutil.which,
+                     runner=None):
+    """Install the shortcut where the OS expects it, idempotently.
+
+    Overwrites our own previous shortcut (reinstall/upgrade must
+    repoint it at the new app folder). Windows prefers a real
+    Start Menu .lnk created through PowerShell COM, with the
+    paths passed as environment variables so they are data, never
+    script text; when PowerShell is missing or the COM call
+    fails, it falls back to a .bat in the same Start Menu folder
+    and says so in the report. ``runner``/``which`` are test
+    seams. Raises OSError/ValueError on real failure; callers
+    (the installer) turn that into a warning, never a failed
+    install.
+    """
+    package = pathlib.Path(package_dir).expanduser() \
+        if package_dir else pathlib.Path(__file__).resolve().parent
+    python = python or sys.executable
+    target = shortcut_target(system=system, home=home,
+                             environ=environ)
+    system = target["system"]
+    shell_py = package / "mothership_desktop.py"
+    icon = package / "assets" / "neugi-mothership-icon-512.png"
+    if system == "Linux":
+        icon_value = str(icon)
+        written = []
+        if icon.is_file():
+            icon_dst = target["icon_dir"] / "neugi-mothership.png"
+            icon_dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(icon, icon_dst)
+            written.append(icon_dst)
+            icon_value = str(icon_dst)
+        entry = _write_new(
+            target["path"],
+            _linux_entry(python, shell_py, icon_value), force=True)
+        entry.chmod(0o755)
+        written.append(entry)
+        return {"path": str(entry), "kind": target["kind"],
+                "system": system, "signed": False,
+                "written": [str(p) for p in written]}
+    if system == "Darwin":
+        written = _write_mac_bundle(
+            target["path"], package, python, shell_py, force=True)
+        return {"path": str(target["path"]), "kind": target["kind"],
+                "system": system, "signed": False,
+                "written": [str(p) for p in written]}
+    # Windows
+    link = target["path"]
+    link.parent.mkdir(parents=True, exist_ok=True)
+    powershell = which("powershell") or which("pwsh")
+    if powershell:
+        script = (
+            "$shell = New-Object -ComObject WScript.Shell; "
+            "$link = $shell.CreateShortcut("
+            "$env:NEUGI_SHORTCUT_PATH); "
+            "$link.TargetPath = $env:NEUGI_SHORTCUT_PYTHON; "
+            "$link.Arguments = '\"' + "
+            "$env:NEUGI_SHORTCUT_SCRIPT + '\"'; "
+            "$link.IconLocation = $env:NEUGI_SHORTCUT_ICON; "
+            "$link.Description = 'NeuGI MotherShip desktop "
+            "shell (loopback, unsigned)'; "
+            "$link.Save()")
+        env = dict(os.environ)
+        env.update({
+            "NEUGI_SHORTCUT_PATH": str(link),
+            "NEUGI_SHORTCUT_PYTHON": str(python),
+            "NEUGI_SHORTCUT_SCRIPT": str(shell_py),
+            "NEUGI_SHORTCUT_ICON": str(
+                package / "assets" / "favicon.ico"),
+        })
+        run = runner or (lambda argv, env: subprocess.run(
+            argv, env=env, capture_output=True, text=True,
+            timeout=60))
+        try:
+            proc = run([powershell, "-NoProfile",
+                        "-NonInteractive", "-Command", script],
+                       env)
+            if proc.returncode == 0 and link.is_file():
+                return {"path": str(link),
+                        "kind": "start-menu-lnk",
+                        "system": system, "signed": False,
+                        "written": [str(link)]}
+        except (OSError, subprocess.TimeoutExpired):
+            pass  # fall through to the .bat fallback below
+    bat = _write_new(link.with_suffix(".bat"),
+                     _windows_bat(python, shell_py), force=True)
+    return {"path": str(bat), "kind": "start-menu-bat-fallback",
+            "system": system, "signed": False,
+            "written": [str(bat)],
+            "note": "PowerShell COM shortcut unavailable; "
+                    "Start Menu .bat launcher written instead"}
+
+
+def open_detached(package_dir=None, python=None, system=None,
+                  popen=None, extra_args=()):
+    """Open the desktop shell detached; return its pid at once.
+
+    The child keeps the caller's stdout on POSIX (and gets its
+    own console on Windows) so the per-run token the shell
+    prints once stays visible to the user; it is never written
+    to a log file. stdin is closed so a piped one-liner
+    (curl | sh) cannot feed the child. The installer/get script
+    exits immediately; the shell keeps serving until its window
+    process is stopped with Ctrl-C in that terminal/console.
+    ``popen`` is a test seam.
+    """
+    package = pathlib.Path(package_dir).expanduser() \
+        if package_dir else pathlib.Path(__file__).resolve().parent
+    python = python or sys.executable
+    system = system or platform.system()
+    command = [str(python),
+               str(package / "mothership_desktop.py"),
+               *extra_args]
+    kwargs = {"stdin": subprocess.DEVNULL, "close_fds": True}
+    if system == "Windows":
+        kwargs["creationflags"] = getattr(
+            subprocess, "CREATE_NEW_CONSOLE", 0x00000010) \
+            | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP",
+                      0x00000200)
+    else:
+        kwargs["start_new_session"] = True
+    spawn = popen or subprocess.Popen
+    proc = spawn(command, **kwargs)
+    return {"pid": proc.pid, "command": command,
+            "detached": True, "signed": False}
 
 
 def main(argv=None):
@@ -347,12 +563,30 @@ def main(argv=None):
                              "nothing")
     parser.add_argument("--dry-run", action="store_true",
                         help="print the launch plan as JSON")
+    parser.add_argument("--detach", action="store_true",
+                        help="open the shell detached and return "
+                             "at once (installer auto-open); the "
+                             "token prints in this terminal, or "
+                             "its own console on Windows")
     sub = parser.add_subparsers(dest="command")
     sc = sub.add_parser("shortcut",
-                        help="write OS shortcut files")
+                        help="write OS shortcut files to a folder")
     sc.add_argument("--out", required=True)
     sc.add_argument("--force", action="store_true")
+    sub.add_parser(
+        "install-shortcut",
+        help="install the shortcut in the standard OS place "
+             "(Linux applications menu, Windows Start Menu, "
+             "macOS ~/Applications; unsigned)")
     args = parser.parse_args(argv)
+    if args.command == "install-shortcut":
+        try:
+            report = install_shortcut()
+        except (OSError, ValueError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        print(json.dumps(report, indent=1))
+        return 0
     if args.command == "shortcut":
         try:
             written = shortcut_files(args.out, force=args.force)
@@ -369,6 +603,20 @@ def main(argv=None):
         print(json.dumps(plan(home=args.home,
                               workspace=args.workspace,
                               port=args.port), indent=1))
+        return 0
+    if args.detach:
+        extra = []
+        if args.home:
+            extra += ["--home", args.home]
+        if args.workspace:
+            extra += ["--workspace", args.workspace]
+        if args.port:
+            extra += ["--port", str(args.port)]
+        report = open_detached(extra_args=extra)
+        print(f"{APP_NAME} desktop shell opening detached "
+              f"(pid {report['pid']}); its URL and one-time "
+              "local token print here next. Unsigned shell, "
+              "loopback only.", flush=True)
         return 0
     report = launch(home=args.home, workspace=args.workspace,
                     port=args.port, seconds=args.seconds)

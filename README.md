@@ -33,7 +33,13 @@ irm https://raw.githubusercontent.com/neugi-lab/mothership/main/get.ps1 | iex
 
 No administrator rights. The installer downloads the pinned v0.9.3
 release archive, verifies its SHA-256 checksum, installs per-user,
-runs a health check, and finishes with an offline smoke test.
+runs a health check, finishes with an offline smoke test, installs a
+desktop shortcut with the MotherShip icon (applications menu on Linux,
+Start Menu on Windows, `~/Applications` on macOS), and opens the app
+window for you. Set `NEUGI_NO_OPEN=1` to skip auto-open (CI and
+non-terminal runs skip it automatically) or `NEUGI_NO_SHORTCUT=1` to
+skip the shortcut. Later launches: the shortcut, or
+`neugi-mothership desktop`.
 Re-running is safe: installs are idempotent, your data folder is
 never touched, and uninstall keeps your data unless you purge it.
 
@@ -109,7 +115,9 @@ drawer, so the main view stays clean on desktop and mobile alike.
   options when a decision is yours to make
 - Workspace files, terminal, and browser control behind the approval
   gate, with race-safe writes and idempotent dispatch
-- Voice in and out, with local speech models and barge-in
+- Voice in and out (experimental, off by default), tap-to-talk with
+  local speech models when a voice pack is installed, browser
+  fallback otherwise
 - Per-lane model and key selection (BYOK), keys in a local vault
 - Secret redaction on everything that leaves the machine
 - Doctor, clean install, rollback checkpoint, and uninstall that
@@ -150,6 +158,7 @@ verified by the installer file by file.
 | `mothership_snap/` | Snap reflex layer: routing, redaction, approval |
 | `mothership_trust/` | Authority, approvals, firewall, citations, ledger |
 | `mothership_app/` | App server, chat transport, Wingman lanes, voice |
+| `src-tauri/` | Tauri v2 native shell (built unsigned by CI, see docs/DESKTOP.md) |
 | `mothership_gateway/` | Gateway, settings, proof certificates |
 | `mothership_connectors/` | Connector runtime, MCP OAuth, webhooks |
 | `mothership_surfaces/` | Cards, feed, library, memory search, persona, spaces |

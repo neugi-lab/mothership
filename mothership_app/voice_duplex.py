@@ -105,7 +105,10 @@ def _expand_number(tok):
         return num_words(int(a)) + " koma " + " ".join(
             _ONES[int(d)] for d in b)
     if tok.isdigit():
-        if len(tok) >= 7:
+        # Long digit runs (phone / ID) and leading-zero runs
+        # (codes, PINs) read per digit: "007" is not "tujuh".
+        if len(tok) >= 7 or (len(tok) > 1
+                             and tok.startswith("0")):
             return " ".join(_ONES[int(d)] for d in tok)
         return num_words(int(tok))
     return tok
@@ -211,9 +214,13 @@ def normalize_for_tts(text):
                       m.group(2).replace(".", " dot ")),
                   text, flags=re.I)
     text = _expand_dates(text)
+    # email / phone plus: symbols g2p cannot speak
+    text = re.sub(r"(?<=\w)@(?=\w)", " at ", text)
+    text = re.sub(r"\+(?=\d)", "plus ", text)
     # version v0.9.3 -> versi nol titik sembilan titik tiga
+    # (a preceding "versi" is consumed, never doubled)
     text = re.sub(
-        r"\bv(\d+(?:\.\d+){1,3})\b",
+        r"\b(?:versi\s+)?v(\d+(?:\.\d+){1,3})\b",
         lambda m: "versi " + " titik ".join(
             num_words(int(p)) for p in m.group(1).split(".")),
         text, flags=re.I)
@@ -233,16 +240,33 @@ def normalize_for_tts(text):
     text = re.sub(
         r"(?i)\brp\.?\s*(\d{1,3}(?:\.\d{3})+(?:,\d+)?|"
         r"\d+(?:,\d+)?)(\s+(?:ribu|juta|miliar|triliun)\b)?"
-        r"(?:\s*,(?!\d))?",
+        r"(?:\s+rupiah\b)?(?:\s*,(?!\d))?",
         lambda m: _expand_number(m.group(1)) +
         (m.group(2) or "") + " rupiah", text)
-    text = re.sub(r"\$\s*(\d[\d.,]*)",
-                  lambda m: _expand_number(
-                      m.group(1).rstrip(".,")) + " dolar", text)
+
+    def _dollars(m):
+        tok = m.group(1).rstrip(".,")
+        # US grouping $1,500 / $1,500.25 is thousands, not
+        # an Indonesian decimal comma.
+        us = re.fullmatch(r"(\d{1,3}(?:,\d{3})+)(?:\.(\d+))?",
+                          tok)
+        if us:
+            words = num_words(int(us.group(1).replace(
+                ",", "")))
+            if us.group(2) and set(us.group(2)) != {"0"}:
+                words += " koma " + " ".join(
+                    _ONES[int(d)] for d in us.group(2))
+            return words + " dolar"
+        return _expand_number(tok) + " dolar"
+    text = re.sub(r"\$\s*(\d[\d.,]*)(?:\s+dolar\b)?",
+                  _dollars, text)
     # ordinal + range + fraction before plain numbers
-    text = re.sub(r"\bke-(\d+)\b",
-                  lambda m: "ke" + num_words(int(m.group(1))),
-                  text, flags=re.I)
+    text = re.sub(
+        r"\bke-(\d+)\b",
+        lambda m: ("ke" + num_words(int(m.group(1)))
+                   if int(m.group(1)) < 20
+                   else "ke " + num_words(int(m.group(1)))),
+        text, flags=re.I)
     text = re.sub(r"\b(\d+)\s*[-–]\s*(\d+)\b",
                   lambda m: "%s sampai %s" % (
                       num_words(int(m.group(1))),
@@ -254,6 +278,25 @@ def normalize_for_tts(text):
     text = re.sub(r"(\d[\d.,]*)\s*%",
                   lambda m: _expand_number(
                       m.group(1).rstrip(".,")) + " persen", text)
+    # dotted groups without a v (IP, bare version): read
+    # group by group, never as thousand groups
+    def _dotted(m):
+        tok = m.group(0)
+        if re.fullmatch(r"\d{1,3}(?:\.\d{3})+", tok):
+            return tok  # thousand groups, expanded below
+        return " titik ".join(
+            _expand_number(p) for p in tok.split("."))
+    text = re.sub(r"\b\d+(?:\.\d+){2,}\b", _dotted, text)
+    # English decimal dot 3.5 / 0.95 (1-2 digits after the
+    # dot; 1.500 stays an Indonesian thousand group, and
+    # 14.59 was already read as a clock above)
+    text = re.sub(
+        r"\b(\d+)\.(\d{1,2})\b",
+        lambda m: num_words(int(m.group(1))) + " koma " +
+        " ".join(_ONES[int(d)] for d in m.group(2)), text)
+    # minus sign: ranges/dates/ordinals are already expanded,
+    # so a dash glued to a number here is a negative
+    text = re.sub(r"(?<![\w])[-–](?=\d)", "minus ", text)
     text = re.sub(r"\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d+,\d+|\d+",
                   lambda m: _expand_number(m.group(0)), text)
     for pat, rep in _ABBR:
@@ -397,6 +440,7 @@ class EnergyVAD:
         self._above = self._below = 0
         self._t_ms = 0
         self._speech_start = None
+        self._buf = b""  # partial frame carried across feeds
 
     def threshold_db(self):
         base = max(-50.0, self.noise_db + 12.0)
@@ -406,8 +450,13 @@ class EnergyVAD:
         """Return list of (event, t_ms): speech_start,
         speech_end, barge_in."""
         events = []
-        n = len(pcm16) // 2
-        samples = struct.unpack("<%dh" % n, pcm16[:n * 2])
+        # Buffer partial frames: a caller feeding 10 ms
+        # frames must not have every frame silently dropped.
+        data = self._buf + bytes(pcm16 or b"")
+        usable = len(data) - (len(data) % (self.frame * 2))
+        self._buf = data[usable:]
+        n = usable // 2
+        samples = struct.unpack("<%dh" % n, data[:usable])
         for i in range(0, n - self.frame + 1, self.frame):
             db = _rms_dbfs(samples[i:i + self.frame])
             self._t_ms += self.frame_ms
@@ -454,17 +503,43 @@ def wav_energy_gate(data):
             raw = w.readframes(frames)
     except (wave.Error, EOFError, OSError):
         return None
-    if width != 2 or not raw:
+    if width not in (1, 2, 3, 4) or not raw or sr <= 0 \
+            or ch <= 0:
         return None
-    n = len(raw) // 2
-    samples = struct.unpack("<%dh" % n, raw[:n * 2])
+    # Decode every PCM width to int16 scale; an unparseable
+    # width used to return None and bypass the gate entirely.
+    if width == 1:  # unsigned 8-bit
+        flat = [(b - 128) * 256 for b in raw]
+    elif width == 2:
+        n = len(raw) // 2
+        flat = list(struct.unpack("<%dh" % n, raw[:n * 2]))
+    elif width == 3:
+        flat = [int.from_bytes(raw[i:i + 3], "little",
+                                signed=True) >> 8
+                for i in range(0, len(raw) - 2, 3)]
+    else:
+        n = len(raw) // 4
+        flat = [s >> 16 for s in struct.unpack(
+            "<%di" % n, raw[:n * 4])]
     if ch > 1:
-        samples = samples[::ch]
+        # Loudest channel per sample frame: taking channel 0
+        # only gated speech on the other channel as silence,
+        # and averaging penalises single-channel speech 6 dB.
+        # This is an energy gate, not a mixdown for listening.
+        usable = len(flat) - (len(flat) % ch)
+        samples = [max(flat[i:i + ch], key=abs)
+                   for i in range(0, usable, ch)]
+    else:
+        samples = flat
+    if not samples:
+        return None
     frame = max(1, sr // 50)  # 20 ms
     dbs = [_rms_dbfs(samples[i:i + frame])
            for i in range(0, len(samples) - frame + 1, frame)]
     if not dbs:
-        return None
+        # Parseable but shorter than one frame: a transient,
+        # gated as silence instead of bypassing to Whisper.
+        dbs = [_rms_dbfs(samples)]
     ordered = sorted(dbs)
     pct = lambda q: ordered[min(len(ordered) - 1,
                                  int(q * len(ordered)))]
@@ -529,18 +604,24 @@ def hallucination_gate(text, vad=None, segments=None):
         vad.get("is_silence")
         or vad.get("speech_frame_pct", 100) < 8.0
         or vad.get("rms_dbfs", 0) < -45.0)
+    def _num(seg, key):
+        value = seg.get(key, 0)
+        return value if isinstance(value, (int, float)) \
+            and not isinstance(value, bool) else 0
     dropped, kept = [], []
     if segments:
         for seg in segments:
+            if not isinstance(seg, dict):
+                continue
             seg_text = (seg.get("text") or "").strip()
             if not seg_text:
                 continue
             why = None
-            if seg.get("no_speech_prob", 0) > 0.6:
+            if _num(seg, "no_speech_prob") > 0.6:
                 why = "no_speech_prob"
-            elif seg.get("avg_logprob", 0) < -1.0:
+            elif _num(seg, "avg_logprob") < -1.0:
                 why = "avg_logprob"
-            elif seg.get("compression_ratio", 0) > 2.4:
+            elif _num(seg, "compression_ratio") > 2.4:
                 why = "compression_ratio"
             elif weak_audio and seg_text.lower().strip(
                     " .!?") in _HALLUCINATIONS:
@@ -559,7 +640,14 @@ def hallucination_gate(text, vad=None, segments=None):
     words = result.lower().split()
     if len(words) >= 6:
         top = max(words.count(w) for w in set(words))
-        if top / len(words) > 0.5:
+        # Exact phrase loops ("terima kasih" x6) keep every
+        # word at 50% and slipped past the single-token rule.
+        phrase_loop = any(
+            len(words) % size == 0
+            and len(words) // size >= 3
+            and words == words[:size] * (len(words) // size)
+            for size in (2, 3, 4))
+        if top / len(words) > 0.5 or phrase_loop:
             dropped.append({"text": result,
                             "reason": "token_loop"})
             result = ""
@@ -568,9 +656,25 @@ def hallucination_gate(text, vad=None, segments=None):
 
 
 # --- Duplex session: race/cancel + transcript gate ----------
+# Word-boundary stems, not substrings: "payment / sender /
+# buyer / pushback" are conversation, while Indonesian
+# suffixes (kirimkan, hapuskan, bayarkan) and prefixed forms
+# (mengirim, dikirim) are commands. False positives only
+# cost a confirmation prompt; false negatives cost the guard.
+_RISKY_RE = re.compile(
+    r"\b(?:delete|remove|send|pay|transfer|wire|remit|"
+    r"withdraw|buy|sell|deploy|publish|post|submit|push|"
+    r"merge|format|rm|"
+    r"(?:mengirim|menghapus|membeli|membayar|mentransfer|"
+    r"memposting|mengunggah|menarik|menjual|"
+    r"(?:di)?(?:kirim|bayar|hapus|beli|transfer|posting|"
+    r"unggah|tarik|jual))(?:kan|lah|i)?)\b",
+    re.I)
 RISKY = ("hapus", "delete", "kirim", "send", "bayar", "pay",
-         "deploy", "publish", "submit", "rm ", "format",
-         "transfer", "beli", "buy", "push", "merge")
+         "deploy", "publish", "submit", "rm", "format",
+         "transfer", "beli", "buy", "push", "merge", "jual",
+         "tarik", "unggah", "posting", "wire", "withdraw",
+         "remove", "sell", "post")
 
 
 class DuplexSession:
@@ -614,6 +718,25 @@ class DuplexSession:
             return {"state": self.state,
                     "generation": self.generation}
 
+    def finish(self, generation):
+        """Speaking session ended (or failed): back to idle,
+        but only if this generation is still current. A
+        barge-in in between keeps its listening state."""
+        with self._lock:
+            if generation == self.generation and \
+                    self.state == "speaking":
+                self.state = "idle"
+            return {"state": self.state,
+                    "generation": self.generation}
+
+    def plan(self):
+        """Reserve a generation for a chunk plan without
+        claiming to speak: planning is not speaking, and a
+        plan the client abandons must not stick the state."""
+        with self._lock:
+            self.generation += 1
+            return self.generation
+
     def on_partial(self, text):
         with self._lock:
             self.partial = text or ""
@@ -621,8 +744,8 @@ class DuplexSession:
 
     @staticmethod
     def gate_transcript(text):
-        low = " " + (text or "").lower() + " "
-        risky = [v.strip() for v in RISKY if v in low]
+        risky = sorted({m.group(0).lower() for m in
+                        _RISKY_RE.finditer(text or "")})
         return {"text": (text or "").strip(),
                 "auto_dispatch": False,
                 "savant_context_check_required": True,

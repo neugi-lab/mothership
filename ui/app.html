@@ -1641,6 +1641,9 @@ document.addEventListener("change", e=>{
     el.type==="checkbox"?el.checked:el.value;
   if(el.dataset.setting==="language"){
     applyLanguage();renderSettings();}
+  if((el.dataset.setting==="experimental_voice_control"||
+      el.dataset.setting==="voice_replies")&&
+     !state.settings[el.dataset.setting])stopVoiceLocal();
   renderCards();
   persistSetting(el.dataset.setting).then(r=>{
     settingsSaveInFlight.delete(settingKey);
@@ -2472,6 +2475,16 @@ $("#memory-form").addEventListener("submit", async e=>{
     toast("Memory saved for recall.");}
   catch(err){toast(err.message);}});
 let voiceStatusCache=null,voiceRecorder=null,voiceChunks=[];
+let voiceStarting=false,voiceRec=null;
+function insertTranscript(text){
+  /* Append to the draft, never clobber what the human
+     typed while transcription was running; an empty
+     (silence-gated) transcript changes nothing. */
+  const box=$("#composer-text"),heard=String(text||"").trim();
+  if(!heard)return false;
+  box.value=box.value.trim()?box.value.replace(/\s+$/,"")+
+    " "+heard:heard;
+  return true;}
 async function loadVoiceStatus(){
   if(!localConnected)return null;
   try{voiceStatusCache=await api("/api/voice",null,null,30000);}
@@ -2484,6 +2497,11 @@ $("#voice-btn").addEventListener("click",async ()=>{
     "nothing was recorded.");return;}
   if(voiceRecorder&&voiceRecorder.state==="recording"){
     voiceRecorder.stop();return;}
+  if(voiceRec){voiceRec.stop();return;}
+  if(voiceStarting)return; /* double-tap: one mic stream */
+  voiceStarting=true;
+  try{await startVoiceInput();}finally{voiceStarting=false;}});
+async function startVoiceInput(){
   if(voiceAudio||("speechSynthesis" in window&&
      speechSynthesis.speaking)){bargeInVoice();}
   const status=await loadVoiceStatus();
@@ -2498,10 +2516,16 @@ $("#voice-btn").addEventListener("click",async ()=>{
       voiceRecorder=new MediaRecorder(stream);
       voiceRecorder.ondataavailable=e=>{
         if(e.data.size)voiceChunks.push(e.data);};
+      voiceRecorder.onerror=()=>{
+        stream.getTracks().forEach(t=>t.stop());
+        voiceRecorder=null;
+        toast("Recording failed; microphone released. "+
+          "Nothing was sent.");};
       voiceRecorder.onstop=async ()=>{
         stream.getTracks().forEach(t=>t.stop());
-        const blob=new Blob(voiceChunks,
-          {type:voiceRecorder.mimeType||"audio/webm"});
+        const mimeType=voiceRecorder.mimeType||"audio/webm";
+        voiceRecorder=null;
+        const blob=new Blob(voiceChunks,{type:mimeType});
         const buf=await blob.arrayBuffer();
         let bin="";const bytes=new Uint8Array(buf);
         for(let i=0;i<bytes.length;i+=8192)
@@ -2513,11 +2537,17 @@ $("#voice-btn").addEventListener("click",async ()=>{
             {audio_base64:btoa(bin),mime:blob.type,
              language:null},
             null,180000);
-          $("#composer-text").value=data.text;
+          if(!insertTranscript(data.text)){
+            toast("No speech heard (silence gated "+
+              "locally); draft unchanged, nothing sent.");
+            return;}
           toast("Heard locally in "+
             Math.round(data.latency_ms/100)/10+
             "s ("+data.provider+"): "+data.text+
-            " (review, then Send)");
+            (data.gate&&data.gate.human_confirmation_required
+              ?" (command-like: review carefully; "+
+               "nothing runs without your confirmation)"
+              :" (review, then Send)"));
         }catch(err){toast("Local transcription failed: "+
           err.message+". Nothing was sent.");}};
       voiceRecorder.start();
@@ -2533,22 +2563,28 @@ $("#voice-btn").addEventListener("click",async ()=>{
     "this browser offers no SpeechRecognition; voice "+
     "input disabled here. See Settings voice status.");
     return;}
-  const rec=new Rec();
+  const rec=new Rec();voiceRec=rec;
   rec.lang=state.settings.language==="Bahasa Indonesia"
     ?"id-ID":"en-US";
   rec.interimResults=true;
+  const baseDraft=$("#composer-text").value;
   rec.onresult=e=>{
     let text="",final=false;
     for(const r of e.results){text+=r[0].transcript;
       if(r.isFinal)final=true;}
-    $("#composer-text").value=text;
+    /* Interim results ride on the draft captured at start,
+       never clobbering text typed before recording. */
+    $("#composer-text").value=baseDraft.trim()?
+      baseDraft.replace(/\s+$/,"")+" "+text:text;
     if(final)toast("Heard via browser speech fallback: "+
       text+" (review, then Send; nothing auto-sent)");};
-  rec.onerror=e=>toast("Voice input failed: "+e.error+
-    ". Nothing was sent.");
+  rec.onerror=e=>{voiceRec=null;
+    toast("Voice input failed: "+e.error+
+    ". Nothing was sent.");};
+  rec.onend=()=>{if(voiceRec===rec)voiceRec=null;};
   toast("Listening via browser speech fallback; it may "+
     "send audio to the browser vendor.");
-  rec.start();});
+  rec.start();}
 let decisionDone=false;
 let decisionSeconds=300;
 function finishDecision(text){
@@ -3038,10 +3074,23 @@ document.addEventListener("click",e=>{
    /api/voice/tts), browser speechSynthesis fallback,
    experimental-gated. Provider is named, never faked. */
 let voiceProviderNamed="",voiceAudio=null,voiceGen=0;
-async function bargeInVoice(){
+let voicePlayResolve=null;
+function stopVoicePlayback(){
   voiceGen++;
   if(voiceAudio){voiceAudio.pause();voiceAudio=null;}
-  if("speechSynthesis" in window)speechSynthesis.cancel();
+  /* pause() fires neither onended nor onerror: resolve the
+     playback promise or speakReply hangs forever. */
+  if(voicePlayResolve){const res=voicePlayResolve;
+    voicePlayResolve=null;res();}
+  if("speechSynthesis" in window)speechSynthesis.cancel();}
+function stopVoiceLocal(){
+  /* Toggle OFF stops everything now, not at next reply. */
+  stopVoicePlayback();
+  if(voiceRecorder&&voiceRecorder.state==="recording")
+    voiceRecorder.stop();
+  if(voiceRec){voiceRec.stop();voiceRec=null;}}
+async function bargeInVoice(){
+  stopVoicePlayback();
   try{await api("/api/voice/barge-in",{},null,10000);}
   catch(e){}
   toast("Barge-in: reply stopped, listening.");}
@@ -3051,6 +3100,7 @@ async function speakReply(text){
   const clean=String(text||"").slice(0,2400);
   if(!clean.trim())return;
   const gen=++voiceGen;
+  let playedAny=false;
   if(localConnected){
     try{
       const plan=await api("/api/voice/tts",
@@ -3069,14 +3119,20 @@ async function speakReply(text){
             toast("Speaking with "+data.provider+
               " (keyless, chunked; tap mic to barge in).");}}
         await new Promise(res=>{
+          voicePlayResolve=res;
           voiceAudio=new Audio(
             "data:audio/wav;base64,"+data.audio_base64);
           voiceAudio.onended=res;voiceAudio.onerror=res;
+          playedAny=true;
           voiceAudio.play().catch(res);});
-        voiceAudio=null;
+        voiceAudio=null;voicePlayResolve=null;
         if(gen!==voiceGen)return;}
       return;
-    }catch(err){/* fall through to browser voices */}}
+    }catch(err){
+      /* Browser fallback only when nothing was spoken yet:
+         replaying the whole reply after partial local
+         playback would say the first half twice. */
+      if(playedAny||gen!==voiceGen)return;}}
   if(!("speechSynthesis" in window))return;
   speechSynthesis.cancel();
   speechSynthesis.speak(new SpeechSynthesisUtterance(clean));

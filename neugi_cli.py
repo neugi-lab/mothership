@@ -4036,6 +4036,43 @@ def cmd_app(args):
             "e.g. neugi-mothership app --port 8767")
 
 
+def cmd_desktop(args):
+    """Desktop shell window over the loopback app (unsigned).
+
+    Forwards to mothership_desktop: launch by default, or
+    --check / --dry-run / --detach, plus the shortcut and
+    install-shortcut subcommands. This is a chromeless
+    app-mode window over the same token-gated loopback server
+    as `app`, not a native IDE; the native Tauri shell is
+    built unsigned by CI (docs/DESKTOP.md).
+    """
+    import mothership_desktop
+    argv = []
+    if getattr(args, "desktop_command", None) == "shortcut":
+        argv = ["shortcut", "--out", args.out]
+        if args.force:
+            argv.append("--force")
+        return mothership_desktop.main(argv)
+    if getattr(args, "desktop_command", None) == \
+            "install-shortcut":
+        return mothership_desktop.main(["install-shortcut"])
+    if args.home:
+        argv += ["--home", args.home]
+    if getattr(args, "workspace", None):
+        argv += ["--workspace", args.workspace]
+    if args.port:
+        argv += ["--port", str(args.port)]
+    if getattr(args, "seconds", None):
+        argv += ["--seconds", str(args.seconds)]
+    if args.check:
+        argv.append("--check")
+    if args.dry_run:
+        argv.append("--dry-run")
+    if getattr(args, "detach", False):
+        argv.append("--detach")
+    return mothership_desktop.main(argv)
+
+
 def _connector_consent_lines(card):
     """Plain-language consent facts for one connector card:
     scopes offered, provider hosts, setup steps. Shown before
@@ -5237,6 +5274,47 @@ def main():
     app_cmd.add_argument("--port", type=int, default=8766)
     app_cmd.add_argument("--seconds", type=float, default=None,
                          help="stop after N seconds (testing)")
+    desktop_cmd = sub.add_parser(
+        "desktop",
+        description="Desktop shell: chromeless app-mode window "
+                    "over the loopback app. Unsigned, not a "
+                    "native IDE. The native Tauri shell is "
+                    "built unsigned by CI; signing and "
+                    "notarization are deferred "
+                    "(docs/DESKTOP.md).",
+        help="Open the desktop shell: chromeless app-mode "
+             "window over the loopback app (unsigned, not a "
+             "native IDE; native Tauri build via CI, see "
+             "docs/DESKTOP.md)")
+    desktop_cmd.add_argument("--home", default=None)
+    desktop_cmd.add_argument(
+        "--workspace", default=None,
+        help="open this folder in the confined loopback editor")
+    desktop_cmd.add_argument(
+        "--port", type=int, default=0,
+        help="loopback port (0 = ephemeral, the default)")
+    desktop_cmd.add_argument("--seconds", type=float, default=None,
+                             help="stop after N seconds (testing)")
+    desktop_cmd.add_argument(
+        "--check", action="store_true",
+        help="probe browser/icons/shortcut, launch nothing")
+    desktop_cmd.add_argument(
+        "--dry-run", action="store_true",
+        help="print the launch plan as JSON, launch nothing")
+    desktop_cmd.add_argument(
+        "--detach", action="store_true",
+        help="open detached and return at once (installer "
+             "auto-open); token prints in this terminal")
+    desktop_sub = desktop_cmd.add_subparsers(
+        dest="desktop_command")
+    _dsc = desktop_sub.add_parser(
+        "shortcut", help="write OS shortcut files to a folder")
+    _dsc.add_argument("--out", required=True)
+    _dsc.add_argument("--force", action="store_true")
+    desktop_sub.add_parser(
+        "install-shortcut",
+        help="install the shortcut in the standard OS place "
+             "(applications menu / Start Menu / ~/Applications)")
     settings_cmd = sub.add_parser(
         "settings", help="Settings, vault keys, connectors "
                          "(plain language, no JSON editing)")
@@ -5321,6 +5399,8 @@ def main():
         return cmd_massive(args)
     if args.command == "app":
         return cmd_app(args)
+    if args.command == "desktop":
+        return cmd_desktop(args)
     if args.command == "settings":
         return cmd_settings(args)
     if args.command in ("research", "websearch"):

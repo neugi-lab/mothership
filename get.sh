@@ -16,7 +16,14 @@
 #      every file against SHA256SUMS, writes the
 #      neugi-mothership launcher, and runs doctor;
 #   4. runs the offline keyless demo as a smoke test
-#      (skip with NEUGI_SKIP_SMOKE=1).
+#      (skip with NEUGI_SKIP_SMOKE=1);
+#   5. opens the desktop shell detached so you land in the
+#      app (skip with NEUGI_NO_OPEN=1; also skipped in CI
+#      and when stdout is not a terminal, so automation
+#      never hangs). The installer also put a shortcut in
+#      your applications menu / ~/Applications (unsigned;
+#      opt out with NEUGI_NO_SHORTCUT=1, which passes
+#      --no-shortcut to the installer).
 #
 # Re-running is safe: the installer is idempotent and keeps
 # a rollback checkpoint. Your data folder is never touched.
@@ -28,8 +35,9 @@
 # Overrides: NEUGI_VERSION (default v0.9.3), NEUGI_REPO
 # (default neugi-lab/mothership), NEUGI_BASE_URL (release
 # download base, for mirrors), NEUGI_EXPECTED_SHA256,
-# NEUGI_SKIP_SMOKE=1. Installer flags pass through as
-# arguments when the script is run from a file.
+# NEUGI_SKIP_SMOKE=1, NEUGI_NO_OPEN=1, NEUGI_NO_SHORTCUT=1.
+# Installer flags pass through as arguments when the script
+# is run from a file.
 set -eu
 
 VERSION="${NEUGI_VERSION:-v0.9.3}"
@@ -81,7 +89,11 @@ fi
 [ -f "$PKG/install.sh" ] \
   || fail "install.sh was not found inside $ARCHIVE. Nothing was installed."
 
-bash "$PKG/install.sh" "$@"
+if [ "${NEUGI_NO_SHORTCUT:-}" = "1" ]; then
+  bash "$PKG/install.sh" --no-shortcut "$@"
+else
+  bash "$PKG/install.sh" "$@"
+fi
 
 BIN_DIR="${NEUGI_BIN_DIR:-$HOME/.local/bin}"
 LAUNCHER="$BIN_DIR/neugi-mothership"
@@ -92,9 +104,22 @@ if [ "${NEUGI_SKIP_SMOKE:-}" != "1" ] && [ -x "$LAUNCHER" ]; then
   echo "Smoke test passed."
 fi
 echo "Done. Next:"
+echo "  neugi-mothership desktop  # desktop shell window"
 echo "  neugi-mothership doctor   # health check"
 echo "  neugi-mothership app      # local app in your browser"
 echo "  neugi-mothership demo     # offline demo, no key"
+# Auto-open the desktop shell detached: a human running the
+# one-liner lands in the app; automation never hangs. Guards:
+# NEUGI_NO_OPEN=1, CI=true/1, or stdout not a terminal.
+NEUGI_AUTO_OPEN=1
+if [ "${NEUGI_NO_OPEN:-}" = "1" ]; then NEUGI_AUTO_OPEN=0; fi
+case "${CI:-}" in true|TRUE|1) NEUGI_AUTO_OPEN=0 ;; esac
+if [ ! -t 1 ]; then NEUGI_AUTO_OPEN=0; fi
+if [ "$NEUGI_AUTO_OPEN" = "1" ] && [ -x "$LAUNCHER" ]; then
+  echo "Opening the desktop shell (NEUGI_NO_OPEN=1 skips this)..."
+  "$LAUNCHER" desktop --detach \
+    || echo "note: desktop shell did not auto-open; run: $LAUNCHER desktop"
+fi
 case ":$PATH:" in
   *":$BIN_DIR:"*) ;;
   *) echo "Note: $BIN_DIR is not on your PATH yet; the installer printed the line to add, or call $LAUNCHER directly." ;;

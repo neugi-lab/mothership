@@ -1,0 +1,25 @@
+[package]
+name = "neugi-mothership-desktop"
+version = "0.9.3"
+description = "NeuGI MotherShip native desktop shell (Tauri v2, unsigned)"
+authors = ["NeuGI"]
+edition = "2021"
+license = "MIT"
+
+# The shell is a thin native window over the existing Python app
+# server: it spawns `neugi-mothership app --port 0` (loopback,
+# token-gated), waits for it to answer, and navigates the webview
+# to it. It embeds no Python runtime and no model; see
+# docs/DESKTOP.md for the honest architecture and residuals.
+[dependencies]
+tauri = { version = "2", features = [] }
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true

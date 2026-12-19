@@ -30,11 +30,12 @@ import subprocess
 import sys
 import threading
 import time
+import uuid
 
-from .voice_duplex import (DuplexSession, EnergyVAD, IdleUnload,
+from .voice_duplex import (DuplexSession, IdleUnload,
                            VOICE_DISCLAIMER, VOICE_LABEL,
                            VOICE_PACK_LABEL, chunk_for_tts,
-                           hallucination_gate, normalize_for_tts,
+                           hallucination_gate,
                            wav_energy_gate)
 
 SPEAKERS = [
@@ -173,6 +174,8 @@ class VoiceKeyless:
         self._replies = queue.Queue()
         self._lock = threading.RLock()
         self._next_id = 0
+        self._inflight = 0
+        self._inflight_lock = threading.Lock()
         self.duplex = DuplexSession()
         try:
             idle_s = int(os.environ.get(
@@ -186,8 +189,15 @@ class VoiceKeyless:
     def _idle_loop(self):
         while True:
             time.sleep(5)
-            if self._idle.should_unload(running=bool(
-                    self._proc and self._proc.poll() is None)):
+            with self._inflight_lock:
+                busy = self._inflight > 0
+            # Never unload under an in-flight call: with a
+            # short NEUGI_VOICE_IDLE_S the old loop terminated
+            # the worker mid-request.
+            if not busy and self._idle.should_unload(
+                    running=bool(
+                        self._proc
+                        and self._proc.poll() is None)):
                 self.stop()  # lazy load again on next use
 
     # -- discovery -------------------------------------------
@@ -228,6 +238,7 @@ class VoiceKeyless:
         (file discovery only) for frequent status polls."""
         nano_dir, model_or_why = _nano_install()
         stt_name, stt_why = _stt_model()
+        ggml_cli, _ggml_model = _ggml_stt()
         tts_python = stt_python = None
         if probe:
             if nano_dir is not None:
@@ -238,8 +249,12 @@ class VoiceKeyless:
                     ("faster_whisper",))
         tts_ready = nano_dir is not None and (
             tts_python is not None or not probe)
-        stt_ready = stt_name is not None and (
-            stt_python is not None or not probe)
+        # A ggml voice pack is a real local STT provider and
+        # needs no Python stack; status used to hide it, so
+        # the UI never offered local transcription with it.
+        stt_ready = bool(ggml_cli) or (
+            stt_name is not None and (
+                stt_python is not None or not probe))
         return {
             "keyless": True,
             "tts": {
@@ -255,6 +270,9 @@ class VoiceKeyless:
                     "machine, keyless; the model is read in "
                     "place, not bundled. Synthetic anonymous "
                     "voices."
+                    + ("" if probe else
+                       " (file discovery only; Python stack "
+                       "not probed)")
                     if nano_dir is not None and tts_ready
                     else "SWARAI Nano install found but no "
                          "Python with onnxruntime+numpy; "
@@ -267,14 +285,24 @@ class VoiceKeyless:
             },
             "stt": {
                 "available": bool(stt_ready),
-                "provider": ("faster-whisper-local-keyless"
-                             if stt_name is not None
-                             else "browser-SpeechRecognition"),
-                "model": stt_name,
+                "provider": (
+                    "whisper-cpp-tiny-q5-local-keyless"
+                    if ggml_cli
+                    else "faster-whisper-local-keyless"
+                    if stt_name is not None
+                    else "browser-SpeechRecognition"),
+                "model": "tiny-q5_1" if ggml_cli else stt_name,
                 "label": (
-                    f"faster-whisper '{stt_name}' runs "
+                    "whisper.cpp tiny q5_1 voice pack runs "
+                    "locally, keyless, audio never leaves "
+                    "this machine (WAV input)."
+                    if ggml_cli
+                    else f"faster-whisper '{stt_name}' runs "
                     "locally from cache, keyless, audio "
                     "never leaves this machine."
+                    + ("" if probe else
+                       " (file discovery only; Python stack "
+                       "not probed)")
                     if stt_name is not None and stt_ready
                     else "faster-whisper model cached but no "
                          "Python with faster-whisper; set "
@@ -332,36 +360,64 @@ class VoiceKeyless:
 
     def _call(self, python, request, timeout=120):
         self._idle.touch()
-        with self._lock:
-            self._ensure_worker(python)
-            self._next_id += 1
-            request = dict(request, id=self._next_id)
-            try:
-                self._proc.stdin.write(
-                    json.dumps(request) + "\n")
-                self._proc.stdin.flush()
-            except (OSError, ValueError):
-                self.stop()
-                raise VoiceError(
-                    "voice worker died; try again", 502
-                ) from None
-            try:
-                line = self._replies.get(timeout=timeout)
-            except queue.Empty:
-                self.stop()
-                raise VoiceError(
-                    f"voice worker timed out after "
-                    f"{timeout}s and was stopped", 504
-                ) from None
-            if line is None:
-                self.stop()
-                raise VoiceError(
-                    "voice worker exited; try again", 502)
-            reply = json.loads(line)
-            if not reply.get("ok"):
-                raise VoiceError(
-                    f"voice worker: {reply.get('error')}", 502)
-            return reply["result"]
+        with self._inflight_lock:
+            self._inflight += 1
+        try:
+            with self._lock:
+                self._ensure_worker(python)
+                self._next_id += 1
+                request = dict(request, id=self._next_id)
+                try:
+                    self._proc.stdin.write(
+                        json.dumps(request) + "\n")
+                    self._proc.stdin.flush()
+                except (OSError, ValueError, AttributeError):
+                    self.stop()
+                    raise VoiceError(
+                        "voice worker died; try again", 502
+                    ) from None
+                # Read until OUR reply: a library printing to
+                # the worker's stdout, or a stale reply, must
+                # not desync every later call by one line.
+                deadline = time.monotonic() + timeout
+                while True:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        self.stop()
+                        raise VoiceError(
+                            f"voice worker timed out after "
+                            f"{timeout}s and was stopped", 504)
+                    try:
+                        line = self._replies.get(
+                            timeout=remaining)
+                    except queue.Empty:
+                        self.stop()
+                        raise VoiceError(
+                            f"voice worker timed out after "
+                            f"{timeout}s and was stopped", 504
+                        ) from None
+                    if line is None:
+                        self.stop()
+                        raise VoiceError(
+                            "voice worker exited; try again",
+                            502)
+                    try:
+                        reply = json.loads(line)
+                    except ValueError:
+                        continue  # stray stdout noise
+                    if not isinstance(reply, dict) or \
+                            reply.get("id") != request["id"]:
+                        continue  # stale reply, not ours
+                    break
+                if not reply.get("ok"):
+                    raise VoiceError(
+                        f"voice worker: {reply.get('error')}",
+                        502)
+                return reply["result"]
+        finally:
+            with self._inflight_lock:
+                self._inflight -= 1
+            self._idle.touch()  # idle counts from completion
 
     def stop(self):
         if self._proc is not None:
@@ -407,7 +463,10 @@ class VoiceKeyless:
                 "venv python", 503)
         out_dir = self.home / "voice-tmp"
         out_dir.mkdir(parents=True, exist_ok=True)
-        out_path = out_dir / f"tts-{os.getpid()}-{int(time.time() * 1000)}.wav"
+        # Unique per call: pid+millisecond collided for
+        # concurrent calls in the same millisecond, which
+        # then read/deleted each other's audio.
+        out_path = out_dir / f"tts-{uuid.uuid4().hex}.wav"
         started = time.monotonic()
         try:
             result = self._call(python, {
@@ -415,7 +474,12 @@ class VoiceKeyless:
                 "nano_dir": str(nano_dir),
                 "model_path": str(model_or_why),
                 "out_path": str(out_path)})
-            audio = out_path.read_bytes()
+            try:
+                audio = out_path.read_bytes()
+            except OSError:
+                raise VoiceError(
+                    "voice worker produced no audio file",
+                    502) from None
         finally:
             out_path.unlink(missing_ok=True)
         return {
@@ -470,29 +534,42 @@ class VoiceKeyless:
                              "VAD; Whisper was not run."}
         ggml_cli, ggml_model = _ggml_stt()
         stt_name, stt_why = _stt_model()
+        # ggml wants WAV: decide by content, not the claimed
+        # mime (a WAV labelled webm still works; webm bytes
+        # labelled wav must not reach whisper-cli). Decide
+        # BEFORE the availability check, or a ggml-only
+        # machine with non-WAV audio fell through to a
+        # faster-whisper load that could never succeed.
+        is_wav = audio[:4] == b"RIFF" and \
+            audio[8:12] == b"WAVE"
+        if ggml_cli and not is_wav:
+            ggml_cli = ggml_model = None
         if ggml_cli:
             stt_name = "tiny-q5_1"
         if stt_name is None:
             raise VoiceError(
                 f"{stt_why}; use browser SpeechRecognition "
                 "fallback", 503)
-        python, _ = self._python_for(
-            ("faster_whisper",) if not ggml_cli else
-            ("numpy",))
-        if python is None:
-            python = sys.executable  # ggml needs no deps
-        if mime and "wav" not in mime:
-            ggml_cli = ggml_model = None  # ggml wants wav
-            if stt_name == "tiny-q5_1":
-                stt_name, _ = _stt_model()
-        suffix = ".webm" if mime and "webm" in mime else \
-            ".wav" if mime and "wav" in mime else \
+        if ggml_cli:
+            # ggml needs no deps; keep the running worker's
+            # python so switching STT never drops a loaded
+            # TTS model by restarting the worker.
+            python = self._proc_python or sys.executable
+        else:
+            python, _ = self._python_for(("faster_whisper",))
+            if python is None:
+                raise VoiceError(
+                    "faster-whisper model cached but no "
+                    "Python with faster-whisper; set "
+                    "NEUGI_VOICE_PYTHON or use browser "
+                    "SpeechRecognition fallback", 503)
+        suffix = ".wav" if is_wav else \
+            ".webm" if mime and "webm" in mime else \
             ".ogg" if mime and "ogg" in mime else ".audio"
         out_dir = self.home / "voice-tmp"
         out_dir.mkdir(parents=True, exist_ok=True)
         audio_path = out_dir / (
-            f"stt-{os.getpid()}-{int(time.time() * 1000)}"
-            f"{suffix}")
+            f"stt-{uuid.uuid4().hex}{suffix}")
         audio_path.write_bytes(audio)
         started = time.monotonic()
         try:
@@ -548,23 +625,30 @@ class VoiceKeyless:
         generation = self.duplex.begin_speaking()
         started = time.monotonic()
         out, first_audio_ms = [], None
-        for i, chunk in enumerate(chunks):
-            if not self.duplex.chunk_current(generation):
-                break
-            piece = self.synthesize(chunk, speaker=speaker)
-            if not self.duplex.chunk_current(generation):
-                break  # barged in mid-chunk: drop it
-            if first_audio_ms is None:
-                first_audio_ms = round(
-                    (time.monotonic() - started) * 1000)
-            out.append({"index": i, "text": chunk,
-                        "audio_base64": piece["audio_base64"],
-                        "duration_s": piece["duration_s"],
-                        "synth_ms": piece["synth_ms"],
-                        "bytes": piece["bytes"]})
+        try:
+            for i, chunk in enumerate(chunks):
+                if not self.duplex.chunk_current(generation):
+                    break
+                piece = self.synthesize(
+                    chunk, speaker=speaker)
+                if not self.duplex.chunk_current(generation):
+                    break  # barged in mid-chunk: drop it
+                if first_audio_ms is None:
+                    first_audio_ms = round(
+                        (time.monotonic() - started) * 1000)
+                out.append({"index": i, "text": chunk,
+                            "audio_base64":
+                                piece["audio_base64"],
+                            "duration_s": piece["duration_s"],
+                            "synth_ms": piece["synth_ms"],
+                            "bytes": piece["bytes"]})
+        finally:
+            # Success, cancel, or synth failure: never leave
+            # the session stuck in "speaking". finish() is
+            # generation-checked, so a barge-in's listening
+            # state survives.
+            self.duplex.finish(generation)
         cancelled = len(out) < len(chunks)
-        if not cancelled:
-            self.duplex.state = "idle"
         return {"provider": "swarai-nano-local-keyless",
                 "keyless": True, "speaker": speaker,
                 "chunks": out, "chunk_count": len(chunks),
@@ -591,5 +675,8 @@ class VoiceKeyless:
         chunks = chunk_for_tts(text or "")
         if not chunks:
             raise VoiceError("text must be non-empty")
+        # Planning is not speaking: the old begin_speaking()
+        # left duplex.state stuck at "speaking" for the
+        # whole plan+per-chunk-synth UI flow.
         return {"chunks": chunks,
-                "generation": self.duplex.begin_speaking()}
+                "generation": self.duplex.plan()}
