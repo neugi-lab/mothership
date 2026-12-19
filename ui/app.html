@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-1zdDhstlybFvWvVkaJf0rxkXnNlC8PTsnxllADfYIHw='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' data: blob:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-0GGTm4gjje4b+8Qyql2aLu8TMRP70NOzhXnLxKD8thA='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' data: blob:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
 <title>NeuGI MotherShip, a proof-carrying mothership powered by SubQ Savant + Snap reflex</title>
 <meta name="description" content="NeuGI MotherShip app: opened as a file it is a labelled demo; run neugi-mothership app and paste the local token to connect settings, vault, connector consent, live state/events, blackboard evidence, and single-use approval cards on this machine (loopback-proven, live held). Chat transport is wired (dummy labelled until your SubQ key is connected); files and editor stay labelled previews; artifacts are a real hash-pinned registry once connected.">
 <link rel="icon" href="favicon.ico" sizes="any">
@@ -275,8 +275,18 @@
 
 <!-- Files -->
 <section id="view-files" data-panel="explorer" aria-labelledby="files-title" class="view">
-  <div class="card">
-    <h2 id="files-title">Files <span class="demo-badge" data-still-demo>Demo preview</span></h2>
+  <div class="card ide-launch">
+    <h2>Files: real workspace</h2>
+    <p class="hint">Real files live in the Workspace IDE
+    (editor.html): confined folder, save, terminal, LSP.
+    Your local token carries over in this tab session only.
+    The recorded workspace is a separate labelled surface,
+    not the real editor.</p>
+    <div class="row"><a class="btn primary" href="editor.html">Open Workspace IDE (real files)</a>
+    <a class="btn" href="workspace.html">Recorded workspace (recorded data)</a></div>
+  </div>
+  <div class="card demo-surface-card">
+    <h2 id="files-title">Files <span class="demo-badge">Demo preview, not connected</span></h2>
     <p class="hint">Demo files, even when settings are connected.
     Tap a file to open it in the demo editor.</p>
     <ul class="tree" id="file-tree"></ul>
@@ -285,7 +295,16 @@
 
 <!-- Editor -->
 <section id="view-editor" data-panel="editor" aria-labelledby="editor-title" class="view">
-  <div class="card">
+  <div class="card ide-launch">
+    <h2>Editor: real workspace</h2>
+    <p class="hint">The real editor is the Workspace IDE
+    (editor.html): open, edit and save real text files in one
+    confined folder, with terminal and Python LSP. Your local
+    token carries over in this tab session only.</p>
+    <div class="row"><a class="btn primary" href="editor.html">Open Workspace IDE (real editor)</a>
+    <a class="btn" href="workspace.html">Recorded workspace (recorded data)</a></div>
+  </div>
+  <div class="card demo-surface-card">
     <div class="row" style="justify-content:space-between">
       <h2 id="editor-title" style="margin:0">notes.md</h2>
       <span class="badge on" id="editor-state">demo file, unmodified</span>
@@ -312,8 +331,18 @@ Budget ceiling: 2,000,000.
 
 <!-- Terminal -->
 <section id="view-terminal" data-panel="terminal" aria-labelledby="terminal-title" class="view">
-  <div class="card">
-    <h2 id="terminal-title">Terminal (advanced) <span class="demo-badge" data-still-demo>Demo preview</span></h2>
+  <div class="card ide-launch">
+    <h2>Terminal: real workspace</h2>
+    <p class="hint">The real allowlisted terminal lives in the
+    Workspace IDE (editor.html), beside the real files and
+    editor. Running workspace code there asks a single-use
+    approval. Your local token carries over in this tab
+    session only.</p>
+    <div class="row"><a class="btn primary" href="editor.html">Open Workspace IDE (real terminal)</a>
+    <a class="btn" href="workspace.html">Recorded workspace (recorded data)</a></div>
+  </div>
+  <div class="card demo-surface-card">
+    <h2 id="terminal-title">Terminal (advanced) <span class="demo-badge">Demo preview, not connected</span></h2>
     <p class="hint">Demo terminal, even when settings are
     connected: commands here run nothing. For power users;
     everything real is also available as buttons elsewhere.</p>
@@ -658,6 +687,10 @@ function show(view){
     b.setAttribute("aria-pressed", on ? "true":"false");
     if(on)b.setAttribute("aria-current","page");
     else b.removeAttribute("aria-current");});
+  /* Exactly one nav item is active: the Work view above.
+     The Proof/surfaces list must not also highlight App. */
+  $$(".surfaces a[aria-current]").forEach(a=>
+    a.removeAttribute("aria-current"));
   window.scrollTo(0,0);
   const head=$("#view-"+view+" h2, #view-"+view+" h3");
   if(head){head.setAttribute("tabindex","-1");
@@ -1229,7 +1262,19 @@ renderSettings();
    click cannot race the first; header/settings labels stop
    claiming "demo, nothing stored" once connected; and a
    failed save is reported as failed, not as demo. */
-let localToken=sessionStorage.getItem("neugi-token")||"";
+/* Token lives in sessionStorage only (per tab, same as
+   editor.html): reload and same-tab navigation to the
+   Workspace IDE keep it, closing the tab drops it. Never
+   localStorage. Access can throw in locked-down contexts,
+   so every touch is guarded. */
+function storedToken(){try{
+  return sessionStorage.getItem("neugi-token")||"";}
+  catch(e){return "";}}
+function storeToken(v){try{
+  if(v)sessionStorage.setItem("neugi-token",v);
+  else sessionStorage.removeItem("neugi-token");}
+  catch(e){}}
+let localToken=storedToken();
 let connectInFlight=false;
 async function api(path,body,token,timeoutMs){
   const ctrl=new AbortController();
@@ -1321,6 +1366,13 @@ function validatedSettings(health,data){
   return {settings:next,connectors:connectors,
     vaultKeys:[...data.vault_keys]};}
 function setConnectedLabels(version,keys){
+  document.body.classList.add("ms-connected");
+  const wizState=$("#wizard-connect-state");
+  if(wizState)wizState.textContent="Connected to the local "+
+    "MotherShip v"+version+" on this machine. Reloading this "+
+    "tab reconnects automatically while the token is valid.";
+  const wizBtn=$("#wizard-connect");
+  if(wizBtn)wizBtn.textContent="Reconnect";
   const badge=$("#demo-badge");
   if(badge)badge.textContent="Connected locally, loopback only. "+
     "Settings, vault, and consent are real on this machine.";
@@ -1329,8 +1381,10 @@ function setConnectedLabels(version,keys){
     "consent, live state and events, blackboard evidence, and "+
     "single-use approval cards (loopback-proven, live held). "+
     "Chat, composer controls, persona, and always-allow "+
-    "rules are wired too. Still previews, not live: files, "+
-    "editor. Channels not wired yet, unsavable. "
+    "rules are wired too. Real files, editor and terminal "+
+    "live in the Workspace IDE (editor.html), linked from the "+
+    "Files, Editor and Terminal tabs; the recorded workspace "+
+    "is recorded data only. Channels not wired yet, unsavable. "
     +"Browser drawer and keyless voice are experimental, "
     +"born OFF, wired when you turn them on.";
   const sl=$("#status-line");
@@ -1358,8 +1412,9 @@ function setConnectedLabels(version,keys){
   if(w1)w1.textContent="Connected to the local MotherShip: "+
     "settings, vault, and connector consent are real on this "+
     "machine. Chat transport is wired (dummy labelled until "+
-    "your SubQ key is connected); files, editor, terminal, "+
-    "roles remain labelled previews; artifacts are a real registry.";
+    "your SubQ key is connected); real files, editor and "+
+    "terminal are in the Workspace IDE (editor.html); "+
+    "artifacts are a real registry.";
   const w2=$("#wizard-2-hint");
   if(w2)w2.textContent="Connected: each row shows scopes "+
     "offered and provider hosts before Enable. Enable grants "+
@@ -1386,13 +1441,21 @@ function setConnectedLabels(version,keys){
     (keys.join(", ")||"none")+
     ". Live state/events, blackboard, and approval cards poll "+
     "the local server; chat is wired (dummy until SubQ key "+
-    "connected); files/editor are previews; channels "
+    "connected); real files/editor/terminal are in the "+
+    "Workspace IDE (editor.html); channels "
     +"are not wired yet; browser + keyless voice are "
     +"experimental, born OFF.";}
 function setDemoLabels(){
   /* Undo setConnectedLabels after a failed re-connect: the
      page must not keep claiming "Connected" in the header
-     while localConnected is false (v0.6.9 lane B). */
+     while localConnected is false (v0.6.9 lane B). Every
+     indicator flips together: header, wizard, settings,
+     live state, drawer (mirrored from the header). */
+  document.body.classList.remove("ms-connected");
+  const wizState=$("#wizard-connect-state");
+  if(wizState)wizState.textContent="Not connected, demo mode.";
+  const wizBtn=$("#wizard-connect");
+  if(wizBtn)wizBtn.textContent="Connect";
   const badge=$("#demo-badge");
   if(badge)badge.textContent="Demo: not connected, nothing here is "+
     "stored, connected, or sent.";
@@ -1403,9 +1466,9 @@ function setDemoLabels(){
     "live state and events, blackboard evidence, and single-use "+
     "approval cards real on this machine (loopback only). "+
     "Chat is wired once connected (labelled dummy until your "+
-    "SubQ key is connected); files and editor stay labelled "+
-    "previews; artifacts are a real registry once connected; "+
-    "channels are not wired.";
+    "SubQ key is connected); real files, editor and terminal "+
+    "are in the Workspace IDE (editor.html); artifacts are a "+
+    "real registry once connected; channels are not wired.";
   const sl=$("#status-line");
   if(sl)sl.classList.remove("connected");
   const mode=$("#settings-mode");
@@ -1464,20 +1527,32 @@ async function refreshConnectedState(){
   loadApprovalRules().catch(()=>{});
   loadApprovalHistory().catch(()=>{});
   loadSurfaces().catch(()=>{});}
-async function connectLocal(){
+async function connectLocal(opts){
   if(connectInFlight)return;
   const input=$("#local-token");
   const candidate=input.value.trim()||localToken;
   if(!candidate){toast("Paste the local token first.");return;}
   connectInFlight=true;
   const btn=$("#connect-local");btn.disabled=true;
+  if(opts&&opts.auto){
+    /* Reload with a tab-session token: say so everywhere
+       instead of flashing "Not connected, demo mode" while
+       validation against the server is in flight. */
+    $("#connect-state").textContent=
+      "Reconnecting with this tab's saved local token…";
+    const ws=$("#wizard-connect-state");
+    if(ws)ws.textContent="Reconnecting with this tab's "+
+      "saved local token…";
+    const badge=$("#demo-badge");
+    if(badge)badge.textContent="Reconnecting to the local "+
+      "MotherShip with this tab's saved token…";}
   try{
     const health=await api("/api/health",null,candidate);
     const data=await api("/api/settings",null,candidate);
     const next=validatedSettings(health,data);
     // Only now: token stored, field cleared, state applied whole.
     localToken=candidate;localConnected=true;
-    sessionStorage.setItem("neugi-token",localToken);
+    storeToken(localToken);
     input.value="";
     Object.assign(state.settings,next.settings);
     connectorServer=next.connectors;vaultKeys=next.vaultKeys;
@@ -1487,17 +1562,22 @@ async function connectLocal(){
     setConnectedLabels(health.version,next.vaultKeys);
     refreshConnectedState().catch(()=>{});
     startLivePolling();
+    renderBrowser();
+    if(opts&&opts.auto)show("chat");
     toast("Connected. Settings, vault, consent, chat, "+
       "surfaces, proactive daemon real; channels unwired, "+
       "experimental born OFF.");
   }catch(e){
-    const wasConnected=localConnected;
     localConnected=false;
-    if(wasConnected){connectorServer={};vaultKeys=[];
-      setDemoLabels();renderCards();renderDemoDynamic();}
+    connectorServer={};vaultKeys=[];
+    setDemoLabels();renderCards();renderDemoDynamic();
+    renderBrowser();
     if(e&&e.status===401){
-      localToken="";sessionStorage.removeItem("neugi-token");}
+      localToken="";storeToken("");}
     $("#connect-state").textContent="Not connected: "+e.message;
+    const ws=$("#wizard-connect-state");
+    if(ws)ws.textContent="Not connected, demo mode. "+
+      e.message;
     toast("Connect failed: "+e.message);
   }finally{connectInFlight=false;btn.disabled=false;}}
 $("#connect-local").addEventListener("click",connectLocal);
@@ -1521,7 +1601,8 @@ async function persistSetting(key){
       throw new Error("server did not confirm the save");
     toast("Saved on this machine.");return "saved";
   }catch(e){toast("Not saved: "+e.message);return "failed";}}
-if(localToken&&location.protocol.startsWith("http"))connectLocal();
+if(localToken&&location.protocol.startsWith("http"))
+  connectLocal({auto:true});
 document.addEventListener("change", e=>{
   const multi=e.target.closest("[data-setting-multi]");
   if(multi){
@@ -1569,7 +1650,7 @@ document.addEventListener("change", e=>{
       if(el.type==="checkbox")el.checked=!!prevValue;
       else el.value=prevValue==null?"":prevValue;
       if(el.dataset.setting==="language")applyLanguage();
-      renderSettings();renderCards();
+      renderSettings();renderCards();renderBrowser();
       refreshConnectedState().catch(()=>{});return;}
     if(el.dataset.setting==="model_provider"&&
        state.settings.model_provider!=="SubQ Savant")
@@ -1578,6 +1659,8 @@ document.addEventListener("change", e=>{
         "code does not stay on this machine; --live overrides.");
     else if(r==="demo")
       toast("Demo: not saved, settings reset on reload. Connect the local app to persist.");
+    if(el.dataset.setting==="experimental_browser_control")
+      renderBrowser();
     if(el.dataset.setting.startsWith("experimental_")||
        el.dataset.setting==="voice_replies"||
        el.dataset.setting==="proactive_daemon")
@@ -1849,7 +1932,7 @@ function tickTtl(){
 const cards=$$("#decision-list [data-decision]");
 const pending=cards.filter(c=>c.querySelector("[data-ttl-text]"));
 if(!pending.length){clearInterval(ttlTimer);ttlTimer=null;return;}
-if(document.hidden||!$("#view-chat").classList.contains("active"))return;
+if(document.hidden)return;
 const now=Math.floor(Date.now()/1000);
 for(const c of pending){
 const exp=Number(c.dataset.expires),cre=Number(c.dataset.created)||exp-300;
@@ -1863,7 +1946,8 @@ Math.max(0,Math.min(1,left/Math.max(1,exp-cre))).toFixed(3));}}}
 function renderDecisions(list,mode){
 uiTrack.pending=list.filter(d=>d.status==="pending").length;
 const box=$("#decision-list");
-const ids=list.map(d=>d.id).join("\n");
+const ids=list.map(d=>[d.id,d.status,d.scope,
+  d.always_allowable?"1":"0"].join(":")).join("\n");
 if(box.dataset.ids===ids&&list.length){
 for(const d of list){
 const card=box.querySelector(
@@ -1939,7 +2023,7 @@ async function pollLive(){
       // Periodic state refresh so approval-card expiry and
       // countdowns never go stale between events.
       pollCount+=1;
-      if(pollCount%5===0)await refreshLiveState();}
+      if(pollCount%5===0)await refreshApprovals();}
   }catch(e){
     if(e&&e.status===401){stopLivePolling();
       $("#live-state").textContent="Live polling stopped: "+
@@ -1992,6 +2076,11 @@ function renderDemoDynamic(){
   renderDecisions(demoDecisions.filter(
     d=>d.status==="pending"),"demo");}
 $("#new-events").addEventListener("click",()=>{const l=$("#event-stream");l.scrollTop=l.scrollHeight;$("#new-events").hidden=true;});
+document.addEventListener("click",e=>{
+  if(e.target.closest("#float-open-approvals"))
+    refreshApprovals().catch(()=>{});});
+document.addEventListener("visibilitychange",()=>{
+  if(!document.hidden)refreshApprovals().catch(()=>{});});
 $("#event-stream").addEventListener("scroll",e=>{e.currentTarget.dataset.scrolled="1";});
 document.addEventListener("click",async e=>{
   const board=e.target.closest("[data-board]");
@@ -2012,13 +2101,10 @@ document.addEventListener("click",async e=>{
         toast("Approval card "+r.status+
           (verdict==="always"?" and remembered.": " once.")+
           " No live action ran (live held).");
-        if(verdict==="always")
-          loadApprovalRules().catch(()=>{});
-  loadApprovalHistory().catch(()=>{});
-        await refreshLiveState();
+        await refreshApprovals();
       }catch(err){toast("Card not resolved: "+err.message+
         " (cards work once and expire).");
-        refreshLiveState().catch(()=>{});}
+        refreshApprovals().catch(()=>{});}
     }else{
       const d=demoDecisions.find(x=>x.id===id);
       if(d&&d.status==="pending"){
@@ -2042,7 +2128,7 @@ $("#decision-create").addEventListener("click",async ()=>{
         {action:action,detail:detail,scope:scope});
       toast("Approval card created on this machine: "+
         d.action+" (scope "+d.scope+"). It works once.");
-      await refreshLiveState();
+      await refreshApprovals();
     }catch(err){toast("Card not created: "+err.message);}
   }else{
     demoDecisionSeq+=1;
@@ -2171,6 +2257,13 @@ $("#composer-attach").addEventListener("change",async e=>{
     "they are sent as fenced data with the next message.");});
 $("#composer-stop").addEventListener("click",()=>{
   if(chatAbort)chatAbort.abort();});
+/* One refresh for the whole Approvals panel: pending cards,
+   always-allow rules and history move together, so the panel
+   can never show a created/approved card as missing. */
+async function refreshApprovals(){
+  if(!localConnected)return;
+  await Promise.allSettled([refreshLiveState(),
+    loadApprovalRules(),loadApprovalHistory()]);}
 async function loadApprovalRules(){
   const box=$("#approval-rules");if(!box)return;
   if(!localConnected){
@@ -2227,7 +2320,7 @@ document.addEventListener("click",async e=>{
     await api("/api/approvals/revoke",
       {rule_id:btn.dataset.ruleRevoke});
     toast("Always-allow rule revoked. That action asks again.");
-    await loadApprovalRules();
+    await refreshApprovals();
   }catch(err){btn.disabled=false;
     toast("Rule not revoked: "+err.message);}});
 $("#persona-form").addEventListener("submit",async e=>{
@@ -3003,6 +3096,25 @@ function renderBrowser(){
   const on=!!state.settings.experimental_browser_control;
   const running=!!(browserState&&browserState.running);
   const takeover=!!(browserState&&browserState.takeover);
+  /* Activation path is always live, never inert: connect,
+     then enable the experimental toggle right here (same
+     settings save as Settings), then Start. External
+     actions still ask a single-use approval. */
+  const enable=browserEl("#drawer-enable");
+  if(enable){
+    enable.disabled=false;
+    enable.textContent=!localConnected
+      ?"Connect the local app first"
+      :!on?"Enable browser control (experimental)"
+      :"Browser control ON: open Settings";
+    enable.title=!localConnected
+      ?"Paste the local token in the wizard or Settings, "+
+       "then enable browser control here."
+      :!on?"Saves experimental_browser_control on this "+
+       "machine; Start browser unlocks next. External "+
+       "actions still ask approval."
+      :"Already enabled. Settings holds the toggle to "+
+       "turn it off.";}
   badge.textContent=!localConnected
     ?"Demo: connect the local app"
     :!on?"Experimental, born OFF"
@@ -3010,11 +3122,30 @@ function renderBrowser(){
     :takeover?"You have taken over, agent paused"
     :"Agent driving, external actions ask approval";
   const note=browserEl("#drawer-browser-note");
-  if(note)note.textContent=browserState
-    ?browserState.label
-    :"Browser control is experimental and OFF by default.";
+  if(note)note.textContent=!localConnected
+    ?"Step 1: connect the local app (token in the wizard "+
+     "or Settings). Step 2: enable browser control here. "+
+     "Step 3: Start browser, take over, then Go. Controls "+
+     "below unlock in that order."
+    :!on?"Connected. Browser control is experimental and "+
+     "OFF: use the Enable button above (same toggle as "+
+     "Settings, saved on this machine). Start, Go, Click "+
+     "and Type unlock after enabling; external actions "+
+     "still ask your approval first."
+    :!running?"Browser control is ON. Start browser, then "+
+     "take over to drive it yourself; Go, Click and Type "+
+     "unlock after takeover."
+    :!takeover?"Browser is running and the agent may drive "+
+     "it. Take over to use Go, Click and Type yourself."
+    :(browserState?browserState.label
+      :"You have taken over; agent actions are paused.");
+  const why=!localConnected?"Connect the local app first"
+    :!on?"Enable browser control above first"
+    :!running?"Start the browser first"
+    :"Take over first";
   const dis=(id,off)=>{const el=browserEl(id);
-    if(el)el.disabled=off;};
+    if(el){el.disabled=off;
+      el.title=off?why+" to unlock this control.":"";}};
   dis("#drawer-start",!localConnected||!on||running);
   dis("#drawer-takeover",!localConnected||!on||!running);
   dis("#drawer-close-browser",!localConnected||!on||!running);
@@ -3061,6 +3192,7 @@ async function browserAction(body,okText){
               await api("/api/decisions/resolve",
                 {id:data.card.id,verdict:"approve"});
               box.hidden=true;
+              refreshApprovals().catch(()=>{});
               await browserAction(Object.assign({},
                 pendingBrowserAction,
                 {approval_id:data.card.id}),
@@ -3074,6 +3206,7 @@ async function browserAction(body,okText){
               {id:data.card.id,verdict:"reject"});}
             catch(err){}
             box.hidden=true;pendingBrowserAction=null;
+            refreshApprovals().catch(()=>{});
             toast("Rejected; nothing was navigated, "+
               "clicked or typed.");});}
       toast(data.label);renderBrowser();return data;}
@@ -3100,6 +3233,43 @@ async function browserShot(){
 function wireBrowserDrawer(){
   const on=(id,fn)=>{const el=browserEl(id);
     if(el)el.addEventListener("click",fn);};
+  on("#drawer-enable",async ()=>{
+    if(!localConnected){
+      const close=browserEl("#drawer-close");
+      if(close)close.click();
+      show("welcome");
+      const field=$("#wizard-token");
+      if(field)field.focus({preventScroll:true});
+      toast("Connect first: paste the local token, then "+
+        "open the Browser drawer and enable control.");
+      return;}
+    if(state.settings.experimental_browser_control){
+      const close=browserEl("#drawer-close");
+      if(close)close.click();
+      show("settings");
+      const toggle=document.querySelector(
+        '[data-setting="experimental_browser_control"]');
+      if(toggle){toggle.scrollIntoView({block:"center"});
+        toggle.focus({preventScroll:true});}
+      return;}
+    const btn=browserEl("#drawer-enable");
+    if(btn)btn.disabled=true;
+    state.settings.experimental_browser_control=true;
+    const r=await persistSetting(
+      "experimental_browser_control");
+    if(r==="saved"){
+      renderSettings();renderBrowser();
+      loadSurfaces().catch(()=>{});
+      toast("Browser control enabled (experimental). "+
+        "Start browser is unlocked; external actions "+
+        "still ask approval.");
+    }else{
+      state.settings.experimental_browser_control=false;
+      renderSettings();renderBrowser();
+      if(r==="demo")toast("Demo: browser control was "+
+        "not enabled. Connect the local app first.");
+    }
+    if(btn)btn.disabled=false;});
   on("#drawer-start",async ()=>{
     toast("Starting local Chromium (loopback CDP)…");
     const data=await browserAction(

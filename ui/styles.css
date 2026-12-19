@@ -831,3 +831,37 @@ h1,h2,h3,.display{font-family:var(--font-display);font-weight:400;letter-spacing
 *::-webkit-scrollbar-corner{background:var(--panel,var(--surface,#1c1a17))}
 
 .card .big,.drawer-empty p,.state-empty p{font-family:var(--font-display)}
+
+/* Residual UI fix (19 Dec 2026): header wraps instead of
+   truncating, toast stays inside the viewport above panels,
+   focus ring is a ring (not a billboard), connected tabs
+   launch the real Workspace IDE instead of demo previews. */
+body.app-shell header{flex-wrap:wrap}
+body.app-shell header>div{flex:1 1 300px;min-width:0;overflow:visible}
+body.app-shell .subtitle,body.app-shell .status-line summary{
+  white-space:normal;overflow:visible;text-overflow:clip}
+body.app-shell .header-actions{flex-wrap:wrap;justify-content:flex-end}
+@media(max-width:1100px){
+  body.app-shell .header-actions{order:3;width:100%;
+    justify-content:flex-end}
+}
+body.app-shell .toast{
+  z-index:60;max-height:40dvh;overflow-y:auto;
+  overflow-wrap:anywhere;box-sizing:border-box}
+@media(min-width:900px){
+  body.app-shell .toast{left:236px;right:auto;
+    width:min(440px,calc(100vw - 260px));max-width:440px}
+}
+@media(max-width:899px){
+  body.app-shell .toast{left:12px;right:12px;width:auto;
+    max-width:calc(100vw - 24px)}
+}
+body.app-shell :focus-visible{outline:2px solid var(--accent);
+  outline-offset:2px}
+body.app-shell [tabindex="-1"]:focus{outline:none}
+body.app-shell .ide-launch{border-left:3px solid var(--accent)}
+body.app-shell .ide-launch .btn{display:inline-flex;align-items:center;
+  min-height:44px;text-decoration:none}
+body.app-shell .ide-launch .btn.primary{background:var(--accent);
+  color:var(--accent-ink);border-color:var(--accent);font-weight:700}
+body.app-shell.ms-connected .demo-surface-card{display:none}

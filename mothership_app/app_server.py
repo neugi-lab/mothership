@@ -134,7 +134,7 @@ _EVENT_ROLE = {
     "fleet.task_cancelled": "Critic",
 }
 _STATIC_EXT = {".html", ".js", ".css", ".webp", ".png", ".ico",
-               ".webmanifest", ".svg"}
+               ".webmanifest", ".svg", ".woff2", ".webm"}
 _LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 
 

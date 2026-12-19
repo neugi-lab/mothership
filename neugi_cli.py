@@ -45,7 +45,8 @@ from mothership_efficiency import (BudgetExceeded, ContentCache, Meter,
                                  RoutingConfigError, SmallTaskRefused,
                                  corpus_key, decide as route_decide,
                                  load_config as load_routing_config,
-                                 run_small_task)
+                                 run_small_task,
+                                 validate_config as validate_routing_config)
 from mothership_organism import (EvolutionGate, MemoryGateError,
                                MemoryStore, SessionError, SessionStore,
                                SkillGateError, SkillStore, heartbeat)
@@ -102,13 +103,159 @@ def efficiency_home(args):
     return organism_home(args)
 
 
-def routing_config(args):
-    """User routing config (Stage 5); invalid config fails closed."""
+STARTER_CONFIG_NAME = "neugi-mothership.json"
+
+# A starter config is preferences, never a credential store:
+# keys that look like secrets are refused outright so nobody
+# pastes a key into a file that gets committed by accident.
+_SECRET_CONFIG_KEYS = {
+    "api_key", "apikey", "secret", "client_secret", "password",
+    "passwd", "private_key", "access_token", "auth_token",
+    "refresh_token", "token", "key", "credential", "credentials"}
+_SECRET_CONFIG_SUFFIXES = ("_api_key", "_secret", "_password",
+                           "_private_key")
+
+
+def _secret_config_keys(cfg):
+    """Secret-looking key paths in a starter config (names only)."""
+    found = []
+
+    def walk(node, prefix):
+        if not isinstance(node, dict):
+            return
+        for key, value in node.items():
+            lowered = str(key).lower()
+            if lowered in _SECRET_CONFIG_KEYS or lowered.endswith(
+                    _SECRET_CONFIG_SUFFIXES):
+                found.append(prefix + str(key))
+            walk(value, prefix + str(key) + ".")
+
+    walk(cfg, "")
+    return found
+
+
+def _read_starter_config(path):
+    """(cfg, error) for one starter config file; never raises.
+
+    ``error`` is a plain-language string the caller can show a
+    human; a broken config is a fixable mistake, not a crash.
+    """
     try:
-        cfg = load_routing_config(
-            getattr(args, "routing_config", None))
+        text = pathlib.Path(path).expanduser().read_text()
+    except OSError as exc:
+        return None, (f"cannot read config {path} "
+                      f"({exc.strerror or exc})")
+    try:
+        cfg = json.loads(text)
+    except ValueError as exc:
+        return None, (f"config {path} is not valid JSON ({exc}); "
+                      "fix the file or delete it and re-run "
+                      "neugi-mothership init")
+    if not isinstance(cfg, dict):
+        return None, (f"config {path} must be a JSON object, "
+                      f"got {type(cfg).__name__}")
+    problems = _config_type_problems(cfg)
+    if problems:
+        return None, (f"config {path} has type errors: "
+                      + "; ".join(problems))
+    secret_keys = _secret_config_keys(cfg)
+    if secret_keys:
+        return None, (
+            f"config {path} contains secret-looking keys "
+            f"({', '.join(secret_keys)}); configs never carry "
+            "secrets here: remove them and use SUBQ_API_KEY or "
+            "a mode-600 --key-file instead")
+    return cfg, None
+
+
+def _load_starter_config(args):
+    """(cfg, path) for the starter config this run consumes.
+
+    An explicit --config must exist and be valid. Without one,
+    ./neugi-mothership.json is consumed when present (the file
+    `init` writes); absent means no starter config, which is
+    the historical default behaviour. A present-but-broken
+    config fails with a human error, never a traceback and
+    never silently ignored.
+    """
+    cached = getattr(args, "_starter_config", None)
+    if cached is not None:
+        return cached
+    explicit = getattr(args, "config", None)
+    if explicit:
+        path = pathlib.Path(explicit).expanduser()
+        if not path.is_file():
+            raise SystemExit(
+                f"Config error: {path} does not exist. Create "
+                "one with: neugi-mothership init --out "
+                f"{path} (or drop --config). Nothing was run.")
+    else:
+        path = pathlib.Path.cwd() / STARTER_CONFIG_NAME
+        if not path.is_file():
+            result = (None, None)
+            args._starter_config = result
+            return result
+    cfg, error = _read_starter_config(path)
+    if error:
+        raise SystemExit(f"Config error: {error}. "
+                         "Nothing was run.")
+    result = (cfg, path)
+    args._starter_config = result
+    return result
+
+
+def _starter_routing_layer(cfg):
+    """Flat routing/budget keys a starter config contributes.
+
+    Both shapes are honoured: the nested init shape
+    (routing.core_provider/small_provider/pin plus top-level
+    budget_*) and the flat routing-config shape. Unknown keys
+    are ignored here (doctor notes them); known keys were
+    already type-checked by _read_starter_config.
+    """
+    layer = {}
+    if not cfg:
+        return layer
+    routing = cfg.get("routing") or {}
+    for key in ("core_provider", "small_provider", "pin"):
+        if routing.get(key) is not None:
+            layer[key] = routing[key]
+    for key in ("core_provider", "core_model", "small_provider",
+                "small_model", "small_max_input_chars",
+                "small_max_output_tokens", "pin", "budget_tokens",
+                "budget_cost_usd", "price_per_1k_tokens_usd",
+                "budget_action"):
+        if cfg.get(key) is not None:
+            layer[key] = cfg[key]
+    return layer
+
+
+def routing_config(args):
+    """User routing config (Stage 5); invalid config fails closed.
+
+    Precedence, lowest first: built-in defaults, the starter
+    config (./neugi-mothership.json or --config: routing +
+    budget), an explicit --routing-config file, then
+    --budget-tokens/--budget-cost flags. Explicit always wins.
+    """
+    starter, _path = _load_starter_config(args)
+    layer = _starter_routing_layer(starter)
+    try:
+        if getattr(args, "routing_config", None):
+            explicit = load_routing_config(args.routing_config)
+            # load_config merged defaults in; only keys the
+            # user actually set may override the starter layer.
+            raw = json.loads(pathlib.Path(
+                args.routing_config).expanduser().read_text())
+            for key in raw:
+                layer[key] = explicit[key]
+        cfg = validate_routing_config(layer)
     except RoutingConfigError as exc:
         raise SystemExit(f"Routing config error: {exc}")
+    except (OSError, ValueError) as exc:
+        raise SystemExit(
+            f"Routing config error: cannot read "
+            f"{args.routing_config} ({exc})")
     if getattr(args, "budget_tokens", None) is not None:
         cfg["budget_tokens"] = args.budget_tokens
     if getattr(args, "budget_cost", None) is not None:
@@ -523,6 +670,42 @@ def cmd_fix(args):
         raise SystemExit(
             "--approve cannot combine with --allow-test-network: "
             "auto-approval plus network tests needs a human present")
+    # Starter config (init): fix_defaults supply --repo /
+    # --allow-prefix / --test-cmd only when the flag was not
+    # given; explicit flags always win. A broken config is a
+    # human error here, before anything is touched.
+    starter, starter_path = _load_starter_config(args)
+    fix_defaults = (starter or {}).get("fix_defaults") or {}
+    _from_config = []
+    if not getattr(args, "repo", None) and fix_defaults.get("repo"):
+        args.repo = fix_defaults["repo"]
+        _from_config.append("repo")
+    if not getattr(args, "allow_prefix", None) and \
+            fix_defaults.get("allow_prefix"):
+        args.allow_prefix = list(fix_defaults["allow_prefix"])
+        _from_config.append("allow_prefix")
+    if not getattr(args, "test_cmd", None) and \
+            fix_defaults.get("test_cmds"):
+        args.test_cmd = [
+            f"{label}={command}" for label, command in
+            fix_defaults["test_cmds"].items()]
+        _from_config.append("test_cmds")
+    if _from_config:
+        say(f"Config: {starter_path} supplied fix defaults "
+            f"({', '.join(_from_config)}); explicit flags "
+            "override them.")
+    if not getattr(args, "repo", None):
+        say("Sorry: fix needs --repo PATH (or fix_defaults.repo "
+            "in neugi-mothership.json; write one with: "
+            "neugi-mothership init). Nothing was changed.")
+        return 2
+    if not getattr(args, "allow_prefix", None):
+        say("Sorry: fix needs at least one --allow-prefix "
+            "(e.g. --allow-prefix src/), or "
+            "fix_defaults.allow_prefix in neugi-mothership.json "
+            "(write one with: neugi-mothership init). Nothing "
+            "was changed.")
+        return 2
     started = time.monotonic()
     repo = pathlib.Path(args.repo).expanduser().resolve()
     if not (repo / ".git").exists():
@@ -4157,6 +4340,8 @@ def _config_type_problems(cfg):
         if not isinstance(routing, dict):
             problems.append("routing must be an object")
         else:
+            text("routing.core_provider",
+                 routing.get("core_provider"))
             text("routing.small_provider",
                  routing.get("small_provider"))
             if "pin" in routing and not isinstance(
@@ -4254,33 +4439,54 @@ def cmd_doctor(args):
                 "WARNING same-uid: isolation probe failed; "
                 "treat workspace code execution as policy-only"}
     checks.append(_isolation_doctor_check(_iso))
-    if args.config:
+    cfg_path = None
+    if getattr(args, "config", None):
         cfg_path = pathlib.Path(args.config).expanduser()
-        try:
-            cfg = json.loads(cfg_path.read_text())
-            if not isinstance(cfg, dict):
-                ok, detail = False, "not a JSON object"
-            else:
-                # Validate known keys' types (P2-2): a
-                # starter config with budget="banana" used
-                # to pass as "valid". Unknown keys are
-                # noted, not failed (forward-compatible).
-                problems = _config_type_problems(cfg)
-                unknown = sorted(
-                    k for k in cfg
-                    if k not in _KNOWN_CONFIG_KEYS)
-                ok = not problems
-                detail = ("valid JSON object; known keys "
-                          "type-checked"
-                          + (f"; unknown keys ignored: "
-                             f"{', '.join(unknown)}"
-                             if unknown else "")
-                          if ok else
-                          "type errors: "
-                          + "; ".join(problems))
-        except (OSError, ValueError) as exc:
-            ok, detail = False, f"unreadable ({exc.__class__.__name__})"
-        checks.append((f"config {cfg_path}: {detail}", ok))
+    elif (pathlib.Path.cwd() / STARTER_CONFIG_NAME).is_file():
+        # The file init writes is consumed by fix/route/assist,
+        # so doctor checks it even without --config.
+        cfg_path = pathlib.Path.cwd() / STARTER_CONFIG_NAME
+    if cfg_path is not None:
+        cfg, error = _read_starter_config(cfg_path)
+        if error:
+            checks.append((f"config {cfg_path}: {error}", False))
+        else:
+            unknown = sorted(
+                k for k in cfg if k not in _KNOWN_CONFIG_KEYS)
+            layer = _starter_routing_layer(cfg)
+            fix_defaults = cfg.get("fix_defaults") or {}
+            consumed = []
+            if layer.get("small_provider"):
+                consumed.append(
+                    "routing.small_provider="
+                    f"{layer['small_provider']}")
+            if layer.get("core_provider"):
+                consumed.append(
+                    "routing.core_provider="
+                    f"{layer['core_provider']}")
+            if cfg.get("budget_tokens") is not None:
+                consumed.append(
+                    f"budget_tokens={cfg['budget_tokens']}")
+            if cfg.get("budget_cost_usd") is not None:
+                consumed.append(
+                    f"budget_cost_usd={cfg['budget_cost_usd']}")
+            if fix_defaults.get("allow_prefix"):
+                consumed.append(
+                    "fix allow_prefix="
+                    + ",".join(fix_defaults["allow_prefix"]))
+            if fix_defaults.get("test_cmds"):
+                consumed.append(
+                    "fix test_cmds="
+                    + ",".join(sorted(
+                        fix_defaults["test_cmds"])))
+            detail = ("valid; consumed by fix/route/assist"
+                      + (f" ({'; '.join(consumed)})"
+                         if consumed else
+                         " (no routing/budget/fix defaults set)")
+                      + (f"; unknown keys ignored: "
+                         f"{', '.join(unknown)}"
+                         if unknown else ""))
+            checks.append((f"config {cfg_path}: {detail}", True))
     _mem = organism_home(args) / "memory.db"
     if _mem.exists():
         try:
@@ -4329,11 +4535,13 @@ def cmd_init(args):
                            "pick another name with --out, or edit "
                            "the existing file.")
     config = {
-        "_comment": "NeuGI MotherShip starter template: not "
-                    "consumed yet: no command reads this file "
-                    "today, so editing it changes nothing yet. "
-                    "doctor type-checks its known keys. No "
-                    "secrets in this file: the core brain is "
+        "_comment": "NeuGI MotherShip starter config: fix "
+                    "reads fix_defaults (allow_prefix/test_cmds) "
+                    "when the flags are not given, route/assist/"
+                    "fix read routing + budget, and doctor "
+                    "reports what is consumed. Explicit flags "
+                    "always win. No secrets in this file: the "
+                    "core brain is "
                     "SubQ Savant + Snap reflex (your own key "
                     "from SUBQ_API_KEY or a mode-600 "
                     "--key-file for live runs); Kilo keyless "
@@ -4354,9 +4562,10 @@ def cmd_init(args):
             f"({exc.strerror or exc}).",
             "check that the folder exists and is writable, "
             "or pick another path with --out")
-    say(f"Wrote {out}. This starter template is not consumed "
-        "yet: no command reads it today, so editing it "
-        "changes nothing yet. Check its shape with: "
+    say(f"Wrote {out}. fix reads its fix_defaults when "
+        "--allow-prefix/--test-cmd are not given, route/assist/"
+        "fix read routing + budget, and explicit flags always "
+        "win. Check what is consumed with: "
         f"neugi-mothership doctor --config {out}")
     return 0
 
@@ -4383,15 +4592,22 @@ def main():
     sub = parser.add_subparsers(dest="command", required=True)
     fix = sub.add_parser(
         "fix", help="Plan, approve, apply and test a fix in your repo")
-    fix.add_argument("--repo", required=True, help="path to your git repo")
+    fix.add_argument("--repo", default=None,
+                     help="path to your git repo (or "
+                          "fix_defaults.repo in the starter "
+                          "config)")
     fix.add_argument("--task", default=None, help="task / bug description")
     fix.add_argument("--task-file", default=None)
-    fix.add_argument("--allow-prefix", action="append", required=True,
+    fix.add_argument("--allow-prefix", action="append", default=None,
                      help="repo-relative prefix the agent may edit "
-                          "(repeatable), e.g. src/")
+                          "(repeatable), e.g. src/ (or "
+                          "fix_defaults.allow_prefix in the "
+                          "starter config)")
     fix.add_argument("--test-cmd", action="append", default=[],
                      help='label=command, e.g. "tests=make test" '
-                          "(repeatable; the model only picks labels)")
+                          "(repeatable; the model only picks labels; "
+                          "or fix_defaults.test_cmds in the "
+                          "starter config)")
     fix.add_argument("--test-target", action="append", default=[],
                      help="label=path declaring the file tree a test "
                           "label executes (repeatable), required for "
@@ -4481,6 +4697,10 @@ def main():
                           "when available (labelled policy-only "
                           "otherwise). Test commands are yours; the "
                           "model only picks a label")
+    fix.add_argument("--config", default=None,
+                     help="starter config JSON (default: "
+                          "./neugi-mothership.json when present; "
+                          "write one with: neugi-mothership init)")
     fix.add_argument("--routing-config", default=None,
                      help="JSON routing/budget config; core "
                           "roles and giant tasks always stay "
@@ -4525,6 +4745,10 @@ def main():
                            help="planner/executor/reviewer/critic "
                                 "always stay on the core brain")
     route_cmd.add_argument("--long-horizon", action="store_true")
+    route_cmd.add_argument("--config", default=None,
+                           help="starter config JSON (default: "
+                                "./neugi-mothership.json when "
+                                "present)")
     route_cmd.add_argument("--routing-config", default=None)
     route_cmd.add_argument("--organism-home", default=None)
     models_cmd = sub.add_parser(
@@ -4551,6 +4775,10 @@ def main():
                             help="citation_check: quote to verify")
     assist_cmd.add_argument("--dry-run", action="store_true",
                             help="route only, call no model")
+    assist_cmd.add_argument("--config", default=None,
+                            help="starter config JSON (default: "
+                                 "./neugi-mothership.json when "
+                                 "present)")
     assist_cmd.add_argument("--routing-config", default=None)
     assist_cmd.add_argument("--budget-tokens", type=int, default=None)
     assist_cmd.add_argument("--budget-cost", type=float, default=None)

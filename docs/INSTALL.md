@@ -57,8 +57,16 @@ override the download base with `NEUGI_BASE_URL`.
 
 ```sh
 neugi-mothership doctor   # health check
+neugi-mothership init     # starter config (fix defaults, routing, budget)
 neugi-mothership app      # local app on 127.0.0.1
 ```
+
+`init` writes `neugi-mothership.json` in the current folder.
+`fix` reads its `fix_defaults` (allow-prefix and test commands)
+when those flags are not given, `route`/`assist`/`fix` read its
+routing and budget settings, and `doctor` reports what is
+consumed. Explicit flags always win. The config never carries
+secrets: keys stay in the vault or `SUBQ_API_KEY`.
 
 Add your SubQ key in settings, or bring another provider key.
 Keys are stored in the local vault and are only ever sent to the

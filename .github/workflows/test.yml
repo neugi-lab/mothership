@@ -1,0 +1,36 @@
+name: test
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  unittest:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Unit tests
+        run: python -m unittest discover -s tests -v
+      - name: Package check
+        # package_check demands exact SHA256SUMS coverage of a
+        # plain file tree, so run it on a git-archive export
+        # (no .git) rather than the checkout. SHA256SUMS ships
+        # in the release archive; when it is not in the repo
+        # tree at all, say so instead of faking a pass.
+        shell: bash
+        run: |
+          if [ -f SHA256SUMS ]; then
+            git archive HEAD > ../tree.tar
+            mkdir ../tree
+            tar -xf ../tree.tar -C ../tree
+            python package_check.py ../tree
+          else
+            echo "SHA256SUMS not in repo tree; package_check runs on the release archive"
+          fi

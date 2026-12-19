@@ -145,6 +145,8 @@ verified by the installer file by file.
 | Package | Role |
 | --- | --- |
 | `harness.py`, `agent_loop.py`, `neugi_cli.py` | Core harness, agent loop, CLI |
+| `mothership_security_core.py` | Canonical secret-redaction engine (one copy, imported by every lane) |
+| `tests/` | Unit tests: redaction, package check, vault HMAC, config consumption, CLI smoke |
 | `mothership_snap/` | Snap reflex layer: routing, redaction, approval |
 | `mothership_trust/` | Authority, approvals, firewall, citations, ledger |
 | `mothership_app/` | App server, chat transport, Wingman lanes, voice |
