@@ -48,6 +48,11 @@ import time
 import urllib.request
 import webbrowser
 
+try:
+    from version import __version__
+except ImportError:  # pragma: no cover - packaged tree has it
+    __version__ = "0.9.4"
+
 APP_NAME = "NeuGI MotherShip"
 WINDOW_SIZE = "1440,920"
 
@@ -76,7 +81,9 @@ _BROWSER_PATHS = {
 
 
 def default_home():
-    env = os.environ.get("NEUGI_MOTHERSHIP_HOME")
+    # One home contract everywhere (reaudit P1-2).
+    env = (os.environ.get("NEUGI_MOTHERSHIP_HOME")
+           or os.environ.get("NEUGI_HOME"))
     if env:
         return pathlib.Path(env).expanduser()
     return pathlib.Path.home() / ".neugi-mothership"
@@ -409,7 +416,7 @@ def _write_mac_bundle(app, package, python, shell_py, force):
         "<key>CFBundleExecutable</key><string>launcher</string>\n"
         "<key>CFBundlePackageType</key><string>APPL</string>\n"
         "<key>CFBundleShortVersionString</key>"
-        "<string>0.9.3</string>\n"
+        f"<string>{__version__}</string>\n"
         "<key>NSHighResolutionCapable</key><true/>\n"
         f"{icon_key}"
         "</dict></plist>\n")

@@ -1,5 +1,33 @@
 # Changelog
 
+## v0.9.4
+
+Combined reaudit fixes (external Windows reaudit of v0.9.3,
+plus the app-shell follow-up). Releases are immutable from
+here: fixes ship as a new version, tags are not moved.
+
+- `--test-cmd` accepts Windows backslash and quoted paths;
+  a missing test executable is a human error, not a traceback.
+- One home contract everywhere: `NEUGI_MOTHERSHIP_HOME`
+  canonical, legacy `NEUGI_HOME` honoured at lower priority,
+  across app, settings, installer, and desktop launcher.
+- "Measured, not promised" provenance documented in
+  `docs/MEASURED.md`: recorded run, limits, and how to run
+  the analogous check on your own codebase.
+- The local app server owns its port exclusively on Windows
+  (`SO_EXCLUSIVEADDRUSE`); a second instance on a live port
+  fails with a plain message instead of hijacking requests.
+  Browser-aborted connections no longer spam tracebacks.
+- Mic click gives instant feedback and a visible recording
+  state; start failures surface as a toast, never silence.
+- App shell: retractable sidebar, 80% density, icon actions
+  with tooltips, Workspace IDE embedded inside the shell,
+  one-language TUI where `q` quits.
+- Still unsigned: SmartScreen/Gatekeeper warnings remain,
+  with per-OS steps in `docs/INSTALL.md`. Physical mic,
+  speaker ear gate, and real-Mac install remain unverified
+  residuals, not hidden.
+
 ## v0.9.3
 
 - One-line install for Linux, macOS, and Windows: pinned release

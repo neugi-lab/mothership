@@ -27,7 +27,7 @@ irm https://raw.githubusercontent.com/neugi-lab/mothership/main/get.ps1 | iex
 
 The installer, in order:
 
-1. Downloads the pinned v0.9.3 release archive and its `.sha256`
+1. Downloads the pinned v0.9.4 release archive and its `.sha256`
    sidecar over HTTPS.
 2. Verifies the archive checksum. A mismatch aborts the install.
 3. Unpacks to a temporary folder and runs the package installer,
@@ -47,10 +47,10 @@ keeps a rollback checkpoint, and never touches your data folder.
 
 ## Manual install
 
-Download `mothership-v0.9.3.tar.xz` (Linux/macOS) or
-`mothership-v0.9.3-windows.zip` (Windows) plus the matching
+Download `mothership-v0.9.4.tar.xz` (Linux/macOS) or
+`mothership-v0.9.4-windows.zip` (Windows) plus the matching
 `.sha256` sidecar from the
-[v0.9.3 release](https://github.com/neugi-lab/mothership/releases/tag/v0.9.3),
+[v0.9.4 release](https://github.com/neugi-lab/mothership/releases/tag/v0.9.4),
 verify the checksum, unpack, and run the bundled `install.sh` /
 `install.ps1`.
 
@@ -134,10 +134,15 @@ or `~/Applications/NeuGI MotherShip.app` by hand.
   `neugi-mothership app` for a plain loopback URL.
 - **SmartScreen or Gatekeeper warns.** The shortcut and the
   Tauri shell are unsigned; signing and notarization are
-  deferred. The SHA-256 verification in the installer is the
-  integrity proof for the package. Do not disable SmartScreen
-  or Gatekeeper system-wide for this. See
-  [DESKTOP.md](DESKTOP.md).
+  deferred until there is a signing identity to use. First
+  let the installer finish its SHA-256 verification: that
+  checksum, checked against the release sidecar, is the
+  integrity proof for the package. Then, only for this app:
+  on Windows choose **More info**, then **Run anyway**; on
+  macOS right-click the app, choose **Open**, and confirm
+  (or allow it under System Settings, Privacy & Security).
+  Do not disable SmartScreen or Gatekeeper system-wide for
+  this. See [DESKTOP.md](DESKTOP.md).
 - **Doctor reports a warning.** Run `neugi-mothership doctor`
   and read the plain-language output; it names the check and
   the fix. A missing `SUBQ_API_KEY` is a warning, not a failed

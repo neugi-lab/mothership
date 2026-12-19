@@ -32,6 +32,7 @@ file) is an operator act.
 """
 import ipaddress
 import json
+import os
 import re
 import socket
 import urllib.parse
@@ -483,6 +484,18 @@ class WebhookReceiver:
 
         class Server(ThreadingHTTPServer):
             daemon_threads = True
+            # Windows SO_REUSEADDR lets a second instance
+            # hijack a live port (reaudit P2-4 class).
+            allow_reuse_address = os.name != "nt"
+
+            def server_bind(self):
+                if os.name == "nt":
+                    exclusive = getattr(
+                        socket, "SO_EXCLUSIVEADDRUSE", None)
+                    if exclusive is not None:
+                        self.socket.setsockopt(
+                            socket.SOL_SOCKET, exclusive, 1)
+                super().server_bind()
             # P2-13: ::1 was in LOOPBACK_HOSTS but the default
             # AF_INET family made binding it a gaierror.
             address_family = socket.AF_INET6 \

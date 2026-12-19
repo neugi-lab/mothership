@@ -46,6 +46,8 @@ import os
 import mimetypes
 import pathlib
 import secrets
+import socket
+import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -177,6 +179,39 @@ def _origin_ok(origin, port):
             and parsed.path in ("", "/")
             and not parsed.query and not parsed.fragment
             and not parsed.username and not parsed.password)
+
+
+class ExclusiveThreadingHTTPServer(ThreadingHTTPServer):
+    """Loopback server that owns its port exclusively.
+
+    ThreadingHTTPServer defaults to SO_REUSEADDR. On Windows
+    that lets a second MotherShip instance bind a port that is
+    already serving, so requests land on the wrong instance
+    and fail with random 401s (reaudit P2-4). Windows gets
+    SO_EXCLUSIVEADDRUSE and no reuse; POSIX keeps reuse so a
+    quick restart is not blocked by TIME_WAIT.
+    """
+
+    daemon_threads = True
+    allow_reuse_address = os.name != "nt"
+
+    def server_bind(self):
+        if os.name == "nt":
+            exclusive = getattr(socket, "SO_EXCLUSIVEADDRUSE",
+                                None)
+            if exclusive is not None:
+                self.socket.setsockopt(
+                    socket.SOL_SOCKET, exclusive, 1)
+        super().server_bind()
+
+    def handle_error(self, request, client_address):
+        # Browser aborted/reset/timed out (WinError 10053):
+        # expected client noise, never traceback spam
+        # (reaudit P2-5). Real faults still surface.
+        exc = sys.exc_info()[1]
+        if isinstance(exc, (TimeoutError, ConnectionError)):
+            return
+        super().handle_error(request, client_address)
 
 
 class MotherShipApp:
@@ -2220,15 +2255,15 @@ def make_server(app, port=0):
             else:
                 raw = body
             self.close_connection = True
-            self.send_response(code)
-            self.send_header("Content-Type", ctype)
-            self.send_header("Content-Length", str(len(raw)))
-            self.send_header("Connection", "close")
-            self.send_header("Cache-Control", "no-store")
-            self.send_header("X-Content-Type-Options", "nosniff")
-            self.send_header("Referrer-Policy", "no-referrer")
-            self.send_header("X-Frame-Options", "DENY")
             try:
+                self.send_response(code)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(len(raw)))
+                self.send_header("Connection", "close")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.send_header("Referrer-Policy", "no-referrer")
+                self.send_header("X-Frame-Options", "DENY")
                 self.end_headers()
                 if not head_only:
                     self.wfile.write(raw)
@@ -2246,15 +2281,23 @@ def make_server(app, port=0):
                 self.connection.settimeout(130)
             except OSError:
                 pass
-            self.send_response(200)
-            self.send_header("Content-Type",
-                             "text/event-stream")
-            self.send_header("Connection", "close")
-            self.send_header("Cache-Control", "no-store")
-            self.send_header("X-Content-Type-Options", "nosniff")
-            self.send_header("Referrer-Policy", "no-referrer")
-            self.send_header("X-Frame-Options", "DENY")
-            self.end_headers()
+            try:
+                self.send_response(200)
+                self.send_header("Content-Type",
+                                 "text/event-stream")
+                self.send_header("Connection", "close")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("X-Content-Type-Options",
+                                 "nosniff")
+                self.send_header("Referrer-Policy", "no-referrer")
+                self.send_header("X-Frame-Options", "DENY")
+                self.end_headers()
+            except (BrokenPipeError, ConnectionResetError,
+                    ConnectionAbortedError, OSError):
+                close = getattr(events, "close", None)
+                if callable(close):
+                    close()
+                return
             try:
                 for event in events:
                     frame = ("event: " + event["type"] + "\n"
@@ -2612,9 +2655,8 @@ def make_server(app, port=0):
                 return self._send(400, {"error": str(exc)})
             return self._send(404, {"error": "unknown api"})
 
-    server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
-    server.daemon_threads = True
-    return server
+    return ExclusiveThreadingHTTPServer(
+        ("127.0.0.1", port), Handler)
 
 
 def serve(home, port=8766, seconds=None, workspace_root=None):
@@ -2625,7 +2667,14 @@ def serve(home, port=8766, seconds=None, workspace_root=None):
             "between 0 and 65535")
     app = MotherShipApp(home, workspace_root=workspace_root)
     app.start_proactive_daemon()
-    server = make_server(app, port=port)
+    try:
+        server = make_server(app, port=port)
+    except OSError as exc:
+        app.stop_proactive_daemon()
+        raise AppServerError(
+            f"port {port} is already in use on this machine "
+            f"({exc.strerror or exc}); another MotherShip may "
+            "already be running there") from None
     bound = server.server_address[1]
     print(f"NeuGI MotherShip v{__version__} app: "
           f"http://127.0.0.1:{bound}/app.html#token={app.token}",

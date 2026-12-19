@@ -1,6 +1,6 @@
 [package]
 name = "neugi-mothership-desktop"
-version = "0.9.3"
+version = "0.9.4"
 description = "NeuGI MotherShip native desktop shell (Tauri v2, unsigned)"
 authors = ["NeuGI"]
 edition = "2021"

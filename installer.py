@@ -185,7 +185,10 @@ def default_bin_dir(install_root):
 
 
 def data_home():
-    override = os.environ.get("NEUGI_MOTHERSHIP_HOME", "").strip()
+    # One home contract everywhere (reaudit P1-2): canonical
+    # NEUGI_MOTHERSHIP_HOME, legacy NEUGI_HOME lower priority.
+    override = (os.environ.get("NEUGI_MOTHERSHIP_HOME", "")
+                or os.environ.get("NEUGI_HOME", "")).strip()
     if override:
         return pathlib.Path(override).expanduser()
     return pathlib.Path.home() / ".neugi-mothership"

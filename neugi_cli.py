@@ -95,7 +95,8 @@ def organism_home(args):
     Default ~/.neugi-mothership; override with --organism-home or
     NEUGI_MOTHERSHIP_HOME. Local only: nothing leaves the machine."""
     raw = getattr(args, "organism_home", None) or \
-        os.environ.get("NEUGI_MOTHERSHIP_HOME") or "~/.neugi-mothership"
+        os.environ.get("NEUGI_MOTHERSHIP_HOME") or \
+        os.environ.get("NEUGI_HOME") or "~/.neugi-mothership"
     return pathlib.Path(raw).expanduser()
 
 def efficiency_home(args):
@@ -455,6 +456,28 @@ def read_key(args):
     return os.environ.get("SUBQ_API_KEY", "").strip() or None
 
 
+def split_command(command, _nt=None):
+    """Split a user command line without mangling Windows paths.
+
+    POSIX shlex eats backslashes, turning
+    ``C:\\Users\\me\\python.exe`` into ``C:Usersmepython.exe``
+    (reaudit P1-1). On Windows split non-POSIX, which keeps
+    backslashes, then strip one layer of surrounding quotes the
+    way the workspace terminal parser already does.
+    """
+    try:
+        if (os.name == "nt") if _nt is None else _nt:
+            return [tok[1:-1] if len(tok) >= 2 and
+                    tok[0] == tok[-1] and tok[0] in "\"'"
+                    else tok
+                    for tok in shlex.split(command, posix=False)]
+        return shlex.split(command)
+    except ValueError as exc:
+        raise SystemExit(
+            f"cannot parse command {command!r}: {exc}; "
+            "quote paths that contain spaces") from None
+
+
 def parse_test_cmds(pairs):
     commands = {}
     for pair in pairs or []:
@@ -462,7 +485,11 @@ def parse_test_cmds(pairs):
         if not sep or not command.strip():
             raise SystemExit(
                 f"--test-cmd must look like label=command, got {pair!r}")
-        commands[label.strip()] = shlex.split(command)
+        argv = split_command(command.strip())
+        if not argv:
+            raise SystemExit(
+                f"--test-cmd must look like label=command, got {pair!r}")
+        commands[label.strip()] = argv
     return commands
 
 
@@ -528,7 +555,8 @@ def _plan_source(args):
 
 def _settings_home(args):
     """Where settings live for CLI consumers: explicit organism
-    home, else NEUGI_HOME (settings/app), else the shared
+    home, else the canonical NEUGI_MOTHERSHIP_HOME (legacy alias
+    NEUGI_HOME still honoured, lower priority), else the shared
     default. settings set and fix must read the same store."""
     raw = getattr(args, "organism_home", None) or \
         getattr(args, "home", None) or \
@@ -4003,8 +4031,13 @@ def cmd_ingest(args):
 
 
 def _app_home(args):
-    raw = getattr(args, "home", None) or os.environ.get(
-        "NEUGI_HOME") or "~/.neugi-mothership"
+    """App/settings home: same contract as every other entry
+    point (reaudit P1-2). Canonical NEUGI_MOTHERSHIP_HOME,
+    legacy NEUGI_HOME as lower-priority alias."""
+    raw = getattr(args, "home", None) or \
+        getattr(args, "organism_home", None) or \
+        os.environ.get("NEUGI_MOTHERSHIP_HOME") or \
+        os.environ.get("NEUGI_HOME") or "~/.neugi-mothership"
     return pathlib.Path(raw).expanduser()
 
 

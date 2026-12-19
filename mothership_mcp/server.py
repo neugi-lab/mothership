@@ -17,6 +17,7 @@ import hmac
 import ipaddress
 import json
 import os
+import socket
 import sys
 import time
 import urllib.parse
@@ -354,13 +355,30 @@ class McpServer:
             auth_token_env=auth_token_env,
             allowed_origins=allowed_origins,
             loopback_only=True)
-        if ":" in bind_host:
-            class _Server(ThreadingHTTPServer):
-                address_family = __import__("socket").AF_INET6
-                daemon_threads = True
-        else:
-            class _Server(ThreadingHTTPServer):
-                daemon_threads = True
+        class _Server(ThreadingHTTPServer):
+            daemon_threads = True
+            # Windows SO_REUSEADDR lets a second instance
+            # hijack a live port (reaudit P2-4 class).
+            allow_reuse_address = os.name != "nt"
+            if ":" in bind_host:
+                address_family = socket.AF_INET6
+
+            def server_bind(self):
+                if os.name == "nt":
+                    exclusive = getattr(
+                        socket, "SO_EXCLUSIVEADDRUSE", None)
+                    if exclusive is not None:
+                        self.socket.setsockopt(
+                            socket.SOL_SOCKET, exclusive, 1)
+                super().server_bind()
+
+            def handle_error(self, request, client_address):
+                exc = sys.exc_info()[1]
+                if isinstance(exc, (TimeoutError,
+                                    ConnectionError)):
+                    return
+                super().handle_error(request, client_address)
+
         return _Server((bind_host, port), handler)
 
     def make_http_handler(self, path="/mcp", auth_token=None,

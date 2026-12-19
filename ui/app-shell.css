@@ -136,3 +136,11 @@ body.app-shell.sidebar-collapsed .sidebar-toggle svg{
   body.app-shell .nav-proof .surfaces a{padding:7px 12px;min-height:34px}
   body.app-shell .nav-label{margin:10px 0 4px}
 }
+/* Mic recording state: visible, not a silent click (P2-6). */
+#voice-btn.recording{color:var(--accent);
+  border-color:var(--accent);
+  box-shadow:inset 0 0 0 1px var(--accent)}
+@media(prefers-reduced-motion:no-preference){
+  #voice-btn.recording{animation:voice-pulse 1.6s ease-in-out infinite}
+  @keyframes voice-pulse{50%{opacity:.55}}
+}

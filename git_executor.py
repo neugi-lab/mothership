@@ -1365,11 +1365,21 @@ class GitSandboxExecutor:
             resource.setrlimit(resource.RLIMIT_NOFILE, (1024, 1024))
             resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 
-        proc = subprocess.Popen(
-            cmd, cwd=self.repo, env=run_env,
-            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT, start_new_session=True,
-            preexec_fn=limits if resource is not None else None)
+        try:
+            proc = subprocess.Popen(
+                cmd, cwd=self.repo, env=run_env,
+                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT, start_new_session=True,
+                preexec_fn=limits if resource is not None else None)
+        except OSError as exc:
+            # Missing executable (WinError 2 on Windows) is a
+            # configuration error with a human fix, never a raw
+            # traceback (reaudit P1-1).
+            raise GitExecutorError(
+                f"test command for {label!r} could not start: "
+                f"{cmd[0]!r} not runnable ({exc.strerror or exc}); "
+                "check the --test-cmd path (quote paths with "
+                "spaces; backslash paths are accepted)") from None
         kept = bytearray()
         total = [0]
 

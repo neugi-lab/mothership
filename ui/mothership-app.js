@@ -1889,6 +1889,9 @@ $("#memory-form").addEventListener("submit", async e=>{
   catch(err){toast(err.message);}});
 let voiceStatusCache=null,voiceRecorder=null,voiceChunks=[];
 let voiceStarting=false,voiceRec=null,voicePcmStop=null;
+function setVoiceBtn(on){const b=$("#voice-btn");if(!b)return;
+  b.setAttribute("aria-pressed",on?"true":"false");
+  b.classList.toggle("recording",!!on);}
 function insertTranscript(text){
   /* Append to the draft, never clobber what the human
      typed while transcription was running; an empty
@@ -1914,7 +1917,19 @@ $("#voice-btn").addEventListener("click",async ()=>{
   if(voiceRec){voiceRec.stop();return;}
   if(voiceStarting)return; /* double-tap: one mic stream */
   voiceStarting=true;
-  try{await startVoiceInput();}finally{voiceStarting=false;}});
+  /* Instant feedback (reaudit P2-6): a click must never look
+     dead while the browser permission prompt is pending. */
+  setVoiceBtn(true);
+  toast("Opening microphone… allow access if the browser "+
+    "asks; nothing is recorded until it opens.");
+  try{await startVoiceInput();}
+  catch(err){toast("Voice input failed: "+
+    (err&&err.message?err.message:err)+
+    ". Nothing was sent.");}
+  finally{voiceStarting=false;
+    if(!voicePcmStop&&!(voiceRecorder&&
+        voiceRecorder.state==="recording")&&!voiceRec)
+      setVoiceBtn(false);}});
 
 function bytesToB64(bytes){
   let bin="";
@@ -2006,7 +2021,7 @@ async function startPcmCapture(stream){
             finish("endpoint");}}
       catch(e){vadFails++;}});}
   function finish(reason){
-    if(done)return;done=true;voicePcmStop=null;
+    if(done)return;done=true;voicePcmStop=null;setVoiceBtn(false);
     clearTimeout(noSpeechTimer);
     try{processor.disconnect();}catch(e){}
     try{source.disconnect();}catch(e){}
@@ -2077,13 +2092,13 @@ async function startVoiceInput(){
         if(e.data.size)voiceChunks.push(e.data);};
       voiceRecorder.onerror=()=>{
         stream.getTracks().forEach(t=>t.stop());
-        voiceRecorder=null;
+        voiceRecorder=null;setVoiceBtn(false);
         toast("Recording failed; microphone released. "+
           "Nothing was sent.");};
       voiceRecorder.onstop=()=>{
         stream.getTracks().forEach(t=>t.stop());
         const mimeType=voiceRecorder.mimeType||"audio/webm";
-        voiceRecorder=null;
+        voiceRecorder=null;setVoiceBtn(false);
         transcribeLocalAudio(
           new Blob(voiceChunks,{type:mimeType}));};
       voiceRecorder.start();
@@ -2114,13 +2129,16 @@ async function startVoiceInput(){
       baseDraft.replace(/\s+$/,"")+" "+text:text;
     if(final)toast("Heard via browser speech fallback: "+
       text+" (review, then Send; nothing auto-sent)");};
-  rec.onerror=e=>{voiceRec=null;
+  rec.onerror=e=>{voiceRec=null;setVoiceBtn(false);
     toast("Voice input failed: "+e.error+
     ". Nothing was sent.");};
-  rec.onend=()=>{if(voiceRec===rec)voiceRec=null;};
+  rec.onend=()=>{if(voiceRec===rec){voiceRec=null;setVoiceBtn(false);}};
   toast("Listening via browser speech fallback; it may "+
     "send audio to the browser vendor.");
-  rec.start();}
+  try{rec.start();}
+  catch(err){voiceRec=null;setVoiceBtn(false);
+    toast("Voice input could not start: "+err.message+
+      ". Nothing was sent.");}}
 let decisionDone=false;
 let decisionSeconds=300;
 function finishDecision(text){
@@ -2652,7 +2670,7 @@ function stopVoiceLocal(){
   if(voicePcmStop)voicePcmStop("off");
   if(voiceRecorder&&voiceRecorder.state==="recording")
     voiceRecorder.stop();
-  if(voiceRec){voiceRec.stop();voiceRec=null;}}
+  if(voiceRec){voiceRec.stop();voiceRec=null;}setVoiceBtn(false);}
 async function bargeInVoice(){
   stopVoicePlayback();
   try{await api("/api/voice/barge-in",{},null,10000);}

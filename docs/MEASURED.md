@@ -1,0 +1,57 @@
+# Measured, not promised: provenance
+
+The numbers in the README "Measured, not promised" table come
+from one recorded self-audit run on 19 December 2026, not from
+a benchmark suite shipped in this repository. This page states
+exactly what was measured, what was not, and how to run the
+analogous check on your own codebase. If a number cannot be
+reproduced from this repo, it says so here instead of implying
+otherwise.
+
+## The recorded run
+
+- Target: a snapshot of this project's own codebase taken
+  before the final release packaging. That snapshot is not in
+  this repository, so the exact run cannot be replayed byte
+  for byte from a clone.
+- Shape: one Savant request carrying the codebase snapshot,
+  no chunking and no RAG. The provider reported a prompt of
+  1,071,526 tokens for that single request.
+- Output: 4 findings. Each finding was checked against the
+  source by hand before any fix was approved; the fix then
+  went through the normal hash-bound approval flow.
+- Verification: the affected test suite went from RED 0/6 to
+  GREEN 6/6 after the approved fix. Those 6 tests were the
+  suite slice covering the finding, not the whole test suite
+  (the shipped suite is larger; run it with
+  `python -m unittest discover -s tests`).
+- The demo video is that run, time-lapsed. It is a recording,
+  not a live guarantee of latency or of identical findings on
+  a different codebase.
+
+## What this does not claim
+
+- Not a benchmark score, not a comparison against other
+  tools, and not a promise that your codebase fits in one
+  request or yields the same findings.
+- Prompt size is provider-reported token accounting for that
+  snapshot, not a property of the code in this repo.
+- Findings were human-checked; "checked against source" does
+  not mean every citation was machine-verified.
+
+## Run the analogous check yourself
+
+1. Install MotherShip and connect your own Savant key
+   (see [USAGE.md](USAGE.md)). Nothing runs on a shared key.
+2. Point it at a repository you own and ask for an audit of
+   the whole tree in one request.
+3. Compare the provider-reported prompt size, the findings,
+   and the citations against your source before approving
+   any fix.
+4. Approve or reject the proposed fix on the approval card,
+   then run your own test suite and record the before/after
+   result.
+
+That is the same shape as the recorded run: one request,
+evidence-checked findings, hash-bound approval, tests as the
+verdict.
