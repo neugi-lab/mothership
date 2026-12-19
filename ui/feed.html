@@ -13,6 +13,7 @@
 <title>NeuGI MotherShip, Your Feed</title>
 <meta name="description" content="Your personal feed, ideas, spaces and decision cards. NeuGI MotherShip v0.9.3 demo surface: sample content, nothing leaves this page.">
 <link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="theme.css">
 <style>
   .demo-banner{border-left:4px solid var(--warn);padding:10px 14px;background:var(--surface);border-radius:8px;color:var(--muted)}
   .tabs{display:flex;flex-wrap:wrap;gap:10px;margin:18px 0}
@@ -297,5 +298,6 @@
 })();
 if("serviceWorker" in navigator&&location.protocol!=="file:")navigator.serviceWorker.register("sw.js").catch(function(){});
 </script>
+<script src="theme.js"></script>
 </body>
 </html>
