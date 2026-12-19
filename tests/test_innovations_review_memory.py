@@ -115,6 +115,11 @@ class AppInnovationsTest(unittest.TestCase):
         self.app = MotherShipApp(self.tmp.name)
 
     def tearDown(self):
+        # Windows: sqlite handle must close before rmtree.
+        try:
+            self.app.chat_memory.close()
+        except Exception:
+            pass
         self.tmp.cleanup()
 
     def test_experimental_defaults_off_and_status(self):

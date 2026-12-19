@@ -225,7 +225,7 @@ class SelfInterruptionGuard(unittest.TestCase):
 class JsAecStaticGuard(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.js = (ROOT / "ui" / "mothership-app.js").read_text()
+        cls.js = (ROOT / "ui" / "mothership-app.js").read_text(encoding="utf-8")
 
     def test_aec_constraints_requested_first(self):
         self.assertIn("echoCancellation:true", self.js)
