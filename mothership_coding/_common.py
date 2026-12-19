@@ -12,7 +12,7 @@ hypothesis debugging (Cursor Debug mode), verified rename (IDE/LSP
 refactor), honest head-to-head grading (SWE-agent / SWE-bench).
 
 Invariants, fail-closed everywhere:
-- Human authority is the existing HMAC stamp from mothership_v050;
+- Human authority is the existing HMAC stamp from mothership_trust;
   a bare string / data provenance is never authority. Approvals are
   bound to the exact payload hash they approved — swapping content
   after approval invalidates them.
@@ -26,7 +26,7 @@ import json
 import pathlib
 import re
 
-from mothership_v050.authority import is_human
+from mothership_trust.authority import is_human
 
 __all__ = ["CodingError", "sha256_text", "sha256_bytes", "safe_relpath",
            "resolve_in_workspace", "require_approval", "estimate_tokens",

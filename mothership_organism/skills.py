@@ -244,7 +244,7 @@ class SkillStore:
         authority = "host-asserted"
         if provenance is not None or \
                 self.require_evidence_authority:
-            from mothership_v050.authority import is_human
+            from mothership_trust.authority import is_human
             if not is_human(
                     provenance, "skill_evidence",
                     target=str(evidence_ref),

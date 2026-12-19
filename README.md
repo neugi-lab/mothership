@@ -139,6 +139,23 @@ The same source ships in the v0.9.3 release archive
 `mothership-v0.9.3-windows.zip` for Windows), checksum-pinned and
 verified by the installer file by file.
 
+## Repository layout
+
+| Package | Role |
+| --- | --- |
+| `harness.py`, `agent_loop.py`, `neugi_cli.py` | Core harness, agent loop, CLI |
+| `mothership_snap/` | Snap reflex layer: routing, redaction, approval |
+| `mothership_trust/` | Authority, approvals, firewall, citations, ledger |
+| `mothership_app/` | App server, chat transport, Wingman lanes, voice |
+| `mothership_gateway/` | Gateway, settings, proof certificates |
+| `mothership_connectors/` | Connector runtime, MCP OAuth, webhooks |
+| `mothership_surfaces/` | Cards, feed, library, memory search, persona, spaces |
+| `mothership_workspace/` | Workspace tools, terminal, browser control |
+| `mothership_mcp/`, `mothership_coding/`, `mothership_executor/` | MCP server, coding lane, executors |
+| `mothership_counterfactual/`, `mothership_capsule/` | Counterfactual checks, context capsules |
+| `ui/`, `assets/`, `examples/` | Interface, brand assets, runnable examples |
+| `get.sh`, `get.ps1`, `installer.py` | One-line installer and health checks |
+
 ## Security
 
 Found something? See [SECURITY.md](SECURITY.md). MotherShip never

@@ -8,7 +8,7 @@ no remembered rule and no proactive urgency can widen that. An
 unknown risk tier or a non-human provenance is denied, not asked
 (fail-closed: planted text must not even get to prompt fatigue).
 """
-from mothership_v050.approvals import (NEVER_ALWAYS, RISKS,
+from mothership_trust.approvals import (NEVER_ALWAYS, RISKS,
                                       ApprovalPolicy)
 
 from mothership_domains._common import effective_risk

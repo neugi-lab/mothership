@@ -31,7 +31,7 @@ After=network-online.target
 
 [Service]
 Type=simple
-ExecStart=/usr/bin/python3 -m mothership_v050.worker
+ExecStart=/usr/bin/python3 -m mothership_trust.worker
 Restart=on-failure
 RestartSec=10
 # A crash loop must surface, not spin forever:

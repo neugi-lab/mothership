@@ -45,8 +45,8 @@ import time
 import ssl
 import urllib.parse
 
-from mothership_v050.authority import is_human, typed_canonical
-from mothership_v054.settings import (BUILTIN_CONNECTORS,
+from mothership_trust.authority import is_human, typed_canonical
+from mothership_gateway.settings import (BUILTIN_CONNECTORS,
                                       SettingsError, _check_host,
                                       _operation_scope,
                                       _quarantine_binding_ok,

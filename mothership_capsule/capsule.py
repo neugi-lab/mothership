@@ -65,7 +65,7 @@ import math
 import re
 import time
 
-from mothership_v055.counterfactual import (
+from mothership_counterfactual.counterfactual import (
     ASSURANCE_CAPSULE, ASSURANCE_SELF_CONSISTENT, ReplayError,
     _canonical, _finalise_report, _hash, _proof_status,
     _report_seal, _validate_facts, _validate_policy,
@@ -97,7 +97,7 @@ def _resolve_seal_key(seal_key=None):
             raise CapsuleError("capsule seal key must be >=16 bytes")
         return bytes(seal_key)
     try:
-        from mothership_v050.authority import _resolve_key
+        from mothership_trust.authority import _resolve_key
         key = _resolve_key(create=False)
     except Exception as exc:
         raise CapsuleError(
@@ -473,7 +473,7 @@ def stamp_pin(pinned, actor=None, ttl_seconds=365 * 86400):
     requires an explicit human confirmation flag; bundle data can
     never reach this). The stamp binds scope, root target and the
     exact pin payload."""
-    from mothership_v050.authority import mint_human_stamp
+    from mothership_trust.authority import mint_human_stamp
     candidate = copy.deepcopy(pinned)
     if not isinstance(candidate, dict):
         raise CapsuleError("pinned must be an object")

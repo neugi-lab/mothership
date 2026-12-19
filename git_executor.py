@@ -1141,7 +1141,7 @@ class GitSandboxExecutor:
 
     def _approval_key(self, create=False):
         try:
-            from mothership_v050.authority import _resolve_key
+            from mothership_trust.authority import _resolve_key
             return _resolve_key(create=create)
         except Exception as exc:
             raise GitExecutorError(

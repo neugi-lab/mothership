@@ -8,7 +8,7 @@ for follow-through / notifications. It never closes, cancels or
 reopens anything on its own: those stay human decisions with
 evidence.
 """
-from mothership_v050.goals import GoalStore
+from mothership_trust.goals import GoalStore
 
 from ._common import PatternError, budget_lock, finite, now
 

@@ -43,10 +43,10 @@ import pathlib
 import shutil
 import sys
 
-from mothership_v050._patterns import JsonStore, now
+from mothership_trust._patterns import JsonStore, now
 
 from .protocol import McpError
-from mothership_v050.authority import is_human, provenance_label
+from mothership_trust.authority import is_human, provenance_label
 
 LAUNCH_SCOPES = ("launch", "read", "write", "send", "delete",
                  "admin")

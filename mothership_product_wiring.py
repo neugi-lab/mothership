@@ -1,8 +1,8 @@
-"""Turn 5.2 progressive wiring: selector, effort, attachments,
+"""Progressive product wiring: selector, effort, attachments,
 compaction-in-context, Snap routing in the product path.
 
 Each helper is wired from neugi_cli (fix/assist/models) and is
-measured by tests/test_turn52_features.py. Honest limits:
+measured by the product wiring tests. Honest limits:
 attachment PDF extraction is a stdlib text-stream reader (no
 layout/OCR), images ride as OpenAI-style image_url parts to a
 vision-capable model, compaction summary stays extractive.

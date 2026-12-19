@@ -39,13 +39,13 @@ import time
 import unicodedata
 
 from mothership_organism._log import HashChainLog
-from mothership_v050._patterns import JsonStore, PatternError
-from mothership_v050.approvals import (
+from mothership_trust._patterns import JsonStore, PatternError
+from mothership_trust.approvals import (
     BENIGN_TOKENS_EXTRA, CONTACT_CONJUNCTIONS, CONTACT_NOUN_PREV,
     CONTACT_VERBS, POSITIONAL_WRITE_VERBS, SIDE_EFFECT_SEND,
     SIDE_EFFECT_WRITE, combo_risk_floor, contact_stem,
     ping_qualifier_send, positional_verb_hit)
-from mothership_v050.authority import is_human, mint_human_stamp
+from mothership_trust.authority import is_human, mint_human_stamp
 
 CHANNELS = ("telegram", "whatsapp", "slack", "webhook")
 # Approval-always: these risks always need a button press, scoped

@@ -31,8 +31,8 @@ import urllib.parse
 from html.parser import HTMLParser
 
 from mothership_domains.research import ResearchAgent
-from mothership_v054.settings import _resolve_bounded
-from mothership_v059.connector_runtime import _resolve_validated
+from mothership_gateway.settings import _resolve_bounded
+from mothership_connectors.connector_runtime import _resolve_validated
 
 _FAKE_IP_NET = ipaddress.ip_network("198.18.0.0/15")
 

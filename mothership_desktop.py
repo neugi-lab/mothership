@@ -153,7 +153,7 @@ def launch(home=None, workspace=None, port=0, seconds=None,
     stops after that long (testing); otherwise it serves until
     Ctrl-C, like ``neugi-mothership app``.
     """
-    from mothership_v065.app_server import MotherShipApp, make_server
+    from mothership_app.app_server import MotherShipApp, make_server
 
     home = pathlib.Path(home).expanduser() if home else default_home()
     started = time.monotonic()

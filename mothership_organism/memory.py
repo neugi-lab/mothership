@@ -28,7 +28,7 @@ import time
 import uuid
 
 from ._log import HashChainLog
-from mothership_v050.authority import is_human
+from mothership_trust.authority import is_human
 
 KINDS = ("decision", "fact", "preference", "lesson", "task")
 STATUSES = ("active", "superseded", "archived")
@@ -182,7 +182,7 @@ class MemoryStore:
         claim does not carry; free-text claims go through the
         v0.5.7 citation-support gate (clause-bound, antonym
         screened)."""
-        from mothership_v057._common import (
+        from mothership_surfaces._common import (
             PatternError, require_citation_support)
         match = re.match(
             r"^([A-Za-z][A-Za-z0-9 _\-]{0,63}?)\s*(?:=|:)\s*(.+)$",

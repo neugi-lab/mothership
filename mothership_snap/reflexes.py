@@ -34,7 +34,7 @@ import re
 import unicodedata
 
 from mothership_efficiency import routing
-from mothership_v050.approvals import (
+from mothership_trust.approvals import (
     NEVER_ALWAYS, RISKS, SIDE_EFFECT_SEND,
     SIDE_EFFECT_WRITE, action_risk_floor as _name_floor)
 
@@ -604,7 +604,7 @@ def approval_risk(client, action_text, connector="local",
                   provenance=None):
     """Score approval risk; deterministic policy still decides.
 
-    With a policy (``mothership_v050.approvals.ApprovalPolicy``) the
+    With a policy (``mothership_trust.approvals.ApprovalPolicy``) the
     decision is the policy's, tightened to ``ask`` when Snap sees
     high risk. Without one, never-always tiers ask and everything
     else asks too (no remembered approval exists here) — the Snap

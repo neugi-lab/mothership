@@ -26,8 +26,8 @@ import pathlib
 import threading
 
 from mothership_portable_lock import O_NOFOLLOW, flock_exclusive
-from mothership_v050.cron import CronScheduler
-from mothership_v050.heartbeat import Heartbeat
+from mothership_trust.cron import CronScheduler
+from mothership_trust.heartbeat import Heartbeat
 
 from ._common import ENGINE_LABEL, PatternError, now
 from .curiosity_queue import CuriosityQueue

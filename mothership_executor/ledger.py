@@ -138,13 +138,13 @@ class OutcomeLedger:
 
     # -- writing ------------------------------------------------------
     def _anchor_key(self, create=False):
-        from mothership_v050.firewall import store_hmac_key
+        from mothership_trust.firewall import store_hmac_key
         return store_hmac_key(self.path, create=create)
 
     def _write_anchor(self):
         if self._anchor_path is None:
             return
-        from mothership_v050.firewall import hmac_seal
+        from mothership_trust.firewall import hmac_seal
         body = {"kind": "executor_ledger", "count": self.count(),
                 "head": self.head_hash()}
         body["anchor_hmac"] = hmac_seal(
@@ -178,7 +178,7 @@ class OutcomeLedger:
             return True
         if not self._anchor_path.exists():
             return self.count() == 0
-        from mothership_v050.firewall import hmac_verify
+        from mothership_trust.firewall import hmac_verify
         try:
             anchor = json.loads(self._anchor_path.read_text())
             key = self._anchor_key(create=False)

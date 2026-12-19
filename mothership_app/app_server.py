@@ -51,11 +51,11 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
-from mothership_v050.authority import (
+from mothership_trust.authority import (
     AuthorityError, mint_human_stamp)
-from mothership_v054.settings import (
+from mothership_gateway.settings import (
     ConnectorCatalog, SettingsError, SettingsStore, Vault)
-from mothership_v057.persona import PersonaStore
+from mothership_surfaces.persona import PersonaStore
 from mothership_workspace import (
     BreakpointSnapshot, ConfinedWorkspace, DebugAdapter,
     PythonLanguageServer, WorkspaceError, WorkspaceTerminal,
@@ -954,7 +954,7 @@ class MotherShipApp:
         if self._approval_policy is None:
             with self._policy_lock:
                 if self._approval_policy is None:
-                    from mothership_v050.approvals import (
+                    from mothership_trust.approvals import (
                         ApprovalPolicy)
                     self._approval_policy = ApprovalPolicy(
                         self.home / "approval-policy.json")
@@ -1090,9 +1090,9 @@ class MotherShipApp:
             record["_binding"] = str(binding)
         if connector is not None or policy_action is not None \
                 or risk is not None:
-            from mothership_v050.approvals import (
+            from mothership_trust.approvals import (
                 NEVER_ALWAYS, RISKS, action_risk_floor)
-            from mothership_v050.firewall import normalize_key
+            from mothership_trust.firewall import normalize_key
             if not all(isinstance(v, str) and v.strip()
                        for v in (connector, policy_action,
                                  risk)):
@@ -1182,7 +1182,7 @@ class MotherShipApp:
                         "this action can never be always-"
                         "approved (irreversible, spending and "
                         "public actions always ask)")
-                from mothership_v050.firewall import (
+                from mothership_trust.firewall import (
                     normalize_key)
                 conn_key = normalize_key(record["connector"])
                 act_key = normalize_key(
@@ -1587,12 +1587,12 @@ class MotherShipApp:
                 if self._surfaces is None:
                     from mothership_proactive import (
                         ProactiveEngine)
-                    from mothership_v050.citations import (
+                    from mothership_trust.citations import (
                         TrustedSourceRegistry)
-                    from mothership_v050.surfaces import (
+                    from mothership_trust.surfaces import (
                         ArtifactRegistry)
-                    from mothership_v057.feed import FeedStore
-                    from mothership_v057.ideas import IdeaStore
+                    from mothership_surfaces.feed import FeedStore
+                    from mothership_surfaces.ideas import IdeaStore
                     registry = TrustedSourceRegistry(
                         self.home / "trusted-sources.json")
                     self._surfaces = {
@@ -1623,9 +1623,9 @@ class MotherShipApp:
         proof.
         """
         import hashlib
-        from mothership_v050.citations import (
+        from mothership_trust.citations import (
             register_stamp_payload)
-        from mothership_v050.firewall import normalize_key
+        from mothership_trust.firewall import normalize_key
         if not isinstance(source_text, str) \
                 or len(source_text.strip()) < 8 \
                 or len(source_text) > 200_000:

@@ -6,7 +6,7 @@ data) and *make* them (read-only proof-carrying evidence server for
 other agents; quarantined scaffold generator from skills/connectors
 with allowlisted handler templates). Deterministic stdlib JSON-RPC
 over stdio and Streamable HTTP; OAuth 2.1 + PKCE via
-mothership_v059, loopback-proven, live held.
+mothership_connectors, loopback-proven, live held.
 See MCP.md.
 """
 from .client import (ApprovalRequired, HttpTransport, McpClient,

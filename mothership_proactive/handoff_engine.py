@@ -10,7 +10,7 @@ worker runtime is bundled — a host claims and executes elsewhere.
 """
 import pathlib
 
-from mothership_v050.handoff import HandoffQueue
+from mothership_trust.handoff import HandoffQueue
 
 from ._common import (JsonStore, PatternError, budget_lock, clean,
                       finite, fingerprint, now)
@@ -52,7 +52,7 @@ class HandoffEngine:
         # v0.6.9 lane D: dedup identity is normalised like
         # every other key -- "Deploy the thing" and
         # " deploy  the thing " queued twins.
-        from mothership_v050.firewall import normalize_key
+        from mothership_trust.firewall import normalize_key
         key = fingerprint(
             {"dedup": normalize_key(dedup_key or task)})
         for meta in self.meta.all():

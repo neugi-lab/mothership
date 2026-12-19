@@ -47,7 +47,7 @@ import time
 from mothership_organism import MemoryStore, SkillStore, heartbeat
 from mothership_organism._log import HashChainLog
 from mothership_proactive import CuriosityQueue
-from mothership_v050.self_heal import SelfHealingEvolution
+from mothership_trust.self_heal import SelfHealingEvolution
 
 from . import memory_ageing
 from .benchmark import measure_state, seeded_tasks, validate_tasks

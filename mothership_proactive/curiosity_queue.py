@@ -10,7 +10,7 @@ unanswered questions stay queued, visible, not lost.
 """
 import pathlib
 
-from mothership_v050.curiosity import CuriosityEngine
+from mothership_trust.curiosity import CuriosityEngine
 
 from ._common import (JsonStore, PatternError, budget_lock,
                       effective_ts,

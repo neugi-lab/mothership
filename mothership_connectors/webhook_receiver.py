@@ -39,7 +39,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from mothership_v054.gateway import CHANNELS, GatewayError, \
+from mothership_gateway.gateway import CHANNELS, GatewayError, \
     verify_signature
 
 LOOPBACK_HOSTS = ("127.0.0.1", "::1", "localhost")

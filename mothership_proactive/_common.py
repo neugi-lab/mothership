@@ -19,10 +19,10 @@ import hashlib
 import json
 import math
 
-from mothership_v050._patterns import (JsonStore, PatternError, now,
+from mothership_trust._patterns import (JsonStore, PatternError, now,
                                        verify_citations)
-from mothership_v050.approvals import NEVER_ALWAYS, RISKS
-from mothership_v050.authority import is_human
+from mothership_trust.approvals import NEVER_ALWAYS, RISKS
+from mothership_trust.authority import is_human
 
 __all__ = ["JsonStore", "PatternError", "now", "verify_citations",
            "RISKS", "NEVER_ALWAYS", "require_human", "clean",

@@ -15,7 +15,7 @@ Transports: stdio (newline-delimited JSON-RPC, stdout carries only
 MCP messages) and Streamable HTTP (one endpoint, POST JSON-RPC,
 JSON or SSE replies). See MCP.md for what is real here and what is
 loopback-proven vs live held (OAuth 2.1 + PKCE via
-mothership_v059).
+mothership_connectors).
 """
 import hashlib
 import json

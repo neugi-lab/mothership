@@ -83,7 +83,7 @@ def semantic_bound(subject, predicate, value, quote):
     auth/ttl_seconds); the subject must always be named.
     """
     try:
-        from mothership_v055.counterfactual import \
+        from mothership_counterfactual.counterfactual import \
             value_binding_status
     except Exception:
         return False

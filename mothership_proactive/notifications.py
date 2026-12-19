@@ -22,7 +22,7 @@ host delivers through its own channel seam and calls
 import datetime
 import unicodedata
 
-from mothership_v050.authority import is_human
+from mothership_trust.authority import is_human
 
 from ._common import (JsonStore, PatternError, budget_lock,
                       clamp_ts, clean, finite, fingerprint, now,

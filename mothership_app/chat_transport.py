@@ -9,7 +9,7 @@ already existed in the canon:
   advisory routing around the core brain. A probability never
   authorizes anything and never downgrades chat off Savant.
 - Persona injection from the human-owned ``PersonaStore``
-  (``mothership_v057.persona``): name/vibe/tone/language enter
+  (``mothership_surfaces.persona``): name/vibe/tone/language enter
   the system prompt from the store, never from chat data.
 - Automatic memory recall over SQLite FTS5: relevant memories
   are recalled per message and injected as fenced, provenanced

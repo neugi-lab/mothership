@@ -1,4 +1,4 @@
-"""MotherShip-unique MASSIVE v0.8.0 features, measured and local.
+"""MotherShip guardrail features, measured and local.
 
 1. Per-agent secret canaries: unique dummy canaries per lane;
    a leak names its source lane without touching a real key.

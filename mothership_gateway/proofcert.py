@@ -311,7 +311,7 @@ def pin_manifest(manifest, pinned_by, provenance=None):
     """Human-only pinning, mirroring the trusted source registry:
     omitted/other provenance is data, not authority. The stamp
     binds root + leaf_count + pinned_by, not the root alone."""
-    from mothership_v050.authority import is_human
+    from mothership_trust.authority import is_human
     if not str(pinned_by or "").strip():
         raise ProofError("pinned_by is required")
     root = manifest.get("root") if isinstance(manifest, dict) else None

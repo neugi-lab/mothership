@@ -28,10 +28,10 @@ import pathlib
 import time
 
 from mothership_organism.memory import MemoryStore
-from mothership_v050._patterns import PatternError, verify_citations
-from mothership_v050.ledger import OutcomeLedger
-from mothership_v050.citations import TrustedSourceRegistry
-from mothership_v050.temporal import ClaimGraph
+from mothership_trust._patterns import PatternError, verify_citations
+from mothership_trust.ledger import OutcomeLedger
+from mothership_trust.citations import TrustedSourceRegistry
+from mothership_trust.temporal import ClaimGraph
 
 from .protocol import McpToolError
 from .server import McpServer
@@ -414,7 +414,7 @@ def build_evidence_server(claims_path=None, memory_path=None,
          {"name": "predicate", "required": True}],
         audit_prompt)
     if proof_pin is not None:
-        from mothership_v054.mcp_seam import register_proof_tools
+        from mothership_gateway.mcp_seam import register_proof_tools
         register_proof_tools(server, proof_pin)
     return server
 

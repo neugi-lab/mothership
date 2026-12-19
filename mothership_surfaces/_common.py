@@ -2,7 +2,7 @@
 
 Product patterns only, original implementations. State reuses the
 existing sealed JsonStore (HMAC + hash-chained audit + anchor) and
-human authority stamps read-only from mothership_v050; nothing here
+human authority stamps read-only from mothership_trust; nothing here
 edits or weakens those gates. Fail-closed everywhere: data
 provenance is never authority, proof-carrying writes need verified
 verbatim citations, and seams with no real provider say so.
@@ -28,9 +28,9 @@ import secrets
 import time
 import unicodedata
 
-from mothership_v050._patterns import (JsonStore, PatternError, now,
+from mothership_trust._patterns import (JsonStore, PatternError, now,
                                        verify_citations)
-from mothership_v050.authority import is_human
+from mothership_trust.authority import is_human
 
 __all__ = ["JsonStore", "PatternError", "now", "verify_citations",
            "require_human", "check_human", "clean", "sha256_text",

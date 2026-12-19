@@ -37,7 +37,7 @@ import time
 from mothership_organism._log import HashChainLog
 from mothership_organism.evolution import (
     EvolutionGate, _slug, checkpoint_tree)
-from mothership_v050.authority import is_human
+from mothership_trust.authority import is_human
 
 
 _DEFAULT_STATE = {"consecutive_failures": 0, "safe_mode": False,

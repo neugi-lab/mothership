@@ -43,7 +43,7 @@ decision time):
   ``allow`` on missing proof.
 - **Assurance levels**: replay inputs (facts, times, policy,
   recorded verdict) are unauthenticated data. Without a verified
-  Decision Provenance Capsule (``mothership_v056``: ex-ante
+  Decision Provenance Capsule (``mothership_capsule``: ex-ante
   commitment sealed under HMAC and anchored in the ledger,
   binding policy + snapshot + pin + verdict + every fact's
   key/value/times/cert), every report is labelled
@@ -101,7 +101,7 @@ import re
 import time
 
 from mothership_organism._log import redact
-from mothership_v054.proofcert import ProofError, verify_certificate
+from mothership_gateway.proofcert import ProofError, verify_certificate
 
 AUDIT_VERSION = "neugi-counterfactual-v1"
 VERDICTS = ("allow", "deny", "escalate")
@@ -288,7 +288,7 @@ def verify_pin_stamp(pinned, at_time=None):
     if expires_at <= judged_at:
         return False
     try:
-        from mothership_v050.authority import (
+        from mothership_trust.authority import (
             _material, _payload_hash, _resolve_key, _seal)
         if stamp.get("payload_hash") != _payload_hash(
                 pin_payload(pinned)):
@@ -1426,7 +1426,7 @@ def verify_report(report, seal_key=None):
     actually established: ``"self-consistent only"`` unless a
     keyed ``report_seal`` verifies under ``seal_key`` or an
     embedded capsule is present for the caller to verify with
-    ``mothership_v056.verify_capsule`` (this function does not
+    ``mothership_capsule.verify_capsule`` (this function does not
     upgrade assurance on an unverified capsule claim). Raises
     ReplayError on any mismatch."""
     if not isinstance(report, dict) \

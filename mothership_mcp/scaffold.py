@@ -36,7 +36,7 @@ import sys
 import time
 
 from .protocol import TOOL_NAME_RE, McpError
-from mothership_v050.authority import is_human, provenance_label
+from mothership_trust.authority import is_human, provenance_label
 
 HANDLER_TEMPLATES = ("echo", "constant", "sum_numbers", "uppercase",
                      "word_count")
@@ -396,8 +396,8 @@ def verify_manifest(out_dir):
     if manifest.get("manifest_sha256") != manifest_digest(manifest):
         mismatched.append("manifest_sha256")
     if manifest.get("status") == "promoted":
-        from mothership_v050.authority import _resolve_key
-        from mothership_v050.firewall import hmac_verify
+        from mothership_trust.authority import _resolve_key
+        from mothership_trust.firewall import hmac_verify
         try:
             key = _resolve_key(create=False)
         except Exception:
@@ -480,8 +480,8 @@ def promote(out_dir, promoted_by, provenance=None, timeout=60,
                     promoted_at=time.time())
     # P1-9: status flip alone must not verify. Promotion is
     # HMAC-signed with the harness key; verify_manifest checks it.
-    from mothership_v050.authority import _resolve_key
-    from mothership_v050.firewall import hmac_seal
+    from mothership_trust.authority import _resolve_key
+    from mothership_trust.firewall import hmac_seal
     manifest["promotion_signature"] = hmac_seal(
         _resolve_key(create=True), "scaffold-promotion",
         {k: manifest.get(k) for k in

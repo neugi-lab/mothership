@@ -433,7 +433,7 @@ class PrivilegedActionFirewall:
         token after a verified human approval (e.g. a signed plan
         manifest). A bare ``preapproved_by`` string no longer
         satisfies anything."""
-        from mothership_v050.authority import _resolve_key
+        from mothership_trust.authority import _resolve_key
         key = _resolve_key(create=True)
         material = {"approved_by": approved_by,
                     "action_digest": action.digest(),
@@ -459,7 +459,7 @@ class PrivilegedActionFirewall:
         if not nonce or nonce in self._consumed_approvals:
             return (False, None, "approval token replayed")
         try:
-            from mothership_v050.authority import _resolve_key
+            from mothership_trust.authority import _resolve_key
             key = _resolve_key(create=False)
         except Exception:
             key = None

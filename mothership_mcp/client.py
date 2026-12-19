@@ -39,7 +39,7 @@ its provenance and ``trusted: False`` for the firewall layer.
 Transports: stdio subprocess (real, tested) and Streamable HTTP
 client (POST JSON-RPC, JSON or SSE replies, session-id + protocol
 version headers; tested against a local server). OAuth 2.1 + PKCE
-is implemented in mothership_v059 (McpOAuthClient) and plugs in
+is implemented in mothership_connectors (McpOAuthClient) and plugs in
 via HttpTransport(bearer_provider=...): loopback-proven, live
 held. A static bearer-token from a named env var is also
 supported; a bare oauth=True without bearer_provider raises with
@@ -60,9 +60,9 @@ import urllib.parse
 import urllib.request
 
 from mothership_snap.reflexes import marker_risk_floor
-from mothership_v050.approvals import (
+from mothership_trust.approvals import (
     NEVER_ALWAYS, action_risk_floor as _name_risk_floor)
-from mothership_v050.authority import (
+from mothership_trust.authority import (
     is_human, mint_human_stamp, provenance_label,
     typed_canonical)
 
@@ -124,7 +124,7 @@ class PinStore:
     """
 
     def __init__(self, path):
-        from mothership_v050._patterns import JsonStore
+        from mothership_trust._patterns import JsonStore
         self.path = pathlib.Path(path)
         self._store = JsonStore(path, "mcp_pin")
 
@@ -430,7 +430,7 @@ class HttpTransport:
     ``MCP-Protocol-Version`` header after initialization. A static
     bearer token may come from a named environment variable, or
     from ``bearer_provider`` — a callable returning a fresh token
-    (v0.5.9: mothership_v059.McpOAuthClient.bearer_provider plugs
+    (v0.5.9: mothership_connectors.McpOAuthClient.bearer_provider plugs
     the OAuth 2.1 + PKCE flow in here; the token is fetched per
     request so refresh rotation is honoured).
     """
@@ -441,7 +441,7 @@ class HttpTransport:
         if oauth and bearer_provider is None:
             raise McpError(
                 "oauth=True needs bearer_provider= (see "
-                "mothership_v059.McpOAuthClient); a bare flag "
+                "mothership_connectors.McpOAuthClient); a bare flag "
                 "cannot mint tokens. See MCP.md.")
         if bearer_env and bearer_provider is not None:
             raise McpError(
@@ -469,7 +469,7 @@ class HttpTransport:
             # hosts was allowed (SSRF). Same egress validator
             # as connectors; allow_insecure_http is the human
             # trusted-network override.
-            from mothership_v054.settings import (
+            from mothership_gateway.settings import (
                 SettingsError, _check_host)
             try:
                 _check_host(host, "https", allow_insecure_http)
@@ -534,7 +534,7 @@ class HttpTransport:
         """
         localhost_name = self._host.endswith(".localhost")
         import ipaddress
-        from mothership_v054.settings import _resolve_bounded
+        from mothership_gateway.settings import _resolve_bounded
         try:
             infos = _resolve_bounded(self._host, self._port,
                                      timeout)

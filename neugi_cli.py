@@ -49,11 +49,11 @@ from mothership_efficiency import (BudgetExceeded, ContentCache, Meter,
 from mothership_organism import (EvolutionGate, MemoryGateError,
                                MemoryStore, SessionError, SessionStore,
                                SkillGateError, SkillStore, heartbeat)
-from mothership_v050 import budget as v050_budget
-from mothership_v050 import ledger as v050_ledger
-from mothership_v050 import citations as v050_citations
-from mothership_v050 import temporal as v050_temporal
-from mothership_v050 import (connectors as v050_connectors,
+from mothership_trust import budget as v050_budget
+from mothership_trust import ledger as v050_ledger
+from mothership_trust import citations as v050_citations
+from mothership_trust import temporal as v050_temporal
+from mothership_trust import (connectors as v050_connectors,
                           decisions as v050_decisions,
                           goals as v050_goals,
                           handoff as v050_handoff,
@@ -64,11 +64,11 @@ from mothership_mcp import (build_evidence_server,
                           mcp_generate, promote as mcp_promote)
 from mothership_snap import (SnapClient, approval_risk,
                            heartbeat_triage, route_task)
-from mothership_v055 import (ReplayError, audit_decision,
+from mothership_counterfactual import (ReplayError, audit_decision,
                              counterfactual as cf_counterfactual,
                              pivotal_facts, replay as cf_replay,
                              verify_pin_stamp, verify_report)
-from mothership_v056 import (CapsuleError, audit_with_capsule,
+from mothership_capsule import (CapsuleError, audit_with_capsule,
                              counterfactual_with_capsule,
                              seal_capsule, stamp_pin,
                              verify_capsule)
@@ -80,9 +80,9 @@ from mothership_evolution import LABEL as EVOLUTION_LABEL
 from mothership_evolution import run_seeded_adaptation
 from mothership_proactive import (ANTICIPATION_RULES, FollowThrough,
                                 proactive_status)
-from mothership_v057 import pattern_status as v057_pattern_status
+from mothership_surfaces import pattern_status as v057_pattern_status
 from mothership_organism._log import redact as _log_redact
-from mothership_turn52_features import (
+from mothership_product_wiring import (
     AttachmentError, effort_budget, fetch_models,
     load_attachments, session_context_block,
     snap_route_decision)
@@ -393,7 +393,7 @@ def _setting(args, key, default):
     reported, never silently treated as the default by callers
     that gate egress or approval on it."""
     try:
-        from mothership_v054.settings import SettingsStore
+        from mothership_gateway.settings import SettingsStore
         return SettingsStore(_settings_home(args)).get(key), None
     except Exception as exc:
         return default, exc
@@ -1320,10 +1320,10 @@ def cmd_fix(args):
         registry = _trusted_registry(home)
         source_ref = f"learning.json:{session_id}"
         try:
-            from mothership_v050.authority import mint_human_stamp
-            from mothership_v050.citations import (
+            from mothership_trust.authority import mint_human_stamp
+            from mothership_trust.citations import (
                 register_stamp_payload)
-            from mothership_v050.firewall import normalize_key
+            from mothership_trust.firewall import normalize_key
             import hashlib as _hashlib
             _text = (export / "learning.json").read_text(
                 errors="replace")
@@ -1442,10 +1442,10 @@ def cmd_memory(args):
         # Lane D: without this, memory add / fix --remember could
         # never store anything (fail-closed with no remedy). The
         # human at the terminal pins the exact source hash.
-        from mothership_v050.authority import mint_human_stamp
-        from mothership_v050.citations import (
+        from mothership_trust.authority import mint_human_stamp
+        from mothership_trust.citations import (
             register_stamp_payload)
-        from mothership_v050.firewall import normalize_key
+        from mothership_trust.firewall import normalize_key
         registry = _trusted_registry(home)
         try:
             import hashlib as _hashlib
@@ -1520,7 +1520,7 @@ def cmd_memory(args):
                 say("What to try: neugi-mothership memory "
                     f"delete {args.id} --by <your-name>")
                 return 2
-            from mothership_v050.authority import \
+            from mothership_trust.authority import \
                 mint_human_stamp
             store.delete(
                 args.id, actor=by,
@@ -2615,7 +2615,7 @@ def cmd_patterns(args):
         args.action = "status"
     if args.action == "status":
         # Single source of truth for the v0.5.7 surfaces is
-        # mothership_v057.pattern_status(); the rows below only add
+        # mothership_surfaces.pattern_status(); the rows below only add
         # the v0.5.0 stores it composes. (Before v0.5.7 this list
         # wrongly said live space / voice / paired devices were
         # "not implemented" after Lane H landed them as
@@ -3001,7 +3001,7 @@ def cmd_mcp(args):
             f"--manifest-sha256 {manifest['manifest_sha256']}")
         return 0
     if args.action == "promote":
-        from mothership_v050.authority import mint_human_stamp
+        from mothership_trust.authority import mint_human_stamp
         try:
             _manifest = json.loads(
                 (pathlib.Path(args.dir) / "manifest.json")
@@ -3048,9 +3048,9 @@ def cmd_wiring(args):
         say("Label for all three: loopback-proven; live held.")
         return 0
     if args.action == "gateway-serve":
-        from mothership_v054.gateway import (ChannelGateway,
+        from mothership_gateway.gateway import (ChannelGateway,
                                              load_channel_secrets)
-        from mothership_v059 import WebhookReceiver
+        from mothership_connectors import WebhookReceiver
         try:
             secrets = load_channel_secrets(args.secrets_file)
             allowlist = {}
@@ -3087,8 +3087,8 @@ def cmd_wiring(args):
             receiver.stop()
         return 0
     if args.action == "connector-call":
-        from mothership_v054.settings import ConnectorCatalog
-        from mothership_v059 import ConnectorRuntime, RuntimeRefused
+        from mothership_gateway.settings import ConnectorCatalog
+        from mothership_connectors import ConnectorRuntime, RuntimeRefused
         catalog = ConnectorCatalog(organism_home(args))
         runtime = ConnectorRuntime(catalog)
         try:
@@ -3115,7 +3115,7 @@ def cmd_wiring(args):
         # could never be completed from the CLI. Pending state
         # now persists mode-0600 beside the token store and
         # mcp-oauth-complete finishes it in a fresh process.
-        from mothership_v059 import (McpOAuthClient, OAuthError,
+        from mothership_connectors import (McpOAuthClient, OAuthError,
                                      TokenStore)
         store = TokenStore(organism_home(args) / "mcp-oauth.json")
         try:
@@ -3825,7 +3825,7 @@ def _app_home(args):
 
 def cmd_app(args):
     """Serve the connected local app (loopback, token-gated)."""
-    from mothership_v065.app_server import (
+    from mothership_app.app_server import (
         AppServerError, serve)
     from mothership_workspace import WorkspaceError
     try:
@@ -3878,8 +3878,8 @@ def _connector_consent_lines(card):
 
 def cmd_settings(args):
     """Settings/vault/connectors without JSON editing (v0.6.5)."""
-    from mothership_v065.app_server import MotherShipApp
-    from mothership_v054.settings import SettingsError
+    from mothership_app.app_server import MotherShipApp
+    from mothership_gateway.settings import SettingsError
     app = MotherShipApp(_app_home(args))
     try:
         if args.action == "list":
@@ -4039,7 +4039,7 @@ def cmd_research(args):
     # the schema default (on) applies only when the store
     # itself reads cleanly and no value was saved.
     try:
-        from mothership_v054.settings import SettingsStore
+        from mothership_gateway.settings import SettingsStore
         enabled = SettingsStore(home).get("web_search")
     except Exception as exc:
         return _human_fail(
@@ -4349,7 +4349,7 @@ def main():
     # process (Linux prctl), core dumps off. Best-effort and
     # recorded nowhere as a guarantee; see process_hardening.
     try:
-        from mothership_v050.process_hardening import harden_process
+        from mothership_trust.process_hardening import harden_process
         harden_process()
     except Exception:
         pass

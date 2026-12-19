@@ -177,7 +177,7 @@ def _validate_resolved(parsed, what="authorization server",
     # caller's deadline. (The urllib opener re-resolves
     # internally -- that leg remains resolver-bound, stated
     # honestly; TLS still binds the https connection.)
-    from mothership_v054.settings import _resolve_bounded
+    from mothership_gateway.settings import _resolve_bounded
     try:
         infos = _resolve_bounded(
             host, port, 15 if timeout is None else timeout)

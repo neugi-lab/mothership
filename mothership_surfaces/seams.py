@@ -22,11 +22,11 @@ from mothership_portable_lock import (
 import json
 import pathlib
 
-from mothership_v050.cron import (CronScheduler,
+from mothership_trust.cron import (CronScheduler,
                                   schedule_stamp_payload)
-from mothership_v050.handoff import HandoffQueue
-from mothership_v050.heartbeat import Heartbeat
-from mothership_v050.threads import ThreadStore
+from mothership_trust.handoff import HandoffQueue
+from mothership_trust.heartbeat import Heartbeat
+from mothership_trust.threads import ThreadStore
 
 from ._common import (DEMO_LABEL, HostClock, PatternError, check_human,
                       clean, ensure_capacity, identity_matches,

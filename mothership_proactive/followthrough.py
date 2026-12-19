@@ -13,8 +13,8 @@ exactly that option once; spending / public / irreversible options
 are always-ask, so the tap is the ask being answered — never a
 remembered rule — and a remembered ``deny`` still blocks.
 """
-from mothership_v050.decisions import DecisionStore
-from mothership_v057._common import require_citation_support
+from mothership_trust.decisions import DecisionStore
+from mothership_surfaces._common import require_citation_support
 
 from mothership_domains._common import effective_risk
 
@@ -120,7 +120,7 @@ class FollowThrough:
             # v0.6.9 lane D: labels differing only by case/
             # whitespace/unicode form are one tap target, not
             # two distinguishable options.
-            from mothership_v050.firewall import normalize_key
+            from mothership_trust.firewall import normalize_key
             if normalize_key(label) in labels:
                 raise PatternError(f"duplicate option label {label!r}")
             labels.add(normalize_key(label))

@@ -64,14 +64,14 @@ import time
 from urllib.parse import quote, urlparse
 
 from mothership_organism._log import HashChainLog
-from mothership_v050._patterns import JsonStore, PatternError
-from mothership_v050.approvals import (
+from mothership_trust._patterns import JsonStore, PatternError
+from mothership_trust.approvals import (
     BENIGN_TOKENS_EXTRA, CONTACT_CONJUNCTIONS, CONTACT_NOUN_PREV,
     CONTACT_VERBS, POSITIONAL_WRITE_VERBS, READ_VERBS,
     SIDE_EFFECT_SEND, SIDE_EFFECT_WRITE, combo_risk_floor,
     contact_stem, ping_qualifier_send, positional_verb_hit,
     unknown_verb_position)
-from mothership_v050.authority import is_human
+from mothership_trust.authority import is_human
 
 
 class SettingsError(ValueError):
@@ -1482,7 +1482,7 @@ class Vault:
 # BYOK other-model egress allowlist (overhaul lane): known
 # OpenAI-compatible provider hosts only. The vault pins these
 # hosts for the byok connector; a user-typed host outside the
-# list never receives the key. mothership_v065.byok_drive
+# list never receives the key. mothership_app.byok_drive
 # asserts its provider table matches this tuple exactly.
 BYOK_HOSTS = (
     "api.openai.com", "api.x.ai", "api.deepseek.com",
@@ -1554,7 +1554,7 @@ BUILTIN_CONNECTORS = {
     # allowlist (known OpenAI-compatible providers); a typed
     # host outside it never receives the key. Drives chat
     # only when the brain choice is Other API and the config
-    # is complete (mothership_v065.byok_drive).
+    # is complete (mothership_app.byok_drive).
     "byok": {
         "label": "BYOK other model (your key)",
         "scopes": ["spending"],
@@ -2334,7 +2334,7 @@ class ConnectorCatalog:
                 # not a live connection. Built-ins with placeholder
                 # hosts have no executor call until a real host is
                 # configured; custom active connectors execute via
-                # mothership_v059.ConnectorRuntime.
+                # mothership_connectors.ConnectorRuntime.
                 "live": name == "websearch",
                 "placeholder": any(
                     h.endswith(".example") for h in spec["hosts"]),

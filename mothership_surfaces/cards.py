@@ -23,7 +23,7 @@ from mothership_portable_lock import (
     O_NOFOLLOW, fchmod_if_available, flock_exclusive)
 import pathlib
 
-from mothership_v050.decisions import DecisionStore
+from mothership_trust.decisions import DecisionStore
 
 from ._common import (HostClock, JsonStore, PatternError, check_human,
                       clean, ensure_capacity, ensure_rate,

@@ -39,7 +39,7 @@ import urllib.error
 import urllib.request
 from urllib.parse import urlparse
 
-from mothership_v054.settings import BYOK_HOSTS
+from mothership_gateway.settings import BYOK_HOSTS
 
 from . import chat_transport
 
