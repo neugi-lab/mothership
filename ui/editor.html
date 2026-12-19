@@ -1,0 +1,1720 @@
+<!doctype html><html lang="en"><head>
+<link rel="icon" href="favicon.ico" sizes="any">
+<link rel="icon" type="image/png" sizes="32x32" href="neugi-mothership-icon-32.png">
+<link rel="icon" type="image/png" sizes="16x16" href="neugi-mothership-icon-16.png">
+<link rel="apple-touch-icon" href="neugi-mothership-icon-180.png">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#ff7a1a">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-ja+V+1HhztkHlTs0XDddoXqRWrv4taD/rbQ6fHsKIoo='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="description" content="NeuGI MotherShip workspace editor: confined local files, allowlisted terminal, Python LSP, breakpoint snapshots. Loopback web workspace, not a native IDE.">
+<title>NeuGI MotherShip, Editor</title><link rel="stylesheet" href="theme.css">
+<script src="theme.js"></script>
+<style>
+:root{--bg:#121110;--panel:#1a1815;--panel2:#23201b;--panel3:#2b2721;--line:#332f28;--line2:#474138;--text:#f3efe8;--muted:#c0b6a6;--faint:#9c9282;--ok:#43d69a;--warn:#ffb454;--bad:#ff7a7a;--blue:#9db8a6;--accent:#ff7a1a;--on-accent:#141005;--side-w:228px;--panel-w:300px;--term-h:168px;--grip1:6px;--grip2:6px;--font:ui-sans-system,system-ui,"Segoe UI",sans-serif;--mono:ui-monospace,SFMono-Regular,Consolas,monospace;--serif:Palatino,Georgia,serif}
+*{box-sizing:border-box}html{color-scheme:dark;overflow-x:clip}
+body{margin:0;height:100dvh;overflow:hidden;overflow-x:clip;display:grid;grid-template-rows:auto minmax(0,1fr) auto;background:var(--bg);color:var(--text);font:13px/1.45 var(--font)}
+button,input,textarea{font:inherit;color:inherit}button{cursor:pointer;background:none;border:0}
+button:focus-visible,input:focus-visible,textarea:focus-visible,a:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.skip{position:absolute;left:-9999px}.skip:focus{left:8px;top:8px;z-index:99;background:var(--accent);color:var(--on-accent);padding:6px 10px}
+.top{min-height:40px;display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;padding:4px 10px;border-bottom:1px solid var(--line);background:#171512}
+.brand{font-weight:650;white-space:nowrap;display:flex;align-items:center;gap:8px}.brand img.header-logo{height:26px;width:auto;display:block;flex:0 1 auto}.brand span{color:var(--muted);font-weight:400}
+.brand .stage{color:var(--accent);font-weight:650}
+.pill{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line2);border-radius:4px;padding:1px 8px;color:var(--muted);font-size:12px;max-width:100%;overflow-wrap:anywhere}
+.dot{width:7px;height:7px;border-radius:50%;background:currentColor;flex:0 0 auto}
+.ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}
+.top .sp{flex:1}.top a{color:var(--muted);text-decoration:none;font-size:12px;padding:4px 6px}
+.top a:hover{color:var(--accent)}
+.btn{border:1px solid var(--line2);background:var(--panel2);border-radius:4px;padding:3px 10px;color:var(--text);font-size:12px;min-height:28px}
+.btn:hover{border-color:var(--accent)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent);font-weight:650}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+kbd{font:11px var(--mono);border:1px solid var(--line2);border-bottom-width:2px;border-radius:4px;padding:0 4px;color:var(--muted)}
+.shell{display:grid;grid-template-columns:44px var(--side-w) var(--grip1) minmax(0,1fr) var(--grip2) var(--panel-w);min-height:0}
+.rail{grid-column:1;border-right:1px solid var(--line);background:#171512;display:flex;flex-direction:column;align-items:center;padding:6px 0;gap:2px}
+.rail button{width:40px;height:40px;border-left:2px solid transparent;color:var(--faint);border-radius:4px;padding:9px}
+.rail button svg{display:block;width:100%;height:100%}
+.rail button:hover{color:var(--text);background:var(--panel2)}
+.rail button[aria-pressed="true"]{color:var(--text);border-left-color:var(--accent);background:var(--panel2)}
+.rail .sp{flex:1}
+.side{grid-column:2;border-right:1px solid var(--line);background:var(--panel);overflow:auto;min-width:0}
+#grip-side{grid-column:3}.center{grid-column:4}#grip-panel{grid-column:5}
+.panel{grid-column:6;border-left:1px solid var(--line);background:var(--panel);overflow:auto;min-width:0}
+body.side-hidden{--side-w:0px;--grip1:0px}body.panel-hidden{--panel-w:0px;--grip2:0px}
+body.side-hidden .side,body.side-hidden #grip-side{display:none}
+body.panel-hidden .panel,body.panel-hidden #grip-panel{display:none}
+body.dock-swapped .side{grid-column:6;border-right:0;border-left:1px solid var(--line)}
+body.dock-swapped .panel{grid-column:2;border-left:0;border-right:1px solid var(--line)}
+body.dock-swapped #grip-side{grid-column:5}body.dock-swapped #grip-panel{grid-column:3}
+.dock-target{box-shadow:inset 0 0 0 2px var(--accent)}
+.grip{cursor:col-resize;position:relative;z-index:3;touch-action:none;background:transparent}
+.grip::after{content:"";position:absolute;top:0;bottom:0;left:2px;width:2px}
+.grip:hover::after,.grip:focus-visible::after,.grip.dragging::after{background:var(--accent)}
+.grip:focus-visible{outline:none}
+#grip-term{cursor:row-resize}#grip-term::after{top:2px;bottom:auto;left:0;right:0;width:auto;height:2px}
+h2.head{font-size:11px;font-weight:650;letter-spacing:.08em;text-transform:uppercase;color:var(--faint);margin:0;padding:10px 10px 6px;display:flex;align-items:center;gap:6px;cursor:grab}
+h2.head .sub{letter-spacing:0;text-transform:none;font-weight:400;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.head-btn{margin-left:auto;color:var(--faint);width:26px;height:26px;padding:5px;border-radius:4px;flex:0 0 auto}
+.head-btn:hover{color:var(--text);background:var(--panel2)}.head-btn svg{display:block;width:100%;height:100%}
+.tree{padding:0 4px 10px}
+.tree button{display:flex;width:100%;gap:6px;align-items:center;text-align:left;border-radius:4px;padding:3px 7px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12.5px}
+.tree button:hover{background:var(--panel2);color:var(--text)}
+.tree button[aria-current="true"]{background:var(--panel3);color:var(--text)}
+.tree .dir{color:var(--faint);font-weight:600}
+.tree .locked{margin-left:auto;color:var(--warn);font-size:11px}
+.tree .depth{flex:0 0 auto;color:var(--line2)}
+.note{padding:8px 10px;color:var(--muted);font-size:12px;border-top:1px solid var(--line)}
+.center{display:grid;grid-template-rows:auto auto minmax(0,1fr) 6px var(--term-h);min-width:0;min-height:0;background:var(--bg)}
+/* Explicit rows: the focus banner is display:none outside
+   Developer mode, and auto-placement would shift the editor into
+   the auto row and the terminal into the 6px grip row. */
+#focus-banner{grid-row:1}.tabs{grid-row:2}.editor-wrap{grid-row:3}#grip-term{grid-row:4}.term{grid-row:5}
+body.term-hidden .center{grid-template-rows:auto auto minmax(0,1fr) 0 0}
+body.term-hidden .term,body.term-hidden #grip-term{display:none}
+.tabs{display:flex;align-items:stretch;gap:1px;background:var(--panel);border-bottom:1px solid var(--line);overflow-x:auto;overflow-y:hidden;min-height:34px;scrollbar-width:none}
+.tabs::-webkit-scrollbar{display:none}
+.tab{display:inline-flex;align-items:center;gap:7px;border-right:1px solid var(--line);color:var(--muted);padding:6px 8px 6px 12px;white-space:nowrap;font-size:12.5px;cursor:grab}
+.tab[aria-selected="true"]{background:var(--bg);color:var(--text);box-shadow:inset 0 2px var(--accent)}
+.tab .dirty{color:var(--accent);font-size:10px}
+.tab .x{color:var(--faint);padding:0 3px;border-radius:3px}.tab .x:hover{color:var(--text);background:var(--panel3)}
+.tab.drag-over{box-shadow:inset 2px 0 var(--accent)}
+.crumb{margin-left:auto;padding:7px 10px;color:var(--faint);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.editor-wrap{display:grid;grid-template-columns:56px minmax(0,1fr);min-height:0;position:relative}
+.gutter{overflow:hidden;background:#161410;border-right:1px solid var(--line);font:12.5px/1.6 var(--mono);color:#8a7f6d;text-align:right;padding:10px 8px 10px 0;user-select:none}
+.gutter div{height:20px;cursor:pointer;position:relative}
+.gutter div.bp{color:var(--text)}
+.gutter div.bp::before{content:"";position:absolute;left:6px;top:6px;width:8px;height:8px;border-radius:50%;background:var(--bad)}
+.gutter div.diag{color:var(--bad);font-weight:700}
+#code{width:100%;height:100%;resize:none;border:0;outline:0;background:var(--bg);color:var(--text);font:12.5px/1.6 var(--mono);padding:10px 12px;white-space:pre;overflow:auto;tab-size:4}
+.empty{position:absolute;inset:0;display:grid;place-items:center;padding:20px;text-align:center;color:var(--muted)}
+.empty .card{max-width:520px;border:1px solid var(--line);border-radius:6px;background:var(--panel);padding:18px 20px;text-align:left}
+.empty h1{font-family:var(--serif);font-size:21px;margin:0 0 6px;font-weight:650}
+.empty p{margin:0 0 10px;font-size:12.5px}
+.empty code{font-family:var(--mono);font-size:12px;color:var(--accent)}
+.term{border-top:1px solid var(--line);background:#100e0c;display:grid;grid-template-rows:auto minmax(0,1fr) auto;min-height:0}
+.term .head{display:flex;align-items:center;gap:12px;padding:4px 10px;border-bottom:1px solid var(--line);color:var(--faint);font-size:12px}
+.term .head strong{color:var(--text);font-size:12px}
+#term-out{margin:0;overflow:auto;min-height:0;padding:8px 10px;font:12px/1.55 var(--mono);color:var(--muted);white-space:pre-wrap;word-break:break-word}
+#term-out .cmd{color:var(--text)}#term-out .err{color:var(--bad)}#term-out .ok-t{color:var(--ok)}
+.term .inrow{display:flex;align-items:center;gap:8px;padding:6px 10px;border-top:1px solid var(--line)}
+.term .prompt{font-family:var(--mono);color:var(--accent);font-size:12px;white-space:nowrap}
+#term-in{flex:1;min-width:0;background:none;border:0;outline:0;font-family:var(--mono);font-size:12.5px}
+.panel section{border-top:1px solid var(--line)}
+.panel section:first-child{border-top:0}
+.rows{padding:0 4px 8px}
+.rows button,.rows .row{display:flex;width:100%;gap:7px;align-items:baseline;text-align:left;border-radius:4px;padding:3px 7px;color:var(--muted);font-size:12.5px}
+.rows button:hover{background:var(--panel2);color:var(--text)}
+.rows .kind{color:var(--accent);font-family:var(--mono);font-size:11px;flex:0 0 auto}
+.rows .ln{margin-left:auto;color:var(--faint);font-size:11px;flex:0 0 auto}
+.rows .msg{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rows .sev-error{color:var(--bad)}.rows .sev-info{color:var(--blue)}
+.kv{padding:0 10px 10px;color:var(--muted);font-size:12px}
+.kv div{display:flex;gap:8px;padding:3px 0;border-top:1px solid var(--line)}
+.kv b{color:var(--text);font-weight:600;flex:0 0 108px}
+.hit{margin:0 10px 8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);padding:7px 9px;font:12px/1.55 var(--mono);color:var(--muted);white-space:pre-wrap;word-break:break-word}
+.statusbar{display:flex;flex-wrap:wrap;gap:2px 14px;align-items:center;padding:4px 10px;border-top:1px solid var(--line);background:#171512;color:var(--faint);font-size:12px}
+.statusbar .keys{margin-left:auto;display:flex;gap:10px;flex-wrap:wrap}
+.statusbar button{color:var(--muted);padding:2px 4px;min-height:26px}
+.statusbar button:hover{color:var(--accent)}
+#ws-status{color:var(--muted)}
+#tooltip{position:fixed;z-index:80;max-width:min(300px,90vw);background:#26221c;color:var(--text);border:1px solid var(--line2);border-left:3px solid var(--accent);border-radius:6px;padding:7px 10px;font-size:12.5px;line-height:1.45;pointer-events:none;display:none;white-space:pre-wrap;word-break:break-word}
+.overlay{position:fixed;inset:0;z-index:70;background:rgba(10,9,8,.72);display:none;align-items:flex-start;justify-content:center;padding:8dvh 14px 14px}
+.overlay.open{display:flex}
+.modal{width:min(560px,100%);max-height:82dvh;overflow:auto;background:var(--panel);border:1px solid var(--line2);border-radius:8px;padding:18px 20px}
+.modal h2{font-family:var(--serif);font-size:20px;margin:0 0 4px;font-weight:650}
+.modal .sub{color:var(--muted);margin:0 0 12px;font-size:12.5px}
+.modal code,.modal pre{font-family:var(--mono);font-size:12px}
+.modal pre{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:9px 11px;white-space:pre-wrap;word-break:break-word}
+.modal table{width:100%;border-collapse:collapse}
+.modal td{padding:6px;border-top:1px solid var(--line);color:var(--muted);font-size:12.5px}
+.modal td:first-child{width:170px;color:var(--text)}
+.modal .row{display:flex;gap:8px;justify-content:flex-end;margin-top:14px;flex-wrap:wrap}
+.modal input[type=password],.modal input[type=text]{width:100%;background:var(--bg);border:1px solid var(--line2);border-radius:6px;padding:9px 11px;min-height:40px}
+.palette-list{display:grid;gap:2px;margin-top:10px;max-height:46dvh;overflow:auto}
+.palette-list button{display:flex;gap:8px;align-items:baseline;text-align:left;border:1px solid transparent;border-radius:6px;padding:8px 10px;color:var(--muted);min-height:40px}
+.palette-list button:hover,.palette-list button.sel{background:var(--panel2);border-color:var(--line2);color:var(--text)}
+.palette-list .tag{margin-left:auto;color:var(--faint);font-size:11px}
+#toast{position:fixed;left:50%;bottom:44px;transform:translateX(-50%);z-index:90;background:#26221c;color:var(--text);border:1px solid var(--line2);border-left:3px solid var(--accent);border-radius:6px;padding:8px 14px;font-size:12.5px;display:none;max-width:min(560px,92vw)}
+.mode-hidden{display:none!important}
+.mode-switch{display:inline-flex;max-width:100%;overflow-x:auto;scrollbar-width:none}
+.mode-switch::-webkit-scrollbar{display:none}
+.mode-switch button{white-space:nowrap}
+#focus-banner{display:flex;gap:10px;align-items:center;padding:8px 12px;border-bottom:1px solid var(--line);background:var(--panel);font-size:13px}
+#focus-banner b{color:var(--accent);font-weight:650}
+#focus-banner .txt{flex:1;min-width:0;overflow-wrap:anywhere}
+.src{margin:0 10px 8px;border:1px solid var(--line);border-radius:6px;padding:8px 10px;font-size:12.5px;color:var(--muted)}
+.src a{color:var(--text);text-decoration:none;font-weight:600}
+.src a:hover{color:var(--accent)}
+.src .meta{color:var(--faint);font-size:11px;margin-top:3px}
+.vibe-prompt{width:100%;min-height:74px;resize:vertical;background:var(--bg);border:1px solid var(--line2);border-radius:6px;padding:8px 10px;font-size:12.5px}
+#vibe-preview{width:100%;height:220px;border:1px solid var(--line);border-radius:6px;background:#fff}
+.iter{margin:0 10px 8px;border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:6px;padding:7px 10px;font-size:12.5px;color:var(--muted)}
+.iter b{color:var(--text)}
+.mode-switch{display:inline-flex;border:1px solid var(--line2);border-radius:6px;overflow:hidden}
+.mode-switch button{padding:4px 12px;font-size:12px;color:var(--muted);min-height:28px;background:var(--panel)}
+.mode-switch button[aria-pressed="true"]{background:var(--accent);color:var(--on-accent);font-weight:650}
+.shell{transition:none}
+#mode-scan{position:fixed;left:0;right:0;top:0;height:2px;z-index:65;pointer-events:none;opacity:0;transform-origin:left;background:var(--accent)}
+.side,.panel{will-change:transform,opacity}
+.term{overflow:hidden;min-height:0}
+.center{transition:none}
+.side,.panel,.term{transition:opacity .22s ease}
+body.mode-developer .top a{display:none}
+body.mode-developer{font-size:12.5px}
+.searchrow{padding:2px 10px 8px}
+.searchrow input{width:100%;background:var(--bg);border:1px solid var(--line2);border-radius:6px;padding:6px 9px;font-size:12.5px;min-height:32px}
+.tasks{border-top:1px solid var(--line);padding-bottom:10px}
+.task{display:flex;gap:7px;align-items:center;padding:4px 10px;color:var(--muted);font-size:12.5px}
+.task input[type=checkbox]{accent-color:var(--accent);width:15px;height:15px;flex:0 0 auto}
+.task .txt{flex:1;min-width:0;overflow-wrap:anywhere}
+.task.done .txt{text-decoration:line-through;color:var(--faint)}
+.task .x{color:var(--faint);padding:0 4px}.task .x:hover{color:var(--bad)}
+.org-row{padding:5px 10px;border-top:1px solid var(--line);color:var(--muted);font-size:12px}
+.org-row b{color:var(--text);font-weight:600}
+.org-row .meta{color:var(--faint)}
+.appr{margin:0 10px 8px;border:1px solid var(--line2);border-left:3px solid var(--warn);border-radius:6px;padding:8px 10px;font-size:12.5px;color:var(--muted)}
+.appr b{color:var(--text)}
+.appr .row{display:flex;gap:6px;margin-top:7px}
+.steps-head{display:flex;align-items:center;gap:6px;margin-top:6px}.steps-head .head-btn{margin-left:auto}
+.agent-steps[hidden]{display:none}
+@media(max-width:1180px){:root{--panel-w:260px;--side-w:200px}}
+@media(max-width:900px){
+ .shell{grid-template-columns:44px minmax(0,1fr)}
+ .rail{grid-column:1}
+ .side,.panel{display:none}
+ body.side-open .side{display:block;position:fixed;top:0;bottom:0;left:44px;width:min(300px,84vw);z-index:45;border-right:1px solid var(--line2);box-shadow:8px 0 24px rgba(0,0,0,.45)}
+ body.panel-open .panel{display:block;position:fixed;top:0;bottom:0;right:0;width:min(320px,88vw);z-index:45;border-left:1px solid var(--line2);box-shadow:-8px 0 24px rgba(0,0,0,.45)}
+ .center{grid-column:2;min-height:0}
+ #grip-side,#grip-panel{display:none}
+ .crumb{display:none}
+ .tree button,.rows button{min-height:40px}
+ .tab{min-height:40px}
+ .btn{min-height:36px}
+ .statusbar .keys{display:none}
+ .brand span{display:none}
+}
+@media(forced-colors:active){.rail button[aria-pressed="true"],.tab[aria-selected="true"]{outline:2px solid Highlight}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+
+/* Three modes final: logo slim centred on desktop, slim
+   two-row header on mobile, Vibe preview visible. */
+@media(min-width:901px){
+ .top{position:relative}
+ .brand{position:absolute;left:50%;top:6px;pointer-events:none;
+  transform:translateX(-50%);z-index:2}
+ .brand img.header-logo{height:24px}
+ .brand span{display:none}
+}
+@media(max-width:900px){
+ .top{gap:4px 6px;padding:6px 8px}
+ .brand img.header-logo{height:22px}
+ .brand span,.top a,#root-pill,#conn-pill{display:none}
+ #palette-btn kbd{display:none}
+ .mode-switch{order:8;flex:1 1 100%;overflow-x:auto}
+ body.mode-vibe .panel{display:block;position:fixed;
+  left:44px;right:0;bottom:0;height:48dvh;z-index:40;
+  border-top:1px solid var(--line2);
+  box-shadow:0 -8px 24px rgba(0,0,0,.45)}
+ body.mode-vibe #vibe-preview{height:180px}
+ body.mode-vibe .panel section:nth-of-type(1),
+ body.mode-vibe .panel section:nth-of-type(2){display:none}
+}
+body.mode-vibe #vibe-preview{height:260px}
+
+/* Lane C placeholder/header fix: readable warm placeholders, logo
+   slim and centred on desktop and mobile. Mobile keeps two slim
+   rows: logo centred with Connect on row one, mode switch plus
+   Palette on row two, no overlap and no horizontal overflow. */
+::placeholder{color:#b3a58d;opacity:1}
+input:focus::placeholder,textarea:focus::placeholder{opacity:.55}
+.vibe-prompt::placeholder{color:#c2b299;line-height:1.5}
+#code::placeholder{color:#8f8271}
+@media(min-width:901px){
+ .brand{top:50%;transform:translate(-50%,-50%)}
+ .brand img.header-logo{height:22px}
+}
+@media(max-width:900px){
+ .top{position:relative}
+ .brand{position:absolute;left:50%;top:9px;transform:translateX(-50%);z-index:2;pointer-events:none}
+ .brand img.header-logo{height:20px}
+ .top{padding:5px 8px}
+ .top .sp{order:1;flex:0 0 calc(100% - 82px)}
+ #connect-btn{order:2;min-height:32px}
+ .mode-switch{order:8;flex:0 1 auto}
+ .mode-switch button{min-height:32px}
+ #palette-btn{order:9;margin-left:auto;min-height:32px}
+}
+
+/* UI lane fix 15 Des: Emil micro-interactions, one-row
+   mobile header, DAP stepping panel. Press 120ms scale
+   .97, popover origin from trigger, grid layout applies
+   instantly (transform/opacity only), mode motion under
+   300ms. Colour stays on theme tokens. */
+button{transition:transform 120ms ease-out}
+button:active{transform:scale(.97)}
+button:disabled{opacity:.42;cursor:default}
+button:disabled:active{transform:none}
+@keyframes ms-pop{from{opacity:0;transform:translateY(-4px) scale(.97)}}
+.modal{transform-origin:top center}
+.overlay.open .modal{animation:ms-pop 180ms ease-out}
+.mode-switch button svg,#palette-btn svg{display:none}
+.dap-controls{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));
+ gap:5px;padding:0 10px 8px}
+.dap-controls button{display:flex;flex-direction:column;align-items:center;
+ gap:3px;background:var(--panel2);border:1px solid var(--line2);
+ border-radius:6px;color:var(--muted);font-size:11px;min-height:44px;
+ padding:6px 2px;cursor:pointer}
+.dap-controls button:hover:not(:disabled){color:var(--text);border-color:var(--accent)}
+.dap-controls button svg{width:16px;height:16px;display:block}
+.dap-controls button[data-dap="launch"]{color:var(--accent);border-color:var(--accent)}
+#dap-status{margin:0 10px 8px;color:var(--muted);font-size:12px;line-height:1.5}
+#dap-stack,#dap-vars{margin:0 10px 8px;font:12px/1.55 var(--mono);
+ color:var(--muted);white-space:pre-wrap;word-break:break-word}
+#dap-stack:empty,#dap-vars:empty{display:none}
+@media(max-width:900px){
+ .top{flex-wrap:nowrap;min-height:47px;padding:5px 8px;gap:4px}
+ .brand{top:50%;transform:translate(-50%,-50%)}
+ .brand img.header-logo{width:104px;height:auto}
+ .mode-switch{order:1;flex:0 0 auto}
+ #palette-btn{order:2;margin-left:0}.top .sp{display:none}
+ #connect-btn{order:3;margin-left:auto;min-height:36px;padding:4px 10px}
+ #palette-btn{width:32px;height:34px;min-height:34px;padding:0;
+  font-size:0;display:inline-flex;align-items:center;justify-content:center}
+ #palette-btn svg{display:block;width:16px;height:16px}
+ #palette-btn kbd{display:none}
+ .mode-switch button{width:32px;height:34px;min-height:34px;
+  padding:0;font-size:0;display:inline-flex;align-items:center;
+  justify-content:center}
+ .mode-switch button svg{display:block;width:16px;height:16px}
+}
+@media(max-width:380px){
+ .brand img.header-logo{width:92px}
+ .mode-switch button{width:30px}#palette-btn{width:30px}
+}
+@media(max-width:340px){
+ .brand img.header-logo{width:84px}#palette-btn{display:none}
+ #connect-btn{padding:4px 6px}
+}
+@media(prefers-reduced-motion:reduce){
+ button{transition:none}button:active{transform:none}
+ .overlay.open .modal{animation:none}}
+
+/* Turn 2 UX: logo must not collide at phone widths. */
+@media(max-width:430px){
+ .brand img.header-logo{width:76px;height:auto}
+ #palette-btn{display:none!important}
+}
+@media(max-width:340px){.brand img.header-logo{width:68px;height:auto}}
+@media(max-width:1180px){#root-pill,.top a{display:none}}
+</style></head><body>
+<a class="skip" href="#code">Skip to editor</a>
+<header class="top">
+ <div class="brand"><img class="header-logo" src="assets/mothership-header-64.png" srcset="assets/mothership-header-64.png 521w, assets/mothership-header-96.png 781w" sizes="(max-width:759px) 225px, 260px" alt="MotherShip" width="521" height="64" decoding="async"><span>workspace</span> <span class="stage">editor stage</span></div>
+ <span class="pill" id="conn-pill" data-tip="Loopback only. The token printed by neugi-mothership app is the human-act evidence for this surface."><span class="dot warn"></span><span id="conn-text">Not connected</span></span>
+ <div class="mode-switch" role="group" aria-label="Workspace mode">
+  <button data-mode-btn="developer" aria-pressed="true" aria-label="Cruiser mode" data-tip="Cruiser · Daily driver. Code, files, and terminal, nothing in the way."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5"/></svg>Cruiser</button>
+  <button data-mode-btn="vibe" aria-pressed="false" aria-label="Frigate mode" data-tip="Frigate · Prompt to preview. Describe it, see it, iterate."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9.5l5 2.5-5 2.5z"/></svg>Frigate</button>
+  <button data-mode-btn="agentic" aria-pressed="false" aria-label="MotherShip mode" data-tip="MotherShip · Full organism. Giant-context audit, evidence, and approvals."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M20.5 9.5A9 9 0 1 0 21 14"/><circle cx="20.8" cy="7.5" r="1.6"/></svg>MotherShip</button>
+ </div>
+ <span class="pill" id="root-pill" data-tip="Files are confined to this root. Secret-shaped files and symlink escapes are refused.">no workspace open</span>
+ <div class="sp"></div>
+ <a href="workspace.html" data-tip="The recorded claim workspace. It never touches your files; real files live here in Cruiser.">Recorded workspace</a>
+ <a href="app.html" data-tip="Settings, vault, connectors, approvals.">App</a>
+ <a href="feed.html" data-tip="MotherShip feed surface.">Feed</a>
+ <button class="btn" id="palette-btn" aria-label="Palette" data-tip="Command palette: open files and run editor commands. Ctrl+P"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 6l5 6-5 6M12.5 18H19"/></svg>Palette <kbd>Ctrl+P</kbd></button>
+ <button class="btn primary" id="connect-btn" data-tip="Paste the local token printed when the app started.">Connect</button>
+</header>
+<div class="shell">
+ <nav class="rail" aria-label="Panels">
+  <button id="rail-explorer" aria-pressed="true" data-tip="Explorer: confined workspace files. Ctrl+B" aria-label="Toggle explorer"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 4h6l2 3h8v13H4z"/></svg></button>
+  <button id="rail-panel" aria-pressed="true" data-tip="Inspector: outline, problems, debugger. Ctrl+Shift+B" aria-label="Toggle inspector"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M14 4v16"/></svg></button>
+  <button id="rail-term" aria-pressed="true" data-tip="Terminal: allowlisted commands, approval for code runs. Ctrl+J" aria-label="Toggle terminal"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m7 10 3 2-3 2M12 15h5"/></svg></button>
+  <div class="sp"></div>
+  <button id="rail-keys" data-tip="Keyboard shortcuts. Press ?" aria-label="Keyboard shortcuts"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="7" width="18" height="11" rx="2"/><path d="M7 11h.01M11 11h.01M15 11h.01M7 15h10"/></svg></button>
+ </nav>
+ <aside class="side" id="side" aria-label="Explorer">
+  <h2 class="head" id="side-head">Explorer <span class="sub" id="side-root"></span>
+   <button class="head-btn" id="refresh-tree" data-tip="Reload the file tree from disk." aria-label="Reload file tree"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 3v4h-4"/></svg></button></h2>
+  <div class="searchrow"><input id="file-search" type="text" autocomplete="off" spellcheck="false" placeholder="Search files (Ctrl+Shift+F)" aria-label="Search files" data-tip="Filter the confined tree. Enter opens the first match."></div>
+  <div class="tree" id="tree" role="tree"></div>
+  <div class="tasks" id="tasks-box" data-modes="developer">
+   <h2 class="head">Tasks <span class="sub">today, saved on this device</span></h2>
+   <div class="searchrow"><input id="task-in" type="text" autocomplete="off" placeholder="Add a task, then Enter (Ctrl+T)" aria-label="Add a task"></div>
+   <div id="task-list"></div>
+  </div>
+  <div class="note" id="tree-note">Connect with the local token to open the confined workspace. Start it with <code>neugi-mothership app --workspace &lt;dir&gt;</code>.</div>
+ </aside>
+ <div class="grip" id="grip-side" tabindex="0" role="separator" aria-label="Resize explorer" data-tip="Drag to resize. Arrow keys work too."></div>
+ <main class="center">
+  <div id="focus-banner" data-modes="developer"><b>Focus task</b><span class="txt" id="focus-task">One task, clean editor.</span>
+   <button class="btn" id="focus-done" data-tip="Mark the current task done and move to the next.">Done</button></div>
+  <div class="tabs" id="tabs" role="tablist" aria-label="Open files"></div>
+  <div class="editor-wrap" id="editor-wrap">
+   <div class="gutter" id="gutter" aria-hidden="true"></div>
+   <textarea id="code" spellcheck="false" aria-label="Code editor. Tab indents; Escape or Shift+Tab leaves the editor." placeholder="Open a file from the explorer to start editing. Esc or Shift+Tab leaves the editor."></textarea>
+   <div class="empty" id="empty"><div class="card">
+    <h1>A local workspace, honestly labelled.</h1>
+    <p>This editor opens and saves real text files inside one confined folder on your machine, over loopback, behind the local token. It is <strong>not a native IDE</strong>: no desktop shell, no general editor engine. A minimal DAP debugger exists behind approval, with stepping controls in the inspector panel, plus breakpoint snapshots.</p>
+    <p>Terminal commands are allowlisted; running workspace code needs a single-use approval. The Python language server is real but small: syntax and cross-file import diagnostics, symbols, cross-file definition and references inside this folder, hover, completion.</p>
+    <p>Run <code>neugi-mothership app --workspace &lt;dir&gt;</code>, paste the printed token, then pick a file.</p>
+   </div></div>
+  </div>
+  <div class="grip" id="grip-term" tabindex="0" role="separator" aria-label="Resize terminal" data-tip="Drag to resize the terminal."></div>
+  <section class="term" id="term" aria-label="Terminal">
+   <div class="head"><strong>Terminal</strong><span data-tip="pwd, ls, wc, head, tail, read-only git run directly. python3 runs need approval. No shell, no pipes.">allowlist + approval, no shell</span>
+    <button class="head-btn" id="term-clear" data-tip="Clear terminal output." aria-label="Clear terminal"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h16M9 7V4h6v3m-8 0 1 13h8l1-13"/></svg></button></div>
+   <pre id="term-out" aria-live="polite"></pre>
+   <div class="inrow"><span class="prompt" id="term-prompt">workspace $</span>
+    <input id="term-in" autocomplete="off" spellcheck="false" aria-label="Terminal command" placeholder="ls   ·   git status   ·   python3 main.py (approval)"></div>
+  </section>
+ </main>
+ <div class="grip" id="grip-panel" tabindex="0" role="separator" aria-label="Resize inspector" data-tip="Drag to resize. Arrow keys work too."></div>
+ <aside class="panel" id="panel" aria-label="Inspector">
+  <section data-modes="developer vibe agentic"><h2 class="head" id="panel-head">Outline <span class="sub">Python LSP</span></h2>
+   <div class="rows" id="outline"><div class="row">Open a Python file.</div></div></section>
+  <section data-modes="developer vibe agentic"><h2 class="head">Problems <span class="sub" id="problems-sub">diagnostics</span></h2>
+   <div class="rows" id="problems"><div class="row">No diagnostics yet.</div></div></section>
+  <section data-modes="developer agentic"><h2 class="head">Debugger <span class="sub">DAP stepping</span></h2>
+   <div class="kv" id="debug-kv"><div><b>Interactive</b><span>minimal DAP stepping controls in this panel: launch, continue, next, step in, step out, pause, disconnect. Approval-gated</span></div>
+   <div><b>Available</b><span>stack and locals at each stop, plus breakpoint snapshot below</span></div></div>
+   <div class="note" style="border-top:0">Click a line number to set a breakpoint, then launch. With no breakpoint, launch stops on entry so stepping works right away.</div>
+   <div class="dap-controls" role="group" aria-label="Debugger controls">
+    <button type="button" data-dap="launch" data-tip="Launch the open Python file under the DAP debugger. Needs approval."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4l14 8-14 8z"/></svg>Launch</button>
+    <button type="button" data-dap="continue" disabled data-tip="Continue: run until the next breakpoint or exit (DAP continue)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4l10 8-10 8zM18 4v16"/></svg>Continue</button>
+    <button type="button" data-dap="next" disabled data-tip="Next: step over the current line (DAP next)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6a8 8 0 0 1 13.5-2.5L20 6M20 6V2M20 6h-4M12 12v8M8.5 16.5L12 20l3.5-3.5"/></svg>Next</button>
+    <button type="button" data-dap="stepIn" disabled data-tip="Step in: enter the call on the current line (DAP stepIn)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v10M8 9.5L12 13l4-3.5M5 17h14v4H5z"/></svg>Step in</button>
+    <button type="button" data-dap="stepOut" disabled data-tip="Step out: run until the current function returns (DAP stepOut)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 13V3M8 6.5L12 3l4 3.5M5 17h14v4H5z"/></svg>Step out</button>
+    <button type="button" data-dap="pause" disabled data-tip="Pause the running debuggee (DAP pause)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M8 4v16M16 4v16"/></svg>Pause</button>
+    <button type="button" data-dap="disconnect" disabled data-tip="Disconnect and end the debug session (DAP disconnect)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>Stop</button>
+   </div>
+   <div id="debug-backend-status" aria-live="polite">Debugger backend status not loaded yet; connect to ask the server.</div>
+   <div style="padding:0 10px 10px"><button class="btn" id="debug-status-refresh" data-tip="Ask the server for debugger backend status (GET /api/ws/debug/status).">Refresh debugger status</button></div>
+   <div id="dap-status" aria-live="polite">Debugger idle. Launch needs approval.</div>
+   <div id="dap-stack" aria-label="Call stack"></div>
+   <div id="dap-vars" aria-label="Local variables"></div>
+   <div style="padding:0 10px 10px"><button class="btn" id="debug-run" data-tip="Run the open Python file once, capturing locals at your breakpoints. Needs approval.">Run breakpoint snapshot</button></div>
+   <div id="debug-hits"></div></section>
+  <section data-modes="agentic"><h2 class="head">Sources <span class="sub">keyless, cited, untrusted</span></h2>
+   <div class="searchrow"><input id="research-q" type="text" autocomplete="off" placeholder="Ask a research question, then Enter" aria-label="Research question" data-tip="Explicit query only. Public keyless APIs, no key, results are untrusted data with citations."></div>
+   <div style="padding:0 10px 8px"><button class="btn primary" id="research-go" data-tip="Search public keyless APIs. Provider failures are shown, never hidden.">Search sources</button></div>
+   <div id="research-out"><div class="org-row">No search yet. Sources land here with citations you can copy.</div></div></section>
+  <section data-modes="vibe"><h2 class="head">Frigate prompt <span class="sub">iterate with preview</span></h2>
+   <div style="padding:0 10px 8px">
+    <textarea class="vibe-prompt" id="vibe-prompt" placeholder="Describe the change. Frigate keeps the preview beside this prompt." aria-label="Frigate prompt" data-tip="Iterate records the prompt locally and refreshes the live preview. Request agent run creates a single-use approval card on this machine; approving runs one capped Savant call on your own SubQ key from the vault if connected, else no model is called and setup steps are shown."></textarea>
+    <div style="display:flex;gap:6px;margin-top:7px;flex-wrap:wrap">
+     <button class="btn primary" id="vibe-iterate" data-tip="Record this prompt as an iteration and refresh the live preview from the editor buffer.">Iterate</button>
+     <button class="btn" id="vibe-copy" data-tip="Copy prompt plus open-file context for an agent run elsewhere.">Copy with context</button>
+     <button class="btn" id="vibe-agent" data-tip="Create a single-use approval card for an agent run with this prompt. Approving runs one capped Savant call (max 1024 output tokens) on your own SubQ key; token usage is shown. Needs the local token connection and the SubQ connector enabled in Settings.">Request agent run</button>
+    </div>
+    <div id="vibe-agent-status" aria-live="polite"></div>
+    <p class="note" style="border-top:0;padding:8px 0 0">Agent runs: approving the single-use card runs one capped Savant call on your own SubQ key from the vault (BYOK, Settings: SubQ Savant + Snap, spending scope). Without a connected key no model is called and the setup steps are shown. The answer is text to review; no file is edited for you. The preview below is live from your buffer, sandboxed: scripts, forms and network are blocked.</p>
+   </div>
+   <h2 class="head">Preview <span class="sub" id="vibe-preview-sub">open file buffer</span></h2>
+   <div style="padding:0 10px 10px"><iframe id="vibe-preview" sandbox="" referrerpolicy="no-referrer" title="Live sandboxed preview of the open file buffer"></iframe>
+   <p class="note" id="vibe-preview-status" style="border-top:0;padding:6px 0 0" aria-live="polite">Preview idle.</p></div>
+   <h2 class="head">Iterations <span class="sub">saved on this device</span></h2>
+   <div id="vibe-iters"><div class="org-row">No iterations yet.</div></div></section>
+  <section data-modes="agentic"><h2 class="head">Organism <span class="sub">agents, live state</span>
+   <button class="head-btn" id="org-refresh" data-tip="Reload organism state: roles, evidence, approvals, ledger." aria-label="Reload organism state"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 3v4h-4"/></svg></button></h2>
+   <div id="org-roles"><div class="org-row">Connect to load agent state.</div></div></section>
+  <section data-modes="agentic"><h2 class="head">Approvals <span class="sub">single-use cards</span></h2>
+   <div id="org-approvals"><div class="org-row">No pending approvals.</div></div></section>
+  <section data-modes="agentic"><h2 class="head">Evidence <span class="sub">blackboard</span></h2>
+   <div id="org-evidence"><div class="org-row">Nothing recorded yet.</div></div></section>
+  <section data-modes="agentic"><h2 class="head">Ledger <span class="sub">recent real events</span></h2>
+   <div id="org-ledger"><div class="org-row">No events yet.</div></div></section>
+  <section data-modes="agentic"><h2 class="head">Proof boundary</h2>
+   <div class="note" style="border-top:0">Every save, terminal run, and snapshot is recorded as a real event on the blackboard. Approved code runs fenced by bubblewrap isolation when the host proves it (uid nobody, workspace-only); otherwise the result is labelled policy-only, the same-uid residual.</div></section>
+ </aside>
+</div>
+<footer class="statusbar">
+ <span id="ws-status" aria-live="polite">Editor ready. Press ? for shortcuts.</span>
+ <span id="cursor-pos"></span><span id="lang-pos"></span>
+ <div class="keys">
+  <button id="save-btn" data-tip="Save the open file. Refused if it changed on disk since opening.">Save <kbd>Ctrl+S</kbd></button>
+  <button id="complete-btn" data-tip="Completion from the Python LSP: keywords, builtins, file symbols.">Complete <kbd>Ctrl+Space</kbd></button>
+  <button id="define-btn" data-tip="Jump to the definition of the name at the cursor, across files inside this folder. Alt+click does the same.">Define <kbd>Alt+click</kbd></button>
+ </div>
+</footer>
+<div id="mode-scan" aria-hidden="true"></div>
+<div id="tooltip" role="tooltip"></div>
+<div class="overlay" id="overlay"><div class="modal" id="modal" role="dialog" aria-modal="true"></div></div>
+<div id="toast" role="status"></div>
+<div id="probe" hidden></div>
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+const esc=s=>String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+let token=sessionStorage.getItem("neugi-token")||"";
+let connected=false,rootName="",treeEntries=[];
+let tabs=[];           // {path,text,sha256,language,dirty}
+let active=-1;
+let breakpoints={};    // path -> Set(line)
+let diagnostics=[];    // current file diagnostics
+let lspSeq=0;
+const code=$("code"),gutter=$("gutter");
+
+function announce(m){$("ws-status").textContent=m;}
+let toastTimer=0;
+function toast(m){const t=$("toast");t.textContent=m;t.style.display="block";
+ clearTimeout(toastTimer);toastTimer=setTimeout(()=>t.style.display="none",4200);}
+async function api(path,body){
+ const opt={headers:{"X-Neugi-Token":token}};
+ if(body!==undefined){opt.method="POST";opt.headers["Content-Type"]="application/json";opt.body=JSON.stringify(body);}
+ const r=await fetch(path,opt);
+ let data={};try{data=await r.json();}catch(e){}
+ if(!r.ok)throw new Error(data.error||("HTTP "+r.status));
+ return data;
+}
+/* ---------- modal / popup ---------- */
+function openModal(html){$("modal").innerHTML=html;$("overlay").classList.add("open");
+ const f=$("modal").querySelector("input,button");if(f)f.focus();}
+function closeModal(){$("overlay").classList.remove("open");$("modal").innerHTML="";}
+$("overlay").addEventListener("click",e=>{if(e.target===$("overlay"))closeModal();});
+function approvalModal(title,argv,reason,note,onApprove,onReject){
+ openModal("<h2>"+esc(title)+"</h2><p class='sub'>"+esc(reason)+"</p>"+
+  "<pre>"+esc(argv.join(" "))+"</pre><p class='sub'>"+esc(note)+"</p>"+
+  "<div class='row'><button class='btn' id='ap-no'>Reject</button>"+
+  "<button class='btn primary' id='ap-yes'>Approve once</button></div>");
+ $("ap-yes").onclick=()=>{closeModal();onApprove();};
+ $("ap-no").onclick=()=>{closeModal();if(onReject)onReject();};
+}
+/* ---------- tooltip ---------- */
+const tip=$("tooltip");
+let tipTimer=null,tipFor=null,tipWarmUntil=0;
+function hideTip(){clearTimeout(tipTimer);
+ if(tipFor)tipWarmUntil=Date.now()+800;
+ tip.style.display="none";tipFor=null;}
+function showTip(el,instant){
+ const text=el.getAttribute("data-tip");if(!text)return;
+ tip.textContent=text;tip.style.display="block";
+ const r=el.getBoundingClientRect();
+ const x=Math.max(8,Math.min(r.left,
+  innerWidth-tip.offsetWidth-12));
+ const below=r.bottom+8+tip.offsetHeight<=innerHeight-8;
+ const y=below?r.bottom+8:
+  Math.max(8,r.top-tip.offsetHeight-8);
+ tip.style.left=x+"px";tip.style.top=y+"px";
+ const ox=Math.max(0,Math.min(tip.offsetWidth,
+  r.left+r.width/2-x));
+ tip.style.transformOrigin=ox+"px "+(below?"0":"100%");
+ tipFor=el;tipWarmUntil=Date.now()+800;
+ if(!instant&&!matchMedia(
+   "(prefers-reduced-motion: reduce)").matches)
+  tip.animate([{transform:"scale(.97)",opacity:0},
+   {transform:"scale(1)",opacity:1}],
+   {duration:150,easing:"ease-out"});}
+function queueTip(el){
+ if(!el||el===tipFor)return;
+ const warm=Date.now()<tipWarmUntil;hideTip();
+ tipTimer=setTimeout(()=>showTip(el,warm),warm?0:350);}
+document.addEventListener("mouseover",e=>{
+ queueTip(e.target.closest?e.target.closest("[data-tip]"):null);});
+document.addEventListener("mouseout",e=>{
+ if(e.target.closest&&e.target.closest("[data-tip]"))hideTip();});
+document.addEventListener("focusin",e=>{
+ queueTip(e.target.closest?e.target.closest("[data-tip]"):null);});
+document.addEventListener("focusout",hideTip);
+addEventListener("scroll",hideTip,true);
+/* ---------- connect ---------- */
+function setConn(ok,label){
+ connected=ok;
+ $("conn-text").textContent=label;
+ $("conn-pill").querySelector(".dot").className="dot "+(ok?"ok":"warn");
+ $("connect-btn").textContent=ok?"Reconnect":"Connect";
+}
+async function loadDebugStatus(){
+ const box=$("debug-backend-status");if(!box)return;
+ try{
+  const st=await api("/api/ws/debug/status");
+  box.textContent="Debugger backend: "+(st.available||"unknown")+
+   " · interactive "+(st.interactive_debugger?"yes":"no")+
+   " · DAP "+(st.dap_server?"yes":"no")+
+   " · stepping "+(st.stepping?"yes":"no")+
+   (st.detail?" — "+st.detail:"")+
+   (st.next_stage?" Next: "+st.next_stage:"");
+ }catch(e){
+  box.textContent="Debugger backend status unavailable: "+e.message;}}
+$("debug-status-refresh").onclick=()=>loadDebugStatus();
+async function connect(){
+ try{
+  const st=await api("/api/ws/status");
+  if(!st.open){setConn(true,"Connected, no workspace");
+   $("root-pill").textContent="no workspace open";
+   $("tree-note").textContent=st.detail;announce(st.detail);return;}
+  rootName=st.root_name;setConn(true,"Connected, loopback");
+  $("root-pill").textContent="root: "+rootName;
+  $("side-root").textContent=rootName;
+  $("term-prompt").textContent=rootName+" $";
+  await loadTree();await lspInit();loadDebugStatus();
+  if(mode==="agentic")loadOrganism();
+  announce("Workspace open: "+rootName+". Pick a file.");
+ }catch(e){setConn(false,"Not connected");announce("Connect failed: "+e.message);}
+}
+function connectModal(){
+ openModal("<h2>Connect to this machine</h2>"+
+  "<p class='sub'>Paste the local token printed by <code>neugi-mothership app --workspace &lt;dir&gt;</code>. It stays in this tab session and is sent only to loopback.</p>"+
+  "<input type='password' id='tok' autocomplete='off' placeholder='Local token'>"+
+  "<div class='row'><button class='btn' id='tok-cancel'>Cancel</button>"+
+  "<button class='btn primary' id='tok-go'>Connect</button></div>");
+ $("tok-cancel").onclick=closeModal;
+ const go=()=>{const v=$("tok").value.trim();if(!v){toast("Paste the local token first.");return;}
+  token=v;sessionStorage.setItem("neugi-token",token);closeModal();connect();};
+ $("tok-go").onclick=go;
+ $("tok").addEventListener("keydown",e=>{if(e.key==="Enter")go();});
+}
+$("connect-btn").onclick=connectModal;
+/* ---------- tree ---------- */
+async function loadTree(){
+ const data=await api("/api/ws/tree");
+ treeEntries=data.entries;
+ const tree=$("tree");tree.innerHTML="";
+ for(const e of treeEntries){
+  const depth=e.path.split("/").length-1;
+  const b=document.createElement("button");
+  b.setAttribute("role","treeitem");b.draggable=e.kind==="file"&&e.editable;
+  b.dataset.path=e.path;
+  b.innerHTML="<span class='depth'>"+esc("· ".repeat(depth))+"</span>"+
+   (e.kind==="dir"?"<span class='dir'>"+esc(e.name)+"/</span>":esc(e.name))+
+   (e.editable?"":"<span class='locked'>"+esc(e.kind==="file"?"locked":e.kind)+"</span>");
+  if(e.kind==="file"&&e.editable){
+   b.setAttribute("data-tip","Open "+e.path+" ("+e.size+" bytes). Drag onto the editor works too.");
+   b.onclick=()=>openFile(e.path);
+   b.addEventListener("dragstart",ev=>{ev.dataTransfer.setData("text/plain",e.path);});
+  }else{
+   b.setAttribute("data-tip",e.kind==="dir"?"Folder inside the confined root.":
+    "Refused by the editor: "+(e.reason||e.kind)+".");
+   b.onclick=()=>toast(e.kind==="dir"?e.path+"/":"Refused: "+(e.reason||e.kind));
+  }
+  tree.appendChild(b);
+ }
+ $("tree-note").textContent=treeEntries.length+" entries"+(data.truncated?", truncated at the safety cap":"")+
+  ". Locked files are secret-shaped or symlinks and are never opened here.";
+ markTree();
+}
+$("refresh-tree").onclick=()=>loadTree().catch(e=>toast(e.message));
+function markTree(){
+ const cur=active>=0?tabs[active].path:null;
+ document.querySelectorAll("#tree button").forEach(b=>{
+  if(b.dataset.path===cur)b.setAttribute("aria-current","true");
+  else b.removeAttribute("aria-current");});
+}
+/* ---------- tabs + editor ---------- */
+function renderTabs(){
+ const box=$("tabs");box.innerHTML="";
+ tabs.forEach((t,i)=>{
+  const el=document.createElement("span");
+  el.className="tab";el.setAttribute("role","tab");
+  el.setAttribute("aria-selected",i===active?"true":"false");
+  el.draggable=true;el.dataset.index=i;
+  el.setAttribute("data-tip",t.path+(t.dirty?" (unsaved)":"")+". Drag to reorder.");
+  el.innerHTML=esc(t.path.split("/").pop())+
+   (t.dirty?"<span class='dirty'>●</span>":"")+
+   "<button class='x' aria-label='Close "+esc(t.path)+"'>×</button>";
+  el.onclick=e=>{if(e.target.classList.contains("x"))closeTab(i);else activate(i);};
+  el.addEventListener("dragstart",ev=>{ev.dataTransfer.setData("text/x-tab",String(i));});
+  el.addEventListener("dragover",ev=>{ev.preventDefault();el.classList.add("drag-over");});
+  el.addEventListener("dragleave",()=>el.classList.remove("drag-over"));
+  el.addEventListener("drop",ev=>{ev.preventDefault();el.classList.remove("drag-over");
+   const from=Number(ev.dataTransfer.getData("text/x-tab"));
+   if(!isNaN(from)&&from!==i){const[m]=tabs.splice(from,1);tabs.splice(i,0,m);
+    active=tabs.indexOf(t);renderTabs();}});
+  box.appendChild(el);
+ });
+ const crumb=document.createElement("span");crumb.className="crumb";
+ crumb.textContent=active>=0?tabs[active].path:"";
+ box.appendChild(crumb);
+ $("empty").style.display=tabs.length?"none":"grid";
+ markTree();
+}
+async function openFile(path){
+ const existing=tabs.findIndex(t=>t.path===path);
+ if(existing>=0){activate(existing);return;}
+ try{
+  const f=await api("/api/ws/file?path="+encodeURIComponent(path));
+  tabs.push({path:f.path,text:f.text,sha256:f.sha256,language:f.language,dirty:false});
+  activate(tabs.length-1);
+  announce("Opened "+f.path+" ("+f.size+" bytes).");
+ }catch(e){toast("Cannot open: "+e.message);}
+}
+function activate(i){
+ active=i;const t=tabs[i];
+ code.value=t.text;code.scrollTop=0;
+ $("lang-pos").textContent=t.language;
+ renderTabs();renderGutter();updateCursor();
+ lspOpen(t);refreshOutline();if(mode==='vibe')updatePreview();
+ code.focus();
+}
+function closeTab(i){
+ const t=tabs[i];
+ if(t.dirty&&!confirm(t.path+" has unsaved changes. Close anyway?"))return;
+ tabs.splice(i,1);
+ if(!tabs.length){active=-1;code.value="";diagnostics=[];renderTabs();renderGutter();renderProblems();return;}
+ activate(Math.min(i,tabs.length-1));
+}
+function renderGutter(){
+ const lines=code.value.split("\n").length;
+ const t=active>=0?tabs[active]:null;
+ const bps=t?(breakpoints[t.path]||new Set()):new Set();
+ const diagLines=new Set(diagnostics.filter(d=>d.severity===1)
+  .map(d=>d.range.start.line+1));
+ let html="";
+ for(let n=1;n<=lines;n++){
+  const cls=(bps.has(n)?"bp ":"")+(diagLines.has(n)?"diag":"");
+  html+="<div class='"+cls+"' data-line='"+n+"'>"+n+"</div>";
+ }
+ gutter.innerHTML=html;
+ gutter.scrollTop=code.scrollTop;
+}
+gutter.addEventListener("click",e=>{
+ const d=e.target.closest("[data-line]");if(!d||active<0)return;
+ const line=Number(d.dataset.line),path=tabs[active].path;
+ breakpoints[path]=breakpoints[path]||new Set();
+ if(breakpoints[path].has(line))breakpoints[path].delete(line);
+ else breakpoints[path].add(line);
+ renderGutter();
+ announce("Breakpoint "+(breakpoints[path].has(line)?"set":"cleared")+" at "+path+":"+line);
+});
+code.addEventListener("scroll",()=>{gutter.scrollTop=code.scrollTop;});
+code.addEventListener("input",()=>{
+ if(active<0)return;
+ const t=tabs[active];
+ t.text=code.value;t.dirty=true;renderTabs();renderGutter();
+ debounceLspChange(t);if(mode==='vibe')schedulePreview();
+});
+code.addEventListener("keydown",e=>{
+ if(e.key==="Escape"){e.preventDefault();code.blur();
+  const r=$("rail-explorer");if(r)r.focus();return;}
+ if(e.key==="Tab"&&!e.shiftKey){e.preventDefault();
+  const s=code.selectionStart;
+  code.setRangeText("    ",s,code.selectionEnd,"end");
+  code.dispatchEvent(new Event("input"));}
+});
+function updateCursor(){
+ const upto=code.value.slice(0,code.selectionStart);
+ const line=upto.split("\n").length;
+ const col=upto.length-upto.lastIndexOf("\n");
+ $("cursor-pos").textContent=active>=0?("Ln "+line+", Col "+col):"";
+}
+code.addEventListener("keyup",updateCursor);
+code.addEventListener("click",e=>{updateCursor();if(e.altKey)gotoDefinition();});
+async function save(){
+ if(active<0){toast("Open a file first.");return;}
+ const t=tabs[active];
+ try{
+  const r=await api("/api/ws/file",{path:t.path,text:code.value,base_sha256:t.sha256});
+  t.sha256=r.sha256;t.text=code.value;t.dirty=false;renderTabs();
+  announce("Saved "+r.path+" ("+r.size+" bytes).");
+ }catch(e){toast("Save refused: "+e.message);announce("Save refused: "+e.message);}
+}
+$("save-btn").onclick=save;
+$("complete-btn").onclick=()=>completion();
+$("define-btn").onclick=()=>{
+ if(active<0||tabs[active].language!=="python"){
+  toast("Open a Python file and put the cursor on a name first.");
+  return;}
+ gotoDefinition();};
+/* drag a file from the tree onto the editor */
+$("editor-wrap").addEventListener("dragover",e=>e.preventDefault());
+$("editor-wrap").addEventListener("drop",e=>{
+ e.preventDefault();
+ const path=e.dataTransfer.getData("text/plain");
+ if(path)openFile(path);
+});
+/* ---------- LSP bridge ---------- */
+async function lspSend(message){
+ const r=await api("/api/ws/lsp",{message});
+ return r.messages||[];
+}
+async function lspInit(){
+ try{await lspSend({jsonrpc:"2.0",id:++lspSeq,method:"initialize",params:{}});
+     await lspSend({jsonrpc:"2.0",method:"initialized",params:{}});}
+ catch(e){/* status already announced */}
+}
+function uriOf(t){return "workspace:///"+t.path;}
+async function lspOpen(t){
+ if(t.language!=="python"){diagnostics=[];renderProblems();renderGutter();return;}
+ try{
+  const msgs=await lspSend({jsonrpc:"2.0",method:"textDocument/didOpen",
+   params:{textDocument:{uri:uriOf(t),languageId:"python",version:1,text:t.text}}});
+  applyDiagnostics(msgs);
+ }catch(e){toast("LSP: "+e.message);}
+}
+let lspTimer=0;
+function debounceLspChange(t){
+ clearTimeout(lspTimer);
+ lspTimer=setTimeout(async()=>{
+  if(t.language!=="python"||tabs[active]!==t)return;
+  try{
+   const msgs=await lspSend({jsonrpc:"2.0",method:"textDocument/didChange",
+    params:{textDocument:{uri:uriOf(t),version:Date.now()},
+            contentChanges:[{text:code.value}]}});
+   applyDiagnostics(msgs);refreshOutline();
+  }catch(e){}
+ },450);
+}
+function applyDiagnostics(msgs){
+ const t=tabs[active];
+ for(const m of msgs){
+  if(m.method==="textDocument/publishDiagnostics"&&t&&m.params.uri===uriOf(t))
+   diagnostics=m.params.diagnostics||[];
+ }
+ renderProblems();renderGutter();
+}
+function renderProblems(){
+ const box=$("problems");
+ if(active<0||tabs[active].language!=="python"){
+  box.innerHTML="<div class='row'>Diagnostics cover Python files.</div>";
+  $("problems-sub").textContent="diagnostics";return;
+ }
+ $("problems-sub").textContent=diagnostics.length+" reported";
+ if(!diagnostics.length){box.innerHTML="<div class='row'>No problems reported.</div>";return;}
+ box.innerHTML="";
+ for(const d of diagnostics){
+  const b=document.createElement("button");
+  const sev=d.severity===1?"error":d.severity===2?"warning":"hint";
+  b.innerHTML="<span class='kind sev-"+(d.severity===1?"error":"info")+"'>"+sev+"</span>"+
+   "<span class='msg'>"+esc(d.message)+"</span>"+
+   "<span class='ln'>"+(d.range.start.line+1)+":"+(d.range.start.character+1)+"</span>";
+  b.setAttribute("data-tip",d.message);
+  b.onclick=()=>jumpToLine(d.range.start.line+1);
+  box.appendChild(b);
+ }
+}
+function jumpToLine(line){
+ const lines=code.value.split("\n");
+ let pos=0;for(let i=0;i<line-1&&i<lines.length;i++)pos+=lines[i].length+1;
+ code.focus();code.setSelectionRange(pos,pos);
+ code.scrollTop=Math.max(0,(line-4)*20);updateCursor();
+}
+async function refreshOutline(){
+ const box=$("outline");
+ if(active<0||tabs[active].language!=="python"){
+  box.innerHTML="<div class='row'>Outline covers Python files.</div>";return;
+ }
+ const t=tabs[active];
+ try{
+  const msgs=await lspSend({jsonrpc:"2.0",id:++lspSeq,
+   method:"textDocument/documentSymbol",
+   params:{textDocument:{uri:uriOf(t)},text:code.value}});
+  const syms=(msgs.find(m=>m.id===lspSeq)||{}).result||[];
+  if(!syms.length){box.innerHTML="<div class='row'>No symbols yet.</div>";return;}
+  box.innerHTML="";
+  const kindName={12:"def",6:"meth",5:"cls",13:"var"};
+  for(const s of syms){
+   const b=document.createElement("button");
+   b.innerHTML="<span class='kind'>"+esc(kindName[s.kind]||"sym")+"</span>"+
+    "<span class='msg'>"+esc(s.name)+"</span>"+
+    "<span class='ln'>"+(s.range.start.line+1)+"</span>";
+   b.setAttribute("data-tip",s.detail||s.name);
+   b.onclick=()=>jumpToLine(s.range.start.line+1);
+   box.appendChild(b);
+  }
+ }catch(e){box.innerHTML="<div class='row'>"+esc(e.message)+"</div>";}
+}
+function caretPosition(){
+ const upto=code.value.slice(0,code.selectionStart);
+ const lines=upto.split("\n");
+ return {line:lines.length-1,character:lines[lines.length-1].length};
+}
+async function gotoDefinition(){
+ if(active<0||tabs[active].language!=="python")return;
+ const t=tabs[active];
+ try{
+  const msgs=await lspSend({jsonrpc:"2.0",id:++lspSeq,
+   method:"textDocument/definition",
+   params:{textDocument:{uri:uriOf(t)},position:caretPosition(),text:code.value}});
+  let res=(msgs.find(m=>m.id===lspSeq)||{}).result;
+  if(Array.isArray(res))res=res[0];
+  if(res&&res.range){
+   const target=(res.uri||"").replace("workspace:///","");
+   if(target&&target!==t.path){await openFile(target);announce("Definition in "+target+".");}
+   else announce("Definition in this file.");
+   jumpToLine(res.range.start.line+1);return;
+  }
+  const word=(code.value.slice(0,code.selectionStart)
+   .match(/[A-Za-z_][A-Za-z0-9_]*$/)||[])[0]||
+   (code.value.slice(code.selectionStart)
+   .match(/^[A-Za-z_][A-Za-z0-9_]*/) ||[])[0];
+  if(!word){toast("No definition found inside this workspace.");return;}
+  const defRe=new RegExp("^\\s*(?:async\\s+)?(?:def|class)\\s+"+
+   word+"\\b");
+  const candidates=treeEntries.filter(e=>e.kind==="file"&&
+   e.editable&&e.path.endsWith(".py")&&e.path!==t.path).slice(0,40);
+  for(const cand of candidates){
+   try{
+    const f=await api("/api/ws/file?path="+
+     encodeURIComponent(cand.path));
+    const lines=f.text.split("\n");
+    const at=lines.findIndex(l=>defRe.test(l));
+    if(at>=0){
+     await openFile(cand.path);
+     if(active<0||tabs[active].path!==cand.path)return;
+     jumpToLine(at+1);
+     announce("Definition in "+cand.path+":"+(at+1)+".");
+     return;}
+   }catch(e){/* locked or unreadable: keep searching */}
+  }
+  toast("No definition of "+word+" found in this file or "+
+   candidates.length+" other Python files.");
+ }catch(e){toast(e.message);}
+}
+async function completion(){
+ if(active<0||tabs[active].language!=="python"){
+  toast("Completion covers Python files.");return;}
+ const t=tabs[active];
+ const upto=code.value.slice(0,code.selectionStart);
+ const prefix=(upto.match(/[A-Za-z_][A-Za-z0-9_]*$/)||[""])[0];
+ try{
+  const msgs=await lspSend({jsonrpc:"2.0",id:++lspSeq,
+   method:"textDocument/completion",
+   params:{textDocument:{uri:uriOf(t)},position:caretPosition(),text:code.value}});
+  const res=(msgs.find(m=>m.id===lspSeq)||{}).result||{items:[]};
+  const items=res.items.filter(i=>i.label.startsWith(prefix)).slice(0,40);
+  if(!items.length){toast("No completions for '"+prefix+"'.");return;}
+  openModal("<h2>Completion</h2><p class='sub'>Python LSP: keywords, builtins, symbols in this file.</p>"+
+   "<div class='palette-list'>"+items.map((i,n)=>
+    "<button data-label='"+esc(i.label)+"'><span>"+esc(i.label)+"</span>"+
+    "<span class='tag'>"+esc(i.detail||"")+"</span></button>").join("")+"</div>");
+  document.querySelectorAll(".palette-list button").forEach(b=>{
+   b.onclick=()=>{
+    const s=code.selectionStart;
+    code.setRangeText(b.dataset.label,s-prefix.length,s,"end");
+    closeModal();code.focus();
+    code.dispatchEvent(new Event("input"));};});
+ }catch(e){toast(e.message);}
+}
+/* ---------- terminal ---------- */
+function termPrint(text,cls){
+ const out=$("term-out");
+ const span=document.createElement("span");
+ if(cls)span.className=cls;
+ span.textContent=text;out.appendChild(span);
+ out.scrollTop=out.scrollHeight;
+}
+async function runTerminal(command,approvalId){
+ try{
+  const r=await api("/api/ws/terminal",
+   {command,approval_id:approvalId||null});
+  if(r.status==="approval_required"){
+   approvalModal("Approve terminal command",r.argv,r.reason,r.note,
+    ()=>runTerminal(command,r.approval.id),
+    async()=>{try{await api("/api/ws/terminal/reject",
+      {approval_id:r.approval.id});}catch(e){}
+     termPrint("rejected\n","err");});
+   return;
+  }
+  if(r.output)termPrint(r.output.endsWith("\n")?r.output:r.output+"\n");
+  termPrint("[exit "+(r.timed_out?"timeout":r.exit_code)+", "+r.seconds+"s"+
+   (r.output_truncated?", output truncated":"")+"]\n",
+   r.exit_code===0?"ok-t":"err");
+ }catch(e){termPrint("refused: "+e.message+"\n","err");}
+}
+$("term-in").addEventListener("keydown",e=>{
+ if(e.key!=="Enter")return;
+ const cmd=$("term-in").value.trim();if(!cmd)return;
+ $("term-in").value="";
+ termPrint("$ "+cmd+"\n","cmd");
+ if(!connected){termPrint("not connected: paste the local token first\n","err");return;}
+ runTerminal(cmd);
+});
+$("term-clear").onclick=()=>{$("term-out").innerHTML="";};
+termPrint("Allowlisted terminal. Safe: pwd, ls, wc, head, tail, git status/diff/log/branch.\n"+
+ "python3 runs need a single-use approval. No shell, no pipes, paths confined to the root.\n");
+/* ---------- debugger snapshot ---------- */
+$("debug-run").onclick=async()=>{
+ if(active<0||tabs[active].language!=="python"){
+  toast("Open a Python file first.");return;}
+ const t=tabs[active];
+ const bps=[...(breakpoints[t.path]||new Set())].sort((a,b)=>a-b);
+ if(!bps.length){toast("Click a line number to set a breakpoint first.");return;}
+ if(t.dirty){toast("Save first: the snapshot runs the file on disk.");return;}
+ const go=async approvalId=>{
+  try{
+   const r=await api("/api/ws/debug/snapshot",
+    {path:t.path,breakpoints:bps,approval_id:approvalId||null});
+   if(r.status==="approval_required"){
+    approvalModal("Approve breakpoint snapshot",r.argv,
+     "Runs "+t.path+" once to completion, capturing locals at lines "+bps.join(", ")+".",
+     r.note,()=>go(r.approval.id),
+     async()=>{try{await api("/api/ws/terminal/reject",
+       {approval_id:r.approval.id});}catch(e){}});
+    return;
+   }
+   const box=$("debug-hits");box.innerHTML="";
+   if(!r.hits.length)box.innerHTML="<div class='hit'>No breakpoint was hit. Exit "+
+    esc(r.exit_code)+". Output:\n"+esc(r.output)+"</div>";
+   for(const h of r.hits){
+    const d=document.createElement("div");d.className="hit";
+    d.textContent="line "+h.line+" in "+h.function+"()\n"+
+     Object.entries(h.locals).map(([k,v])=>k+" = "+v).join("\n");
+    box.appendChild(d);
+   }
+   announce("Snapshot done: "+r.hits.length+" hits, exit "+r.exit_code+".");
+  }catch(e){toast("Snapshot refused: "+e.message);}
+ };
+ go(null);
+};
+/* ---------- DAP stepping panel ---------- */
+let dapSeq=0,dapState="idle",dapPollTimer=0,dapPolling=false;
+function dapSetState(state,msg){
+ dapState=state;
+ if(msg)$("dap-status").textContent=msg;
+ document.querySelectorAll("[data-dap]").forEach(b=>{
+  const c=b.dataset.dap;
+  b.disabled=c==="launch"
+   ?!(state==="idle"||state==="terminated")
+   :c==="pause"?state!=="running"
+   :c==="disconnect"
+    ?!(state==="running"||state==="stopped"||
+      state==="launching")
+   :state!=="stopped";});}
+function dapEvent(m){
+ if(!m||m.type!=="event")return;
+ const body=m.body||{};
+ if(m.event==="stopped"){
+  dapSetState("stopped","Stopped ("+(body.reason||"step")+
+   "). Step, continue, or disconnect.");
+  dapShowStack();}
+ else if(m.event==="output"&&body.output){
+  termPrint(body.output.endsWith("\n")?body.output:
+   body.output+"\n",body.category==="stderr"?"err":"");}
+ else if(m.event==="exited"){
+  $("dap-status").textContent=
+   "Debuggee exited with code "+body.exitCode+".";}
+ else if(m.event==="terminated"){
+  clearTimeout(dapPollTimer);
+  dapSetState("terminated",
+   "Debug session ended. Launch again when ready.");}}
+async function dapSend(command,args){
+ const r=await api("/api/ws/debug/dap",{message:{
+  seq:++dapSeq,type:"request",command:command,
+  arguments:args||{}}});
+ let resp=null;
+ for(const m of r.messages||[]){
+  if(m.type==="response"&&m.command===command)resp=m;
+  else dapEvent(m);}
+ return resp;}
+function dapPoll(){
+ clearTimeout(dapPollTimer);
+ if(!["launching","running","stopped"].includes(dapState))
+  return;
+ dapPollTimer=setTimeout(async()=>{
+  if(dapPolling){dapPoll();return;}
+  dapPolling=true;
+  try{
+   const r=await api("/api/ws/debug/dap",{poll:true});
+   (r.messages||[]).forEach(dapEvent);
+  }catch(e){/* next poll retries; launch errors surface */}
+  dapPolling=false;dapPoll();},250);}
+async function dapShowStack(){
+ try{
+  const resp=await dapSend("stackTrace",{threadId:1});
+  const frames=(resp&&resp.body&&
+   resp.body.stackFrames)||[];
+  $("dap-stack").textContent=frames.map((f,i)=>
+   (i===0?"> ":"  ")+f.name+"() "+
+   ((f.source&&f.source.name)||"")+":"+f.line).join("\n");
+  if(!frames.length){$("dap-vars").textContent="";return;}
+  const scopes=await dapSend("scopes",
+   {frameId:frames[0].id});
+  const ref=scopes&&scopes.body&&scopes.body.scopes&&
+   scopes.body.scopes[0]&&
+   scopes.body.scopes[0].variablesReference;
+  if(!ref)return;
+  const vars=await dapSend("variables",
+   {variablesReference:ref});
+  const list=(vars&&vars.body&&vars.body.variables)||[];
+  $("dap-vars").textContent=list.map(v=>
+   v.name+" = "+v.value).join("\n");
+ }catch(e){/* stack refresh is best effort while stopped */}}
+async function dapConfigure(){
+ for(const[path,set]of Object.entries(breakpoints)){
+  const lines=[...set].sort((a,b)=>a-b);
+  if(lines.length)await dapSend("setBreakpoints",{
+   source:{path:path},
+   breakpoints:lines.map(line=>({line:line}))});}
+ dapSetState("running","Running under the debugger.");
+ dapPoll();
+ const resp=await dapSend("configurationDone");
+ if(resp&&!resp.success){
+  dapSetState("idle","Debugger refused: "+
+   (resp.message||"configurationDone failed"));}}
+async function dapLaunch(approvalId){
+ const t=tabs[active];
+ const totalBps=Object.values(breakpoints)
+  .reduce((n,set)=>n+set.size,0);
+ try{
+  const args={program:t.path,
+   stopOnEntry:totalBps===0};
+  if(approvalId)args.approvalId=approvalId;
+  const resp=await dapSend("launch",args);
+  if(resp&&!resp.success&&
+     resp.message==="approval_required"&&resp.body){
+   dapSetState("launching",
+    "Waiting for launch approval.");
+   approvalModal("Approve DAP launch",resp.body.argv,
+    "Launches "+t.path+" under the debugger with "+
+    "stepping controls in this panel.",
+    resp.body.note,
+    ()=>dapLaunch(resp.body.approval.id),
+    async()=>{dapSetState("idle",
+      "Launch rejected. Debugger idle.");
+     try{await api("/api/ws/terminal/reject",
+      {approval_id:resp.body.approval.id});}catch(e){}});
+   return;}
+  if(!resp||!resp.success){
+   dapSetState("idle","Launch refused: "+
+    ((resp&&resp.message)||"no response"));return;}
+  await dapConfigure();
+ }catch(e){
+  dapSetState("idle","Launch refused: "+e.message);}}
+async function dapResume(command){
+ dapSetState("running","Running under the debugger.");
+ dapPoll();
+ try{
+  const resp=await dapSend(command,{threadId:1});
+  if(resp&&!resp.success){
+   dapSetState("stopped","Refused: "+
+    (resp.message||command));}
+ }catch(e){dapSetState("stopped",
+  "Refused: "+e.message);}}
+document.querySelectorAll("[data-dap]").forEach(b=>{
+ b.onclick=async()=>{
+  const c=b.dataset.dap;
+  if(c==="launch"){
+   if(active<0||tabs[active].language!=="python"){
+    toast("Open a Python file first.");return;}
+   if(tabs[active].dirty){
+    toast("Save first: the debugger runs the file on disk.");
+    return;}
+   dapSetState("launching","Starting debugger.");
+   $("dap-stack").textContent="";
+   $("dap-vars").textContent="";
+   try{await dapSend("initialize",{
+     adapterID:"neugi-mothership-dap",
+     pathFormat:"path"});}
+   catch(e){dapSetState("idle",
+    "Launch refused: "+e.message);return;}
+   dapLaunch(null);return;}
+  if(c==="disconnect"){
+   try{await dapSend("disconnect",
+    {terminateDebuggee:true});}catch(e){}
+   clearTimeout(dapPollTimer);
+   dapSetState("terminated",
+    "Disconnected. Launch again when ready.");return;}
+  if(c==="pause"){
+   try{
+    const resp=await dapSend("pause",{threadId:1});
+    if(resp&&!resp.success)toast("Pause refused: "+
+     (resp.message||"pause"));
+   }catch(e){toast("Pause refused: "+e.message);}
+   return;}
+  dapResume(c);};});
+dapSetState("idle");
+/* ---------- palette ---------- */
+function palette(){
+ const files=treeEntries.filter(e=>e.kind==="file"&&e.editable);
+ const commands=[
+  ["Save open file","Ctrl+S",save],
+  ["Run breakpoint snapshot","debugger",()=>$("debug-run").click()],
+  ["DAP launch","debugger",()=>document.querySelector('[data-dap="launch"]').click()],
+  ["DAP continue","debugger",()=>document.querySelector('[data-dap="continue"]').click()],
+  ["DAP next (step over)","debugger",()=>document.querySelector('[data-dap="next"]').click()],
+  ["DAP step in","debugger",()=>document.querySelector('[data-dap="stepIn"]').click()],
+  ["DAP step out","debugger",()=>document.querySelector('[data-dap="stepOut"]').click()],
+  ["DAP pause","debugger",()=>document.querySelector('[data-dap="pause"]').click()],
+  ["DAP disconnect","debugger",()=>document.querySelector('[data-dap="disconnect"]').click()],
+  ["Toggle explorer","Ctrl+B",()=>toggleSide()],
+  ["Toggle inspector","Ctrl+Shift+B",()=>togglePanel()],
+  ["Toggle terminal","Ctrl+J",()=>toggleTerm()],
+  ["Reload file tree","explorer",()=>loadTree().catch(e=>toast(e.message))],
+  ["Mode: Cruiser (daily driver, focus task)","Ctrl+Alt+1",()=>applyMode("developer")],
+  ["Mode: Frigate (vibe coding)","Ctrl+Alt+2",()=>applyMode("vibe")],
+  ["Mode: MotherShip organism + research","Ctrl+Alt+3",()=>applyMode("agentic")],
+  ["Search files","Ctrl+Shift+F",focusSearch],
+  ["MotherShip: focus source search","Ctrl+Shift+R",()=>{applyMode("agentic");$("research-q").focus();}],
+  ["Frigate: focus prompt","Ctrl+Shift+V",()=>{applyMode("vibe");$("vibe-prompt").focus();}],
+  ["MotherShip: refresh organism","Ctrl+Shift+A",()=>{applyMode("agentic");loadOrganism();}],
+  ["Cruiser: mark focus task done","Ctrl+Shift+D",()=>{applyMode("developer");$("focus-done").click();}],
+  ["Focus terminal","Ctrl+`",()=>$("term-in").focus()],
+  ["Keyboard shortcuts","?",shortcuts]];
+ openModal("<h2>Command palette</h2><p class='sub'>Files in the confined workspace, plus editor commands.</p>"+
+  "<input type='text' id='pal-q' placeholder='Type to filter' autocomplete='off'>"+
+  "<div class='palette-list' id='pal-list'></div>");
+ const render=q=>{
+  const list=$("pal-list");list.innerHTML="";
+  const ql=q.toLowerCase();
+  for(const f of files.filter(f=>f.path.toLowerCase().includes(ql)).slice(0,30)){
+   const b=document.createElement("button");
+   b.innerHTML="<span>"+esc(f.path)+"</span><span class='tag'>file</span>";
+   b.onclick=()=>{closeModal();openFile(f.path);};list.appendChild(b);}
+  for(const[name,tag,fn]of commands.filter(c=>c[0].toLowerCase().includes(ql))){
+   const b=document.createElement("button");
+   b.innerHTML="<span>"+esc(name)+"</span><span class='tag'>"+esc(tag)+"</span>";
+   b.onclick=()=>{closeModal();fn();};list.appendChild(b);}
+ };
+ render("");
+ $("pal-q").addEventListener("input",e=>render(e.target.value));
+}
+$("palette-btn").onclick=palette;
+function shortcuts(){
+ openModal("<h2>Shortcuts</h2><p class='sub'>The editor stage, keyboard first.</p><table>"+
+  [["Ctrl+P","Command palette"],["Ctrl+S","Save open file"],
+   ["Ctrl+Space","Completion (Python LSP)"],
+   ["Alt+click","Go to definition (cross-file)"],
+   ["Ctrl+B","Toggle explorer"],["Ctrl+Shift+B","Toggle inspector"],
+   ["Ctrl+J","Toggle terminal"],
+   ["Ctrl+Shift+M","Cycle workspace mode"],
+   ["Ctrl+Alt+1..3","Cruiser / Frigate / MotherShip"],
+   ["Ctrl+Shift+F","Search files"],["Ctrl+`","Focus terminal"],
+   ["Ctrl+T","Add a task (Developer)"],
+   ["Ctrl+Shift+R","Researcher source search"],
+   ["Ctrl+Shift+V","Frigate prompt"],
+   ["Ctrl+Shift+A","MotherShip organism refresh"],
+   ["Ctrl+Shift+D","Focus task done"],["?","This list"],
+   ["Esc","Close popup"]]
+  .map(r=>"<tr><td><kbd>"+esc(r[0])+"</kbd></td><td>"+esc(r[1])+"</td></tr>").join("")+
+  "</table><div class='row'><button class='btn primary' id='sc-close'>Close</button></div>");
+ $("sc-close").onclick=closeModal;
+}
+$("rail-keys").onclick=shortcuts;
+/* ---------- panels: retract, resize, swap ---------- */
+const body=document.body;
+const MODES=["developer","vibe","agentic"];
+const MODE_LABEL={
+ developer:"Cruiser: daily driver, focus task, files, search, editor, terminal, tasks.",
+ vibe:"Frigate: vibe coding, prompt, live preview, iterations.",
+ agentic:"MotherShip organism: research sources, evidence, approvals, ledger, agents."};
+let mode=localStorage.getItem("neugi-editor-mode")||"developer";
+const HASH_MODE={cruiser:"developer",frigate:"vibe",
+ mothership:"agentic",developer:"developer",vibe:"vibe",
+ agentic:"agentic"}[location.hash.replace("#","").toLowerCase()];
+if(HASH_MODE)mode=HASH_MODE;
+if(mode==="minimal"||mode==="focus")mode="developer";
+if(mode==="full"||mode==="researcher")mode="agentic";
+if(!MODES.includes(mode))mode="developer";
+const MODE_DEFAULTS={
+ developer:{side:false,panel:true,term:false,swapped:false,
+  sideW:"208px",panelW:"280px",termH:"150px"},
+ vibe:{side:false,panel:false,term:false,swapped:false,
+  sideW:"200px",panelW:"360px",termH:"140px"},
+ agentic:{side:false,panel:false,term:false,swapped:false,
+  sideW:"228px",panelW:"360px",termH:"168px"}};
+function layoutKey(){return "neugi-editor-layout-"+mode;}
+function persist(){
+ try{localStorage.setItem(layoutKey(),JSON.stringify({
+  side:body.classList.contains("side-hidden"),
+  panel:body.classList.contains("panel-hidden"),
+  term:body.classList.contains("term-hidden"),
+  swapped:body.classList.contains("dock-swapped"),
+  sideW:getComputedStyle(document.documentElement).getPropertyValue("--side-w"),
+  panelW:getComputedStyle(document.documentElement).getPropertyValue("--panel-w"),
+  termH:getComputedStyle(document.documentElement).getPropertyValue("--term-h")}));}catch(e){}
+}
+function restore(){
+ try{const raw=localStorage.getItem(layoutKey());
+  const s=raw?JSON.parse(raw):{...MODE_DEFAULTS[mode]};
+  body.classList.toggle("side-hidden",!!s.side);
+  body.classList.toggle("panel-hidden",!!s.panel);
+  body.classList.toggle("term-hidden",!!s.term);
+  body.classList.toggle("dock-swapped",!!s.swapped);
+  for(const[k,v]of[["--side-w",s.sideW],["--panel-w",s.panelW],["--term-h",s.termH]])
+   if(v&&/^\d+px$/.test(v.trim()))
+    document.documentElement.style.setProperty(k,v.trim());
+ }catch(e){}
+ syncRail();
+}
+function syncRail(){
+ $("rail-explorer").setAttribute("aria-pressed",
+  String(!body.classList.contains("side-hidden")&&!body.classList.contains("side-open")?true:
+   body.classList.contains("side-open")||!body.classList.contains("side-hidden")));
+ $("rail-panel").setAttribute("aria-pressed",
+  String(!body.classList.contains("panel-hidden")));
+ $("rail-term").setAttribute("aria-pressed",
+  String(!body.classList.contains("term-hidden")));
+}
+const narrow=()=>innerWidth<=900;
+function toggleSide(){
+ if(narrow())body.classList.toggle("side-open");
+ else body.classList.toggle("side-hidden");
+ syncRail();persist();}
+function togglePanel(){
+ if(narrow())body.classList.toggle("panel-open");
+ else body.classList.toggle("panel-hidden");
+ syncRail();persist();}
+function toggleTerm(){body.classList.toggle("term-hidden");syncRail();persist();}
+$("rail-explorer").onclick=toggleSide;
+$("rail-panel").onclick=togglePanel;
+$("rail-term").onclick=toggleTerm;
+function makeGrip(id,varName,axis,min,max,invert){
+ const el=$(id);
+ const set=v=>{document.documentElement.style.setProperty(varName,
+  Math.max(min,Math.min(max,Math.round(v)))+"px");};
+ el.addEventListener("pointerdown",e=>{
+  e.preventDefault();el.classList.add("dragging");
+  el.setPointerCapture(e.pointerId);
+  const start=axis==="x"?e.clientX:e.clientY;
+  const cur=parseFloat(getComputedStyle(document.documentElement)
+   .getPropertyValue(varName))||min;
+  const move=ev=>{
+   const d=(axis==="x"?ev.clientX:ev.clientY)-start;
+   set(cur+(invert?-d:d));};
+  const up=()=>{el.classList.remove("dragging");persist();
+   el.removeEventListener("pointermove",move);
+   el.removeEventListener("pointerup",up);};
+  el.addEventListener("pointermove",move);
+  el.addEventListener("pointerup",up);
+ });
+ el.addEventListener("keydown",e=>{
+  const cur=parseFloat(getComputedStyle(document.documentElement)
+   .getPropertyValue(varName))||min;
+  const step=e.shiftKey?32:8;
+  if(e.key==="ArrowLeft"||e.key==="ArrowUp"){e.preventDefault();set(cur+(invert?step:-step));persist();}
+  if(e.key==="ArrowRight"||e.key==="ArrowDown"){e.preventDefault();set(cur+(invert?-step:step));persist();}
+ });
+}
+makeGrip("grip-side","--side-w","x",140,480,false);
+makeGrip("grip-panel","--panel-w","x",200,560,true);
+makeGrip("grip-term","--term-h","y",80,520,true);
+/* drag panel heads to swap sides */
+let dragDock=null;
+[["side","side"],["panel","panel"]].forEach(([id,name])=>{
+ const el=$(id),head=el.querySelector("h2.head");
+ head.draggable=true;
+ head.setAttribute("data-tip","Drag this panel head onto the other panel to swap sides.");
+ head.addEventListener("dragstart",e=>{dragDock=name;
+  e.dataTransfer.setData("text/plain","");});
+ el.addEventListener("dragover",e=>{
+  if(dragDock&&dragDock!==name){e.preventDefault();
+   el.classList.add("dock-target");}});
+ el.addEventListener("dragleave",()=>el.classList.remove("dock-target"));
+ el.addEventListener("drop",e=>{el.classList.remove("dock-target");
+  if(dragDock&&dragDock!==name&&!narrow()){e.preventDefault();
+   body.classList.toggle("dock-swapped");persist();
+   announce("Panels swapped.");}dragDock=null;});
+});
+/* ---------- Full / Minimal daily driver ---------- */
+const REDUCED=matchMedia("(prefers-reduced-motion: reduce)");
+function modeTransition(from,to){
+ if(REDUCED.matches||from===to)return;
+ const dir=MODES.indexOf(to)>MODES.indexOf(from)?1:-1;
+ const ease="cubic-bezier(.2,.8,.2,1)";
+ const scan=$("mode-scan");
+ if(scan)scan.animate([
+  {transform:"scaleX(0)",opacity:0,offset:0},
+  {transform:"scaleX(.55)",opacity:.9,offset:.45},
+  {transform:"scaleX(1)",opacity:0,offset:1}],
+  {duration:240,easing:ease});
+ const parts=[["side",-14*dir,0],["panel",14*dir,30],
+  ["term",0,60],["tabs",0,15]];
+ for(const[id,dx,delay]of parts){
+  const el=$(id);if(!el||el.offsetParent===null&&id!=="term")continue;
+  const dy=id==="term"?10:0;
+  el.animate([
+   {transform:`translate(${dx}px,${dy}px) scale(.995)`,opacity:.35},
+   {transform:"translate(0,0) scale(1)",opacity:1}],
+   {duration:220,delay,easing:ease});
+ }
+ document.querySelectorAll("[data-mode-btn]").forEach(b=>{
+  if(b.dataset.modeBtn===to)b.animate([
+   {transform:"scale(.96)"},{transform:"scale(1)"}],
+   {duration:180,easing:ease});});
+}
+function applyMode(next,quiet){
+ if(!MODES.includes(next))return;
+ const from=mode;
+ persist();                       // save outgoing layout
+ mode=next;
+ localStorage.setItem("neugi-editor-mode",mode);
+ for(const m of MODES)body.classList.toggle("mode-"+m,mode===m);
+ document.querySelectorAll("[data-mode-btn]").forEach(b=>
+  b.setAttribute("aria-pressed",String(b.dataset.modeBtn===mode)));
+ document.querySelectorAll("[data-modes]").forEach(el=>
+  el.classList.toggle("mode-hidden",
+   !el.dataset.modes.split(" ").includes(mode)));
+ restore();
+ if(mode==="agentic"&&connected)
+  loadOrganism();
+ if(mode==="vibe")updatePreview();
+ if(mode==="developer")renderFocusTask();
+ if(!quiet){modeTransition(from,mode);announce(MODE_LABEL[mode]);}
+}
+document.querySelectorAll("[data-mode-btn]").forEach(b=>
+ b.onclick=()=>applyMode(b.dataset.modeBtn));
+function cycleMode(){
+ applyMode(MODES[(MODES.indexOf(mode)+1)%MODES.length]);}
+async function loadOrganism(){
+ try{
+  const st=await api("/api/state");
+  $("org-roles").innerHTML=(st.roles||[]).map(r=>
+   "<div class='org-row'><b>"+esc(r.name)+"</b> "+esc(r.status)+
+   "<div class='meta'>"+esc(r.last_summary||"")+"</div></div>").join("")
+   ||"<div class='org-row'>No roles reported.</div>";
+  const decisions=st.decisions||[];
+  $("org-approvals").innerHTML=decisions.length?""
+   :"<div class='org-row'>No pending approvals.</div>";
+  for(const d of decisions){
+   const card=document.createElement("div");card.className="appr";
+   card.innerHTML="<b>"+esc(d.action)+"</b><div>"+esc(d.detail)+"</div>"+
+    "<div class='meta'>scope: "+esc(d.scope)+" · single-use</div>"+
+    "<div class='row'><button class='btn' data-v='reject'>Reject</button>"+
+    "<button class='btn primary' data-v='approve'>Approve</button></div>";
+   card.querySelectorAll("button").forEach(b=>b.onclick=async()=>{
+    try{await api("/api/decisions/resolve",{id:d.id,verdict:b.dataset.v});
+     toast("Approval "+b.dataset.v+"d: "+d.action);loadOrganism();}
+    catch(e){toast(e.message);}});
+   $("org-approvals").appendChild(card);
+  }
+  $("org-evidence").innerHTML=(st.blackboard||[]).slice(0,12).map(c=>
+   "<div class='org-row'><b>"+esc(c.key)+"</b> "+esc(c.value)+
+   "<div class='meta'>"+esc(c.source||"")+"</div></div>").join("")
+   ||"<div class='org-row'>Nothing recorded yet.</div>";
+  $("org-ledger").innerHTML=(st.recent_events||[]).slice(-12).reverse().map(e=>
+   "<div class='org-row'><b>#"+esc(e.seq)+"</b> "+esc(e.summary)+
+   "<div class='meta'>"+esc(e.role)+" · "+esc(e.kind)+"</div></div>").join("")
+   ||"<div class='org-row'>No events yet.</div>";
+ }catch(e){
+  $("org-roles").innerHTML="<div class='org-row'>"+esc(e.message)+"</div>";
+ }
+}
+$("org-refresh").onclick=loadOrganism;
+/* file search */
+$("file-search").addEventListener("input",e=>{
+ const q=e.target.value.trim().toLowerCase();
+ document.querySelectorAll("#tree button").forEach(b=>{
+  b.style.display=!q||b.dataset.path.toLowerCase().includes(q)?"":"none";});
+});
+$("file-search").addEventListener("keydown",e=>{
+ if(e.key!=="Enter")return;
+ const first=[...document.querySelectorAll("#tree button")]
+  .find(b=>b.style.display!=="none"&&
+   treeEntries.some(t=>t.path===b.dataset.path&&t.editable));
+ if(first)openFile(first.dataset.path);
+});
+/* tasks, saved per user on this device */
+let tasks=[];
+try{tasks=JSON.parse(localStorage.getItem("neugi-editor-tasks")||"[]");}
+catch(e){tasks=[];}
+function renderTasks(){
+ const box=$("task-list");box.innerHTML="";
+ if(!tasks.length){box.innerHTML="<div class='task'><span class='txt'>No tasks. Add the next small thing.</span></div>";return;}
+ tasks.forEach((t,i)=>{
+  const row=document.createElement("label");
+  row.className="task"+(t.done?" done":"");
+  row.innerHTML="<input type='checkbox' "+(t.done?"checked":"")+">"+
+   "<span class='txt'>"+esc(t.text)+"</span>"+
+   "<button class='x' aria-label='Delete task'>×</button>";
+  row.querySelector("input").onchange=ev=>{
+   t.done=ev.target.checked;saveTasks();};
+  row.querySelector(".x").onclick=ev=>{
+   ev.preventDefault();tasks.splice(i,1);saveTasks();};
+  box.appendChild(row);
+ });
+}
+function saveTasks(){
+ localStorage.setItem("neugi-editor-tasks",JSON.stringify(tasks));
+ renderTasks();
+}
+$("task-in").addEventListener("keydown",e=>{
+ if(e.key!=="Enter")return;
+ const text=e.target.value.trim();if(!text)return;
+ tasks.unshift({text,done:false});e.target.value="";saveTasks();
+ announce("Task saved: "+text);
+});
+renderTasks();
+/* Researcher: keyless cited search */
+async function runResearch(){
+ const q=$("research-q").value.trim();
+ if(q.length<2){toast("Type a research question first.");return;}
+ const out=$("research-out");
+ out.innerHTML="<div class='org-row'>Searching public keyless APIs...</div>";
+ try{
+  const r=await api("/api/ws/research",{query:q});
+  localStorage.setItem("neugi-researcher-state",
+   JSON.stringify({query:q,results:r.results||[]}));
+  renderSources(r);
+  announce("Research: "+(r.results||[]).length+
+   " cited sources, labelled untrusted.");
+ }catch(e){out.innerHTML="<div class='org-row'>"+esc(e.message)+"</div>";}
+}
+function safeHref(u){try{const x=new URL(String(u||""));
+ return x.protocol==="https:"?x.href:"#";}catch(e){return "#";}}
+function renderSources(r){
+ const out=$("research-out");out.innerHTML="";
+ const failed=(r.attempts||[]).filter(a=>!a.ok);
+ const head=document.createElement("div");head.className="org-row";
+ head.textContent=(r.label||"")+(failed.length
+  ?" Providers down: "+failed.map(a=>a.provider).join(", ")+".":"");
+ out.appendChild(head);
+ (r.results||[]).forEach((src,i)=>{
+  const d=document.createElement("div");d.className="src";
+  d.innerHTML="<a href='"+esc(safeHref(src.url))+"' target='_blank' rel='noopener noreferrer'>"+
+   esc(src.title||src.url)+"</a><div>"+esc(src.snippet||"")+"</div>"+
+   "<div class='meta'>["+(i+1)+"] "+esc(src.provider)+
+   " · untrusted data · "+esc(src.url)+"</div>"+
+   "<div style='margin-top:6px'><button class='btn'>Copy citation</button></div>";
+  d.querySelector("button").onclick=async()=>{
+   const cite="["+(i+1)+"] "+(src.title||"")+" "+src.url;
+   try{await navigator.clipboard.writeText(cite);
+    toast("Citation copied: "+cite);}
+   catch(e){toast(cite);}};
+  out.appendChild(d);
+ });
+ if(!(r.results||[]).length)
+  out.innerHTML+="<div class='org-row'>No sources returned. Nothing was fabricated.</div>";
+}
+$("research-go").onclick=runResearch;
+$("research-q").addEventListener("keydown",e=>{
+ if(e.key==="Enter")runResearch();});
+try{const saved=JSON.parse(
+ localStorage.getItem("neugi-researcher-state")||"null");
+ if(saved&&saved.query){$("research-q").value=saved.query;
+  renderSources({results:saved.results||[],attempts:[],
+   label:"Restored from your last search on this device."});}}
+catch(e){}
+/* Vibe: prompt, live preview, iterations */
+let iterations=[];
+try{iterations=JSON.parse(
+ localStorage.getItem("neugi-vibe-iterations")||"[]");}
+catch(e){iterations=[];}
+const PREVIEW_CSP="default-src 'none'; style-src 'self' 'unsafe-inline'; "+
+ "img-src data: blob:; media-src data: blob:; font-src data:; "+
+ "base-uri 'none'; form-action 'none'";
+const PREVIEW_CAP=1048576;
+let previewRenders=0,previewTimer=0;
+function previewDoc(html){
+ const meta="<meta http-equiv=\"Content-Security-Policy\" content=\""+
+  PREVIEW_CSP+"\">";
+ if(/<head[\s>]/i.test(html))
+  return html.replace(/<head([^>]*)>/i,"<head$1>"+meta);
+ if(/<html[\s>]/i.test(html))
+  return html.replace(/<html([^>]*)>/i,
+   "<html$1><head>"+meta+"</head>");
+ return "<!doctype html><head>"+meta+"</head><body>"+html+"</body>";
+}
+function schedulePreview(){
+ clearTimeout(previewTimer);
+ previewTimer=setTimeout(updatePreview,250);
+}
+function updatePreview(){
+ const frame=$("vibe-preview");if(!frame)return;
+ const t=active>=0?tabs[active]:null;
+ const prompt=$("vibe-prompt").value;
+ let source="",kind="",doc="";
+ if(t){
+  source=t.path;
+  if(t.language==="html"){kind="html rendered";doc=previewDoc(code.value);}
+  else if(t.language==="css"){
+   kind="css on sample scaffold";
+   doc=previewDoc("<style>"+
+    code.value.replace(/<\/style/gi,"<\\/style")+
+    "</style><main><h1>Heading</h1><p>Paragraph with "+
+    "<a href='#'>a link</a> and <button>button</button>.</p>"+
+    "<ul><li>One</li><li>Two</li></ul></main>");
+  }else{
+   kind=t.language+" shown as text";
+   doc=previewDoc("<pre style='font:13px ui-monospace,monospace;"+
+    "padding:14px;white-space:pre-wrap'>"+esc(code.value)+"</pre>");
+  }
+ }else if(/<\/?[a-z][^>]*>/i.test(prompt)){
+  source="prompt (not saved)";kind="prompt html rendered";
+  doc=previewDoc(prompt);
+ }else{
+  source="open file buffer";kind="empty";
+  doc=previewDoc("<p style='font:13px ui-monospace,monospace;"+
+   "padding:14px'>Open a file, or paste HTML into the prompt, "+
+   "to preview it here.</p>");
+ }
+ const bytes=new TextEncoder().encode(doc).length;
+ const status=$("vibe-preview-status");
+ if(bytes>PREVIEW_CAP){
+  frame.srcdoc=previewDoc("<p style='font:13px monospace;"+
+   "padding:14px'>Preview refused: "+bytes+" bytes exceeds the "+
+   PREVIEW_CAP+" byte cap.</p>");
+  if(status)status.textContent="Preview refused: "+bytes+
+   " B over the "+PREVIEW_CAP+" B cap. Nothing rendered.";
+  $("vibe-preview-sub").textContent=source;
+  return;
+ }
+ frame.srcdoc=doc;previewRenders++;
+ $("vibe-preview-sub").textContent=source;
+ if(status)status.textContent="Live preview: "+kind+" · "+bytes+
+  " B · render #"+previewRenders+
+  " · sandbox + CSP: scripts, forms, network blocked.";
+}
+$("vibe-prompt").addEventListener("input",()=>{
+ if(mode==="vibe"&&active<0)schedulePreview();});
+/* Agent run: single-use approval card, then one capped Savant
+   call on the user's own vault key (server-side, BYOK). The
+   result, mode (live/mock) and token usage render on the card.
+   No file is touched; the answer is text to review. */
+let agentCard=null;
+function renderAgentCard(){
+ const box=$("vibe-agent-status");if(!box)return;
+ const btn=$("vibe-agent");
+ if(!agentCard){box.innerHTML="";btn.disabled=false;return;}
+ const left=Math.max(0,agentCard.expires_at-
+  Math.floor(Date.now()/1000));
+ let html="<div class='appr'><b>Agent run: "+
+  esc(agentCard.status)+"</b><div>"+esc(agentCard.detail)+
+  "</div><div class='meta'>scope: "+esc(agentCard.scope)+
+  " · single-use"+(agentCard.status==="pending"
+   ?" · expires in "+left+"s":"")+"</div>"+
+  "<div class='meta'>"+esc(agentCard.effect||"")+"</div>";
+ let stepsShown=true;try{stepsShown=localStorage.getItem("mothership-steps")!=="hide"}catch(e){}
+ html+="<div class='steps-head'><span>Reasoning &amp; steps</span><button type='button' class='head-btn' id='agent-steps-toggle' aria-expanded='"+stepsShown+"' aria-controls='agent-steps' aria-label='"+(stepsShown?"Hide":"Show")+" reasoning and steps' data-tip='Hide or show reasoning and steps. Approval buttons stay visible. Choice is remembered.'><svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round' aria-hidden='true'><path d='M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z'/><circle cx='12' cy='12' r='3'/></svg></button></div><div class='agent-steps' id='agent-steps'"+(stepsShown?"":" hidden")+">";
+ const ar=agentCard.agent_result;
+ if(ar){
+  html+="<div class='meta'>result: "+esc(ar.status)+
+   " · "+esc(ar.mode||"")+
+   (ar.model?" · "+esc(ar.model):"")+
+   (ar.usage&&ar.usage.total_tokens!=null?
+    " · "+ar.usage.total_tokens+" tokens":"")+
+   (ar.cost_usd!=null?" · $"+ar.cost_usd:
+    " · cost "+esc(ar.cost_label||"not reported"))+"</div>";
+  if(ar.answer)html+="<div>"+esc(ar.answer)+"</div>";
+  if(ar.detail)html+="<div>"+esc(ar.detail)+"</div>";
+  if(ar.setup_steps)html+="<div class='meta'>"+
+   ar.setup_steps.map(esc).join("<br>")+"</div>";
+  if(ar.label)html+="<div class='meta'>"+esc(ar.label)+"</div>";
+ }
+ html+="</div>";
+ if(agentCard.status==="pending")
+  html+="<div class='row'><button class='btn' id='vibe-agent-no'>"+
+   "Reject</button><button class='btn primary' "+
+   "id='vibe-agent-yes'>Approve once</button></div>";
+ box.innerHTML=html+"</div>";
+ btn.disabled=agentCard.status==="pending";
+ const resolve=async verdict=>{
+  try{
+   agentCard=await api("/api/decisions/resolve",
+    {id:agentCard.id,verdict});
+   renderAgentCard();
+   const ar2=agentCard.agent_result;
+   announce("Agent run card "+agentCard.status+
+    (ar2?". Result: "+ar2.status+" ("+ar2.mode+")."
+        :". No model executed."));
+  }catch(e){toast(e.message);}
+ };
+ const st=$("agent-steps-toggle");
+ if(st)st.onclick=()=>{const box2=$("agent-steps");const show=box2.hidden;box2.hidden=!show;st.setAttribute("aria-expanded",String(show));st.setAttribute("aria-label",(show?"Hide":"Show")+" reasoning and steps");try{localStorage.setItem("mothership-steps",show?"show":"hide")}catch(e){}};
+ const yes=$("vibe-agent-yes"),no=$("vibe-agent-no");
+ if(yes)yes.onclick=()=>resolve("approve");
+ if(no)no.onclick=()=>resolve("reject");
+}
+$("vibe-agent").onclick=async()=>{
+ const prompt=$("vibe-prompt").value.trim();
+ if(!prompt){toast("Write a prompt first.");return;}
+ if(!connected){
+  toast("Connect with the local token first: approval cards "+
+   "live on this machine's server.");return;}
+ if(agentCard&&agentCard.status==="pending"){
+  toast("Resolve the pending card first.");return;}
+ const t=active>=0?tabs[active]:null;
+ const detail=(prompt.slice(0,300)+
+  (t?" [file: "+t.path+"]":"")).slice(0,400);
+ $("vibe-agent").disabled=true;
+ try{
+  agentCard=await api("/api/decisions",
+   {action:"Frigate agent run",detail,
+    scope:"frigate:agent-run"});
+  renderAgentCard();
+  announce("Approval card created. Approve or reject it; "+
+   "approving runs one capped Savant call on your own key.");
+ }catch(e){toast("Card refused: "+e.message);
+  $("vibe-agent").disabled=false;}
+};
+function renderIterations(){
+ const box=$("vibe-iters");
+ if(!iterations.length){
+  box.innerHTML="<div class='org-row'>No iterations yet.</div>";return;}
+ box.innerHTML=iterations.slice(0,12).map((it,i)=>
+  "<div class='iter'><b>#"+(iterations.length-i)+"</b> "+
+  esc(it.prompt)+"<div class='meta'>"+esc(it.file||"no file")+
+  " · "+esc(it.at)+"</div></div>").join("");
+}
+$("vibe-iterate").onclick=()=>{
+ const prompt=$("vibe-prompt").value.trim();
+ if(!prompt){toast("Write a prompt first.");return;}
+ iterations.unshift({prompt,
+  file:active>=0?tabs[active].path:"",
+  at:new Date().toLocaleTimeString()});
+ localStorage.setItem("neugi-vibe-iterations",
+  JSON.stringify(iterations.slice(0,50)));
+ renderIterations();updatePreview();
+ announce("Iteration recorded. Preview is live and sandboxed; no model ran here.");
+};
+$("vibe-copy").onclick=async()=>{
+ const t=active>=0?tabs[active]:null;
+ const text=$("vibe-prompt").value.trim()+
+  (t?"\n\nContext file: "+t.path+"\n```"+t.language+"\n"+
+   code.value.slice(0,4000)+"\n```":"");
+ try{await navigator.clipboard.writeText(text);
+  toast("Prompt with context copied.");}
+ catch(e){toast("Copy failed in this browser context.");}
+};
+renderIterations();
+/* Focus: one task */
+function renderFocusTask(){
+ const next=tasks.find(t=>!t.done);
+ $("focus-task").textContent=next?next.text
+  :"No open task. Add one in Cruiser mode, or just write.";
+}
+$("focus-done").onclick=()=>{
+ const next=tasks.find(t=>!t.done);
+ if(next){next.done=true;saveTasks();}
+ renderFocusTask();announce("Done. Next task up.");};
+function focusSearch(){
+ if(body.classList.contains("side-hidden"))toggleSide();
+ if(narrow())body.classList.add("side-open");
+ $("file-search").focus();$("file-search").select();
+}
+/* ---------- keyboard ---------- */
+document.addEventListener("keydown",e=>{
+ const tag=(e.target&&e.target.tagName)||"";
+ const typing=tag==="INPUT"||tag==="TEXTAREA";
+ const mod=e.ctrlKey||e.metaKey,key=String(e.key||"").toLowerCase();
+ if(e.key==="Escape"){closeModal();tip.style.display="none";return;}
+ if(mod&&key==="p"){e.preventDefault();palette();return;}
+ if(mod&&key==="s"){e.preventDefault();save();return;}
+ if(mod&&e.code==="Space"){e.preventDefault();completion();return;}
+ if(mod&&key==="b"&&e.shiftKey){e.preventDefault();togglePanel();return;}
+ if(mod&&key==="b"){e.preventDefault();toggleSide();return;}
+ if(mod&&key==="j"){e.preventDefault();toggleTerm();return;}
+ if(mod&&e.shiftKey&&key==="m"){e.preventDefault();cycleMode();return;}
+ if(e.ctrlKey&&e.altKey&&["1","2","3"].includes(e.key)){
+  e.preventDefault();applyMode(MODES[Number(e.key)-1]);return;}
+ if(mod&&e.shiftKey&&key==="f"){e.preventDefault();focusSearch();return;}
+ if(mod&&e.shiftKey&&key==="r"){e.preventDefault();
+  applyMode("agentic");$("research-q").focus();return;}
+ if(mod&&e.shiftKey&&key==="v"){e.preventDefault();
+  applyMode("vibe");$("vibe-prompt").focus();return;}
+ if(mod&&e.shiftKey&&key==="a"){e.preventDefault();
+  applyMode("agentic");loadOrganism();return;}
+ if(mod&&e.shiftKey&&key==="d"){e.preventDefault();
+  applyMode("developer");$("focus-done").click();return;}
+ if(mod&&e.key==="`"){e.preventDefault();
+  if(body.classList.contains("term-hidden"))toggleTerm();
+  $("term-in").focus();return;}
+ if(mod&&key==="t"){e.preventDefault();
+  if(mode!=="developer")applyMode("developer");
+  if(narrow())body.classList.add("side-open");
+  $("task-in").focus();return;}
+ if(!typing&&e.key==="?"){e.preventDefault();shortcuts();}
+});
+for(const m of MODES)body.classList.toggle("mode-"+m,mode===m);
+document.querySelectorAll("[data-mode-btn]").forEach(b=>
+ b.setAttribute("aria-pressed",String(b.dataset.modeBtn===mode)));
+document.querySelectorAll("[data-modes]").forEach(el=>
+ el.classList.toggle("mode-hidden",
+  !el.dataset.modes.split(" ").includes(mode)));
+restore();renderTabs();renderGutter();renderFocusTask();
+if(token)connect();else announce("Paste the local token to connect. Press ? for shortcuts.");
+if(new URLSearchParams(location.search).get("probe")==="1"){
+ setTimeout(()=>{const p=$("probe");p.hidden=false;
+  p.textContent="PROBE inner="+innerWidth+" scrollW="+
+   document.documentElement.scrollWidth+" overflow="+
+   (document.documentElement.scrollWidth-innerWidth);},600);
+}
+</script></body></html>

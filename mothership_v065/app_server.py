@@ -1,0 +1,2582 @@
+"""Connected local app server (v0.6.5): UI + settings + vault.
+
+NeuGI MotherShip — a proof-carrying mothership powered by SubQ Savant + Snap reflex.
+
+Until v0.6.4 ``ui/app.html`` was an honest demo: settings reset
+on reload and keys were not stored. This server makes that
+surface real on the user's own machine: it serves the bundled
+UI from loopback only and exposes a small JSON API backed by
+the sealed SettingsStore, encrypted Vault, and ConnectorCatalog.
+
+Security shape (fail-closed):
+- binds 127.0.0.1 only; non-loopback bind is refused;
+- every API call needs the per-run token (printed once by the
+  CLI for the human who started it) in ``X-Neugi-Token``;
+- Host header must be loopback (DNS-rebinding defence) and any
+  Origin header must be same-origin loopback (CSRF defence);
+- writes mint a payload-bound human stamp server-side only
+  after token auth — the token is the human-act evidence for
+  this local surface, stamps never leave the process;
+- secrets go into the vault and never come back out: no API
+  returns a secret value, only names and stored flags;
+- static files are confined to the bundled ``ui/`` tree
+  (no ``..``, no symlink escape, allowlisted extensions);
+- request bodies are size-capped and must be JSON objects.
+
+Core brain: SubQ Savant giant context + Snap reflex. Savant
+takes text+image input natively (measured 18 Dec 2026); Kilo
+keyless is only a fallback sense. Default API is SubQ; other
+models are BYOK in Settings. This server
+needs no key to run; the vault stores keys the user chooses
+to save, and local models are a privacy opt-in.
+
+Honest residual: a same-uid local process that can read the
+terminal output can read the token; loopback is not a sandbox
+against the user's own machine. Live channels stay held.
+One live path is wired: approving a ``frigate:agent-run``
+card runs exactly one capped Savant call on the user's own
+vault key (BYOK, see frigate_agent.py); without that key and
+connector consent it calls nothing and says so.
+"""
+import collections
+import hashlib
+import hmac
+import json
+import os
+import mimetypes
+import pathlib
+import secrets
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, unquote, urlparse
+
+from mothership_v050.authority import (
+    AuthorityError, mint_human_stamp)
+from mothership_v054.settings import (
+    ConnectorCatalog, SettingsError, SettingsStore, Vault)
+from mothership_v057.persona import PersonaStore
+from mothership_workspace import (
+    BreakpointSnapshot, ConfinedWorkspace, DebugAdapter,
+    PythonLanguageServer, WorkspaceError, WorkspaceTerminal,
+    debugger_status)
+from version import __version__
+
+from . import chat_transport
+from .browser_control import (
+    BrowserController, BrowserError, is_external_url,
+    validate_navigate_url)
+from . import byok_drive
+from .discuss_flow import DiscussFlow
+from .wingman import Fleet, FleetError
+from .voice_keyless import VoiceError, VoiceKeyless
+
+MAX_BODY = 64 * 1024
+# Editor save / LSP bridge carry file text; still capped.
+MAX_BODY_WORKSPACE = 768 * 1024
+# Dynamic UI (v0.7.1): bounded event ring + decision cards.
+# Events come only from real actions on this server (settings
+# save, vault put/revoke by name, connector enable/revoke,
+# decision create/resolve) -- never fabricated progress.
+MAX_EVENTS = 200
+MAX_EVENT_TEXT = 240
+MAX_DECISIONS = 50
+DECISION_TTL_SECONDS = 300
+# Polling budget for /api/state + /api/events: generous for a
+# 2-second UI poll, hard cap against a runaway local client.
+POLL_LIMIT = 240
+POLL_WINDOW_SECONDS = 60
+ROLES = ("Planner", "Reviewer", "Critic", "Executor")
+# Which role a real event is attributed to on the blackboard.
+# Attribution is bookkeeping of what already happened, not a
+# claim that a model run is in progress.
+_EVENT_ROLE = {
+    "settings.saved": "Planner",
+    "connector.enabled": "Executor",
+    "connector.revoked": "Executor",
+    "vault.stored": "Executor",
+    "vault.revoked": "Executor",
+    "decision.created": "Reviewer",
+    "decision.approved": "Reviewer",
+    "decision.rejected": "Critic",
+    "decision.expired": "Critic",
+    "decision.always": "Reviewer",
+    "decision.auto": "Reviewer",
+    "workspace.saved": "Executor",
+    "workspace.terminal": "Executor",
+    "workspace.debug": "Executor",
+    "workspace.research": "Planner",
+    "frigate.answered": "Executor",
+    "frigate.not_connected": "Critic",
+    "frigate.failed": "Critic",
+    "frigate.refused": "Critic",
+    "chat.answered": "Executor",
+    "chat.failed": "Critic",
+    "memory.saved": "Planner",
+    "persona.updated": "Planner",
+    "proactive.tick": "Planner",
+    "discuss.answered": "Planner",
+    "discuss.choice": "Reviewer",
+    "background.started": "Executor",
+    "background.done": "Executor",
+    "background.failed": "Critic",
+    "followthrough.offered": "Planner",
+    "surface.changed": "Executor",
+    "experimental.changed": "Planner",
+    "browser.action": "Executor",
+    "voice.action": "Executor",
+    "fleet.wingman_created": "Planner",
+    "fleet.wingman_killed": "Critic",
+    "fleet.global_stop": "Critic",
+    "fleet.task_started": "Executor",
+    "fleet.task_done": "Executor",
+    "fleet.task_failed": "Critic",
+    "fleet.task_cancelled": "Critic",
+}
+_STATIC_EXT = {".html", ".js", ".css", ".webp", ".png", ".ico",
+               ".webmanifest", ".svg"}
+_LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
+
+
+class AppServerError(ValueError):
+    def __init__(self, message, status=409):
+        super().__init__(message)
+        self.status = status
+
+
+def _host_ok(host_header, port):
+    if not host_header or len(host_header) > 255:
+        return False
+    host = host_header.strip().lower()
+    if host.startswith("["):
+        name, _, rest = host.partition("]")
+        name = name[1:]
+        rest = rest[1:] if rest.startswith(":") else rest
+        return name in _LOOPBACK_HOSTS and (
+            rest == "" or rest == str(port))
+    name, sep, rest = host.partition(":")
+    return name in _LOOPBACK_HOSTS and (
+        not sep or rest == str(port))
+
+
+def _origin_ok(origin, port):
+    if origin is None:
+        return True
+    try:
+        parsed = urlparse(origin)
+        # parsed.port raises ValueError on a bad/out-of-range
+        # port; that crashed the handler thread instead of
+        # failing closed (v0.6.7 lane A).
+        origin_port = parsed.port
+    except ValueError:
+        return False
+    return (parsed.scheme == "http"
+            and (parsed.hostname or "") in _LOOPBACK_HOSTS
+            and origin_port in (None, port)
+            and parsed.path in ("", "/")
+            and not parsed.query and not parsed.fragment
+            and not parsed.username and not parsed.password)
+
+
+class MotherShipApp:
+    """State + API logic, transport-independent for tests."""
+
+    def __init__(self, home, ui_dir=None, workspace_root=None,
+                 research_transport=None,
+                 frigate_transport=None,
+                 chat_transport_seam=None, snap_client=None,
+                 byok_transport=None):
+        # frigate_transport is a test seam only: None means
+        # the real fixed SubQ egress; an injected transport
+        # labels every result "mock" (see frigate_agent.py).
+        # chat_transport_seam likewise: injected chunk
+        # transport labels chat "mock"; snap_client injected
+        # is used for the reflex, otherwise the deterministic
+        # fallback (or DummySnapClient in dummy mode).
+        self._frigate_transport = frigate_transport
+        self._chat_transport_seam = chat_transport_seam
+        self._snap_client = snap_client
+        self._byok_transport = byok_transport
+        self.home = pathlib.Path(home).expanduser()
+        self.home.mkdir(parents=True, exist_ok=True)
+        root = pathlib.Path(__file__).resolve().parent.parent
+        self.ui_dir = pathlib.Path(ui_dir) if ui_dir else root / "ui"
+        self.settings = SettingsStore(self.home)
+        self.vault = Vault(self.home)
+        self.catalog = ConnectorCatalog(self.home, vault=self.vault)
+        # Chat transport state: human-owned persona store +
+        # FTS5 recall index, both under the app home.
+        self.persona_store = PersonaStore(
+            self.home / "persona.json")
+        self.chat_memory = chat_transport.MemoryFTS(
+            self.home / "chat-memory.sqlite3")
+        self.token = secrets.token_urlsafe(32)
+        self._lock = threading.Lock()
+        self._event_lock = threading.Lock()
+        self._events = collections.deque(maxlen=MAX_EVENTS)
+        self._seq = 0
+        self._decisions = {}
+        self._approval_policy = None
+        self._policy_lock = threading.Lock()
+        # Chat idempotency: request_id -> {"state": in-flight}
+        # or {"state": done, "events": [...]}. Bounded; a
+        # double submit / retry of one send must not run (and
+        # on live, bill) the model twice.
+        self._chat_requests = collections.OrderedDict()
+        self._chat_requests_lock = threading.Lock()
+        self._poll_times = collections.deque()
+        # Workspace editor stage: only when the human who
+        # started the app named a root (app --workspace).
+        # Without it every /api/ws/* call refuses honestly.
+        self.workspace = None
+        self.ws_terminal = None
+        self.ws_lsp = None
+        self.ws_debugger = None
+        self.ws_dap = None
+        if workspace_root is not None:
+            self.workspace = ConfinedWorkspace(workspace_root)
+            self.ws_terminal = WorkspaceTerminal(self.workspace)
+            self.ws_lsp = PythonLanguageServer(
+                workspace=self.workspace)
+            self.ws_debugger = BreakpointSnapshot(
+                self.workspace, self.ws_terminal.approvals)
+            self.ws_dap = DebugAdapter(
+                self.workspace,
+                approvals=self.ws_terminal.approvals)
+        self._research_transport = research_transport
+        # Real surfaces (artifacts/feed/ideas/goals) + proactive
+        # daemon: stores are lazy so constructing the app (tests,
+        # doctor) creates nothing on disk until a surface is read.
+        self._surfaces = None
+        self._surfaces_lock = threading.Lock()
+        self._proactive_thread = None
+        self._proactive_stop = threading.Event()
+        self._proactive_state = {
+            "running": False, "interval_seconds": None,
+            "ticks": 0, "last_tick_at": None,
+            "last_signals": 0, "last_error": None,
+            "label": "daemon not started (serve() starts it; "
+                     "manual tick works regardless)"}
+        self._proactive_fingerprint = None
+        self._provider_cache = {}
+        self._discuss_flow = None
+        self._discuss_lock = threading.Lock()
+        self._fleet = None
+        self._fleet_lock = threading.Lock()
+        # Experimental browser (loopback CDP) + keyless
+        # local voice; both lazy, born OFF, stopped the
+        # moment their toggle goes OFF.
+        self._browser = BrowserController(self.home)
+        self._voice = VoiceKeyless(self.home)
+
+    # -- API ------------------------------------------------------
+    def health(self):
+        # Measured, not constant (v0.6.5 anti-stub gate): UI
+        # bundle present, settings store readable, vault listed.
+        checks = {
+            "ui_bundle": (self.ui_dir / "app.html").is_file(),
+            "settings_readable": bool(self.settings.cards()),
+            "vault_listed": isinstance(self.vault.names(), list),
+        }
+        return {"ok": all(checks.values()),
+                "app": "NeuGI MotherShip",
+                "version": __version__,
+                "connected": all(checks.values()),
+                "checks": checks,
+                "brain_default": {
+                    "provider": "savant",
+                    "model": "subq-savant-latest",
+                    "keyless": False, "needs_key": True,
+                    "label": "Core brain: SubQ Savant giant "
+                             "context + Snap reflex (your own "
+                             "key for live runs); Savant takes "
+                             "text+image input natively "
+                             "(measured 18 Dec 2026), Kilo "
+                             "keyless is only a fallback sense; "
+                             "offline demo/ingest/scan need "
+                             "no key"},
+                "frigate_agent": self.frigate_status(),
+                "chat": self.chat_status(),
+                "wiring": "loopback-proven; chat transport "
+                          "live (Snap reflex + persona + FTS5 "
+                          "recall, Savant on BYOK key, dummy "
+                          "keyless labelled), Frigate agent "
+                          "live behind approval + BYOK key, "
+                          "artifacts/feed/ideas/goals real "
+                          "stores, proactive daemon ticking, "
+                          "experimental born OFF with honest "
+                          "provider state, discuss->options->"
+                          "gas->background->handoff wired, "
+                          "browser drawer real over "
+                          "loopback CDP + keyless local "
+                          "voice (experimental, born "
+                          "OFF), channels held"}
+
+    def get_settings(self):
+        connectors = self.catalog.cards()
+        for card in connectors:
+            # Granted scopes must be auditable from the payload
+            # (v0.7.1 lane B P1-2), not only from the raw store.
+            # Lane A owns granted_scopes in cards(); fill it
+            # from the consent record only when absent so the
+            # surface stays truthful either way.
+            if "granted_scopes" not in card:
+                granted = self.catalog._granted(card["name"])
+                card["granted_scopes"] = (
+                    list(granted[0]) if granted else [])
+        return {"cards": self.settings.cards(),
+                "vault_keys": self.vault.names(),
+                "connectors": connectors}
+
+    def set_setting(self, key, value):
+        if not isinstance(key, str):
+            raise SettingsError("setting key must be a string")
+        with self._lock:
+            stamp = mint_human_stamp(
+                "settings", target=key,
+                payload={"key": key, "value": value})
+            saved = self.settings.set(key, value, provenance=stamp)
+        self._emit("settings.saved", f"Setting saved: {key}")
+        if key == "experimental_browser_control" and not saved:
+            self._browser.close(source="manual")
+        if key == "experimental_voice_control" and not saved:
+            self._voice.stop()
+        if key.startswith("experimental_"):
+            status = self.experimental_status()
+            feature = key[len("experimental_"):]
+            info = status["features"].get(feature) or {}
+            self._emit(
+                "experimental.changed",
+                f"Experimental {feature} opt-in "
+                f"{'ON' if saved else 'OFF'}; effective "
+                f"{'ON' if info.get('effective') else 'OFF'}"
+                + ("" if info.get("effective") else
+                   f" ({info.get('reason', 'no provider')})"))
+            return {"key": key, "value": saved, "saved": True,
+                    "experimental": status}
+        return {"key": key, "value": saved, "saved": True}
+
+    def put_key(self, name, secret):
+        if not isinstance(name, str) \
+                or not isinstance(secret, str):
+            raise SettingsError(
+                "key name and secret must be strings")
+        with self._lock:
+            stamp = mint_human_stamp(
+                "vault", target=name,
+                payload={"name": name, "action": "put"})
+            result = self.vault.put(name, secret, provenance=stamp)
+        self._emit("vault.stored",
+                   f"Key stored in vault: {name} (value never shown)")
+        return {"name": result["name"], "stored": True,
+                "display": result["display"]}
+
+    def revoke_key(self, name):
+        if not isinstance(name, str):
+            raise SettingsError("key name must be a string")
+        with self._lock:
+            stamp = mint_human_stamp(
+                "vault", target=name,
+                payload={"name": name, "action": "revoke"})
+            result = self.vault.revoke(name, provenance=stamp)
+        self._emit("vault.revoked",
+                   f"Key removed from vault: {name}")
+        return result
+
+    def connector_action(self, name, action, scopes=None):
+        if not isinstance(name, str) \
+                or not isinstance(action, str):
+            raise SettingsError(
+                "connector name and action must be strings")
+        if scopes is not None and (
+                not isinstance(scopes, (list, tuple))
+                or not all(isinstance(scope, str)
+                           for scope in scopes)):
+            raise SettingsError(
+                "scopes must be a list of scope names")
+        with self._lock:
+            if action == "enable":
+                granted = scopes
+                if granted is None:
+                    # Default consent is read-only at the API
+                    # layer too (v0.7.1 lane B P1-1): omitting
+                    # scopes must never grant every offered
+                    # scope. Custom connectors keep exactly
+                    # their quarantine-tested scopes.
+                    card = next((c for c in self.catalog.cards()
+                                 if c["name"] == name), None)
+                    if card is None:
+                        raise SettingsError(
+                            f"unknown connector {name!r}")
+                    offered = list(card.get("scopes") or [])
+                    if card.get("custom"):
+                        granted = offered
+                    elif "read" in offered:
+                        granted = ["read"]
+                    else:
+                        raise SettingsError(
+                            f"{card.get('label') or name} offers "
+                            "no read-only scope, so nothing was "
+                            "enabled; name the scopes explicitly "
+                            f"(offered: {', '.join(offered) or 'none'})")
+                stamp = mint_human_stamp(
+                    f"connector:{name}", target=name,
+                    payload={"name": name, "action": "enable",
+                             "scopes": list(granted)})
+                result = self.catalog.enable(
+                    name, provenance=stamp, scopes=list(granted))
+                self._emit(
+                    "connector.enabled",
+                    f"Connector enabled: {name} "
+                    f"(granted scopes: "
+                    f"{', '.join(granted) or 'none'})")
+                return result
+            if action == "revoke":
+                stamp = mint_human_stamp(
+                    f"connector:{name}", target=name,
+                    payload={"name": name, "action": "revoke"})
+                result = self.catalog.revoke(
+                    name, provenance=stamp)
+                self._emit("connector.revoked",
+                           f"Connector turned off: {name}")
+                return result
+        raise SettingsError("action must be enable or revoke")
+
+    # -- dynamic state / events / decisions (v0.7.1) --------
+    def _emit(self, kind, summary):
+        """Append one real-action event to the bounded ring.
+
+        Summary is truncated and must never carry a secret:
+        callers pass names/scopes only.
+        """
+        text = str(summary)[:MAX_EVENT_TEXT]
+        with self._event_lock:
+            self._seq += 1
+            event = {"seq": self._seq, "kind": kind,
+                     "role": _EVENT_ROLE.get(kind, "Planner"),
+                     "summary": text,
+                     "at": int(time.time())}
+            self._events.append(event)
+            return dict(event)
+
+    def _poll_budget_ok(self):
+        now = time.monotonic()
+        with self._event_lock:
+            while self._poll_times and \
+                    now - self._poll_times[0] > POLL_WINDOW_SECONDS:
+                self._poll_times.popleft()
+            if len(self._poll_times) >= POLL_LIMIT:
+                return False
+            self._poll_times.append(now)
+            return True
+
+    def events_since(self, since=0, limit=100):
+        if not isinstance(since, int) or isinstance(since, bool) \
+                or since < 0:
+            raise SettingsError("since must be a non-negative integer")
+        limit = max(1, min(int(limit), 100))
+        self._expire_decisions()
+        with self._event_lock:
+            fresh = [dict(e) for e in self._events
+                     if e["seq"] > since][:limit]
+            return {"events": fresh, "seq": self._seq,
+                    "wiring": "loopback-proven; live held"}
+
+    def frigate_status(self):
+        """Honest Frigate wiring state, measured from the
+        vault name list + connector consent. Never a key."""
+        card = next((c for c in self.catalog.cards()
+                     if c["name"] == "subq"), {})
+        key_stored = "subq_api_key" in self.vault.names()
+        enabled = bool(card.get("enabled"))
+        granted = card.get("granted_scopes") or []
+        ready = key_stored and enabled and "spending" in granted
+        return {
+            "ready": ready,
+            "key_stored": key_stored,
+            "connector_enabled": enabled,
+            "granted_scopes": list(granted),
+            "mode": "mock" if self._frigate_transport
+            else "live",
+            "label": (
+                "Frigate agent runs use a MOCK transport "
+                "(test double): no real model, no tokens"
+                if ready and self._frigate_transport else
+                "Frigate agent runs are live: approving a "
+                "card runs one capped Savant call on your "
+                "own SubQ key and shows token usage"
+                if ready else
+                "Frigate agent runs need your own SubQ key "
+                "in the vault plus the subq connector "
+                "enabled with spending scope; until then "
+                "approving a card calls no model and "
+                "explains the setup (BYOK)")}
+
+    # -- chat transport (app-usable Turn 1) -------------------
+    def chat_status(self):
+        ready = self.frigate_status()["ready"]
+        byok = self.byok_status()
+        provider = byok["provider"]
+        if self._chat_transport_seam is not None:
+            mode = "mock"
+        elif provider == "Other API" and byok["can_drive"]:
+            mode = "byok"
+        elif provider == "SubQ Savant" and ready:
+            mode = "live"
+        else:
+            mode = "dummy"
+        return {
+            "wired": True, "mode": mode,
+            "brain": provider, "byok": byok,
+            "endpoint": "/api/chat", "streaming": "sse",
+            "persona_name": self.persona_store.get().get(
+                "name"),
+            "memories": self.chat_memory.count(),
+            "label": (
+                "Chat uses a MOCK transport (test double): "
+                "no real model, no tokens" if mode == "mock"
+                else "Chat is live: Snap reflex + persona + "
+                     "FTS5 memory recall, Savant answers on "
+                     "your own SubQ key (chunk-holdback "
+                     "streaming)" if mode == "live"
+                else "Chat is live BYOK: your other-model "
+                     "key drives chat to an allowlisted "
+                     "host; Savant is not used"
+                if mode == "byok"
+                else "Chat transport is wired; the chosen "
+                     "brain is not live-ready, so it answers "
+                     "in labelled dummy mode grounded in "
+                     "recalled memory, no model runs, "
+                     "nothing is spent, and work is never "
+                     "silently sent to Savant")}
+
+    def get_persona(self):
+        return {"persona": self.persona_store.get()}
+
+    def update_persona(self, fields):
+        if not isinstance(fields, dict) or not fields:
+            raise SettingsError(
+                "persona fields must be a non-empty object")
+        allowed = {"name", "vibe", "signature", "language",
+                   "tone"}
+        unknown = set(fields) - allowed
+        if unknown:
+            raise SettingsError(
+                f"unknown persona fields: {sorted(unknown)}")
+        cleaned = {}
+        for key, value in fields.items():
+            if not isinstance(value, str) or not value.strip() \
+                    or len(value.strip()) > 200:
+                raise SettingsError(
+                    f"persona {key} must be a short string")
+            cleaned[key] = value.strip()
+        with self._lock:
+            stamp = mint_human_stamp(
+                "persona", target="persona",
+                payload={"action": "update", "fields": cleaned})
+            saved = self.persona_store.update(
+                provenance=stamp, **cleaned)
+        self._emit("persona.updated",
+                   "Persona updated: "
+                   + ", ".join(sorted(cleaned)))
+        return {"persona": saved, "saved": True}
+
+    def remember_memory(self, body):
+        if not isinstance(body, dict):
+            raise SettingsError("memory body must be an object")
+        persona = self.persona_store.get()
+        try:
+            saved = self.chat_memory.remember(
+                body.get("text"),
+                scope=body.get("scope") or "personal",
+                source="user", persona=persona,
+                idempotency_key=body.get("idempotency_key"))
+        except chat_transport.ChatError as exc:
+            raise SettingsError(str(exc)) from None
+        self._emit("memory.saved",
+                   f"Memory saved: {saved['id']} "
+                   f"(scope {saved['scope']})")
+        return {"memory": saved, "saved": True,
+                "memories": self.chat_memory.count(
+                    saved["scope"])}
+
+    def chat_events(self, body, brain_override=None,
+                    memory_scope=None):
+        """Validate, then yield SSE event dicts for one turn.
+
+        Mode: injected seam -> mock; explicit body mode dummy
+        -> dummy; live-ready (key + connector + spending) ->
+        live; otherwise dummy. Explicit live without a key
+        yields the human not_connected error, never a fake
+        answer.
+        """
+        persona = self.persona_store.get()
+        user_text, history, scope, composer = \
+            chat_transport.validate_chat_input(body, persona)
+        if memory_scope:
+            scope = memory_scope
+        # Idempotency (race probe 18 Dec 2026: 8 concurrent
+        # submits of one send ran the transport 8 times; on
+        # live that is 8 billed calls). The UI mints one
+        # request_id per send: a concurrent duplicate is
+        # refused, a retry after completion replays the same
+        # events, a retry after stop/error may run again.
+        request_id = body.get("request_id") if isinstance(
+            body, dict) else None
+        if request_id is not None:
+            if not isinstance(request_id, str) \
+                    or not request_id.strip() \
+                    or len(request_id) > 128:
+                raise chat_transport.ChatError(
+                    "generic", persona)
+            with self._chat_requests_lock:
+                seen = self._chat_requests.get(request_id)
+                if seen is not None \
+                        and seen["state"] == "done":
+                    replay = list(seen["events"])
+                elif seen is not None:
+                    raise chat_transport.ChatError(
+                        "duplicate", persona)
+                else:
+                    replay = None
+                    self._chat_requests[request_id] = {
+                        "state": "in-flight"}
+                    while len(self._chat_requests) > 32:
+                        oldest = next(iter(
+                            self._chat_requests))
+                        if self._chat_requests[oldest][
+                                "state"] != "done":
+                            break
+                        del self._chat_requests[oldest]
+            if replay is not None:
+                yield from replay
+                return
+        requested = body.get("mode") if isinstance(
+            body, dict) else None
+        if requested not in (None, "auto", "dummy", "live"):
+            raise chat_transport.ChatError("generic", persona)
+        # Brain routing (overhaul lane): the saved brain choice
+        # is honoured by chat itself, not only the CLI gate.
+        # Other API + complete BYOK drives chat; Other API
+        # incomplete, Kilo, or Local never silently fall back
+        # to Savant (dummy labelled, or a named error when
+        # live was explicitly requested). A Wingman BYOK pin
+        # (brain_override="byok") likewise never falls back
+        # to the captain key.
+        byok = self.byok_status()
+        provider = byok["provider"]
+        byok_config, brain_note = None, None
+        if byok["can_drive"]:
+            byok_config = byok_drive.validate_byok(
+                byok["base_url"], byok["model"])
+        if self._chat_transport_seam is not None:
+            mode = "mock"
+        elif requested == "dummy":
+            mode = "dummy"
+        elif brain_override == "byok":
+            if byok_config is None:
+                raise chat_transport.ChatError(
+                    "byok_not_ready", persona)
+            mode = "byok"
+        elif provider == "Other API":
+            if byok_config is not None:
+                mode = "byok"
+            elif requested == "live":
+                raise chat_transport.ChatError(
+                    "byok_not_ready", persona)
+            else:
+                mode = "dummy"
+                brain_note = ("Other API chosen but BYOK "
+                              "not ready (" + "; ".join(
+                                  byok["missing"]) + "); "
+                              "dummy only, nothing sent "
+                              "to Savant")
+        elif provider != "SubQ Savant":
+            if requested == "live":
+                raise chat_transport.ChatError(
+                    "brain_not_wired", persona)
+            mode = "dummy"
+            brain_note = (f"{provider} is not wired as a "
+                          "live brain yet; dummy only, "
+                          "nothing sent to Savant")
+        elif requested == "live" \
+                or self.frigate_status()["ready"]:
+            mode = "live"
+        else:
+            mode = "dummy"
+        snap_client = self._snap_client
+        if snap_client is None and mode in ("dummy", "byok"):
+            # Snap is a SubQ reflex: on BYOK/dummy it must not
+            # send anything to SubQ, so the labelled dummy
+            # reflex runs instead.
+            snap_client = chat_transport.DummySnapClient()
+        elif snap_client is None and mode == "live":
+            # Real Snap reflex on the same vault key; any
+            # failure falls back deterministically.
+            snap_client = chat_transport.make_vault_snap_client(
+                self.catalog)
+        events = chat_transport.stream_chat_events(
+            user_text, history=history, persona=persona,
+            memory_store=self.chat_memory, scope=scope,
+            snap_client=snap_client,
+            transport=self._chat_transport_seam,
+            catalog=self.catalog, mode=mode,
+            composer=composer, byok_config=byok_config,
+            brain_note=brain_note,
+            byok_transport=self._byok_transport)
+        collected = []
+        completed = False
+        try:
+            for event in events:
+                if event.get("type") == "done":
+                    self._emit(
+                        "chat.answered",
+                        f"Chat answered ({event['mode']}, "
+                        f"recalled {len(event['recalled'])} "
+                        f"memories, first token "
+                        f"{event['first_token_ms']} ms)")
+                    completed = True
+                elif event.get("type") == "error":
+                    self._emit("chat.failed",
+                               f"Chat failed: {event['code']}")
+                if request_id is not None \
+                        and len(collected) < 2000:
+                    collected.append(event)
+                yield event
+        finally:
+            close = getattr(events, "close", None)
+            if callable(close):
+                close()
+            if request_id is not None:
+                with self._chat_requests_lock:
+                    if completed and collected:
+                        self._chat_requests[request_id] = {
+                            "state": "done",
+                            "events": collected}
+                    else:
+                        # Stopped or failed: a retry with the
+                        # same id is a new attempt.
+                        self._chat_requests.pop(
+                            request_id, None)
+
+
+    # -- discuss -> options -> gas -> background -> handoff ---
+    def _flow(self):
+        if self._discuss_flow is None:
+            with self._discuss_lock:
+                if self._discuss_flow is None:
+                    persona = self.persona_store.get()
+                    lang = ("id" if str(persona.get(
+                        "language") or "").lower().startswith(
+                        ("id", "bahasa", "indonesia")) else "en")
+                    self._discuss_flow = DiscussFlow(
+                        self.home, self._discuss_run_turn,
+                        lambda: self._surface_stores()["proactive"],
+                        self._pin_citation, emit=self._emit,
+                        lang=lang)
+        return self._discuss_flow
+
+    def _discuss_run_turn(self, prompt, composer_mode,
+                          brain_override=None,
+                          memory_scope=None):
+        """One chat turn collected whole (discuss/background).
+
+        Same transport and labelling as /api/chat: dummy
+        keyless, mock seam, live Savant on the user's key."""
+        answer, done = [], None
+        for event in self.chat_events({
+                "message": prompt, "history": [],
+                "composer_mode": composer_mode},
+                brain_override=brain_override,
+                memory_scope=memory_scope):
+            if event.get("type") == "token":
+                answer.append(event["text"])
+            elif event.get("type") == "done":
+                done = event
+            elif event.get("type") == "error":
+                raise SettingsError(event["message"])
+        if done is None:
+            raise SettingsError("chat turn produced no answer")
+        return {"answer": "".join(answer), "mode": done["mode"],
+                "model": done.get("model"),
+                "usage": done.get("usage") or {}}
+
+    def discuss_state(self):
+        return self._flow().state()
+
+    def discuss_turn(self, body):
+        if not isinstance(body, dict):
+            raise SettingsError("discuss body must be an object")
+        try:
+            return self._flow().discuss(body.get("message"))
+        except ValueError as exc:
+            raise SettingsError(str(exc)) from None
+
+    def discuss_choose(self, body):
+        if not isinstance(body, dict):
+            raise SettingsError("choose body must be an object")
+        if not isinstance(body.get("execute"), bool):
+            raise SettingsError(
+                "execute must be true (gas) or false "
+                "(preference)")
+        try:
+            return self._flow().choose(
+                body.get("option_id"), body.get("scope_hash"),
+                body["execute"])
+        except ValueError as exc:
+            raise AppServerError(str(exc)) from None
+
+    def byok_status(self):
+        """BYOK other-model effective state (byok_drive).
+
+        Default API stays SubQ. BYOK drives chat only when
+        the brain choice is Other API and the allowlisted
+        config + vault key + connector spending consent are
+        complete; otherwise the missing pieces are named and
+        Savant is blocked, never silently substituted."""
+        card = next((c for c in self.catalog.cards()
+                     if c["name"] == "byok"), {})
+        return byok_drive.byok_readiness(
+            self.settings.get, self.vault.names(), card)
+
+    # -- fleet: Wingman lanes + Drone tasks -------------------
+    def _fleet_obj(self):
+        if self._fleet is None:
+            with self._fleet_lock:
+                if self._fleet is None:
+                    self._fleet = Fleet(
+                        self.home, self._fleet_run_turn,
+                        emit=self._emit)
+        return self._fleet
+
+    def _fleet_run_turn(self, prompt, provider_pin,
+                        memory_scope):
+        """One lane turn on the captain selector or BYOK pin.
+
+        main = follow the captain brain routing; byok = BYOK
+        or a named refusal, never the captain key."""
+        return self._discuss_run_turn(
+            prompt, "build",
+            brain_override=("byok" if provider_pin == "byok"
+                            else None),
+            memory_scope=memory_scope)
+
+    def fleet_state(self):
+        state = self._fleet_obj().state()
+        state["byok"] = self.byok_status()
+        state["fleet"] = {
+            "endpoint": "/api/fleet",
+            "label": "Drone one-shot tasks + Wingman "
+                     "persistent lanes (zero by default), "
+                     "kill switch + global stop; lanes "
+                     "report, they do not edit/run/browse"}
+        return state
+
+    def fleet_action(self, body):
+        if not isinstance(body, dict):
+            raise SettingsError("fleet body must be an object")
+        action = body.get("action")
+        fleet = self._fleet_obj()
+        try:
+            if action == "create_wingman":
+                return fleet.create_wingman(
+                    body.get("name"), body.get("role") or "",
+                    body.get("provider_pin") or "main")
+            if action == "rename_wingman":
+                return fleet.rename_wingman(
+                    body.get("wingman_id"), body.get("name"))
+            if action == "kill_wingman":
+                return fleet.kill_wingman(
+                    body.get("wingman_id"))
+            if action == "dispatch":
+                return fleet.dispatch(
+                    body.get("prompt"),
+                    wingman_id=body.get("wingman_id"),
+                    idempotency_key=body.get(
+                        "idempotency_key"),
+                    provider_pin=body.get("provider_pin"))
+            if action == "global_stop":
+                return fleet.global_stop()
+            if action == "resume":
+                return fleet.resume()
+        except FleetError as exc:
+            raise AppServerError(str(exc)) from None
+        raise SettingsError(
+            "fleet action must be create_wingman, "
+            "rename_wingman, kill_wingman, dispatch, "
+            "global_stop, or resume")
+
+    def _decision_view(self, record):
+        if record["scope"] == "frigate:agent-run":
+            effect = (
+                "approving runs ONE capped Savant call "
+                "(max 1024 output tokens) on your own SubQ "
+                "key from the vault, if connected; without "
+                "a connected key no model is called and "
+                "the setup steps are shown. Token usage "
+                "is recorded on the card.")
+        elif record["scope"] == "browser:external":
+            effect = ("approving runs this ONE external "
+                      "browser action in the drawer "
+                      "browser, then the card is "
+                      "consumed; it cannot approve a "
+                      "different action")
+        else:
+            effect = ("approval is recorded on this machine "
+                      "only; no live action is executed "
+                      "(live held)")
+        view = {"id": record["id"], "action": record["action"],
+                "detail": record["detail"],
+                "scope": record["scope"],
+                "status": record["status"],
+                "created_at": record["created_at"],
+                "expires_at": record["expires_at"],
+                "single_use": True,
+                "effect": effect}
+        if record.get("agent_result") is not None:
+            view["agent_result"] = record["agent_result"]
+        for key in ("connector", "policy_action", "risk",
+                    "always_allowable", "always_granted",
+                    "auto_approved"):
+            if record.get(key) is not None:
+                view[key] = record[key]
+        return view
+
+    def _policy(self):
+        # Always-allow bridge (Turn 5.2): the remembered-
+        # approval policy lives beside settings/vault; the
+        # card surface consults it and the human verdict
+        # "always" grants through it. NEVER_ALWAYS risks and
+        # floored actions are refused by the policy itself.
+        # Double-checked locking: unsynchronized lazy init
+        # let two threads build two policy objects on one
+        # store file.
+        if self._approval_policy is None:
+            with self._policy_lock:
+                if self._approval_policy is None:
+                    from mothership_v050.approvals import (
+                        ApprovalPolicy)
+                    self._approval_policy = ApprovalPolicy(
+                        self.home / "approval-policy.json")
+        return self._approval_policy
+
+    def _policy_stamp(self, payload, target):
+        return mint_human_stamp("approvals", target=target,
+                                payload=payload)
+
+
+    def approval_rules(self):
+        """Always-allow rules the human can see and revoke."""
+        return {"rules": self._policy().rules()}
+
+    def revoke_approval_rule(self, rule_id):
+        if not isinstance(rule_id, str) or not rule_id.strip():
+            raise SettingsError("rule_id required")
+        stamp = self._policy_stamp(
+            {"action": "revoke", "rule_id": rule_id.strip(),
+             "revoked_by": "human"}, rule_id.strip())
+        rule = self._policy().revoke(
+            rule_id.strip(), "human", provenance=stamp)
+        self._emit("approval.revoked",
+                   f"Always-allow rule revoked: {rule_id.strip()}")
+        return {"revoked": rule}
+
+    def composer_state(self):
+        """One core session state for composer/TUI/Hybrid."""
+        from mothership_core_session import CoreSession
+        session = CoreSession(mode="hybrid")
+        session.begin_turn("app composer")
+        state = session.state()
+        state["efforts"] = list(
+            chat_transport.COMPOSER_EFFORTS)
+        state["effort_max_tokens"] = dict(
+            chat_transport.EFFORT_MAX_TOKENS)
+        state["modes"] = list(chat_transport.COMPOSER_MODES)
+        state["models"] = [
+            {"id": "", "label": "Default ("
+             + chat_transport.MODEL + ")"},
+            {"id": chat_transport.MODEL,
+             "label": chat_transport.MODEL}]
+        state["attachments"] = {
+            "max_files": chat_transport.MAX_ATTACHMENTS,
+            "max_chars_each":
+                chat_transport.MAX_ATTACHMENT_CHARS,
+            "max_chars_total":
+                chat_transport.MAX_ATTACHMENTS_TOTAL_CHARS,
+            "kinds": "text files only (read in the page, "
+                     "sent as fenced data); PDF/image "
+                     "attach is not wired"}
+        # Experimental surfaces are born OFF; the composer
+        # reports the human's recorded opt-in (default False)
+        # and never enables anything by itself.
+        state["experimental"] = {
+            "computer_use": bool(self.settings.get(
+                "experimental_computer_use")),
+            "voice_control": bool(self.settings.get(
+                "experimental_voice_control")),
+            "screen_watch": bool(self.settings.get(
+                "experimental_screen_watch")),
+            "browser_control": bool(self.settings.get(
+                "experimental_browser_control")),
+            "media_generation": bool(
+                self.settings.get("media_generation"))}
+        state["byok"] = self.byok_status()
+        state["discuss_flow"] = {
+            "endpoint": "/api/discuss",
+            "label": "Discuss brainstorms without executing; "
+                     "one-tap options; Gas runs background; "
+                     "handoff + follow-through return to chat"}
+        provider = self._browser_provider()
+        state["browser_provider"] = (
+            provider.get("provider") or "unavailable")
+        state["browser"] = {
+            "endpoint": "/api/browser",
+            "label": "Drawer drives a real local "
+                     "Chromium over loopback CDP "
+                     "(navigate/click/type/screenshot/"
+                     "takeover) while experimental "
+                     "browser control is ON; external "
+                     "actions ask approval first"}
+        state["voice"] = {
+            "endpoint": "/api/voice",
+            "keyless": True,
+            "label": "Voice is keyless: local SWARAI "
+                     "Nano TTS + local faster-whisper "
+                     "STT when present on this machine, "
+                     "browser speech fallback otherwise; "
+                     "Kilo keyless is sense-only, not "
+                     "voice"}
+        return state
+
+    def _expire_decisions(self):
+        now = int(time.time())
+        expired = []
+        with self._event_lock:
+            for record in self._decisions.values():
+                if record["status"] == "pending" \
+                        and now >= record["expires_at"]:
+                    record["status"] = "expired"
+                    expired.append(record["action"])
+        for action in expired:
+            self._emit("decision.expired",
+                       f"Approval card expired unused: {action}")
+
+    def create_decision(self, action, detail, scope,
+                        connector=None, policy_action=None,
+                        risk=None, binding=None):
+        for label, value, cap in (("action", action, 120),
+                                  ("detail", detail, 400),
+                                  ("scope", scope, 120)):
+            if not isinstance(value, str) or not value.strip():
+                raise SettingsError(
+                    f"decision {label} must be non-empty text")
+            if len(value) > cap:
+                raise SettingsError(
+                    f"decision {label} is too long (max {cap})")
+        self._expire_decisions()
+        now = int(time.time())
+        record = {"id": "dec_" + secrets.token_hex(8),
+                  "action": action.strip(),
+                  "detail": detail.strip(),
+                  "scope": scope.strip(),
+                  "status": "pending",
+                  "created_at": now,
+                  "expires_at": now + DECISION_TTL_SECONDS}
+        if binding is not None:
+            # Internal action fingerprint (browser
+            # external actions): approval only ever
+            # authorises the exact action it was minted
+            # for, consumed once. Never in the view.
+            record["_binding"] = str(binding)
+        if connector is not None or policy_action is not None \
+                or risk is not None:
+            from mothership_v050.approvals import (
+                NEVER_ALWAYS, RISKS, action_risk_floor)
+            from mothership_v050.firewall import normalize_key
+            if not all(isinstance(v, str) and v.strip()
+                       for v in (connector, policy_action,
+                                 risk)):
+                raise SettingsError(
+                    "connector, policy_action and risk must "
+                    "be given together")
+            risk_key = normalize_key(risk)
+            if risk_key not in RISKS:
+                raise SettingsError(
+                    f"risk must be one of {RISKS}")
+            record["connector"] = connector.strip()
+            record["policy_action"] = policy_action.strip()
+            record["risk"] = risk_key
+            record["always_allowable"] = (
+                risk_key not in NEVER_ALWAYS
+                and RISKS.index(
+                    action_risk_floor(policy_action))
+                <= RISKS.index(risk_key))
+            # Consult remembered approval before asking again:
+            # allow -> auto-approved card, deny -> rejected,
+            # ask -> pending human card as before.
+            conn_key = normalize_key(connector)
+            act_key = normalize_key(policy_action)
+            stamp = self._policy_stamp(
+                {"action": "decide", "connector": conn_key,
+                 "decide_action": act_key, "risk": risk_key},
+                f"{conn_key}:{act_key}")
+            decision = self._policy().decide(
+                connector, policy_action, risk_key,
+                provenance=stamp)
+            if decision["decision"] == "allow":
+                record["status"] = "approved"
+                record["auto_approved"] = True
+            elif decision["decision"] == "deny":
+                record["status"] = "rejected"
+                record["auto_approved"] = False
+        with self._event_lock:
+            if len(self._decisions) >= MAX_DECISIONS:
+                done = [k for k, v in self._decisions.items()
+                        if v["status"] != "pending"]
+                for key in done[:len(self._decisions)
+                                  - MAX_DECISIONS + 1]:
+                    del self._decisions[key]
+            if len(self._decisions) >= MAX_DECISIONS:
+                raise SettingsError(
+                    "too many pending approval cards; resolve "
+                    "or let one expire first")
+            self._decisions[record["id"]] = record
+        if record["status"] == "pending":
+            self._emit("decision.created",
+                       f"Approval requested: {record['action']} "
+                       f"(scope: {record['scope']})")
+        else:
+            self._emit("decision.auto",
+                       f"Remembered approval {record['status']}: "
+                       f"{record['action']} "
+                       f"(scope: {record['scope']})")
+        return self._decision_view(record)
+
+    def resolve_decision(self, decision_id, verdict):
+        if not isinstance(decision_id, str) \
+                or verdict not in ("approve", "reject",
+                                   "always"):
+            raise SettingsError(
+                "decision id and verdict approve/reject/always "
+                "required")
+        self._expire_decisions()
+        with self._event_lock:
+            record = self._decisions.get(decision_id)
+            if record is None:
+                raise SettingsError("unknown approval card")
+            if record["status"] == "pending" and \
+                    int(time.time()) >= record["expires_at"]:
+                # Expiry rechecked inside the lock: the card
+                # may have crossed its TTL between
+                # _expire_decisions() and acquiring it.
+                record["status"] = "expired"
+            if record["status"] != "pending":
+                # Single-use: a resolved/expired card can never
+                # be resolved again (409 at the HTTP layer).
+                raise AppServerError(
+                    f"approval card already {record['status']}; "
+                    "cards work once")
+            if verdict == "always":
+                if not record.get("always_allowable"):
+                    raise SettingsError(
+                        "this action can never be always-"
+                        "approved (irreversible, spending and "
+                        "public actions always ask)")
+                from mothership_v050.firewall import (
+                    normalize_key)
+                conn_key = normalize_key(record["connector"])
+                act_key = normalize_key(
+                    record["policy_action"])
+                stamp = self._policy_stamp(
+                    {"action": "grant", "connector": conn_key,
+                     "grant_action": act_key,
+                     "risk": record["risk"], "mode": "always",
+                     "granted_by": "local-ui",
+                     "expires_at": None},
+                    f"{conn_key}:{act_key}")
+                self._policy().grant(
+                    record["connector"],
+                    record["policy_action"], record["risk"],
+                    mode="always", granted_by="local-ui",
+                    provenance=stamp)
+                record["always_granted"] = True
+            record["status"] = ("approved" if verdict in
+                                ("approve", "always")
+                                else "rejected")
+            view = self._decision_view(record)
+        self._emit(
+            "decision.always" if verdict == "always"
+            else f"decision.{view['status']}",
+            f"Approval {view['status']}"
+            + (" (always allow remembered)"
+               if verdict == "always" else "")
+            + f": {view['action']} (scope: {view['scope']})")
+        if verdict in ("approve", "always") \
+                and view["scope"] == "frigate:agent-run":
+            # The card is already spent (single-use) before
+            # the model call, so a failure can never be
+            # retried into a second spend on one approval.
+            from .frigate_agent import run_frigate_agent
+            result = run_frigate_agent(
+                self.catalog, view["detail"],
+                transport=self._frigate_transport)
+            with self._event_lock:
+                stored = self._decisions.get(decision_id)
+                if stored is not None:
+                    stored["agent_result"] = result
+                    view = self._decision_view(stored)
+            usage = result.get("usage") or {}
+            self._emit(
+                f"frigate.{result['status']}",
+                "Frigate agent run "
+                f"{result['status']} ({result['mode']})"
+                + (f", {usage.get('total_tokens')} tokens"
+                   if usage.get("total_tokens") else ""))
+        return view
+
+    # -- experimental + providers (honest effective state) -----
+    _EXPERIMENTAL = {
+        "computer_use": (
+            "experimental_computer_use",
+            "Warning: experimental, not for production. The "
+            "agent could misread the screen or act on the "
+            "wrong element; risky actions still ask."),
+        "voice_control": (
+            "experimental_voice_control",
+            "Warning: experimental. Voice is keyless: "
+            "local SWARAI Nano + local transcription "
+            "when present (audio stays on this "
+            "machine); the browser speech fallback may "
+            "send audio to the browser vendor in some "
+            "browsers. Turn off to stop immediately."),
+        "screen_watch": (
+            "experimental_screen_watch",
+            "Warning: experimental. Screen content is "
+            "sensitive; secrets are redacted before model "
+            "access. Turn off to stop immediately."),
+        "browser_control": (
+            "experimental_browser_control",
+            "Warning: experimental. The drawer drives a "
+            "real local Chromium over loopback CDP; "
+            "external navigation/click/type need "
+            "approval, page content is untrusted data, "
+            "and takeover pauses the agent."),
+    }
+
+    def _browser_provider(self):
+        """Loopback CDP provider, cached 30s (attach probes
+        the endpoint; launched discovery is file-cheap)."""
+        now = time.monotonic()
+        cached = self._provider_cache.get("browser")
+        if cached and now - cached[0] < 30:
+            return cached[1]
+        result = self._browser.provider_status()
+        self._provider_cache["browser"] = (now, result)
+        return result
+
+    def _voice_provider(self):
+        """Keyless local voice discovery (cheap, no probe
+        subprocess): Nano TTS / Whisper STT present on this
+        machine, else browser speech fallback. Never faked."""
+        status = self._voice.status(probe=False)
+        tts, stt = status["tts"], status["stt"]
+        local = []
+        if tts["provider"] == "swarai-nano-local-keyless":
+            local.append("SWARAI Nano TTS")
+        if stt["provider"] == "faster-whisper-local-keyless":
+            local.append("faster-whisper STT")
+        if local:
+            return {"available": True,
+                    "provider": "keyless-local",
+                    "reason": "keyless local voice ready: "
+                              + " + ".join(local)
+                              + " (driven by the app; "
+                                "browser speech is fallback)"}
+        return {"available": False, "provider": None,
+                "reason": "no local SWARAI Nano / "
+                          "faster-whisper install found; "
+                          "browser speech voices are used "
+                          "when the browser offers them "
+                          "(keyless fallback)"}
+
+    # -- browser drawer (experimental, loopback CDP) -------
+    def browser_status(self):
+        status = self._browser.status()
+        status["provider_status"] = self._browser_provider()
+        status["experimental_on"] = bool(self.settings.get(
+            "experimental_browser_control"))
+        return status
+
+    def _browser_external_gate(self, body, action):
+        """Approval for one external agent action.
+
+        Returns None to proceed, or a needs_approval payload.
+        Manual (takeover) actions are the human's own hand
+        and never ask. Approved cards are binding-checked
+        and consumed exactly once."""
+        if body.get("source") == "manual":
+            return None
+        if action == "navigate":
+            external = is_external_url(body.get("url") or "")
+            target = (body.get("url") or "")[:160]
+        elif action in ("click", "type"):
+            external = is_external_url(
+                self._browser.status().get("url") or "")
+            target = self._browser.status().get("url") or ""
+        else:
+            external = False
+            target = ""
+        if not external:
+            return None
+        fingerprint = hashlib.sha256(json.dumps(
+            {k: body.get(k) for k in (
+                "action", "url", "selector", "text", "x",
+                "y", "submit")},
+            sort_keys=True, default=str).encode()
+        ).hexdigest()
+        approval_id = body.get("approval_id")
+        if approval_id:
+            self._expire_decisions()
+            with self._event_lock:
+                record = self._decisions.get(approval_id)
+                if record is None or record.get(
+                        "_binding") != fingerprint:
+                    raise AppServerError(
+                        "approval card does not match this "
+                        "exact browser action", 403)
+                if record["status"] != "approved" or (
+                        int(time.time())
+                        >= record["expires_at"]):
+                    raise AppServerError(
+                        "approval card is "
+                        f"{record['status']} or expired; "
+                        "ask again", 403)
+                record["status"] = "consumed"
+            return None
+        card = self.create_decision(
+            f"Browser {action} (external)",
+            f"Agent wants to {action} on {target[:200]}",
+            "browser:external", connector="browser",
+            policy_action=f"browser_{action}", risk="send",
+            binding=fingerprint)
+        if card["status"] == "approved":
+            # Remembered always-allow: consume at once.
+            with self._event_lock:
+                record = self._decisions.get(card["id"])
+                if record is not None:
+                    record["status"] = "consumed"
+            return None
+        if card["status"] == "rejected":
+            raise AppServerError(
+                "remembered rule denies this external "
+                "browser action", 403)
+        return {"needs_approval": True, "card": card,
+                "browser": self.browser_status(),
+                "label": "External browser action held for "
+                         "your approval; nothing was "
+                         "navigated, clicked or typed."}
+
+    def browser_action(self, body):
+        if not isinstance(body, dict):
+            raise AppServerError(
+                "browser body must be an object", 400)
+        if not self.settings.get(
+                "experimental_browser_control"):
+            raise AppServerError(
+                "experimental browser control is OFF "
+                "(default); turn it on in Settings after "
+                "reading the warning", 403)
+        action = body.get("action")
+        source = body.get("source") or "agent"
+        if source not in ("agent", "manual"):
+            raise AppServerError(
+                "source must be agent or manual", 400)
+        browser = self._browser
+        if action == "state":
+            result = {"browser": self.browser_status()}
+            if browser.running:
+                result["page"] = browser.page_state(
+                    with_text=bool(body.get("with_text")))
+            return result
+        if action == "takeover":
+            result = browser.takeover(source="manual")
+            self._emit("browser.action",
+                       "Browser takeover: human driving, "
+                       "agent paused")
+            return {"browser": self.browser_status(),
+                    "result": result}
+        if action == "resume":
+            browser.resume(source="manual")
+            self._emit("browser.action",
+                       "Browser resumed: agent may act")
+            return {"browser": self.browser_status()}
+        if action == "start":
+            browser.start(source=source)
+            self._provider_cache.pop("browser", None)
+            self._emit("browser.action",
+                       "Browser started over loopback CDP "
+                       f"({browser.status()['provider']})")
+            return {"browser": self.browser_status()}
+        if action == "close":
+            browser.close(source=source)
+            self._emit("browser.action", "Browser closed")
+            return {"browser": self.browser_status()}
+        if action not in ("navigate", "click", "type",
+                          "screenshot"):
+            raise AppServerError(
+                "action must be start, navigate, click, "
+                "type, screenshot, takeover, resume, "
+                "close or state", 400)
+        if browser.mode == "takeover" and source == "agent":
+            raise AppServerError(
+                "you have taken over the browser; agent "
+                "actions are paused until you resume", 409)
+        if browser.mode != "takeover" and source == "manual" \
+                and action != "screenshot":
+            raise AppServerError(
+                "manual driving needs takeover first, so "
+                "agent and human never fight over the "
+                "page", 409)
+        if action == "navigate":
+            validate_navigate_url(body.get("url"))
+        gate = self._browser_external_gate(body, action)
+        if gate is not None:
+            return gate
+        if action == "navigate":
+            result = browser.navigate(
+                body.get("url"), source=source)
+        elif action == "click":
+            result = browser.click(
+                selector=body.get("selector"),
+                text=body.get("text"), x=body.get("x"),
+                y=body.get("y"), source=source)
+        elif action == "type":
+            result = browser.type_text(
+                body.get("text"),
+                selector=body.get("selector"),
+                submit=bool(body.get("submit")),
+                source=source)
+        else:
+            result = browser.screenshot(source=source)
+        self._emit(
+            "browser.action",
+            f"Browser {action} by {source}: "
+            f"{(result.get('title') or result.get('url') or '')[:80]}")
+        return {"browser": self.browser_status(),
+                "result": result}
+
+    # -- keyless voice (experimental) ----------------------
+    def voice_status(self):
+        status = self._voice.status(probe=True)
+        status["experimental_on"] = bool(self.settings.get(
+            "experimental_voice_control"))
+        status["voice_replies"] = bool(
+            self.settings.get("voice_replies"))
+        return status
+
+    def _require_voice_on(self):
+        if not self.settings.get(
+                "experimental_voice_control"):
+            raise AppServerError(
+                "experimental voice control is OFF "
+                "(default); turn it on in Settings after "
+                "reading the warning", 403)
+
+    def voice_tts(self, body):
+        if not isinstance(body, dict):
+            raise AppServerError(
+                "voice body must be an object", 400)
+        self._require_voice_on()
+        if body.get("plan"):
+            return self._voice.tts_plan(body.get("text"))
+        if body.get("stream"):
+            result = self._voice.synthesize_chunks(
+                body.get("text"),
+                speaker=body.get("speaker") or "voice-1")
+            self._emit(
+                "voice.action",
+                f"Voice reply chunked keyless locally "
+                f"({len(result['chunks'])}/"
+                f"{result['chunk_count']} chunks, first "
+                f"audio {result['first_audio_ms']}ms)")
+            return result
+        result = self._voice.synthesize(
+            body.get("text"),
+            speaker=body.get("speaker") or "voice-1")
+        self._emit(
+            "voice.action",
+            f"Voice reply spoken keyless locally "
+            f"({result['speaker']}, "
+            f"{result['duration_s']}s, "
+            f"{result['latency_ms']}ms)")
+        return result
+
+    def voice_stt(self, body):
+        if not isinstance(body, dict):
+            raise AppServerError(
+                "voice body must be an object", 400)
+        self._require_voice_on()
+        result = self._voice.transcribe(
+            body.get("audio_base64"), mime=body.get("mime"),
+            language=body.get("language"))  # None=auto
+        self._emit(
+            "voice.action",
+            f"Voice input transcribed keyless locally "
+            f"({result['audio_duration_s']}s audio, "
+            f"{result['latency_ms']}ms)")
+        return result
+
+    def voice_barge_in(self, body):
+        self._require_voice_on()
+        result = self._voice.barge_in()
+        self._emit("voice.action",
+                   "Voice barge-in: TTS cancelled, listening")
+        return result
+
+    def voice_cancel(self, body):
+        self._require_voice_on()
+        return self._voice.cancel_voice()
+
+    def experimental_status(self):
+        providers = {
+            "computer_use": {
+                "available": False, "provider": None,
+                "reason": "no computer-use provider bundled "
+                          "in this build"},
+            "voice_control": self._voice_provider(),
+            "screen_watch": {
+                "available": False, "provider": None,
+                "reason": "no screen-capture provider bundled "
+                          "in this build"},
+            "browser_control": self._browser_provider(),
+        }
+        features = {}
+        for name, (key, warning) in self._EXPERIMENTAL.items():
+            opt_in = bool(self.settings.get(key))
+            provider = providers[name]
+            # Voice is effective through the browser client
+            # even without a server provider; the UI confirms
+            # speechSynthesis presence before speaking.
+            client_voice = name == "voice_control"
+            effective = opt_in and (
+                provider["available"] or client_voice)
+            features[name] = {
+                "setting": key, "opt_in": opt_in,
+                "default": False, "warning": warning,
+                "provider_available": provider["available"],
+                "provider": provider.get("provider"),
+                "effective": effective,
+                "reason": ("" if effective else
+                           "opt-in is OFF (default); "
+                           + provider["reason"]
+                           if not opt_in
+                           else provider["reason"])}
+        return {"features": features,
+                "voice_replies": bool(
+                    self.settings.get("voice_replies")),
+                "label": "Experimental features are born OFF. "
+                         "Opt-in is recorded; effective state "
+                         "also needs a real provider, shown "
+                         "per feature. Turning off stops it "
+                         "immediately."}
+
+    # -- real surfaces: artifacts/feed/ideas/goals -------------
+    def _surface_stores(self):
+        if self._surfaces is None:
+            with self._surfaces_lock:
+                if self._surfaces is None:
+                    from mothership_proactive import (
+                        ProactiveEngine)
+                    from mothership_v050.citations import (
+                        TrustedSourceRegistry)
+                    from mothership_v050.surfaces import (
+                        ArtifactRegistry)
+                    from mothership_v057.feed import FeedStore
+                    from mothership_v057.ideas import IdeaStore
+                    registry = TrustedSourceRegistry(
+                        self.home / "trusted-sources.json")
+                    self._surfaces = {
+                        "registry": registry,
+                        "artifacts": ArtifactRegistry(
+                            self.home / "artifacts.json"),
+                        "feed": FeedStore(
+                            self.home / "feed.json",
+                            trusted_registry=registry),
+                        "ideas": IdeaStore(
+                            self.home / "ideas.json"),
+                        "proactive": ProactiveEngine(
+                            self.home / "proactive",
+                            trusted_registry=registry),
+                    }
+        return self._surfaces
+
+    def _stamp(self, scope, payload, target=None):
+        return mint_human_stamp(scope, target=target,
+                                payload=payload)
+
+    def _pin_citation(self, source_text, quote):
+        """Pin a human-supplied source and cite it verbatim.
+
+        Same remedy as CLI pin-source: the human at this
+        machine pins the exact text hash, then the quote must
+        appear verbatim. Labelled user-pinned, not external
+        proof.
+        """
+        import hashlib
+        from mothership_v050.citations import (
+            register_stamp_payload)
+        from mothership_v050.firewall import normalize_key
+        if not isinstance(source_text, str) \
+                or len(source_text.strip()) < 8 \
+                or len(source_text) > 200_000:
+            raise SettingsError(
+                "evidence source text is required "
+                "(8..200000 chars)")
+        if not isinstance(quote, str) \
+                or len(quote.strip()) < 8:
+            raise SettingsError(
+                "evidence quote is required (min 8 chars, "
+                "verbatim from the source text)")
+        text = source_text.strip()
+        digest = hashlib.sha256(text.encode()).hexdigest()
+        ref = normalize_key(f"user-pinned-{digest[:16]}")
+        stores = self._surface_stores()
+        stores["registry"].register(
+            ref, source_text=text, registered_by="human",
+            provenance=self._stamp(
+                "citations", register_stamp_payload(
+                    ref, digest, "human"), target=ref))
+        return {"source_ref": ref, "quote": quote.strip(),
+                "source_text": text}
+
+    def surfaces_state(self):
+        stores = self._surface_stores()
+        artifacts = []
+        for item in stores["artifacts"].list()[-50:]:
+            check = stores["artifacts"].verify(item["id"])
+            artifacts.append({
+                "id": item["id"], "title": item["title"],
+                "path": item["path"], "sha256": item["sha256"],
+                "size": item["size"],
+                "registered_at": item["registered_at"],
+                "verified": bool(check.get("ok")),
+                "verify_reason": check.get("reason", "")})
+        feed = stores["feed"]
+        config = feed.config(provenance=self._stamp(
+            "feed", {"action": "config"}))
+        units = feed.units(
+            status="published",
+            provenance=self._stamp(
+                "feed", {"action": "units",
+                         "status": "published"}))
+        ideas = stores["ideas"].list(
+            status=None,
+            provenance=self._stamp(
+                "ideas", {"action": "list", "status": None}))
+        engine = stores["proactive"]
+        goals = engine.goals.list()
+        return {
+            "artifacts": artifacts,
+            "feed": {
+                "config": config, "due": feed.due(),
+                "units": [{
+                    "id": u["id"], "title": u["title"],
+                    "body": u["body"], "topics": u["topics"],
+                    "published_at": u["published_at"],
+                    "citations": u.get("citations") or []}
+                    for u in units[-50:]],
+                "label": "Real FeedStore on this machine. "
+                         "Units enter only with verbatim "
+                         "citations against a human-pinned "
+                         "source; no generator daemon "
+                         "fabricates editions."},
+            "ideas": [{
+                "id": i["id"], "title": i["title"],
+                "summary": i["summary"], "source": i["source"],
+                "status": i["status"],
+                "saved_at": i["saved_at"]} for i in ideas[-100:]],
+            "goals": {
+                "items": goals[-100:],
+                "summary": engine.goals.summary(),
+                "signals": engine.goals.scan()},
+            "proactive": self.proactive_status(),
+            "experimental": self.experimental_status(),
+        }
+
+    def surface_action(self, body):
+        if not isinstance(body, dict):
+            raise SettingsError("surface body must be an object")
+        action = body.get("action")
+        stores = self._surface_stores()
+        result = None
+        if action == "artifact_register":
+            title = body.get("title")
+            path = body.get("path")
+            if not isinstance(path, str) or not path.strip():
+                raise SettingsError("artifact path is required")
+            name = pathlib.Path(path).name.lower()
+            if name.startswith(".env") or name in (
+                    "vault.json", "vault.key",
+                    "settings.json") or name.endswith(
+                        (".key", ".pem")):
+                raise SettingsError(
+                    "refusing to register a secret-shaped "
+                    "file as an artifact")
+            result = stores["artifacts"].register(
+                title, path.strip(),
+                provenance=self._stamp(
+                    "artifacts",
+                    {"action": "register",
+                     "title": str(title or "").strip()},
+                    target=str(title or "").strip()))
+        elif action == "artifact_verify":
+            result = stores["artifacts"].verify(
+                body.get("id"))
+        elif action == "idea_save":
+            import hashlib
+            title = str(body.get("title") or "").strip()
+            result = stores["ideas"].save(
+                title, body.get("summary"), source="human",
+                provenance=self._stamp(
+                    "ideas",
+                    {"action": "save",
+                     "title_sha256": hashlib.sha256(
+                         title.encode()).hexdigest()}))
+        elif action in ("idea_act", "idea_dismiss"):
+            verb = "act" if action == "idea_act" else "dismiss"
+            result = getattr(stores["ideas"], verb)(
+                body.get("id"),
+                provenance=self._stamp(
+                    "ideas", {"action": verb},
+                    target=body.get("id")))
+        elif action == "goal_create":
+            citation = self._pin_citation(
+                body.get("evidence_source"),
+                body.get("evidence_quote"))
+            due = body.get("due_at")
+            if due is not None and (
+                    not isinstance(due, (int, float))
+                    or isinstance(due, bool)):
+                raise SettingsError(
+                    "due_at must be epoch seconds or null")
+            result = stores["proactive"].goals.create(
+                body.get("kind") or "goal", body.get("title"),
+                [citation], due_at=due)
+        elif action == "goal_progress":
+            citation = self._pin_citation(
+                body.get("evidence_source"),
+                body.get("evidence_quote"))
+            result = stores["proactive"].goals.log_progress(
+                body.get("id"), body.get("note"), [citation])
+        elif action == "goal_complete":
+            citation = self._pin_citation(
+                body.get("evidence_source"),
+                body.get("evidence_quote"))
+            result = stores["proactive"].goals.complete(
+                body.get("id"), [citation])
+        elif action == "goal_cancel":
+            result = stores["proactive"].goals.cancel(
+                body.get("id"), body.get("reason"))
+        elif action == "feed_prompt":
+            topics = body.get("topics") or []
+            if isinstance(topics, str):
+                topics = [t.strip() for t in topics.split(",")
+                          if t.strip()]
+            interval = body.get("interval_seconds") or 86400
+            if not isinstance(interval, (int, float)) \
+                    or isinstance(interval, bool):
+                raise SettingsError(
+                    "interval_seconds must be a number")
+            prompt = str(body.get("prompt") or "").strip()
+            import hashlib
+            result = stores["feed"].set_prompt(
+                prompt, topics=topics,
+                interval_seconds=float(interval),
+                provenance=self._stamp(
+                    "feed",
+                    {"action": "set_prompt",
+                     "prompt_sha256": hashlib.sha256(
+                         prompt.encode()).hexdigest(),
+                     "topics": topics,
+                     "interval_seconds": float(interval),
+                     "daily_utc": None}))
+        elif action == "feed_publish":
+            import hashlib
+            title = str(body.get("title") or "").strip()
+            text = str(body.get("body") or "").strip()
+            topics = body.get("topics") or []
+            if isinstance(topics, str):
+                topics = [t.strip() for t in topics.split(",")
+                          if t.strip()]
+            citation = self._pin_citation(
+                body.get("evidence_source"),
+                body.get("evidence_quote"))
+            result = stores["feed"].publish(
+                title, text, [citation], topics=topics,
+                provenance=self._stamp(
+                    "feed_publish",
+                    {"action": "publish", "title": title,
+                     "body_sha256": hashlib.sha256(
+                         text.encode()).hexdigest(),
+                     "topics": topics,
+                     "status": "published"}))
+        elif action == "feed_archive":
+            result = stores["feed"].archive(
+                body.get("id"),
+                provenance=self._stamp(
+                    "feed", {"action": "archive"},
+                    target=body.get("id")))
+        else:
+            raise SettingsError(
+                f"unknown surface action {action!r}")
+        self._emit("surface.changed",
+                   f"Surface action: {action}")
+        return {"action": action, "result": result,
+                "surfaces": self.surfaces_state()}
+
+    # -- proactive daemon (tick loop, anti-spam) ----------------
+    def proactive_status(self):
+        state = dict(self._proactive_state)
+        state["enabled"] = bool(
+            self.settings.get("proactive_daemon"))
+        state["daemon_running"] = bool(
+            self._proactive_thread
+            and self._proactive_thread.is_alive())
+        return state
+
+    def proactive_tick(self, manual=False):
+        """One engine tick. Anti-spam: the engine itself is
+        delta-only with notification budgets; here an event is
+        emitted only when the signal fingerprint changes, and
+        goal signals route through the notification gate
+        (dedup/quiet/budget) instead of shouting every tick.
+        Nothing is sent anywhere: no channel is wired, the
+        report lands in the UI event stream only."""
+        engine = self._surface_stores()["proactive"]
+        report = engine.tick(notify_goal_signals=True)
+        signals = report.get("goal_signals") or []
+        deltas = sum(len(report.get(key) or []) for key in (
+            "heartbeat_deltas", "cron_records", "file_deltas",
+            "board_deltas", "notifications_released"))
+        fingerprint = json.dumps(
+            {"signals": [(s["kind"], s["item_id"])
+                         for s in signals],
+             "deltas": deltas,
+             "errors": sorted(report.get("errors") or {})},
+            sort_keys=True)
+        changed = fingerprint != self._proactive_fingerprint
+        self._proactive_fingerprint = fingerprint
+        self._proactive_state.update(
+            ticks=self._proactive_state["ticks"] + 1,
+            last_tick_at=int(time.time()),
+            last_signals=len(signals),
+            last_error=(next(iter(
+                (report.get("errors") or {}).values()), None)))
+        if manual or (changed and (signals or deltas)):
+            self._emit(
+                "proactive.tick",
+                f"Proactive tick: {len(signals)} goal "
+                f"signal(s), {deltas} delta(s)"
+                + (" (manual)" if manual else ""))
+        return {"report": {
+                    "ts": report.get("ts"),
+                    "goal_signals": signals,
+                    "deltas": deltas,
+                    "digest_due": report.get("digest_due"),
+                    "errors": report.get("errors") or {}},
+                "status": self.proactive_status()}
+
+    def start_proactive_daemon(self, interval_seconds=60):
+        if self._proactive_thread \
+                and self._proactive_thread.is_alive():
+            return self.proactive_status()
+        interval = max(15, int(interval_seconds))
+        self._proactive_stop.clear()
+        self._proactive_state.update(
+            running=True, interval_seconds=interval,
+            label="daemon ticking locally (delta-only, "
+                  "anti-spam gate; sends nothing anywhere)")
+
+        def loop():
+            while not self._proactive_stop.wait(interval):
+                try:
+                    if self.settings.get("proactive_daemon"):
+                        self.proactive_tick()
+                except Exception as exc:  # daemon must survive
+                    self._proactive_state["last_error"] = \
+                        f"{type(exc).__name__}: {exc}"[:200]
+
+        self._proactive_thread = threading.Thread(
+            target=loop, daemon=True,
+            name="mothership-proactive")
+        self._proactive_thread.start()
+        return self.proactive_status()
+
+    def stop_proactive_daemon(self):
+        self._proactive_stop.set()
+        self._proactive_state["running"] = False
+        return self.proactive_status()
+
+    def live_state(self):
+        """Real current state for the dynamic UI.
+
+        No run engine is wired to this server, so run/roles
+        honestly report idle; role last-activity and the
+        blackboard are derived from recorded events, granted
+        connector consent, vault key names, and saved
+        settings -- all real, none simulated.
+        """
+        self._expire_decisions()
+        settings = self.get_settings()
+        with self._event_lock:
+            events = [dict(e) for e in self._events]
+            seq = self._seq
+            decisions = [self._decision_view(r) for r in
+                         self._decisions.values()
+                         if r["status"] == "pending"]
+            approval_history = [self._decision_view(r) for r in
+                                sorted(self._decisions.values(),
+                                       key=lambda r: r["created_at"],
+                                       reverse=True)][:50]
+        roles = []
+        for name in ROLES:
+            last = next((e for e in reversed(events)
+                         if e["role"] == name), None)
+            roles.append({
+                "name": name, "status": "idle",
+                "last_seq": last["seq"] if last else 0,
+                "last_summary": last["summary"] if last else
+                "no recorded activity yet",
+                "last_at": last["at"] if last else None})
+        board = []
+        for card in settings["connectors"]:
+            if card.get("enabled"):
+                granted = ", ".join(
+                    card.get("granted_scopes") or []) or "none"
+                board.append({
+                    "key": f"connector.{card['name']}.enabled",
+                    "value": f"enabled; granted scopes: {granted}",
+                    "evidence": f"Granted scopes: {granted} "
+                                f"for {card['name']} "
+                                "(consent recorded on this "
+                                "machine; loopback-proven, "
+                                "live held)",
+                    "source": "connector consent record"})
+        for name in settings["vault_keys"]:
+            board.append({
+                "key": f"vault.{name}", "value": "key stored",
+                "evidence": f"Vault holds a key named {name}; "
+                            "the value is never returned by "
+                            "this server.",
+                "source": "vault name list"})
+        for card in settings["cards"]:
+            value = card.get("value")
+            shown = (", ".join(value) if isinstance(value, list)
+                     else str(value))
+            board.append({
+                "key": f"setting.{card['key']}", "value": shown,
+                "evidence": f"Saved setting {card['key']} = "
+                            f"{shown} (stored on this machine)",
+                "source": "settings store"})
+        return {"ok": True, "app": "NeuGI MotherShip",
+                "version": __version__, "seq": seq,
+                "wiring": "loopback-proven; live held",
+                "run": {"status": "idle",
+                        "detail": "No run is in progress on "
+                                  "this server."},
+                "roles": roles,
+                "blackboard": board[:50],
+                "decisions": decisions[:20],
+                "approval_history": approval_history,
+                "recent_events": events[-20:]}
+
+    # -- workspace editor stage -------------------------------
+    def _require_workspace(self):
+        if self.workspace is None:
+            raise WorkspaceError(
+                "no workspace is open on this server; restart "
+                "with: neugi-mothership app --workspace <dir>",
+                status=409)
+        return self.workspace
+
+    def ws_status(self):
+        if self.workspace is None:
+            return {"open": False,
+                    "detail": "No workspace open. Start with "
+                              "app --workspace <dir>.",
+                    "debugger": debugger_status()}
+        from mothership_workspace.sandbox import isolation_status
+        return {"open": True,
+                "root_name": self.workspace.root.name,
+                "editor": "loopback web workspace; not a "
+                          "native IDE",
+                "isolation": isolation_status(),
+                "terminal": "allowlist + single-use approval; "
+                            "no free-form shell; approved code "
+                            "fenced by bubblewrap when proven, "
+                            "else labelled policy-only",
+                "lsp": "Python only (stdio server + this "
+                       "bridge); cross-file definition, "
+                       "references and diagnostics inside "
+                       "the confined workspace, symbols, "
+                       "hover, completion",
+                "debugger": debugger_status()}
+
+    def ws_tree(self, relpath=""):
+        return self._require_workspace().tree(relpath or "")
+
+    def ws_read(self, relpath):
+        return self._require_workspace().read_file(relpath)
+
+    def ws_write(self, relpath, text, base_sha256=None):
+        result = self._require_workspace().write_file(
+            relpath, text, base_sha256=base_sha256)
+        self._emit("workspace.saved",
+                   f"Editor saved {result['path']} "
+                   f"({result['size']} bytes)")
+        return result
+
+    def ws_terminal_run(self, command, approval_id=None):
+        self._require_workspace()
+        result = self.ws_terminal.run(command, approval_id)
+        if result.get("status") == "ran":
+            self._emit(
+                "workspace.terminal",
+                "Terminal ran: "
+                + " ".join(result["argv"])[:160])
+        return result
+
+    def ws_terminal_reject(self, approval_id):
+        self._require_workspace()
+        return self.ws_terminal.reject(approval_id)
+
+    def ws_lsp_message(self, message):
+        self._require_workspace()
+        if not isinstance(message, dict):
+            raise WorkspaceError(
+                "LSP message must be a JSON-RPC object")
+        params = message.get("params") or {}
+        if isinstance(params, dict):
+            doc = params.get("textDocument") or {}
+            uri = doc.get("uri") if isinstance(doc, dict) \
+                else None
+            if isinstance(uri, str) and uri:
+                if not uri.startswith("workspace:///"):
+                    raise WorkspaceError(
+                        "LSP documents must use "
+                        "workspace:///<path> inside the "
+                        "confined root", status=403)
+                # Confinement + secret-name check; the file
+                # need not exist yet (unsaved buffer).
+                # Percent-decoding first: %2e%2e%2f must not
+                # smuggle an escape past the resolver.
+                self.workspace._resolve(unquote(
+                    uri[len("workspace:///"):]))
+            text = doc.get("text") if isinstance(doc, dict) \
+                else None
+            if isinstance(text, str) and \
+                    len(text.encode("utf-8")) > 512 * 1024:
+                raise WorkspaceError(
+                    "document exceeds the editor size cap",
+                    status=413)
+        return {"messages": self.ws_lsp.handle(message)}
+
+    def ws_debug_snapshot(self, relpath, breakpoints,
+                          approval_id=None):
+        self._require_workspace()
+        result = self.ws_debugger.run(
+            relpath, breakpoints, approval_id)
+        if result.get("status") == "ran":
+            self._emit(
+                "workspace.debug",
+                f"Breakpoint snapshot ran {result['path']} "
+                f"({len(result['hits'])} hits)")
+        return result
+
+    def ws_debug_dap(self, message=None, poll=False):
+        """DAP bridge: one request in, messages out; with
+        poll=True, drain asynchronous events (stopped,
+        output, terminated). Launch stays approval-gated
+        through the terminal approval store."""
+        self._require_workspace()
+        if poll:
+            return {"messages": self.ws_dap.poll_events()}
+        if not isinstance(message, dict) or \
+                message.get("type") != "request":
+            raise WorkspaceError(
+                "DAP message must be a request object")
+        messages = self.ws_dap.handle(message)
+        for outgoing in messages:
+            if outgoing.get("type") == "response" and \
+                    outgoing.get("command") == "launch" and \
+                    outgoing.get("success"):
+                self._emit(
+                    "workspace.debug",
+                    "DAP debug session launched "
+                    "(approval-gated, confined)")
+        return {"messages": messages}
+
+    def ws_research(self, query):
+        """Researcher mode: keyless cited search, explicit
+        user query only, gated by the web_search setting.
+        Results are untrusted data with provider failures
+        recorded, never fabricated."""
+        self._require_workspace()
+        if not isinstance(query, str) or len(query.strip()) < 2:
+            raise WorkspaceError("research query is too short")
+        if len(query) > 300:
+            raise WorkspaceError("research query is too long")
+        if not self.settings.get("web_search"):
+            raise WorkspaceError(
+                "web search is off in Settings; no research "
+                "egress happened", status=403)
+        from web_research import WebResearch, WebResearchError
+        try:
+            result = WebResearch(
+                transport=self._research_transport).search(
+                    query.strip(), limit=8)
+        except WebResearchError as exc:
+            raise WorkspaceError(str(exc))
+        self._emit("workspace.research",
+                   "Researcher searched: "
+                   + query.strip()[:120])
+        return result
+
+    def static_path(self, url_path):
+        rel = unquote(url_path).lstrip("/")
+        if rel in ("", "app", "app.html"):
+            rel = "app.html"
+        if "\\" in rel or "\x00" in rel:
+            return None
+        candidate = (self.ui_dir / rel)
+        try:
+            resolved = candidate.resolve()
+            base = self.ui_dir.resolve()
+        except OSError:
+            return None
+        if base not in resolved.parents and resolved != base:
+            return None
+        if resolved.suffix.lower() not in _STATIC_EXT:
+            return None
+        if candidate.is_symlink() or not resolved.is_file():
+            return None
+        return resolved
+
+
+def make_server(app, port=0):
+    class Handler(BaseHTTPRequestHandler):
+        timeout = 10
+        server_version = "NeuGI-MotherShip"
+        sys_version = ""
+
+        def log_message(self, *args):
+            # Never log tokens/keys; opt-in debug only.
+            if os.environ.get("NEUGI_APP_DEBUG"):
+                BaseHTTPRequestHandler.log_message(
+                    self, *args)
+
+        def _send(self, code, body, ctype="application/json"):
+            if isinstance(body, (dict, list)):
+                raw = json.dumps(body).encode()
+            else:
+                raw = body
+            self.close_connection = True
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(raw)))
+            self.send_header("Connection", "close")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("X-Frame-Options", "DENY")
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def _send_sse(self, events):
+            # Chat streaming: one SSE frame per event, flushed
+            # as produced so the UI renders token by token.
+            self.close_connection = True
+            try:
+                self.connection.settimeout(130)
+            except OSError:
+                pass
+            self.send_response(200)
+            self.send_header("Content-Type",
+                             "text/event-stream")
+            self.send_header("Connection", "close")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("X-Frame-Options", "DENY")
+            self.end_headers()
+            try:
+                for event in events:
+                    frame = ("event: " + event["type"] + "\n"
+                             "data: "
+                             + json.dumps(event) + "\n\n")
+                    self.wfile.write(frame.encode())
+                    self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError,
+                    OSError):
+                # User closed the tab mid-stream; the turn is
+                # over, nothing to report to a gone client.
+                return
+            finally:
+                # Stop/disconnect must close the event
+                # generator now (which closes the transport
+                # iterator), not whenever GC gets to it.
+                close = getattr(events, "close", None)
+                if callable(close):
+                    close()
+
+        def _guard(self):
+            # Duplicate framing/auth headers + chunked TE:
+            # refuse the ambiguity a front proxy could frame
+            # differently (v0.6.7 lane A, webhook parity).
+            counts = {}
+            for _name in self.headers.keys():
+                counts[_name.lower()] = \
+                    counts.get(_name.lower(), 0) + 1
+            if any(counts.get(_n, 0) > 1 for _n in (
+                    "content-length", "content-type",
+                    "transfer-encoding", "host", "origin",
+                    "x-neugi-token")):
+                self._send(400, {"error": "duplicate header"})
+                return False
+            if self.headers.get("Transfer-Encoding"):
+                self._send(400, {
+                    "error": "transfer encoding refused"})
+                return False
+            port = self.server.server_address[1]
+            if not _host_ok(self.headers.get("Host"), port):
+                self._send(400, {"error": "bad host"})
+                return False
+            if not _origin_ok(self.headers.get("Origin"), port):
+                self._send(403, {"error": "bad origin"})
+                return False
+            return True
+
+        def _authed(self):
+            given = self.headers.get("X-Neugi-Token") or ""
+            # Bytes compare: a non-ASCII token crashed
+            # compare_digest(str, str) (v0.6.7 lane A).
+            return hmac.compare_digest(
+                given.encode("utf-8", "surrogatepass"),
+                app.token.encode("ascii"))
+
+        def do_GET(self):
+            if not self._guard():
+                return
+            parsed = urlparse(self.path)
+            path = parsed.path
+            if path.startswith("/api/"):
+                if not self._authed():
+                    return self._send(401, {"error": "token required"})
+                if path == "/api/health":
+                    return self._send(200, app.health())
+                if path == "/api/settings":
+                    return self._send(200, app.get_settings())
+                if path == "/api/approvals/rules":
+                    return self._send(200, app.approval_rules())
+                if path == "/api/composer":
+                    return self._send(200, app.composer_state())
+                if path == "/api/persona":
+                    return self._send(200, app.get_persona())
+                if path == "/api/surfaces":
+                    try:
+                        return self._send(
+                            200, app.surfaces_state())
+                    except (SettingsError, ValueError) as exc:
+                        return self._send(
+                            400, {"error": str(exc)})
+                if path == "/api/experimental":
+                    return self._send(
+                        200, app.experimental_status())
+                if path == "/api/proactive":
+                    return self._send(
+                        200, app.proactive_status())
+                if path == "/api/discuss":
+                    return self._send(
+                        200, app.discuss_state())
+                if path == "/api/fleet":
+                    return self._send(
+                        200, app.fleet_state())
+                if path == "/api/browser":
+                    return self._send(
+                        200, app.browser_status())
+                if path == "/api/voice":
+                    return self._send(
+                        200, app.voice_status())
+                if path.startswith("/api/ws/"):
+                    query = parse_qs(parsed.query)
+                    rel = (query.get("path") or [""])[0]
+                    try:
+                        if path == "/api/ws/status":
+                            return self._send(
+                                200, app.ws_status())
+                        if path == "/api/ws/tree":
+                            return self._send(
+                                200, app.ws_tree(rel))
+                        if path == "/api/ws/file":
+                            return self._send(
+                                200, app.ws_read(rel))
+                        if path == "/api/ws/debug/status":
+                            app._require_workspace()
+                            return self._send(
+                                200, debugger_status())
+                    except WorkspaceError as exc:
+                        return self._send(
+                            exc.status, {"error": str(exc)})
+                    return self._send(
+                        404, {"error": "unknown api"})
+                if path in ("/api/state", "/api/events"):
+                    if not app._poll_budget_ok():
+                        return self._send(429, {
+                            "error": "polling too fast; slow down"})
+                    try:
+                        if path == "/api/state":
+                            return self._send(200, app.live_state())
+                        query = parse_qs(parsed.query)
+                        raw_since = (query.get("since") or ["0"])[0]
+                        if not (raw_since.isascii()
+                                and raw_since.isdigit()
+                                and len(raw_since) <= 12):
+                            return self._send(400, {
+                                "error": "since must be a "
+                                         "non-negative integer"})
+                        return self._send(200, app.events_since(
+                            int(raw_since)))
+                    except (SettingsError, ValueError) as exc:
+                        return self._send(400, {"error": str(exc)})
+                return self._send(404, {"error": "unknown api"})
+            target = app.static_path(path)
+            if target is None:
+                return self._send(404, {"error": "not found"})
+            ctype = mimetypes.guess_type(target.name)[0] \
+                or "application/octet-stream"
+            return self._send(200, target.read_bytes(), ctype)
+
+        def do_POST(self):
+            if not self._guard():
+                return
+            path = urlparse(self.path).path
+            if not path.startswith("/api/"):
+                return self._send(404, {"error": "not found"})
+            if not self._authed():
+                return self._send(401, {"error": "token required"})
+            length = (self.headers.get("Content-Length")
+                      or "").strip()
+            # ASCII digits only: int() accepted "+5"/"5_0".
+            if length and not (length.isascii()
+                               and length.isdigit()
+                               and len(length) <= 10):
+                return self._send(400, {"error": "bad length"})
+            size = int(length) if length else 0
+            cap = (9 * 1024 * 1024
+                   if path == "/api/voice/stt"
+                   else 256 * 1024
+                   if path in ("/api/browser",
+                               "/api/voice/tts")
+                   else MAX_BODY_WORKSPACE if path in (
+                       "/api/ws/file", "/api/ws/lsp")
+                   else MAX_BODY)
+            if size <= 0 or size > cap:
+                return self._send(413, {"error": "body size refused"})
+            raw = self.rfile.read(size)
+            try:
+                body = json.loads(raw)
+            except ValueError:
+                return self._send(400, {"error": "json required"})
+            if not isinstance(body, dict):
+                return self._send(400, {"error": "object required"})
+            try:
+                if path == "/api/chat":
+                    try:
+                        events = app.chat_events(body)
+                        # Pull the route event first so a
+                        # validation error is a clean 400 JSON,
+                        # not a half-open stream.
+                        first = next(events)
+                    except chat_transport.ChatError as exc:
+                        return self._send(400, {
+                            "error": str(exc),
+                            "code": exc.code})
+                    except StopIteration:
+                        return self._send(400, {
+                            "error": "chat produced no events",
+                            "code": "generic"})
+
+                    def chained():
+                        yield first
+                        yield from events
+                    return self._send_sse(chained())
+                if path == "/api/persona":
+                    return self._send(200, app.update_persona(
+                        body.get("fields") or body))
+                if path == "/api/surfaces":
+                    return self._send(
+                        200, app.surface_action(body))
+                if path == "/api/proactive/tick":
+                    return self._send(
+                        200, app.proactive_tick(manual=True))
+                if path == "/api/discuss":
+                    return self._send(
+                        200, app.discuss_turn(body))
+                if path == "/api/fleet":
+                    try:
+                        return self._send(
+                            200, app.fleet_action(body))
+                    except AppServerError as exc:
+                        return self._send(
+                            409, {"error": str(exc)})
+                if path == "/api/discuss/choose":
+                    try:
+                        return self._send(
+                            200, app.discuss_choose(body))
+                    except AppServerError as exc:
+                        return self._send(
+                            409, {"error": str(exc)})
+                if path in ("/api/browser",
+                            "/api/voice/tts",
+                            "/api/voice/stt",
+                            "/api/voice/barge-in",
+                            "/api/voice/cancel"):
+                    try:
+                        handler = {
+                            "/api/browser":
+                                app.browser_action,
+                            "/api/voice/tts": app.voice_tts,
+                            "/api/voice/stt": app.voice_stt,
+                            "/api/voice/barge-in":
+                                app.voice_barge_in,
+                            "/api/voice/cancel":
+                                app.voice_cancel,
+                        }[path]
+                        return self._send(
+                            200, handler(body))
+                    except (AppServerError, BrowserError,
+                            VoiceError) as exc:
+                        return self._send(
+                            getattr(exc, "status", 400),
+                            {"error": str(exc)})
+                if path == "/api/memory":
+                    return self._send(200, app.remember_memory(
+                        body))
+                if path == "/api/settings":
+                    return self._send(200, app.set_setting(
+                        body.get("key"), body.get("value")))
+                if path == "/api/vault/put":
+                    return self._send(200, app.put_key(
+                        body.get("name"), body.get("secret")))
+                if path == "/api/vault/revoke":
+                    return self._send(200, app.revoke_key(
+                        body.get("name")))
+                if path == "/api/connectors":
+                    return self._send(200, app.connector_action(
+                        body.get("name"), body.get("action"),
+                        body.get("scopes")))
+                if path == "/api/decisions":
+                    return self._send(200, app.create_decision(
+                        body.get("action"), body.get("detail"),
+                        body.get("scope"),
+                        connector=body.get("connector"),
+                        policy_action=body.get("policy_action"),
+                        risk=body.get("risk")))
+                if path.startswith("/api/ws/"):
+                    try:
+                        if path == "/api/ws/file":
+                            return self._send(200, app.ws_write(
+                                body.get("path"),
+                                body.get("text"),
+                                body.get("base_sha256")))
+                        if path == "/api/ws/terminal":
+                            return self._send(
+                                200, app.ws_terminal_run(
+                                    body.get("command"),
+                                    body.get("approval_id")))
+                        if path == "/api/ws/terminal/reject":
+                            return self._send(
+                                200, app.ws_terminal_reject(
+                                    body.get("approval_id")))
+                        if path == "/api/ws/lsp":
+                            return self._send(
+                                200, app.ws_lsp_message(
+                                    body.get("message")))
+                        if path == "/api/ws/research":
+                            return self._send(
+                                200, app.ws_research(
+                                    body.get("query")))
+                        if path == "/api/ws/debug/snapshot":
+                            return self._send(
+                                200, app.ws_debug_snapshot(
+                                    body.get("path"),
+                                    body.get("breakpoints"),
+                                    body.get("approval_id")))
+                        if path == "/api/ws/debug/dap":
+                            return self._send(
+                                200, app.ws_debug_dap(
+                                    body.get("message"),
+                                    poll=bool(
+                                        body.get("poll"))))
+                    except WorkspaceError as exc:
+                        return self._send(
+                            exc.status, {"error": str(exc)})
+                    return self._send(
+                        404, {"error": "unknown api"})
+                if path == "/api/approvals/revoke":
+                    return self._send(200, app.revoke_approval_rule(
+                        body.get("rule_id")))
+                if path == "/api/decisions/resolve":
+                    try:
+                        return self._send(200, app.resolve_decision(
+                            body.get("id"), body.get("verdict")))
+                    except AppServerError as exc:
+                        return self._send(409, {"error": str(exc)})
+            except (SettingsError, AuthorityError, TypeError,
+                    ValueError) as exc:
+                # Malformed field types used to crash the
+                # handler thread with no JSON reply (audit
+                # B6); a malformed card gets a 400.
+                return self._send(400, {"error": str(exc)})
+            return self._send(404, {"error": "unknown api"})
+
+    server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    server.daemon_threads = True
+    return server
+
+
+def serve(home, port=8766, seconds=None, workspace_root=None):
+    if not isinstance(port, int) or isinstance(port, bool) \
+            or not 0 <= port <= 65535:
+        raise AppServerError(
+            f"port {port!r} is not usable; pick a port "
+            "between 0 and 65535")
+    app = MotherShipApp(home, workspace_root=workspace_root)
+    app.start_proactive_daemon()
+    server = make_server(app, port=port)
+    bound = server.server_address[1]
+    print(f"NeuGI MotherShip v{__version__} app: "
+          f"http://127.0.0.1:{bound}/app.html", flush=True)
+    print(f"Local token (paste once in Settings): {app.token}",
+          flush=True)
+    print("Loopback only. Settings persist, keys go to the "
+          "vault and are never shown. Ctrl-C stops.", flush=True)
+    if app.workspace is not None:
+        print(f"Workspace editor (confined to "
+              f"{app.workspace.root}): "
+              f"http://127.0.0.1:{bound}/editor.html",
+              flush=True)
+    try:
+        if seconds:
+            timer = threading.Timer(seconds, server.shutdown)
+            timer.daemon = True
+            timer.start()
+        server.serve_forever(poll_interval=0.2)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        app.stop_proactive_daemon()
+        app._browser.close(source="manual")
+        app._voice.stop()
+        server.server_close()
+    return 0

@@ -132,11 +132,12 @@ matters: whole-project reasoning in a single pass.
 
 ## Source
 
-The full source ships in the release archive
+The full source is in this repository: the harness, Snap reflex
+layer, Wingman and Drone lanes, UI, installer, and examples.
+The same source ships in the v0.9.3 release archive
 (`mothership-v0.9.3.tar.xz` for Linux/macOS,
 `mothership-v0.9.3-windows.zip` for Windows), checksum-pinned and
-verified by the installer file by file. This repository carries the
-installer, documentation, and release assets.
+verified by the installer file by file.
 
 ## Security
 

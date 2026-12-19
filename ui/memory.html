@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<link rel="icon" href="favicon.ico" sizes="any">
+<link rel="icon" type="image/png" sizes="32x32" href="neugi-mothership-icon-32.png">
+<link rel="icon" type="image/png" sizes="16x16" href="neugi-mothership-icon-16.png">
+<link rel="apple-touch-icon" sizes="180x180" href="neugi-mothership-icon-180.png">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#ff7a1a">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-nytPmP+t3v1RGLzJ1wnGwd7CcjUsY++Zu5cMqJYlqkA='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="styles.css">
+<title>NeuGI MotherShip, Memory Inspector</title>
+<meta name="description" content="Inspect MotherShip memories with their verbatim proof citations. Seed export (sample data, 2026-12-13), read-only, not your memories.">
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to main content</a>
+<header class="wrap page-head">
+  <div class="brand"><img class="header-logo" src="assets/mothership-header-64.png" srcset="assets/mothership-header-64.png 521w, assets/mothership-header-96.png 781w" sizes="(max-width:759px) 225px, 260px" alt="MotherShip" width="521" height="64" decoding="async"><div><h1 class="sr-only">NeuGI MotherShip</h1>
+  <p class="subtitle">a proof-carrying mothership powered by SubQ Savant + Snap reflex · v0.9.3</p></div></div>
+  <nav class="site-nav" aria-label="MotherShip surfaces"><a href="index.html">Overview</a><a href="app.html">App</a><a href="feed.html">Feed</a><a href="workspace.html">Workspace IDE</a><a href="inspector.html">Evidence inspector</a><a href="memory.html" aria-current="page">Memory</a><a href="meter.html">Meter</a><a href="v050.html">Measured leaps</a></nav>
+</header>
+<main class="wrap" id="main" tabindex="-1">
+  <h2>Memory inspector</h2>
+  <p><span class="eyebrow-demo">Exported data, Seed export (sample data, exported 2026-12-13), not your memories; read-only. Your live memories are recalled in the App chat and saved via the connected local app, not on this recorded page.</span></p>
+  <p class="lede">Every memory carries verbatim proof. Tap a memory to
+  inspect its citation, origin session and lifecycle state. Superseded
+  and archived memories stay visible and labelled, nothing is silently
+  overwritten or deleted.</p>
+  <section id="summary" aria-labelledby="summary-title">
+    <h3 id="summary-title">Audit summary</h3>
+    <div id="summary-body" aria-live="polite"></div>
+  </section>
+  <div class="toolbar" role="group" aria-label="Memory filters">
+    <button type="button" data-status-filter="all" aria-pressed="true">All</button>
+    <button type="button" data-status-filter="active" aria-pressed="false">Active</button>
+    <button type="button" data-status-filter="superseded" aria-pressed="false">Superseded</button>
+    <button type="button" data-status-filter="archived" aria-pressed="false">Archived</button>
+    <label class="search-label">Search
+      <input id="memory-search" type="search" placeholder="claim text…"
+             aria-label="Search memories">
+    </label>
+  </div>
+  <section aria-labelledby="memories-title">
+    <h3 id="memories-title">Memories</h3>
+    <div id="memories" class="card-list"></div>
+  </section>
+  <section id="proof" class="detail" aria-live="polite"
+           aria-labelledby="proof-title">
+    <h3 id="proof-title">Proof</h3>
+    <p class="hint">Select a memory to see its verbatim citation.</p>
+  </section>
+  <details>
+    <summary>Advanced: refresh this export</summary>
+    <p class="hint">Generate fresh data with
+    <code>neugi-mothership memory export --format ui --out ui/memory-data.js</code>.
+    You never need this to read the page.</p>
+  </details>
+</main>
+<noscript><p class="wrap label-note">This inspector needs JavaScript to show the exported memories. Nothing is sent anywhere.</p></noscript>
+<script src="memory-data.js"></script>
+<script>
+(function () {
+  "use strict";
+  var data = window.NEUGI_MEMORY || {memories: [], audit: {}};
+  var memories = Array.isArray(data.memories) ? data.memories : [];
+  var summary = document.getElementById("summary-body");
+  var list = document.getElementById("memories");
+  var proof = document.getElementById("proof");
+  var search = document.getElementById("memory-search");
+  var filter = "all", selected = null;
+  function el(tag, text, cls) {
+    var node = document.createElement(tag);
+    if (cls) node.className = cls;
+    node.textContent = text == null ? "" : String(text);
+    return node;
+  }
+  var counts = (data.audit && data.audit.counts) || {};
+  summary.appendChild(el("p",
+    "Exported " + (data.exported_at || "date unknown") +
+    " · audit " + (data.audit && data.audit.ok ? "passed" : "not passed / unknown") +
+    " · active " + (counts.active || 0) +
+    " · superseded " + (counts.superseded || 0) +
+    " · archived " + (counts.archived || 0) +
+    ". This page only displays the export; it cannot edit memory."));
+  function showProof(mem) {
+    selected = mem;
+    proof.textContent = "";
+    proof.appendChild(el("h3", "Proof"));
+    proof.appendChild(el("p", mem.claim));
+    proof.appendChild(el("p",
+      "Origin session " + (mem.session_id || "unknown") +
+      " · stored " + (mem.created_iso || "unknown") +
+      " · status " + (mem.status || "unknown") +
+      (mem.superseded_by ? " · superseded by " + mem.superseded_by : "") +
+      (mem.supersedes ? " · supersedes " + mem.supersedes : ""), "hint"));
+    var citations = Array.isArray(mem.citations) ? mem.citations : [];
+    if (!citations.length)
+      proof.appendChild(el("p",
+        "No citation in this export, treat this memory as unverified."));
+    citations.forEach(function (cit) {
+      proof.appendChild(el("blockquote", cit.quote || ""));
+      var sha = typeof cit.quote_sha256 === "string"
+        ? cit.quote_sha256.slice(0, 16) + "…" : "unknown";
+      proof.appendChild(el("p",
+        "Source: " + (cit.source_ref || "unknown") +
+        " · quote sha256 " + sha, "hint"));
+    });
+    render();
+  }
+  function render() {
+    // Rebuilding the list drops focus to <body> (C-22):
+    // remember the focused memory and restore it after render.
+    var focused = document.activeElement;
+    var focusIndex = focused && list.contains(focused)
+      ? focused.dataset.memoryIndex : null;
+    list.textContent = "";
+    var q = search.value.trim().toLowerCase();
+    var visible = memories.filter(function (mem) {
+      if (filter !== "all" && mem.status !== filter) return false;
+      return !q || String(mem.claim || "").toLowerCase().indexOf(q) !== -1;
+    });
+    if (!visible.length) {
+      list.appendChild(el("p", memories.length
+        ? "No memories match. Clear the search or pick another filter."
+        : "No memories exported yet.", "hint"));
+      return;
+    }
+    visible.forEach(function (mem, index) {
+      var button = el("button",
+        "[" + (mem.status || "unknown") + "/" + (mem.kind || "memory") +
+        "] " + (mem.claim || "") +
+        (mem.decay_score != null ? " (decay " + mem.decay_score + ")" : ""));
+      button.type = "button";
+      button.dataset.memoryIndex = String(index);
+      button.setAttribute("aria-pressed",
+        mem === selected ? "true" : "false");
+      button.addEventListener("click", function () { showProof(mem); });
+      list.appendChild(button);
+    });
+    if (focusIndex != null) {
+      var target = list.querySelector(
+        '[data-memory-index="' + focusIndex + '"]');
+      if (target) target.focus({preventScroll: true});
+    }
+  }
+  document.querySelectorAll("[data-status-filter]").forEach(function (b) {
+    b.addEventListener("click", function () {
+      filter = b.getAttribute("data-status-filter");
+      document.querySelectorAll("[data-status-filter]").forEach(function (x) {
+        x.setAttribute("aria-pressed", x === b ? "true" : "false");
+      });
+      render();
+    });
+  });
+  search.addEventListener("input", render);
+  render();
+})();
+
+if("serviceWorker" in navigator&&location.protocol!=="file:")navigator.serviceWorker.register("sw.js").catch(function(){});
+</script>
+<footer class="wrap site-footer">
+  <p>NeuGI MotherShip v0.9.3, the model proposes, deterministic code disposes.</p>
+</footer>
+</body>
+</html>

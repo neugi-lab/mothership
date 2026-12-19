@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<link rel="icon" href="favicon.ico" sizes="any">
+<link rel="icon" type="image/png" sizes="32x32" href="neugi-mothership-icon-32.png">
+<link rel="icon" type="image/png" sizes="16x16" href="neugi-mothership-icon-16.png">
+<link rel="apple-touch-icon" sizes="180x180" href="neugi-mothership-icon-180.png">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#ff7a1a">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-AnaskTWpOsIaBIy0UPp4UpaRQBWI3d1mdMNDpyyqgcg='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NeuGI MotherShip, Your Feed</title>
+<meta name="description" content="Your personal feed, ideas, spaces and decision cards. NeuGI MotherShip v0.9.3 demo surface: sample content, nothing leaves this page.">
+<link rel="stylesheet" href="styles.css">
+<style>
+  .demo-banner{border-left:4px solid var(--warn);padding:10px 14px;background:var(--surface);border-radius:8px;color:var(--muted)}
+  .tabs{display:flex;flex-wrap:wrap;gap:10px;margin:18px 0}
+  .panel[hidden]{display:none}
+  .unit{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:18px;margin:0 0 14px}
+  .unit h3{margin:0 0 6px}
+  .proof{color:var(--muted);font-size:.9rem;border-left:3px solid var(--accent);padding-left:10px}
+  .row{display:flex;flex-wrap:wrap;gap:10px;margin-top:12px;align-items:center}
+  .seam{color:var(--warn);font-weight:700}
+  .result{color:var(--muted);min-height:1.4em}
+</style>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to main content</a>
+<header class="wrap page-head">
+  <div class="brand"><img class="header-logo" src="assets/mothership-header-64.png" srcset="assets/mothership-header-64.png 521w, assets/mothership-header-96.png 781w" sizes="(max-width:759px) 225px, 260px" alt="MotherShip" width="521" height="64" decoding="async"><div><h1>Your Feed</h1>
+  <p class="subtitle">a proof-carrying mothership powered by SubQ Savant + Snap reflex · v0.9.3</p></div></div>
+  <nav class="site-nav" aria-label="MotherShip surfaces"><a href="index.html">Overview</a><a href="app.html">App</a><a href="feed.html" aria-current="page">Feed</a><a href="workspace.html">Workspace IDE</a><a href="inspector.html">Evidence inspector</a><a href="memory.html">Memory</a><a href="meter.html">Meter</a><a href="v050.html">Measured leaps</a></nav>
+</header>
+<main class="wrap" id="main" tabindex="-1">
+  <p class="demo-banner" id="feed-banner"><strong>Demo surface.</strong> Sample
+  content until this page is served by the local app with a connected token
+  (connect in <a href="app.html">App</a> first): then Feed and Ideas below are
+  your real FeedStore/IdeaStore data from this machine. Decide/spaces/voice/
+  wallet tabs stay labelled demo; no payment can happen here.</p>
+
+  <div class="tabs" role="tablist" aria-label="Feed surfaces">
+    <button role="tab" id="tab-feed" aria-selected="true" aria-controls="panel-feed" data-panel="panel-feed">Feed</button>
+    <button role="tab" id="tab-ideas" aria-selected="false" aria-controls="panel-ideas" data-panel="panel-ideas" tabindex="-1">Ideas</button>
+    <button role="tab" id="tab-decide" aria-selected="false" aria-controls="panel-decide" data-panel="panel-decide" tabindex="-1">Decide</button>
+    <button role="tab" id="tab-more" aria-selected="false" aria-controls="panel-more" data-panel="panel-more" tabindex="-1">Spaces, voice, devices, wallet</button>
+  </div>
+
+  <section class="panel" id="panel-feed" role="tabpanel" aria-labelledby="tab-feed" tabindex="0">
+    <h2>Today's edition</h2>
+    <p class="hint">Your feed prompt: <em>"Local news and things worth my time, every morning."</em>
+    Every story carries its proof, tap <strong>Show proof</strong> to see the exact quote it rests on.</p>
+    <article class="unit">
+      <h3>Harbour festival opens Friday</h3>
+      <p>The festival gates open Friday morning, with ferries running hourly.</p>
+      <p class="proof" id="proof-festival" hidden>Proof: "the harbour festival opens on friday morning", note.md</p>
+      <div class="row">
+        <button class="proof-btn" aria-expanded="false" aria-controls="proof-festival">Show proof</button>
+        <button class="react-btn" aria-pressed="false">Useful</button>
+        <button class="save-btn" aria-pressed="false" data-title="Harbour festival opens Friday">Save idea</button>
+      </div>
+    </article>
+    <article class="unit">
+      <h3>Ferry times this weekend</h3>
+      <p>Hourly harbour crossings all weekend.</p>
+      <p class="proof" id="proof-ferry" hidden>Proof: "ferries cross the harbour hourly", note.md</p>
+      <div class="row">
+        <button class="proof-btn" aria-expanded="false" aria-controls="proof-ferry">Show proof</button>
+        <button class="react-btn" aria-pressed="false">Useful</button>
+        <button class="save-btn" aria-pressed="false" data-title="Ferry times this weekend">Save idea</button>
+      </div>
+    </article>
+    <p class="result" id="feed-result" aria-live="polite"></p>
+  </section>
+
+  <section class="panel" id="panel-ideas" role="tabpanel" aria-labelledby="tab-ideas" tabindex="0" hidden>
+    <h2>Ideas</h2>
+    <p class="hint">Saved ideas wait for your tap. Acting on one never runs anything by itself.</p>
+    <article class="unit">
+      <h3>Morning brief</h3>
+      <p>A one-page summary of your day, ready before breakfast.</p>
+      <div class="row">
+        <button class="idea-btn" data-action="acted">Do this</button>
+        <button class="idea-btn" data-action="dismissed">Not for me</button>
+      </div>
+    </article>
+    <div id="saved-ideas"></div>
+    <p class="result" id="idea-result" aria-live="polite"></p>
+  </section>
+
+  <section class="panel" id="panel-decide" role="tabpanel" aria-labelledby="tab-decide" tabindex="0" hidden>
+    <h2>Decide with one tap</h2>
+    <article class="unit">
+      <h3>Book the nine o'clock train?</h3>
+      <div class="row">
+        <button class="card-btn" data-choice="Yes, book it">Yes, book it</button>
+        <button class="card-btn" data-choice="Not yet">Not yet</button>
+      </div>
+      <p class="result" id="card-result" aria-live="polite"></p>
+    </article>
+    <article class="unit">
+      <h3>Pay EUR 12.50 for a train ticket?</h3>
+      <p><span class="seam">Spending always asks.</span> There is no "always approve"
+      for money, and this demo has no payment provider, approving here pays nobody.</p>
+      <div class="row">
+        <button class="wallet-btn" data-choice="Approve once">Approve once</button>
+        <button class="wallet-btn" data-choice="Decline">Decline</button>
+      </div>
+      <p class="result" id="wallet-result" aria-live="polite"></p>
+    </article>
+  </section>
+
+  <section class="panel" id="panel-more" role="tabpanel" aria-labelledby="tab-more" tabindex="0" hidden>
+    <h2>More surfaces</h2>
+    <article class="unit"><h3>Spaces</h3>
+      <p>Living documents with versions: every edit is kept, rollback never erases history,
+      sharing is a permission you grant and can revoke.</p></article>
+    <article class="unit"><h3>Voice</h3>
+      <p><span class="seam">Demo seam, no real provider.</span> A voice note would arrive as a
+      transcript treated as untrusted data (it can never approve anything), and a voice call
+      is a session state machine until a provider is connected.</p></article>
+    <article class="unit"><h3>Paired devices</h3>
+      <p>Each device gets exactly the permissions you grant, nothing by default, and you can
+      unpair it at any time. <span class="seam">Registry demo; no device is reachable from here.</span></p></article>
+    <article class="unit"><h3>Side chats, background work, reminders</h3>
+      <p>Each topic keeps its own thread, background jobs report back only with proof, and
+      scheduled checks speak only when something actually changed.</p></article>
+    <article class="unit"><h3>Persona, library, memory</h3>
+      <p>Your assistant's name and tone are settings only you can change. Saved files are
+      hash-checked, and every memory can show where it came from.</p></article>
+  </section>
+</main>
+<footer class="wrap site-footer">
+  <p>NeuGI MotherShip v0.9.3, the model proposes, deterministic code disposes. Demo page: sample content only.</p>
+</footer>
+<noscript><p class="wrap label-note">This demo page needs JavaScript for its buttons. Nothing is sent anywhere.</p></noscript>
+<script>
+(function () {
+  "use strict";
+  var tabs = Array.prototype.slice.call(
+    document.querySelectorAll("[data-panel]"));
+  function selectTab(tab, focus) {
+    tabs.forEach(function (t) {
+      var on = t === tab;
+      t.setAttribute("aria-selected", on ? "true" : "false");
+      t.tabIndex = on ? 0 : -1;
+      document.getElementById(t.dataset.panel).hidden = !on;
+    });
+    if (focus) tab.focus();
+  }
+  tabs.forEach(function (tab, index) {
+    tab.addEventListener("click", function () {
+      selectTab(tab, false);
+    });
+    tab.addEventListener("keydown", function (event) {
+      var next = null;
+      if (event.key === "ArrowRight")
+        next = tabs[(index + 1) % tabs.length];
+      else if (event.key === "ArrowLeft")
+        next = tabs[(index - 1 + tabs.length) % tabs.length];
+      else if (event.key === "Home") next = tabs[0];
+      else if (event.key === "End") next = tabs[tabs.length - 1];
+      if (next) { event.preventDefault(); selectTab(next, true); }
+    });
+  });
+  function toggle(btn, onText, offText, resultId, doneText) {
+    var on = btn.getAttribute("aria-pressed") === "true";
+    btn.setAttribute("aria-pressed", on ? "false" : "true");
+    btn.textContent = on ? offText : onText;
+    if (resultId) document.getElementById(resultId).textContent = on ? "" : doneText;
+    return !on;
+  }
+  document.querySelectorAll(".proof-btn").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      var proof = document.getElementById(
+        btn.getAttribute("aria-controls"));
+      proof.hidden = !proof.hidden;
+      btn.setAttribute("aria-expanded",
+        proof.hidden ? "false" : "true");
+      btn.textContent = proof.hidden ? "Show proof" : "Hide proof";
+    });
+  });
+  document.querySelectorAll(".react-btn").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      toggle(btn, "Useful ✓", "Useful", "feed-result", "Thanks, noted. A reaction is a signal, never an approval.");
+    });
+  });
+  document.querySelectorAll(".save-btn").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      var saved = toggle(btn, "Saved ✓", "Save idea", "feed-result",
+        "Saved to Ideas. Nothing runs until you tap Do this.");
+      // "Saved to Ideas" must be true on this page (C-19): the
+      // idea appears in the Ideas panel, unsaving removes it.
+      var list = document.getElementById("saved-ideas");
+      var existing = list.querySelector(
+        '[data-saved-title="' + btn.dataset.title + '"]');
+      if (saved && !existing) {
+        var item = document.createElement("article");
+        item.className = "unit";
+        item.dataset.savedTitle = btn.dataset.title;
+        var head = document.createElement("h3");
+        head.textContent = btn.dataset.title;
+        var note = document.createElement("p");
+        note.textContent = "Saved from your feed (demo). " +
+          "Nothing runs until you decide.";
+        item.appendChild(head); item.appendChild(note);
+        list.appendChild(item);
+      } else if (!saved && existing) {
+        existing.remove();
+      }
+    });
+  });
+  // Decisions are recorded once (C-19): after one tap the whole
+  // group disables, exactly as the result text promises.
+  function decideOnce(selector, resultId, textFor) {
+    document.querySelectorAll(selector).forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        document.querySelectorAll(selector).forEach(function (b) {
+          b.disabled = true;
+        });
+        document.getElementById(resultId).textContent =
+          textFor(btn);
+      });
+    });
+  }
+  decideOnce(".idea-btn", "idea-result", function (btn) {
+    return btn.dataset.action === "acted"
+      ? "Recorded as a background job spec (demo: nothing runs until a host is connected). It runs only with proof-carrying results."
+      : "Dismissed. Recorded once on this demo page.";
+  });
+  decideOnce(".card-btn", "card-result", function (btn) {
+    return "You chose: " + btn.dataset.choice +
+      ". Recorded once, the buttons are now disabled.";
+  });
+  decideOnce(".wallet-btn", "wallet-result", function (btn) {
+    return btn.dataset.choice === "Approve once"
+      ? "Consent recorded for this once. Demo only: no payment provider, nobody was paid."
+      : "Declined. Nothing was paid. Recorded once.";
+  });
+  // Real data when served by the local app: same-origin token
+  // from the App connect flow, GET /api/surfaces. Failure or
+  // no token keeps the labelled sample above, never faked.
+  var token = "";
+  try { token = sessionStorage.getItem("neugi-token") || ""; }
+  catch (e) { token = ""; }
+  if (token && location.protocol.indexOf("http") === 0) {
+    fetch("/api/surfaces", {headers: {"X-Neugi-Token": token}})
+      .then(function (r) {
+        if (!r.ok) throw new Error("HTTP " + r.status);
+        return r.json(); })
+      .then(function (data) {
+        var banner = document.getElementById("feed-banner");
+        banner.innerHTML = "<strong>Connected.</strong> Feed " +
+          "and Ideas below are your real stores on this " +
+          "machine. Decide/spaces/voice/wallet stay demo.";
+        var feedPanel = document.getElementById("panel-feed");
+        var units = (data.feed && data.feed.units) || [];
+        var html = "<h2>Your feed (real)</h2><p class=\"hint\">" +
+          ((data.feed && data.feed.config)
+            ? "Prompt: " + data.feed.config.prompt
+            : "No feed prompt set yet (set it in App, Roles).") +
+          "</p>";
+        if (!units.length)
+          html += "<p class=\"hint\">No units published yet; " +
+            "units enter only with verbatim citations.</p>";
+        units.forEach(function (u) {
+          var cit = (u.citations || [])[0] || {};
+          var art = document.createElement("article");
+          art.className = "unit";
+          var h = document.createElement("h3");
+          h.textContent = u.title;
+          var b = document.createElement("p");
+          b.textContent = u.body;
+          var pr = document.createElement("p");
+          pr.className = "proof";
+          pr.textContent = "Proof: \u201c" + (cit.quote || "") +
+            "\u201d (" + (cit.source_ref || "") + ")";
+          art.appendChild(h); art.appendChild(b);
+          art.appendChild(pr);
+          feedPanel.appendChild(art);
+        });
+        feedPanel.insertAdjacentHTML("afterbegin", html);
+        var ideasPanel = document.getElementById("panel-ideas");
+        ((data.ideas) || []).forEach(function (idea) {
+          var art = document.createElement("article");
+          art.className = "unit";
+          var h = document.createElement("h3");
+          h.textContent = idea.title + " (" + idea.status + ")";
+          var b = document.createElement("p");
+          b.textContent = idea.summary;
+          art.appendChild(h); art.appendChild(b);
+          ideasPanel.appendChild(art);
+        });
+      })
+      .catch(function () { /* keep labelled sample */ });
+  }
+})();
+if("serviceWorker" in navigator&&location.protocol!=="file:")navigator.serviceWorker.register("sw.js").catch(function(){});
+</script>
+</body>
+</html>

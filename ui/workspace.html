@@ -1,0 +1,1634 @@
+<!doctype html><html lang="en"><head>
+<link rel="icon" href="favicon.ico" sizes="any">
+<link rel="icon" type="image/png" sizes="32x32" href="neugi-mothership-icon-32.png">
+<link rel="icon" type="image/png" sizes="16x16" href="neugi-mothership-icon-16.png">
+<link rel="apple-touch-icon" sizes="180x180" href="neugi-mothership-icon-180.png">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#ff7a1a">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-Fbjqk5Cy98WY+6FxGoetyo5OwL6mzP1WYxcrk2UlRVI='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="description" content="NeuGI MotherShip workspace IDE: explorer, editor, terminal, chat composer, artifacts and the proof-carrying blackboard over recorded run data."><title>NeuGI MotherShip, Workspace</title><link rel="stylesheet" href="theme.css">
+<script src="theme.js"></script>
+<style>
+:root{--bg:#0a0c10;--panel:#0f1218;--panel2:#141922;--panel3:#1a212e;--line:#232b3a;--line2:#323d52;--text:#edf0f6;--muted:#a3adc0;--faint:#8b96ab;--ok:#43d69a;--warn:#ffb454;--bad:#ff7a7a;--quar:#c4b5f0;--blue:#82c7ff;--accent:#ff7a1a;--hl:#ffe08a}
+*{box-sizing:border-box}html{color-scheme:dark}body{margin:0;height:100vh;overflow:hidden;display:grid;grid-template-rows:auto minmax(0,1fr);grid-template-columns:minmax(0,1fr);background:var(--bg);color:var(--text);font:13px/1.45 ui-sans-system,system-ui,"Segoe UI",sans-serif;font-feature-settings:"tnum" 1}
+button,input,textarea{font:inherit;color:inherit}button{cursor:pointer}button:focus-visible,input:focus-visible,textarea:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.skip{position:absolute;left:-9999px}.skip:focus{left:8px;top:8px;z-index:9;background:var(--accent);color:#111;padding:6px 10px}
+.top{min-height:42px;display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;padding:6px 12px;border-bottom:1px solid var(--line);background:#0c0f14}
+.brand{font-weight:650;white-space:nowrap}.brand span{color:var(--muted);font-weight:400}
+.search{margin:0 auto;width:min(480px,42vw);display:flex;align-items:center;gap:8px;border:1px solid var(--line);background:var(--panel);border-radius:6px;padding:5px 9px;color:var(--faint)}
+.search input{flex:1;background:none;border:0;outline:0;min-width:0;color:var(--text)}
+kbd{font:11px ui-monospace,monospace;border:1px solid var(--line2);border-bottom-width:2px;border-radius:4px;padding:0 5px;color:var(--muted)}
+.pill{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line2);border-radius:4px;padding:2px 8px;color:var(--muted);font-size:12px;white-space:normal;overflow-wrap:anywhere;max-width:100%}
+#payload-label{flex:1 1 100%}.dot{width:7px;height:7px;border-radius:50%;background:currentColor}.ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}.quar{color:var(--quar)}.blue{color:var(--blue)}
+.shell{display:grid;grid-template-columns:48px 232px minmax(0,1fr) 340px;min-height:0}
+.surfaces{order:10;flex:1 1 100%}
+.rail{border-right:1px solid var(--line);background:#0c0f14;display:flex;flex-direction:column;align-items:center;padding:8px 0;gap:4px}
+.rail button{width:44px;height:44px;border:0;border-left:2px solid transparent;background:none;color:var(--faint);border-radius:4px;font-size:16px}
+.rail button:hover{color:var(--text);background:var(--panel2)}.rail button[aria-pressed="true"]{color:var(--text);border-left-color:var(--accent);background:var(--panel2)}.rail .sp{flex:1}
+.side{border-right:1px solid var(--line);background:var(--panel);overflow:auto;min-width:0}
+.side h2,.panel h2{font-size:11px;font-weight:650;letter-spacing:.09em;text-transform:uppercase;color:var(--faint);margin:0;padding:12px 12px 8px;display:flex;justify-content:space-between}
+.tree{padding:0 6px 12px}.tree button{display:flex;width:100%;gap:7px;align-items:center;text-align:left;background:none;border:0;border-radius:4px;padding:4px 8px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tree button:hover{background:var(--panel2);color:var(--text)}.tree button[aria-pressed="true"]{background:var(--panel3);color:var(--text)}.tree .mod{margin-left:auto;color:var(--warn);font-size:11px}
+.runs{border-top:1px solid var(--line)}.run{display:block;width:100%;text-align:left;background:none;border:0;border-top:1px solid var(--line);padding:8px 12px;color:var(--muted)}.run strong{display:block;color:var(--text);font-weight:550}.run small{color:var(--faint)}
+.center{display:grid;grid-template-rows:auto minmax(0,1fr) auto 176px;min-width:0;background:var(--bg)}
+.tabs{display:flex;align-items:center;gap:1px;background:var(--panel);border-bottom:1px solid var(--line);overflow:auto}
+.tab{border:0;border-right:1px solid var(--line);background:none;color:var(--muted);padding:8px 14px;white-space:nowrap}.tab[aria-selected="true"]{background:var(--bg);color:var(--text);box-shadow:inset 0 2px var(--accent)}
+.crumb{margin-left:auto;padding:0 12px;color:var(--faint);font-size:12px;white-space:nowrap}
+.editor{overflow:auto;padding:14px 0;font:13px/1.65 ui-monospace,SFMono-Regular,Consolas,monospace}
+.line{display:grid;grid-template-columns:52px minmax(0,1fr);padding:0 16px 0 0;white-space:pre-wrap;word-break:break-word}.line:hover{background:#10151e}.ln{text-align:right;padding-right:16px;color:#93a1bb;user-select:none}
+.composer{border-top:1px solid var(--line);background:var(--panel);padding:10px 12px}.composer .box{border:1px solid var(--line2);border-radius:6px;background:var(--bg)}
+.composer textarea{width:100%;min-height:54px;resize:vertical;border:0;background:none;padding:10px 12px;outline:0}
+.composer .bar{display:flex;align-items:center;gap:8px;padding:7px 9px;border-top:1px solid var(--line);flex-wrap:wrap}
+.chip{display:inline-flex;align-items:center;gap:5px;border:1px solid var(--line2);background:var(--panel2);border-radius:4px;padding:3px 8px;color:var(--muted);font-size:12px}
+#steps-toggle-main[aria-expanded="false"]{color:var(--accent);border-color:var(--accent)}
+.send{margin-left:auto;border:1px solid var(--accent);background:var(--accent);color:#141005;font-weight:650;border-radius:4px;padding:5px 14px}
+.term{border-top:1px solid var(--line);background:#0b0e13;display:grid;grid-template-rows:auto 1fr;min-height:0}
+.term .head{display:flex;gap:14px;padding:7px 12px;border-bottom:1px solid var(--line);color:var(--faint);font-size:12px}.term .head strong{color:var(--text)}
+.term pre{margin:0;overflow:auto;padding:9px 12px;font:12.5px/1.6 ui-monospace,monospace;color:var(--muted);white-space:pre-wrap}
+.panel{border-left:1px solid var(--line);background:var(--panel);overflow:auto;min-width:0}
+.agent{display:grid;grid-template-columns:1fr auto;gap:2px 10px;padding:9px 12px;border-top:1px solid var(--line)}.agent small{grid-column:1/-1;color:var(--muted)}
+.caps{padding:0 12px 10px;color:var(--muted);font-size:12px}.caps div{border-top:1px solid var(--line);padding:6px 0}
+.claim{display:block;width:100%;text-align:left;background:none;border:0;border-top:1px solid var(--line);border-left:2px solid transparent;padding:9px 12px;color:var(--text)}
+.claim:hover{background:var(--panel2)}.claim[aria-pressed="true"]{background:var(--panel2);border-left-color:var(--accent)}.claim small{display:block;color:var(--faint);margin-top:3px}
+.evidence{margin:0 12px 12px;border:1px solid var(--line);border-radius:6px;background:var(--bg);padding:10px;font:12.5px/1.7 ui-monospace,monospace;white-space:pre-wrap;word-break:break-word}
+mark{background:var(--hl);color:#111;padding:0 2px;border-radius:2px}
+.diff{margin:0 12px 8px;border:1px solid var(--line);border-radius:6px;overflow:hidden;font:12.5px/1.6 ui-monospace,monospace}
+.diff div{padding:7px 10px;white-space:pre-wrap;word-break:break-word}.diff .minus{background:rgba(255,122,122,.08);box-shadow:inset 2px 0 var(--bad)}.diff .plus{background:rgba(67,214,154,.08);box-shadow:inset 2px 0 var(--ok)}
+.filters{display:flex;gap:4px;flex-wrap:wrap;padding:0 12px 8px}.filters button{background:none;border:1px solid transparent;border-radius:4px;padding:3px 8px;color:var(--muted);text-transform:capitalize}
+.filters button[aria-pressed="true"]{background:var(--panel2);border-color:var(--line2);color:var(--text)}.filters .n{color:var(--faint);margin-left:4px}
+.accept{margin:0 12px 14px}.accept button{border:1px solid var(--line2);background:var(--panel2);border-radius:4px;padding:5px 12px}.accept button:disabled{opacity:.45;cursor:not-allowed}.accept small{display:block;color:var(--faint);margin-top:4px}
+body.compact{font-size:12px}body.compact .claim,body.compact .agent{padding:6px 12px}
+@media(max-width:1180px){.shell{grid-template-columns:48px 200px minmax(0,1fr) 300px}}
+@media(max-width:900px){body{overflow:auto;height:auto}.shell{grid-template-columns:48px minmax(0,1fr);height:auto}.side{display:none}.panel{grid-column:2;border-left:0;border-top:1px solid var(--line)}.center{grid-template-rows:auto 420px auto 176px}.search{order:5;flex:1 1 100%;width:auto;margin:0}.tab{min-height:44px}}
+.surfaces{display:flex;gap:6px;flex-wrap:wrap}
+.surfaces a{color:var(--muted);border:1px solid var(--line2);border-radius:999px;
+padding:6px 12px;text-decoration:none;font-size:12px;min-height:32px;
+display:inline-flex;align-items:center}
+.surfaces a:hover{color:var(--accent);border-color:var(--accent)}
+.surfaces a[aria-current="page"]{background:var(--accent);color:#141005;
+border-color:var(--accent);font-weight:650}
+#side-toggle{display:none}
+@media(max-width:900px){
+ /* Header chips wrap instead of clipping off the right edge:
+    every pill may take the full row and break its text. */
+ .top{height:auto;flex-wrap:wrap;padding:8px 10px;gap:6px}
+ .top>*{min-width:0;max-width:100%}
+ .brand{flex:1 1 auto;white-space:normal}
+ .pill{white-space:normal;overflow-wrap:anywhere;line-height:1.35}
+ #payload-label{flex:1 1 100%}
+ .search{order:6;flex:1 1 100%;width:auto;margin:0}
+ .surfaces{order:7;flex:1 1 100%;flex-wrap:nowrap;overflow-x:auto;
+  padding-bottom:2px;scrollbar-width:none}
+ .surfaces::-webkit-scrollbar{display:none}
+ .surfaces a{flex:0 0 auto;min-height:40px}
+ .surfaces a[aria-current="page"]{order:-1}
+ .shell{grid-template-columns:48px minmax(0,1fr)}
+ .center{grid-template-rows:auto 260px auto 176px;min-width:0}
+ .crumb{display:none}
+ .side{display:none}
+ body.side-open .side{display:block;grid-column:1/-1;max-height:46vh;
+  border-bottom:1px solid var(--line)}
+ body.side-open .rail,body.side-open .center,body.side-open .panel{grid-column:1/-1}
+ #side-toggle{display:inline-flex;min-height:40px}
+ .tree button,.claim,.run{min-height:44px}
+ .filters button{min-height:44px;padding:8px 12px}
+ .chip,.send{min-height:44px}
+ .send{flex:1 1 auto}
+}
+@media(max-width:640px){
+ /* 5-second read on a phone: brand, run status, consensus
+    and the Run action first; the descriptive tagline and
+    search shortcut hint are desktop furniture. */
+ .tagline{display:none}
+ .search kbd{display:none}
+ .composer textarea{min-height:44px}
+ /* Run is the primary action: it stays on the first screen,
+    pipeline/recorded pills are desktop furniture. */
+ .composer .bar .pill{display:none}
+ .composer .bar{flex-wrap:nowrap}
+ .send{margin-left:auto;flex:0 0 auto;padding:5px 22px}
+}
+@media(forced-colors:active){button,a,input,textarea{forced-color-adjust:auto}
+ .rail button[aria-pressed="true"],.tab[aria-selected="true"]{outline:2px solid Highlight}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+
+/* Outsider polish 14 Des: warm ink, square tabs, calmer header. */
+:root{--bg:#121110;--panel:#1a1815;--panel2:#23201b;--panel3:#2b2721;
+--line:#332f28;--line2:#474138;--text:#f3efe8;--muted:#c0b6a6;
+--faint:#9c9282;--quar:#e0b184;--blue:#9db8a6}
+.top{background:#171512}
+.rail{background:#171512}
+.surfaces a{border:none;border-radius:6px 6px 0 0;min-height:40px}
+.surfaces a[aria-current="page"]{background:transparent;color:var(--accent);
+box-shadow:inset 0 -2px 0 var(--accent)}
+.pill{border-radius:4px}
+#payload-label{font-size:12px;line-height:1.45}
+@media(max-width:900px){
+ #payload-label{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+ .line{grid-template-columns:38px minmax(0,1fr)}
+ .ln{padding-right:10px}
+ .editor{font-size:12.5px}
+}
+
+/* Interaction canon 14 Des: tooltip, popup, retract, resize, drag-drop.
+   Flat warm ink, one orange signal, no gradients, no glass. */
+:root{--side-w:232px;--panel-w:340px;--term-h:176px;--grip1:6px;--grip2:6px}
+body{grid-template-rows:auto minmax(0,1fr) auto}
+.shell{grid-template-columns:48px var(--side-w) var(--grip1) minmax(0,1fr) var(--grip2) var(--panel-w)}
+.rail{grid-column:1}.side{grid-column:2}#grip-side{grid-column:3}
+.center{grid-column:4;grid-template-rows:auto minmax(0,1fr) auto 6px var(--term-h);position:relative}
+#grip-panel{grid-column:5}.panel{grid-column:6}
+body.side-hidden{--side-w:0px;--grip1:0px}
+body.panel-hidden{--panel-w:0px;--grip2:0px}
+body.side-hidden .side,body.side-hidden #grip-side{display:none}
+body.panel-hidden .panel,body.panel-hidden #grip-panel{display:none}
+body.term-hidden .center{grid-template-rows:auto minmax(0,1fr) auto 0 0}
+body.term-hidden .term,body.term-hidden #grip-term{display:none}
+body.dock-swapped .side{grid-column:6;border-right:0;border-left:1px solid var(--line)}
+body.dock-swapped .panel{grid-column:2;border-left:0;border-right:1px solid var(--line)}
+body.dock-swapped #grip-side{grid-column:5}
+body.dock-swapped #grip-panel{grid-column:3}
+.grip{cursor:col-resize;background:transparent;position:relative;z-index:3;touch-action:none}
+.grip::after{content:"";position:absolute;top:0;bottom:0;left:2px;width:2px;background:transparent}
+.grip:hover::after,.grip:focus-visible::after,.grip.dragging::after{background:var(--accent)}
+.grip:focus-visible{outline:none}
+#grip-term{cursor:row-resize}
+#grip-term::after{top:2px;bottom:auto;left:0;right:0;width:auto;height:2px}
+.rail button svg{display:block;margin:auto}
+.head-btn{margin-left:auto;background:none;border:1px solid transparent;border-radius:4px;color:var(--faint);width:32px;height:32px;padding:6px}
+.head-btn:hover{color:var(--text);background:var(--panel2)}
+.head-btn svg{display:block;width:16px;height:16px}
+body.steps-hidden .agent small,body.steps-hidden #caps,body.steps-hidden #filters,body.steps-hidden #claims,body.steps-hidden #evidence,body.steps-hidden #image-evidence,body.steps-hidden #diffs{display:none}
+#steps-toggle{margin-left:6px}#steps-toggle[aria-expanded="false"]{color:var(--accent)}
+.side h2,.panel h2{align-items:center;gap:8px}.side h2 span:nth-child(2),.panel h2 span:nth-child(2){color:var(--faint);font-weight:400;letter-spacing:0;text-transform:none}
+.term .head{align-items:center}
+.term .head .head-btn{margin-left:auto}
+.statusbar{display:flex;flex-wrap:wrap;gap:4px 16px;align-items:center;padding:5px 12px;border-top:1px solid var(--line);background:#171512;color:var(--faint);font-size:12px}
+.statusbar .keys{margin-left:auto;display:flex;gap:12px;flex-wrap:wrap}
+.statusbar button{background:none;border:0;color:var(--muted);padding:2px 4px;min-height:28px}
+.statusbar button:hover{color:var(--accent)}
+#ws-status{color:var(--muted)}
+#tooltip{position:fixed;z-index:60;max-width:280px;background:#26221c;color:var(--text);border:1px solid var(--line2);border-left:3px solid var(--accent);border-radius:6px;padding:7px 10px;font-size:12.5px;line-height:1.45;pointer-events:none;display:none}
+#modal-overlay{position:fixed;inset:0;z-index:50;background:rgba(10,9,8,.72);display:none;align-items:flex-start;justify-content:center;padding:8vh 16px 16px}
+#modal-overlay.open{display:flex}
+.modal{width:min(560px,100%);max-height:80vh;overflow:auto;background:var(--panel);border:1px solid var(--line2);border-radius:8px;padding:20px 22px}
+.modal h2{font-family:Palatino,Georgia,serif;font-size:22px;margin:0 0 4px;font-weight:650}
+.modal .sub{color:var(--muted);margin:0 0 14px}
+.modal table{width:100%;border-collapse:collapse}
+.modal td{padding:7px 6px;border-top:1px solid var(--line);color:var(--muted)}
+.modal td:first-child{width:150px;color:var(--text)}
+.modal .close-row{display:flex;justify-content:flex-end;margin-top:16px}
+.modal .close-row button,.palette-list button{border:1px solid var(--line2);background:var(--panel2);border-radius:6px;padding:9px 16px;min-height:44px}
+#palette-input{width:100%;padding:12px;border:1px solid var(--line2);border-radius:6px;background:var(--bg);color:var(--text);font-size:15px}
+.palette-list{display:grid;gap:4px;margin-top:12px}
+.palette-list button{text-align:left;display:flex;justify-content:space-between;gap:12px;width:100%}
+.palette-list button[aria-selected="true"]{border-color:var(--accent);color:var(--text)}
+.palette-list small{color:var(--faint)}
+.drop-hint{position:absolute;inset:8px;z-index:5;display:none;align-items:center;justify-content:center;border:2px dashed var(--accent);border-radius:8px;background:rgba(18,17,16,.88);color:var(--text);font-size:15px;text-align:center;padding:20px;pointer-events:none}
+.center.dropping .drop-hint{display:flex}
+.composer.dropping .box{border-color:var(--accent)}
+.dock-target{outline:2px dashed var(--accent);outline-offset:-6px}
+[draggable="true"]{cursor:grab}
+@media(max-width:1180px){:root{--side-w:200px;--panel-w:300px}}
+@media(max-width:900px){
+ .shell{grid-template-columns:48px minmax(0,1fr)}
+ .rail{grid-column:1}.center{grid-column:2;grid-template-rows:auto 260px auto 0 176px}
+ .panel{grid-column:2}.side{grid-column:1/-1}
+ .grip{display:none}
+ body.side-hidden .side{display:none}
+ body.side-open .side{display:block}
+ body.panel-hidden .panel{display:none}
+ .statusbar .keys{display:none}
+ #modal-overlay{padding:16px 10px}
+}
+
+/* Type scale: IDE density desktop, readable phone. */
+.modal h2{font-size:19px}
+.claim{padding:8px 12px}
+.agent{padding:8px 12px}
+@media(max-width:900px){body{font-size:13.5px}.editor{font-size:13px}}
+
+/* Mentok UI audit 14 Des: payload label retracted, tighter chips. */
+.payload{flex:1 1 100%;color:var(--muted);font-size:12.5px}
+.payload summary{cursor:pointer;min-height:30px;padding:4px 2px}
+.payload span{display:block;border-left:3px solid var(--warn);
+background:var(--panel,#1b1916);padding:8px 12px;line-height:1.55}
+@media(max-width:900px){.pill{font-size:11.5px;padding:5px 9px}}
+
+@media(min-width:901px){.payload{flex:0 1 auto}
+.payload summary{display:inline-block}}
+@media(max-width:900px){#shortcuts-open{display:none}
+header.top{gap:6px}.search{flex:1 1 100%}}
+@media(max-width:900px){#data-kind{display:none}}
+
+/* Mode switcher base (three modes below). */
+.mode-switch{display:inline-flex;border:1px solid var(--line2);
+border-radius:6px;overflow:hidden;flex:none}
+.mode-switch button{background:transparent;border:0;color:var(--muted);
+padding:7px 12px;font-size:12.5px;min-height:36px;cursor:pointer}
+.mode-switch button:hover{color:var(--text)}
+.mode-switch button[aria-pressed="true"]{background:#25221d;
+color:var(--accent);font-weight:650}
+/* Nano transformer mode transition: layout applies instantly,
+   motion is FLIP on transform/opacity only. No width, height,
+   or grid-track animation anywhere in a mode switch. */
+html,body{overflow-x:clip}
+.shell{overflow-x:clip}
+.mode-switch{position:relative}
+.mode-indicator{position:absolute;left:0;bottom:0;width:100px;
+height:2px;background:var(--accent);transform-origin:0 50%;
+pointer-events:none}
+body.nano-ready .mode-indicator{
+transition:transform .24s cubic-bezier(.32,.72,.24,1)}
+.nano-anim{will-change:transform,opacity}
+.nano-ghost{position:fixed;z-index:40;margin:0;
+pointer-events:none;overflow:hidden;contain:layout paint}
+@media(prefers-reduced-motion:reduce){
+ .mode-indicator{transition:none}}
+@media(min-width:901px){.surfaces{flex:1 1 auto}
+.mode-switch{order:11;margin-left:auto}}
+
+/* Three interface modes (the founder final, 14 Des): Cruiser
+   (daily driver, focus task included), Frigate (vibe
+   coding, prompt + preview), MotherShip (complete organism, research and
+   evidence included). Panel visibility is per-mode saved
+   state; chrome below is per mode. */
+.mode-switch{max-width:100%}
+@media(max-width:900px){.mode-switch{order:8;flex:1 1 100%;
+ overflow-x:auto;scrollbar-width:none}
+ .mode-switch::-webkit-scrollbar{display:none}
+ .mode-switch button{flex:0 0 auto}}
+body.mode-developer .tagline,body.mode-developer #run-label,
+body.mode-developer #data-kind,body.mode-developer #consensus-label,
+body.mode-developer .payload,body.mode-developer .surfaces,
+body.mode-developer #shortcuts-open,
+body.mode-developer .composer .bar .pill,
+body.mode-developer .statusbar .keys,
+body.mode-vibe-coder .tagline,body.mode-vibe-coder #run-label,
+body.mode-vibe-coder #data-kind,body.mode-vibe-coder #consensus-label,
+body.mode-vibe-coder .payload,body.mode-vibe-coder .surfaces,
+body.mode-vibe-coder #shortcuts-open,body.mode-vibe-coder .statusbar .keys{display:none}
+body.mode-developer .composer textarea{min-height:44px}
+body.mode-developer .search{width:min(380px,34vw)}
+body.mode-vibe-coder .composer textarea{min-height:92px}
+body.mode-vibe-coder .search{width:min(380px,34vw)}
+@media(max-width:900px){
+ body.mode-developer .search,body.mode-vibe-coder .search{width:auto}}
+.mode-switch button{padding:7px 9px;font-size:12px}
+body.mode-developer .search,body.mode-vibe-coder .search{width:min(320px,30vw)}
+@media(max-width:900px){body.mode-developer .search,
+body.mode-vibe-coder .search{width:auto}}
+
+/* Settings overlay (14 Des): retractable drawer over the
+   workspace. position:fixed, so the shell grid, editor and
+   panels keep their exact geometry while it is open. Motion
+   is transform + opacity only; visibility flips after the
+   slide so the closed panel leaves the tab order. */
+:root{--settings-w:360px}
+.settings-scrim{position:fixed;inset:0;z-index:44;
+background:rgba(10,9,8,.30);opacity:0;pointer-events:none;
+transition:transform .24s cubic-bezier(.32,.72,.24,1),opacity .24s cubic-bezier(.32,.72,.24,1)}
+body.settings-open .settings-scrim{opacity:1;pointer-events:auto}
+.settings-panel{position:fixed;top:0;right:0;bottom:0;z-index:45;
+width:min(var(--settings-w),calc(100vw - 20px));
+background:var(--panel);border-left:1px solid var(--line2);
+box-shadow:-18px 0 42px rgba(0,0,0,.45);
+display:grid;grid-template-rows:auto minmax(0,1fr) auto;
+transform:translate3d(calc(100% + 28px),0,0);opacity:0;
+visibility:hidden;pointer-events:none;
+transition:transform .28s cubic-bezier(.32,.72,.24,1),
+opacity .22s ease,visibility 0s linear .28s}
+body.settings-open .settings-panel{transform:none;opacity:1;
+visibility:visible;pointer-events:auto;
+transition:transform .28s cubic-bezier(.32,.72,.24,1),
+opacity .22s ease,visibility 0s}
+.settings-grip{position:absolute;top:0;bottom:0;left:-4px;width:8px;
+cursor:col-resize;touch-action:none;z-index:2}
+.settings-grip::after{content:"";position:absolute;top:0;bottom:0;
+left:3px;width:2px;background:transparent}
+.settings-grip:hover::after,.settings-grip:focus-visible::after,
+.settings-grip.dragging::after{background:var(--accent)}
+.settings-grip:focus-visible{outline:none}
+.settings-head{display:flex;align-items:center;gap:9px;
+padding:11px 14px 10px;border-bottom:1px solid var(--line)}
+.settings-head h2{font-family:Palatino,Georgia,serif;font-size:19px;
+margin:0;font-weight:650}
+.settings-head .hint{color:var(--faint);font-size:12px;margin-left:auto;
+display:flex;gap:6px;align-items:center;white-space:nowrap}
+.settings-close{background:none;border:1px solid var(--line2);
+border-radius:6px;color:var(--muted);width:32px;height:32px;padding:7px;flex:none}
+.settings-close:hover{color:var(--text);background:var(--panel2)}
+.settings-close svg{display:block;width:100%;height:100%}
+.settings-body{overflow:auto;padding:2px 14px 12px;min-width:0}
+.settings-body h3{font-size:11px;font-weight:650;letter-spacing:.09em;
+text-transform:uppercase;color:var(--faint);margin:13px 0 2px}
+.set-row{display:flex;align-items:center;gap:10px;padding:7px 0;
+border-top:1px solid var(--line);min-height:44px}
+.set-row .txt{flex:1;min-width:0}
+.set-row .txt strong{display:block;font-weight:600;color:var(--text);font-size:13px}
+.set-row .txt small{display:block;color:var(--muted);margin-top:1px;
+line-height:1.4;font-size:12px}
+.switch{flex:none;width:42px;height:24px;border-radius:999px;
+border:1px solid var(--line2);background:var(--panel3);padding:3px;
+position:relative}
+.switch::after{content:"";display:block;width:16px;height:16px;
+border-radius:50%;background:var(--muted);
+transition:transform .18s cubic-bezier(.32,.72,.24,1),opacity .18s ease}
+.switch[aria-checked="true"]{background:#3a2a1c;border-color:var(--accent)}
+.switch[aria-checked="true"]::after{background:var(--accent);
+transform:translate3d(18px,0,0)}
+.seg{display:inline-flex;border:1px solid var(--line2);border-radius:6px;
+overflow:hidden;flex:none}
+.seg button{background:transparent;border:0;color:var(--muted);
+padding:6px 10px;font-size:12.5px;min-height:32px}
+.seg button:hover{color:var(--text)}
+.seg button[aria-pressed="true"]{background:#25221d;color:var(--accent);
+font-weight:650}
+.set-modes{display:grid;gap:3px;margin-top:6px}
+.set-modes button{display:flex;align-items:baseline;gap:10px;width:100%;
+text-align:left;background:none;border:1px solid var(--line);
+border-radius:6px;padding:7px 10px;color:var(--muted);min-height:40px}
+.set-modes button:hover{color:var(--text);background:var(--panel2)}
+.set-modes button[aria-pressed="true"]{border-color:var(--accent);
+color:var(--text);background:var(--panel2)}
+.set-modes button strong{flex:none;font-weight:650;font-size:13px}
+.set-modes button small{color:var(--faint);line-height:1.35;font-size:12px}
+.set-modes button[aria-pressed="true"] small{color:var(--muted)}
+.settings-foot{border-top:1px solid var(--line);padding:10px 14px;
+color:var(--faint);font-size:12px;line-height:1.55;
+display:flex;gap:12px;align-items:center}
+.settings-foot span{flex:1;min-width:0}
+.set-reset{flex:none;border:1px solid var(--line2);background:var(--panel2);
+border-radius:6px;padding:6px 10px;color:var(--muted);min-height:36px;
+display:inline-flex;align-items:center;gap:6px}
+.set-reset:hover{color:var(--text);border-color:var(--accent)}
+
+.set-ic{flex:none;width:28px;height:28px;border:1px solid var(--line);
+border-radius:6px;background:var(--panel2);color:var(--faint);
+display:grid;place-items:center}
+.set-ic svg{width:15px;height:15px;display:block}
+.set-modes .set-ic{width:26px;height:26px}
+.set-modes button[aria-pressed="true"] .set-ic{color:var(--accent);
+border-color:var(--accent)}
+#settings-open svg{width:14px;height:14px;flex:none}
+.set-reset svg{width:14px;height:14px;flex:none}
+body.ms-reduced-motion *,body.ms-reduced-motion *::before,
+body.ms-reduced-motion *::after{transition:none!important;
+animation:none!important}
+@media(max-width:900px){
+ .settings-panel{width:min(var(--settings-w),calc(100vw - 12px))}
+ .settings-grip{display:none}
+ .set-row{min-height:52px;padding:9px 0}
+ .switch{width:48px;height:30px}
+ .switch::after{width:20px;height:20px}
+ .switch[aria-checked="true"]::after{transform:translate3d(20px,0,0)}
+ .seg button{min-height:40px;padding:7px 12px}
+ .set-modes button{min-height:46px}
+ .settings-close{width:40px;height:40px}
+ .settings-head .hint{display:none}}
+@media(prefers-reduced-motion:reduce){
+ .settings-panel,.settings-scrim,.switch::after{transition:none}}
+/* Slim transparent MotherShip header wordmark: 521x64 PNG (+781x96 srcset)
+   at 212px wide / 26px tall, retina sharp, no header growth. */
+.brand{display:inline-flex;align-items:center;gap:8px;min-width:0}
+.brand img.header-logo{width:min(180px,62vw);height:auto;display:block;flex:0 1 auto}
+@media(max-width:900px){.brand img.header-logo{width:min(196px,58vw)}}
+
+/* Outsider QA 18:28 fixes: mobile header two rows, honest
+   per-mode note, MotherShip organism + research, logo
+   centred on desktop (pointer-events none). */
+.center{grid-template-rows:auto auto minmax(0,1fr) auto 6px var(--term-h)}
+.tabs{grid-row:1}.mode-note{grid-row:2}.editor{grid-row:3}
+.composer{grid-row:4}#grip-term{grid-row:5}.term{grid-row:6}
+.mode-note{display:none;padding:7px 12px;border-bottom:1px solid var(--line);
+ background:#171512;color:var(--muted);font-size:12.5px;line-height:1.45}
+.mode-note strong{color:var(--accent);font-weight:650}
+.mode-note a{color:var(--accent)}
+body.mode-developer .mode-note,body.mode-vibe-coder .mode-note{display:block}
+.mode-note .note-vibe{display:none}
+body.mode-vibe-coder .mode-note .note-dev{display:none}
+body.mode-vibe-coder .mode-note .note-vibe{display:inline}
+body.mode-mothership .tagline{display:none}
+body.mode-mothership .panel{box-shadow:inset 2px 0 var(--accent)}
+.live-preview{display:none;grid-row:3;width:100%;height:100%;min-height:0;border:0;background:#fff}
+body.mode-vibe-coder.preview-on .editor{display:none}
+body.mode-vibe-coder.preview-on .live-preview{display:block}
+#preview-toggle{display:none}
+body.mode-vibe-coder #preview-toggle{display:inline-block}
+@media(min-width:901px){
+ .top{position:relative}
+ .brand{position:absolute;left:50%;top:10px;pointer-events:none;
+  transform:translateX(-50%);z-index:2}
+ .brand span{display:none}
+ body.mode-mothership #shortcuts-open,body.mode-mothership #palette-open{display:none}
+ body.mode-mothership .search{width:min(260px,24vw)}
+ body.mode-mothership #settings-open kbd{display:none}
+ #settings-open{margin-left:auto}
+ #palette-open{display:none} /* Ctrl+P; centre logo stays clear */
+ body.mode-mothership #run-label,body.mode-mothership #data-kind{display:none}
+}
+@media(max-width:900px){
+ .top{gap:4px 6px;padding:6px 8px}
+ .brand{flex:0 1 auto}
+ .brand span{display:none}
+ .brand img.header-logo{width:150px}
+ .search,#side-toggle,.tagline,#run-label,#data-kind,
+ #consensus-label,.payload,.surfaces,#shortcuts-open{display:none!important}
+ #palette-open kbd,#settings-open kbd{display:none}
+ .mode-switch{order:8;flex:1 1 100%}
+ .shell{grid-template-columns:40px minmax(0,1fr);
+  height:calc(100dvh - 118px)}
+ .rail{width:40px}
+ .center{grid-template-rows:auto auto minmax(120px,1fr) auto 6px 132px}
+ .composer textarea{min-height:36px}
+ body.mode-vibe-coder .composer textarea{min-height:64px}
+ .panel{grid-column:2}
+}
+
+/* Lane C placeholder/header fix: MotherShip desktop header was 92px
+   (surfaces nav wrapped to a second row) vs 51px Cruiser/Frigate.
+   Run labels, payload and surfaces now live in a retractable overlay
+   panel (.hdr-more) over the workspace, so the header is one slim row
+   in every mode and no link or label is lost. Logo slim and centred
+   on desktop and mobile. Placeholders get a readable warm tone. */
+::placeholder{color:#b3a58d;opacity:1}
+input:focus::placeholder,textarea:focus::placeholder{opacity:.55}
+.composer textarea::placeholder{color:#c2b299;line-height:1.5}
+.hdr-more{position:relative;flex:none;order:9}
+.hdr-more>summary{list-style:none;cursor:pointer;display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line2);border-radius:4px;padding:5px 10px;color:var(--muted);font-size:12px;min-height:32px;background:var(--panel)}
+.hdr-more>summary::-webkit-details-marker{display:none}
+.hdr-more>summary:hover,.hdr-more[open]>summary{color:var(--accent);border-color:var(--accent)}
+.hdr-more>summary:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.hdr-more>summary svg{width:12px;height:12px;transition:transform .2s cubic-bezier(.32,.72,.24,1)}
+.hdr-more[open]>summary svg{transform:rotate(180deg)}
+.hdr-panel{position:absolute;right:0;top:calc(100% + 8px);z-index:46;width:min(340px,calc(100vw - 24px));background:var(--panel);border:1px solid var(--line2);border-radius:8px;box-shadow:0 18px 42px rgba(0,0,0,.45);padding:12px;display:grid;gap:8px;justify-items:start}
+.hdr-panel .surfaces{order:0;flex:none;width:100%;display:grid;grid-template-columns:1fr 1fr;gap:2px}
+.hdr-panel .surfaces a{min-height:36px;padding:6px 9px;border-radius:6px}
+.hdr-panel .payload{flex:none;width:100%}
+.hdr-panel .pill{max-width:100%;white-space:normal;overflow-wrap:anywhere;justify-self:stretch}
+body.mode-developer .hdr-more,body.mode-vibe-coder .hdr-more{display:none}
+body.mode-mothership .hdr-panel #run-label,body.mode-mothership .hdr-panel #data-kind{display:inline-flex}
+@media(min-width:901px){
+ body.mode-mothership .top{flex-wrap:nowrap;min-height:51px}
+ body.mode-mothership .search{margin:0}
+ body.mode-mothership .hdr-more{margin-left:auto}
+ body.mode-mothership #settings-open{order:10;margin-left:0}
+ body.mode-mothership .mode-switch{margin-left:0}
+ .brand{top:50%;transform:translate(-50%,-50%)}
+ .brand img.header-logo{width:172px}
+}
+@media(max-width:900px){
+ .top{position:relative}
+ .brand{position:absolute;left:50%;top:8px;transform:translateX(-50%);z-index:2;pointer-events:none;flex:none}
+ .brand img.header-logo{width:138px}
+ #palette-open{order:1;min-height:32px;padding:4px 10px}
+ #settings-open{order:2;margin-left:auto;min-height:32px;padding:4px 10px}
+ .mode-switch button{min-height:32px;padding:5px 9px}
+ .hdr-more{display:none!important}
+}
+@media(prefers-reduced-motion:reduce){.hdr-more>summary svg{transition:none}}
+
+/* UI lane fix 15 Des: Emil micro-interactions + one-row
+   mobile header. Press feedback 120ms scale .97, popovers
+   grow from their trigger (scale .97, never 0), mode
+   motion stays under 300ms on transform/opacity only.
+   Mobile header is one 47px row: icon mode switcher with
+   tooltips and aria labels intact, logo centred, icon
+   actions right. Colour stays on theme tokens. */
+button{transition:transform 120ms ease-out}
+button:active{transform:scale(.97)}
+@keyframes ms-pop{from{opacity:0;transform:translateY(-4px) scale(.97)}}
+.hdr-more[open] .hdr-panel{transform-origin:top right;animation:ms-pop 160ms ease-out}
+.modal{transform-origin:top center}
+#modal-overlay.open .modal{animation:ms-pop 180ms ease-out}
+.mode-switch button svg,#palette-open svg,#shortcuts-open svg,#side-toggle svg{display:none}
+@media(max-width:900px){
+ .top{flex-wrap:nowrap;min-height:47px;padding:5px 8px;gap:4px}
+ .brand{top:50%;transform:translate(-50%,-50%)}
+ .brand img.header-logo{width:104px}
+ #palette-open{order:1}.mode-switch{order:2;flex:0 0 auto}
+ #side-toggle{order:3;margin-left:auto}
+ #shortcuts-open{order:4}#settings-open{order:5;margin-left:0}
+ #palette-open,#side-toggle,#shortcuts-open,#settings-open{
+  width:32px;height:34px;min-height:34px;padding:0;font-size:0;
+  display:inline-flex!important;align-items:center;justify-content:center}
+ #palette-open svg,#shortcuts-open svg,#side-toggle svg,
+ #settings-open svg{display:block;width:16px;height:16px}
+ #palette-open kbd,#shortcuts-open kbd,#settings-open kbd{display:none}
+ .mode-switch button{width:32px;height:34px;min-height:34px;
+  padding:0;font-size:0;display:inline-flex;align-items:center;
+  justify-content:center}
+ .mode-switch button svg{display:block;width:16px;height:16px}
+ .shell{height:calc(100dvh - 80px)}
+}
+@media(max-width:380px){
+ .brand img.header-logo{width:92px}
+ .mode-switch button{width:30px}
+ #palette-open,#side-toggle,#shortcuts-open,#settings-open{width:30px}
+}
+@media(max-width:340px){
+ .brand img.header-logo{width:84px}
+ #shortcuts-open,#side-toggle{display:none!important}
+}
+@media(prefers-reduced-motion:reduce){
+ button{transition:none}button:active{transform:none}
+ .hdr-more[open] .hdr-panel,#modal-overlay.open .modal{animation:none}}
+body.ms-reduced-motion button{transition:none}
+body.ms-reduced-motion button:active{transform:none}
+
+/* Turn 2 UX: logo must not collide, status bar must fit,
+   composer bar must not clip Run at 320px. */
+@media(max-width:900px){
+ body{height:100dvh;overflow:hidden}
+ .shell{height:auto;min-height:0}
+ .center{grid-template-rows:auto auto minmax(0,1fr) auto 6px minmax(0,132px)}
+ .statusbar{flex-wrap:nowrap;min-width:0}
+ .statusbar>span:first-child{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+ .composer .bar{flex-wrap:wrap}
+}
+@media(max-width:430px){
+ .brand img.header-logo{width:76px}
+ #palette-open{display:none!important}
+}
+@media(max-width:340px){.brand img.header-logo{width:68px}}
+@media(min-width:901px) and (max-width:1180px){
+ .search{margin:0;width:min(240px,22vw)}
+}
+
+/* Turn 2 UX round 2 (headless geometry at 320px): settings
+   cluster must sit right, composer must not overflow the
+   centre column, status bar one ellipsised line. */
+@media(max-width:900px){
+ #settings-open{margin-left:auto}
+ .center,.composer,.composer .box{min-width:0}
+ .composer .bar .chip{flex:0 1 auto;min-width:0}
+ .composer .bar .send{flex:none;margin-left:auto}
+ .statusbar>span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+}
+@media(max-width:430px){#ws-status{display:none}}
+
+/* Turn 2 UX round 3: one auto margin only (right cluster
+   stays together), centre children may shrink. */
+@media(max-width:900px){
+ #side-toggle{margin-left:0}
+ .center>*{min-width:0}
+ .composer .bar{flex-wrap:wrap!important}
+}
+
+/* Turn 2 UX round 4: auto margin on first visible right
+   cluster item; settings only when side/shortcuts hidden. */
+@media(max-width:900px){
+ #side-toggle{margin-left:auto}
+ #settings-open{margin-left:0}
+}
+@media(max-width:340px){#settings-open{margin-left:auto}}
+
+/* Turn 2 UX round 5: on phones the proof panel is an overlay
+   sheet (opening Steps is visibly obvious, not below the
+   fold), and the terminal cannot paint over the status bar. */
+@media(max-width:900px){
+ .panel{position:fixed;top:47px;right:0;bottom:28px;z-index:40;
+  width:min(340px,92vw);overflow:auto;background:var(--panel);
+  border-left:1px solid var(--line2);
+  box-shadow:-18px 0 42px rgba(0,0,0,.45)}
+ .term{min-height:0;overflow:hidden}
+ .term pre{overflow:auto;min-height:0}
+}
+
+/* Turn 2 UX round 6: centre grid children shrink so the
+   terminal never paints over the status bar at 320px. */
+@media(max-width:900px){
+ .editor,.tabs,.mode-note{min-height:0}
+ .editor{overflow:auto}
+ .center{grid-template-rows:auto auto minmax(0,1fr) auto 6px minmax(0,104px)}
+}
+
+/* Turn 2 UX round 7: shell row is bounded by the viewport;
+   centre column fills it exactly instead of overflowing. */
+@media(max-width:900px){
+ .shell{height:100%;min-height:0;grid-template-rows:minmax(0,1fr)}
+ .center{height:100%;min-height:0}
+ .rail{min-height:0;overflow:hidden}
+}
+</style></head><body>
+<a class="skip" href="#main">Skip to editor</a>
+<a class="skip" href="#claims-heading">Skip to blackboard claims</a>
+<header class="top"><h1 class="brand" style="font-size:15px;margin:0" aria-label="NeuGI MotherShip / workspace"><img class="header-logo" src="assets/mothership-header-64.png" srcset="assets/mothership-header-64.png 521w, assets/mothership-header-96.png 781w" sizes="(max-width:759px) 225px, 260px" alt="MotherShip" width="521" height="64" decoding="async"><span aria-hidden="true">/ workspace</span></h1><span class="pill tagline">a proof-carrying mothership powered by SubQ Savant + Snap reflex · v0.9.3</span>
+<label class="search"><span>Search</span><input id="search" type="search" aria-label="Search files and claims" placeholder="Files, claims, runs"><kbd>Ctrl K</kbd></label>
+<button type="button" class="pill" id="palette-open" aria-label="Commands" data-tip="Command palette. Run workspace actions by name. Shortcut: Ctrl P"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 6l5 6-5 6M12.5 18H19"/></svg>Commands <kbd>Ctrl P</kbd></button><button type="button" class="pill" id="shortcuts-open" aria-label="Shortcuts" data-tip="Keyboard shortcuts for this workspace. Shortcut: ?"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.3A2.6 2.6 0 1 1 12 12.4V14"/><path d="M12 17h.01"/></svg>Shortcuts <kbd>?</kbd></button><button type="button" id="side-toggle" class="pill" aria-expanded="false" aria-controls="side-panel" aria-label="Files and claims" data-tip="Files and claims panel. Shortcut: Ctrl B"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>Files &amp; claims</button>
+<span class="mode-switch" role="group" aria-label="Interface mode"><button type="button" data-mode="developer" aria-pressed="true" aria-label="Cruiser mode" data-tip="Cruiser · Daily driver. Code, files, and terminal, nothing in the way."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5"/></svg>Cruiser</button><button type="button" data-mode="vibe-coder" aria-pressed="false" aria-label="Frigate mode" data-tip="Frigate · Prompt to preview. Describe it, see it, iterate."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9.5l5 2.5-5 2.5z"/></svg>Frigate</button><button type="button" data-mode="mothership" aria-pressed="false" aria-label="MotherShip mode" data-tip="MotherShip · Full organism. Giant-context audit, evidence, and approvals."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M20.5 9.5A9 9 0 1 0 21 14"/><circle cx="20.8" cy="7.5" r="1.6"/></svg>MotherShip</button></span>
+<button type="button" class="pill" id="settings-open" aria-label="Settings" aria-expanded="false" aria-controls="settings-panel" aria-haspopup="dialog" data-tip="Settings. Overlay panel over the workspace: the layout does not move. Shortcut: Ctrl comma"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>Settings <kbd>Ctrl ,</kbd></button><details class="hdr-more"><summary data-tip="Surfaces and run labels. Overlay panel over the workspace: the header stays one slim row.">Surfaces<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></summary><div class="hdr-panel"><span class="pill" id="run-label">Run: loading…</span><span class="pill" id="data-kind">Data: loading…</span><span class="pill" id="consensus-label">Consensus: loading…</span><details class="payload"><summary>Payload label: recorded run data</summary><span id="payload-label">loading…</span></details>
+<nav class="surfaces" aria-label="MotherShip surfaces">
+<a href="index.html">Overview</a><a href="app.html">App</a><a href="feed.html">Feed</a><a href="workspace.html" aria-current="page">Workspace IDE</a><a href="editor.html#cruiser">Cruiser editor (local files)</a><a href="inspector.html">Evidence inspector</a><a href="memory.html">Memory</a><a href="meter.html">Meter</a><a href="v050.html">Measured leaps</a>
+</nav></div></details></header>
+<div class="shell">
+<nav class="rail" aria-label="Activity">
+<button type="button" data-view="explorer" aria-pressed="true" aria-label="Explorer" data-tip="Explorer. Files and claims in this run. Shortcut: Alt 1"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></button>
+<button type="button" data-view="search" aria-pressed="false" aria-label="Search" data-tip="Search files and claims. Shortcut: Alt 2, or Ctrl K for the search box"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg></button>
+<button type="button" data-view="source" aria-pressed="false" aria-label="Source control (executor diffs)" data-tip="Source control. Executor diffs in this run. Shortcut: Alt 3"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="8" r="3"/><path d="M6 9v6M18 11c0 5-6 3-9 5"/></svg></button>
+<button type="button" data-view="runs" aria-pressed="false" aria-label="Runs" data-tip="Runs. Recorded run history. Shortcut: Alt 4"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4l14 8-14 8z"/></svg></button>
+<button type="button" data-view="agents" aria-pressed="false" aria-label="Agents" data-tip="Agents. Roles and blackboard proof. Shortcut: Alt 5"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M15 9l-2 5-4 1 2-5z"/></svg></button>
+<span class="sp"></span>
+<button type="button" data-view="settings" id="settings-rail" aria-expanded="false" aria-controls="settings-panel" aria-haspopup="dialog" aria-label="Settings" data-tip="Settings. Overlay panel over the workspace: the layout does not move. Shortcut: Ctrl comma"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg></button>
+</nav>
+<aside class="side" id="side-panel" aria-label="Explorer and run history"><h2><span id="side-title">Explorer</span><span id="side-count"></span><button type="button" class="head-btn" id="side-collapse" aria-label="Collapse explorer panel" aria-expanded="true" data-tip="Collapse explorer panel. Shortcut: Ctrl B"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button></h2><div class="tree" id="tree"></div>
+<div class="runs"><h2><span>Run history</span><span>1</span></h2><div id="runs"></div></div></aside><div class="grip" id="grip-side" role="separator" aria-orientation="vertical" aria-label="Resize explorer panel" aria-valuemin="160" aria-valuemax="420" aria-valuenow="232" tabindex="0" data-tip="Drag to resize the explorer panel. Arrow keys resize when focused."></div>
+<main class="center" id="main"><div class="drop-hint" aria-hidden="true">Drop a text file to preview it here. Local only, nothing is saved or sent.</div>
+<div class="tabs" id="tabs" role="tablist" aria-label="Editor views"></div>
+<div class="mode-note"><span class="note-dev"><strong>Recorded claim workspace.</strong> This surface shows recorded claims and a recorded terminal, not your files. Cruiser with real files: <a href="editor.html#cruiser">open Cruiser editor</a>.</span><span class="note-vibe"><strong>Frigate live preview, local only.</strong> Paste HTML in the prompt and press Run, or drop an .html file: it renders below in a sandboxed frame (scripts, forms, network blocked). Nothing is sent. Real files: <a href="editor.html#frigate">open Frigate editor</a>. <span id="preview-status" aria-live="polite"></span></span></div>
+<div class="editor" id="editor" role="tabpanel" aria-labelledby="tab-source" tabindex="0"></div>
+<iframe class="live-preview" id="live-preview" sandbox="" referrerpolicy="no-referrer" title="Live sandboxed preview"></iframe>
+<section class="composer" aria-label="Prompt composer"><div class="box">
+<textarea id="prompt" aria-label="Prompt" placeholder="Ask MotherShip to plan, review, or change code. Claims need evidence."></textarea>
+<div class="bar"><button type="button" class="chip" data-insert="[context] " data-tip="Insert a context marker into the prompt">+ Context</button><button type="button" class="chip" data-insert="@file " data-tip="Insert a file reference into the prompt. You can also drag a claim or a text file here.">@ file</button><span class="pill">Planner → Reviewer → Critic → Executor</span><button type="button" class="chip" id="steps-toggle-main" aria-expanded="true" aria-controls="agents caps claims evidence diffs" aria-label="Hide reasoning and steps" data-tip="Hide or show reasoning and steps: agent actions, blackboard claims, evidence and diffs. Choice is remembered."><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/></svg> Steps</button><span class="pill" id="composer-kind">recorded data</span><button type="button" class="chip" id="preview-toggle" aria-pressed="false" data-tip="Toggle between the recorded source pane and the live sandboxed preview (Frigate).">Preview</button><button type="button" class="send" id="send" data-tip="Nothing is sent. In Frigate, an HTML prompt renders in the live sandboxed preview; other prompts are written to the terminal log only.">Run</button></div>
+</div></section>
+<div class="grip" id="grip-term" role="separator" aria-orientation="horizontal" aria-label="Resize terminal panel" aria-valuemin="90" aria-valuemax="420" aria-valuenow="176" tabindex="0" data-tip="Drag to resize the terminal panel. Arrow keys resize when focused."></div><section class="term" aria-label="Terminal"><div class="head"><strong>Terminal</strong><span id="problems">Problems 0</span><span>Output</span><span>Evidence log</span><button type="button" class="head-btn" id="term-collapse" aria-label="Collapse terminal panel" aria-expanded="true" data-tip="Collapse terminal panel. Shortcut: Ctrl J"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M5 9l7 7 7-7"/></svg></button></div><pre id="term" aria-live="polite"></pre></section>
+</main><div class="grip" id="grip-panel" role="separator" aria-orientation="vertical" aria-label="Resize proof panel" aria-valuemin="240" aria-valuemax="560" aria-valuenow="340" tabindex="0" data-tip="Drag to resize the proof panel. Arrow keys resize when focused."></div>
+<aside class="panel" id="panel" aria-label="Agents, blackboard and evidence">
+<h2><span>Agents</span><span id="agents-count">4 roles</span><button type="button" class="head-btn" id="steps-toggle" aria-expanded="true" aria-controls="agents caps claims evidence diffs" aria-label="Hide reasoning and steps" data-tip="Hide or show reasoning and steps: agent actions, blackboard claims, evidence and diffs. Choice is remembered."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/></svg></button><button type="button" class="head-btn" id="panel-collapse" aria-label="Collapse proof panel" aria-expanded="true" data-tip="Collapse proof panel. Shortcut: Ctrl Shift B"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button></h2><div id="agents"></div>
+<h2><span>Shared context &amp; gates</span></h2><div class="caps" id="caps"></div>
+<h2 id="claims-heading"><span>Blackboard</span><span>click proof</span></h2><div class="filters" id="filters"></div><div id="claims"></div>
+<h2><span>Evidence</span></h2><div class="evidence" id="evidence" aria-live="polite">Select a claim.</div><div id="image-evidence" style="margin:0 12px 12px"></div>
+<h2><span>Executor diff</span><span id="diff-file"></span></h2><div id="diffs"></div>
+</aside></div>
+<footer class="statusbar"><span>Recorded workspace plus local sandboxed Frigate preview; not a native IDE: no LSP, debugger, extensions, clean-install, or live terminal proven here. Real files in the Cruiser editor.</span><span id="ws-status" aria-live="polite"></span><span class="keys"><button type="button" data-open-shortcuts data-tip="Open the keyboard shortcut list">? shortcuts</button><span><kbd>Ctrl K</kbd> search</span><span><kbd>Ctrl P</kbd> commands</span><span><kbd>Ctrl B</kbd> explorer</span><span><kbd>Ctrl J</kbd> terminal</span></span></footer>
+<div class="settings-scrim" id="settings-scrim" aria-hidden="true"></div>
+<aside class="settings-panel" id="settings-panel" role="dialog" aria-modal="true" aria-labelledby="settings-title" aria-hidden="true">
+<div class="settings-head"><h2 id="settings-title">Settings</h2><span class="hint"><kbd>Esc</kbd> close <kbd>Ctrl ,</kbd> toggle</span><button type="button" class="settings-close" id="settings-close" aria-label="Close settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+<div class="settings-grip" id="settings-grip" role="separator" aria-orientation="vertical" aria-label="Resize settings panel" aria-valuemin="280" aria-valuemax="560" aria-valuenow="360" tabindex="0" data-tip="Drag to resize the settings panel. Arrow keys resize when focused, double click resets."></div>
+<div class="settings-body">
+<h3>Appearance</h3>
+<div class="set-row"><span class="set-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h10"/></svg></span><div class="txt"><strong>Density</strong><small>Compact tightens claims and agents.</small></div><span class="seg" role="group" aria-label="Density"><button type="button" id="set-density-comfort" aria-pressed="true" data-tip="Comfortable density: roomier claims and agents">Comfortable</button><button type="button" id="set-density-compact" aria-pressed="false" data-tip="Compact density: tighter claims and agents, more on screen">Compact</button></span></div>
+<div class="set-row"><span class="set-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4l6 14 2.2-5.8L19 10z"/><path d="M15.5 15.5L20 20"/></svg></span><div class="txt"><strong>Tooltips</strong><small>Hover and focus hints on controls, panels and grips.</small></div><button type="button" class="switch" id="set-tooltips" role="switch" aria-checked="true" aria-label="Tooltips" data-tip="Toggle hover and focus hints across the workspace"></button></div>
+<div class="set-row"><span class="set-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8c3-4 6 4 9 0s6 4 9 0"/><path d="M3 17h18"/></svg></span><div class="txt"><strong>Reduce motion</strong><small>Off follows your system setting. On forces instant mode switches and panel slides.</small></div><button type="button" class="switch" id="set-motion" role="switch" aria-checked="false" aria-label="Reduce motion" data-tip="Force instant transitions, or follow your system setting"></button></div>
+<div class="set-row theme-row"><span class="set-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="M12 4v16"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor" stroke="none"/></svg></span><div class="txt"><strong id="theme-label">Theme</strong><small>Hull Signal follows the logo palette.</small></div><div class="theme-dd" id="theme-dd"><button type="button" class="theme-trigger" id="theme-trigger" aria-haspopup="listbox" aria-expanded="false" aria-controls="theme-menu" aria-labelledby="theme-label theme-trigger-name" data-tip="Choose a theme. Hull Signal is the default in the logo palette, silver and signal orange"><span class="sw sw-hull" id="theme-trigger-sw" aria-hidden="true"><i></i><i></i><i></i></span><span class="theme-trigger-name" id="theme-trigger-name">Hull Signal</span><svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button><div class="theme-menu" id="theme-menu" role="listbox" aria-labelledby="theme-label" aria-hidden="true">
+<button type="button" role="option" data-theme-option="hull" aria-selected="true" tabindex="-1" data-tip="Hull Signal: default theme in the logo palette, silver on warm hull with signal orange"><span class="sw sw-hull" aria-hidden="true"><i></i><i></i><i></i></span><span class="opt-txt"><strong>Hull Signal</strong><small>Logo palette, default</small></span><span class="picked"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>Selected</span></button>
+<button type="button" role="option" data-theme-option="graphite" aria-selected="false" tabindex="-1" data-tip="Graphite Deck: neutral dark deck, silver accent, no warm tint"><span class="sw sw-graphite" aria-hidden="true"><i></i><i></i><i></i></span><span class="opt-txt"><strong>Graphite Deck</strong><small>Neutral dark</small></span><span class="picked"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>Selected</span></button>
+<button type="button" role="option" data-theme-option="daylight" aria-selected="false" tabindex="-1" data-tip="Daylight Manifest: light editorial paper with deep signal orange"><span class="sw sw-daylight" aria-hidden="true"><i></i><i></i><i></i></span><span class="opt-txt"><strong>Daylight Manifest</strong><small>Light editorial</small></span><span class="picked"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>Selected</span></button>
+<button type="button" role="option" data-theme-option="beacon" aria-selected="false" tabindex="-1" data-tip="Beacon Contrast: maximum contrast black, white and beacon yellow"><span class="sw sw-beacon" aria-hidden="true"><i></i><i></i><i></i></span><span class="opt-txt"><strong>Beacon Contrast</strong><small>High contrast</small></span><span class="picked"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>Selected</span></button>
+<button type="button" role="option" data-theme-option="monogram" aria-selected="false" tabindex="-1" data-tip="Black Monogram: deep black monochrome, white and grey only, no colour"><span class="sw sw-monogram" aria-hidden="true"><i></i><i></i><i></i></span><span class="opt-txt"><strong>Black Monogram</strong><small>Black, white, grey</small></span><span class="picked"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>Selected</span></button>
+</div></div></div>
+<h3>Interface mode</h3>
+<div class="set-modes" role="group" aria-label="Interface mode">
+<button type="button" data-set-mode="developer" data-tip="Cruiser · Daily driver. Code, files, and terminal, nothing in the way." aria-pressed="true"><span class="set-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5"/></svg></span><strong>Cruiser</strong><small>Daily driver: focus task, files, terminal, prompt.</small></button>
+<button type="button" data-set-mode="vibe-coder" data-tip="Frigate · Prompt to preview. Describe it, see it, iterate." aria-pressed="false"><span class="set-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 6l5 6-5 6"/><path d="M12 18h7"/></svg></span><strong>Frigate</strong><small>Vibe coding: prompt and preview iteration, panels retracted.</small></button>
+<button type="button" data-set-mode="mothership" data-tip="MotherShip · Full organism. Giant-context audit, evidence, and approvals." aria-pressed="false"><span class="set-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M20.5 9.5A9 9 0 1 0 21 14"/><circle cx="20.8" cy="7.5" r="1.6"/></svg></span><strong>MotherShip</strong><small>Complete organism: research, evidence, approvals.</small></button>
+</div>
+<h3>Panels in this mode</h3>
+<div class="set-row"><span class="set-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span><div class="txt"><strong>Explorer</strong><small>Files, claims and run history. Shortcut: Ctrl B</small></div><button type="button" class="switch" id="set-panel-side" role="switch" aria-checked="true" aria-label="Explorer panel" data-tip="Show or retract the explorer in this mode. Shortcut: Ctrl B"></button></div>
+<div class="set-row"><span class="set-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z"/><path d="M9 12l2 2 4-4"/></svg></span><div class="txt"><strong>Proof panel</strong><small>Agents, blackboard and evidence. Shortcut: Ctrl Shift B</small></div><button type="button" class="switch" id="set-panel-proof" role="switch" aria-checked="false" aria-label="Proof panel" data-tip="Show or retract agents, blackboard and evidence in this mode. Shortcut: Ctrl Shift B"></button></div>
+<div class="set-row"><span class="set-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 10l3 2.5L7 15M12.5 15.5H17"/></svg></span><div class="txt"><strong>Terminal</strong><small>Recorded run log under the editor. Shortcut: Ctrl J</small></div><button type="button" class="switch" id="set-panel-term" role="switch" aria-checked="true" aria-label="Terminal panel" data-tip="Show or retract the terminal in this mode. Shortcut: Ctrl J"></button></div>
+</div>
+<div class="settings-foot"><span>Saved in this browser only. Recorded preview: nothing is sent anywhere.</span><button type="button" class="set-reset" id="set-reset" data-tip="Forget saved panel sizes, per-mode layout and dock swap, back to Developer defaults"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 9A8 8 0 1 1 4 14"/><path d="M4 4v5h5"/></svg>Reset layout</button></div>
+</aside>
+<div id="tooltip" role="tooltip"></div>
+<div id="modal-overlay"><div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title"><h2 id="modal-title"></h2><p class="sub" id="modal-sub"></p><div id="modal-body"></div><div class="close-row"><button type="button" id="modal-close">Close</button></div></div></div>
+<noscript><p style="padding:16px">This workspace needs JavaScript to show the recorded run. Nothing is sent anywhere.</p></noscript>
+<script src="data.js"></script>
+<script src="inspector-data.js"></script>
+<script>
+"use strict";
+/* NeuGI MotherShip workspace IDE (v4 shell) + repo inspector hardening:
+   P3 esc non-string, F-UI3-1 dynamic header, F-UI3-3 $-safe highlight,
+   badge/class whitelists, real image-region wiring, accept gate.
+   Data: inspector-data.js (claims) + data.js (tokens) when present;
+   labelled planted DEMO only as fallback. No network, no API key. */
+const DEMO={run_label:"demo-run",data_kind:"planted",consensus_label:"",
+ total_tokens:null,capabilities:null,
+ roles:[
+  {name:"Planner",status:"Complete",last_action:"Split the task into checkable claims"},
+  {name:"Reviewer",status:"Complete",last_action:"Checked each claim against its source span"},
+  {name:"Critic",status:"Objected once",last_action:"Flagged one claim with uncertain evidence"},
+  {name:"Executor",status:"Awaiting review",last_action:"Prepared a diff; nothing applied yet"}],
+ claims:[
+  {id:"c1",text:"The source states the gate rejects uncertain keys",badge:"approved",
+   source_text:"demo source line one\nuncertain keys are rejected by the gate, not guessed\ndemo source line three",
+   span:"uncertain keys are rejected by the gate, not guessed",image_region:null},
+  {id:"c2",text:"The highlighted region contains the warning label",badge:"applied",
+   source_text:"",span:"",image_region:{x:0.55,y:0.18,w:0.34,h:0.3,caption:"Demo image: warning label region"}},
+  {id:"c3",text:"A claim the Critic could not verify",badge:"quarantined",source_text:"",span:"",image_region:null},
+  {id:"c4",text:"A change the Reviewer voted against",badge:"not approved",
+   source_text:"review note: span does not support the claim as written",span:"span does not support the claim",image_region:null}],
+ diffs:[{file:"docs/example.md",claim_id:"c1",before:"Uncertain keys may be accepted when confidence is high.",after:"Uncertain keys are rejected by the gate, not guessed."}]};
+const rawMain=(typeof window!=="undefined"&&window.MOTHERSHIP_DATA)||{};
+const raw=(typeof window!=="undefined"&&(window.MOTHERSHIP_INSPECTOR_DATA||window.MOTHERSHIP_DATA))||DEMO;
+const asArr=v=>Array.isArray(v)?v:[];
+const asObj=v=>v&&typeof v==="object"&&!Array.isArray(v)?v:null;
+const data={
+ run_label:typeof raw.run_label==="string"&&raw.run_label?raw.run_label:"unlabelled run",
+ data_kind:typeof raw.data_kind==="string"&&raw.data_kind?raw.data_kind:"unlabelled",
+ label:typeof raw.label==="string"&&raw.label?raw.label:(typeof rawMain.label==="string"?rawMain.label:""),
+ consensus_label:typeof raw.consensus_label==="string"?raw.consensus_label:"",
+ total_tokens:(Number.isInteger(raw.total_tokens)&&raw.total_tokens>=0)?raw.total_tokens:((Number.isInteger(rawMain.total_tokens)&&rawMain.total_tokens>=0)?rawMain.total_tokens:null),
+ capabilities:asObj(raw.capabilities)||asObj(rawMain.capabilities),
+ roles:asArr(raw.roles).filter(r=>asObj(r)),
+ claims:asArr(raw.claims).filter(c=>asObj(c)),
+ diffs:asArr(raw.diffs).filter(d=>asObj(d))};
+// v0.6.9 lane B: an unknown badge (e.g. "VERIFIED") used to
+// render its raw text in a quarantined-coloured pill while
+// counts called it quarantined and the quarantined filter hid
+// it.  Normalize once at load: unknown = quarantined, shown so.
+data.claims.forEach(c=>{if(!["approved","applied","quarantined","not approved"].includes(c.badge))c.badge="quarantined";});
+const esc=s=>String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const BADGE_CLS={approved:"ok",applied:"blue",quarantined:"quar","not approved":"bad"};
+const badgeCls=b=>BADGE_CLS[b]||"quar";
+const KIND_LABEL={recorded:"Recorded run data, not a live run",planted:"Planted test facts, labelled demo data",real:"Real-corpus run data",unlabelled:"Unlabelled payload, data_kind missing, not claimed recorded"};
+const $=id=>document.getElementById(id);
+const counts={};data.claims.forEach(c=>{const b=BADGE_CLS[c.badge]?c.badge:"quarantined";counts[b]=(counts[b]||0)+1;});
+const approved=(counts.approved||0)+(counts.applied||0);
+$("run-label").textContent="Run: "+data.run_label;
+$("data-kind").textContent=KIND_LABEL[data.data_kind]||("Data kind: "+data.data_kind);
+$("payload-label").textContent=data.label?data.label.replace(/\s*\u2014\s*/g,", "):"none carried in this payload, treat the consensus as unlabelled beyond the data kind";
+(function(){const el=$("consensus-label");
+ const label=data.consensus_label||(data.claims.length?("approved/applied "+approved+"/"+data.claims.length+" claims"):"no claims in this run");
+ el.textContent="Consensus: "+label;
+ el.className="pill "+(data.claims.length&&approved===data.claims.length?"ok":"quar");})();
+$("composer-kind").textContent=data.data_kind+" data · no network";
+$("problems").textContent="Problems "+(counts.quarantined||0);
+$("agents-count").textContent=data.roles.length+" roles";
+$("agents").innerHTML=data.roles.map(r=>{
+ const st=String(r.status==null?"":r.status).replace(/\s*\u2014\s*/g,", ");
+ const cls=/object|warn|await/i.test(st)?"warn":/complete|approved/i.test(st)?"ok":"blue";
+ return `<div class="agent"><strong>${esc(r.name)}</strong><span class="pill ${cls}"><span class="dot"></span>${esc(st)}</span><small>${esc(r.last_action)}</small></div>`;}).join("")
+ ||"<div class='caps'>No roles in this run payload.</div>";
+(function(){const caps=data.capabilities||{};const rows=[];
+ rows.push(data.roles.length+" roles, one shared giant context"+(data.total_tokens!=null?": "+data.total_tokens.toLocaleString("en-US")+" tokens across planner, reviewer and critic ("+data.data_kind+")":": token total not in this payload"));
+ rows.push("Blackboard: "+data.claims.length+" claims · "+approved+" approved/applied · "+(counts.quarantined||0)+" quarantined · "+data.claims.filter(c=>asObj(c.image_region)).length+" image-region citations");
+ rows.push("Gate: fail-closed, a span that is not verbatim in its source is quarantined, rejected not guessed");
+ rows.push(Array.isArray(caps.languages)&&caps.languages.length?
+   "Languages in this payload: "+caps.languages.map(x=>String(x)).join(", ")+(caps.multilingual_label?" · "+String(caps.multilingual_label):""):
+   "Multilingual result: not in this run payload (builder must add capabilities.languages; never hardcode)");
+ $("caps").innerHTML=rows.map(r=>"<div>"+esc(r)+"</div>").join("");})();
+let selectedClaim=data.claims[0]||null,selectedDiff=data.diffs[0]||null,editorView="source",sideView="explorer",query="";
+const openedEvidence=new Set();
+function highlight(src,span){const at=src.indexOf(span);
+ return esc(src.slice(0,at))+"<mark>"+esc(span)+"</mark>"+esc(src.slice(at+span.length));}
+function claimIdUnique(id){return id!==""&&data.claims.filter(c=>String(c.id==null?"":c.id)===id).length===1;}
+function showEvidence(c){if(!c)return;selectedClaim=c;
+ openedEvidence.add(String(c.id==null?"":c.id));
+ document.querySelectorAll("[data-accept-for]").forEach(b=>{const id=b.getAttribute("data-accept-for");if(claimIdUnique(id)&&openedEvidence.has(id))b.disabled=false;});
+ const ev=$("evidence"),img=$("image-evidence");img.innerHTML="";
+ if(asObj(c.image_region)){
+  const num=v=>{const n=Number(v);return Number.isFinite(n)?Math.min(1,Math.max(0,n)):0;};
+  const r={x:num(c.image_region.x),y:num(c.image_region.y),w:0,h:0};
+  r.w=Math.min(num(c.image_region.w),1-r.x);r.h=Math.min(num(c.image_region.h),1-r.y);
+  ev.textContent=(typeof c.image_region.caption==="string"&&c.image_region.caption?c.image_region.caption:"Image evidence")
+   +" · region x "+r.x+" y "+r.y+" w "+r.w+" h "+r.h;
+  if(typeof c.image_region.image==="string"&&/^images\/IMG-\d+\.png$/.test(c.image_region.image)){
+   img.innerHTML=`<div style="position:relative"><img src="${esc(c.image_region.image)}" alt="Evidence image with cited region highlighted" style="width:100%;display:block;border:1px solid var(--line);border-radius:6px"><div aria-hidden="true" style="position:absolute;left:${r.x*100}%;top:${r.y*100}%;width:${r.w*100}%;height:${r.h*100}%;border:3px solid var(--hl);box-sizing:border-box"></div></div>`;
+  }else{
+   img.innerHTML=`<svg viewBox="0 0 400 240" role="img" aria-label="Demo image with highlighted evidence region" style="width:100%"><rect width="400" height="240" fill="#22304d"/><rect x="${r.x*400}" y="${r.y*240}" width="${r.w*400}" height="${r.h*240}" fill="none" stroke="#ffe08a" stroke-width="4"/><text x="${r.x*400+8}" y="${r.y*240+22}" fill="#ffe08a" font-size="14">evidence region</text></svg>`;
+  }
+ }else if(typeof c.span==="string"&&c.span&&typeof c.source_text==="string"&&c.source_text.includes(c.span)){
+  ev.innerHTML=highlight(c.source_text,c.span);
+ }else{
+  ev.textContent="No evidence attached. Quarantined claims are rejected, not guessed.";
+ }
+ renderEditor();}
+function editorLines(){
+ if(editorView==="diff"&&selectedDiff)
+  return {crumb:String(selectedDiff.file==null?"diff":selectedDiff.file),
+   lines:["− "+String(selectedDiff.before==null?"":selectedDiff.before),"+ "+String(selectedDiff.after==null?"":selectedDiff.after)]};
+ if(!selectedClaim)return{crumb:"no claim selected",lines:["Select a blackboard claim to inspect its proof."]};
+ const src=typeof selectedClaim.source_text==="string"&&selectedClaim.source_text?selectedClaim.source_text:
+  (asObj(selectedClaim.image_region)?String(selectedClaim.image_region.caption||"Image-region evidence (see Evidence panel)."):"No source text attached, quarantined, rejected not guessed.");
+ return{crumb:"claim "+String(selectedClaim.id==null?"":selectedClaim.id)+" · "+data.run_label,
+  lines:src.split("\n")};}
+function renderEditor(){const v=editorLines();
+ $("editor").innerHTML=v.lines.map((l,i)=>`<div class="line"><span class="ln">${i+1}</span><span>${esc(l)||" "}</span></div>`).join("");
+ const crumb=document.querySelector(".crumb");if(crumb)crumb.textContent=v.crumb;}
+const tabs=[["source","Source"],["diff","Executor diff"]];
+$("tabs").innerHTML=tabs.map(t=>`<button type="button" class="tab" role="tab" id="tab-${t[0]}" data-tab="${t[0]}" aria-selected="${t[0]===editorView}" aria-controls="editor" data-tip="${t[1]} view. Arrow keys move between tabs." tabindex="${t[0]===editorView?0:-1}">${t[1]}</button>`).join("")+`<span class="crumb"></span>`;
+document.querySelectorAll("[data-tab]").forEach(b=>{b.onclick=()=>{editorView=b.getAttribute("data-tab");
+ document.querySelectorAll("[data-tab]").forEach(x=>{const on=x===b;
+  x.setAttribute("aria-selected",String(on));x.tabIndex=on?0:-1;});
+ $("editor").setAttribute("aria-labelledby","tab-"+editorView);
+ renderEditor();};});
+function treeItems(){
+ if(sideView==="source")return data.diffs.map((d,i)=>({label:String(d.file==null?"diff "+i:d.file),mod:"M",diff:d}));
+ if(sideView==="runs")return[{label:data.run_label,mod:data.data_kind}];
+ const items=data.diffs.map(d=>({label:String(d.file==null?"diff":d.file),mod:"M",diff:d}));
+ data.claims.slice(0,60).forEach(c=>items.push({label:"claim "+String(c.id==null?"":c.id)+", "+String(c.text==null?"":c.text),claim:c}));
+ return items;}
+function renderTree(){const items=treeItems().filter(it=>!query||it.label.toLowerCase().includes(query));
+ $("side-title").textContent={explorer:"Explorer",search:"Search",source:"Source control",runs:"Runs",agents:"Agents",settings:"Explorer"}[sideView]||"Explorer";
+ $("side-count").textContent=String(items.length);
+ const tree=$("tree");tree.innerHTML="";
+ items.forEach(it=>{const b=document.createElement("button");b.type="button";b.draggable=true;
+  b.setAttribute("data-tip","Open in the editor. Drag into the prompt to reference it.");
+  b.setAttribute("aria-pressed",String(it.claim===selectedClaim||it.diff===selectedDiff));
+  b.innerHTML="<span>·</span>"+esc(it.label)+(it.mod?`<span class="mod">${esc(it.mod)}</span>`:"");
+  b.onclick=()=>{if(it.claim){showEvidence(it.claim);renderClaims(currentFilter);}
+   if(it.diff){selectedDiff=it.diff;editorView="diff";renderDiffs();renderEditor();}renderTree();};
+  tree.appendChild(b);});
+ if(!items.length)tree.innerHTML="<div class='caps'>No matches.</div>";}
+$("runs").innerHTML=`<button type="button" class="run"><strong>${esc(data.run_label)}</strong><small>${esc(data.data_kind)} · ${data.claims.length} claims · ${approved} approved/applied</small></button>`;
+const filters=["all","approved","not approved","applied","quarantined"];
+let currentFilter="all";const fEl=$("filters"),cEl=$("claims");
+function renderClaims(f){currentFilter=f;cEl.innerHTML="";
+ data.claims.filter(c=>(f==="all"||c.badge===f)&&(!query||(String(c.id==null?"":c.id)+" "+String(c.text==null?"":c.text)).toLowerCase().includes(query)))
+ .forEach(c=>{const b=document.createElement("button");b.type="button";b.className="claim";b.draggable=true;b.setAttribute("data-tip","Show the evidence for this claim. Drag into the prompt to reference it.");
+  b.setAttribute("aria-pressed",String(c===selectedClaim));
+  b.innerHTML=`<span class="pill ${badgeCls(c.badge)}"><span class="dot"></span>${esc(c.badge)}</span><span style="display:block;margin-top:5px">${esc(c.text)}</span><small>${esc(c.id)} · ${esc(data.run_label)} · ${esc(data.data_kind)}</small>`;
+  b.onclick=()=>{showEvidence(c);renderClaims(currentFilter);renderTree();};
+  cEl.appendChild(b);});
+ if(!cEl.children.length)cEl.innerHTML="<div class='caps'>No claims match.</div>";}
+filters.forEach((f,i)=>{const b=document.createElement("button");b.type="button";
+ b.innerHTML=esc(f==="all"?"All":f)+`<span class="n">${f==="all"?data.claims.length:(counts[f]||0)}</span>`;
+ b.setAttribute("aria-pressed",String(i===0));
+ b.onclick=()=>{fEl.querySelectorAll("button").forEach(x=>x.setAttribute("aria-pressed","false"));
+  b.setAttribute("aria-pressed","true");renderClaims(f);};fEl.appendChild(b);});
+function renderDiffs(){const d=selectedDiff;$("diff-file").textContent=d?String(d.file==null?"":d.file):"";
+ $("diffs").innerHTML=d?`<div class="diff"><div class="minus">− ${esc(d.before)}</div><div class="plus">+ ${esc(d.after)}</div></div>
+ <div class="accept"><button type="button" data-accept-for="${esc(d.claim_id)}" ${claimIdUnique(String(d.claim_id==null?"":d.claim_id))&&openedEvidence.has(String(d.claim_id==null?"":d.claim_id))?"":"disabled"}>Accept</button>
+ <small>Disabled until its evidence is opened. Recorded run: accepting here applies nothing.</small></div>`
+ :"<div class='caps'>No executor changes in this run.</div>";
+ document.querySelectorAll("[data-accept-for]").forEach(b=>{b.onclick=()=>{b.textContent="Recorded run, nothing applied";b.disabled=true;};});}
+$("term").textContent="$ mothership workspace --run "+data.run_label+" --data "+data.data_kind+"\n"
+ +"roles "+data.roles.length+" · claims "+data.claims.length+" · approved/applied "+approved
+ +" · quarantined "+(counts.quarantined||0)+" · image regions "+data.claims.filter(c=>asObj(c.image_region)).length+"\n"
+ +"gate fail-closed: non-verbatim span = quarantined, rejected not guessed\n"
+ +"consensus: "+($("consensus-label").textContent.replace(/^Consensus: /,""));
+document.querySelectorAll(".rail button").forEach(b=>{b.onclick=()=>{const v=b.getAttribute("data-view");
+ if(v==="settings"){if(window.__msToggleSettings)window.__msToggleSettings(b);
+  else{document.body.classList.toggle("compact");
+   b.setAttribute("aria-expanded",String(document.body.classList.contains("compact")));}return;}
+ sideView=v;document.querySelectorAll(".rail button").forEach(x=>{if(x.getAttribute("data-view")!=="settings")x.setAttribute("aria-pressed",String(x===b));});
+ if(v==="search"){document.body.classList.add("side-open");
+  const st=$("side-toggle");if(st)st.setAttribute(
+   "aria-expanded","true");
+  $("search").focus();}
+ if(v==="agents")$("panel").scrollTop=0;
+ renderTree();};});
+$("search").addEventListener("input",e=>{query=String(e.target.value||"").toLowerCase();renderTree();renderClaims(currentFilter);});
+document.querySelectorAll("[data-insert]").forEach(b=>{b.onclick=()=>{const p=$("prompt");p.value+=b.getAttribute("data-insert");p.focus();};});
+const PREVIEW_CSP="default-src 'none'; style-src 'self' 'unsafe-inline'; "+
+ "img-src data: blob:; media-src data: blob:; font-src data:; "+
+ "base-uri 'none'; form-action 'none'";
+let previewRenders=0,previewSource="";
+function previewDoc(html){
+ const meta="<meta http-equiv=\"Content-Security-Policy\" content=\""+
+  PREVIEW_CSP+"\">";
+ if(/<head[\s>]/i.test(html))
+  return html.replace(/<head([^>]*)>/i,"<head$1>"+meta);
+ if(/<html[\s>]/i.test(html))
+  return html.replace(/<html([^>]*)>/i,
+   "<html$1><head>"+meta+"</head>");
+ return "<!doctype html><head>"+meta+"</head><body>"+html+"</body>";}
+function announce(t){const el=$("ws-status");if(el)el.textContent=t;}
+function showPreview(html,source){
+ const doc=previewDoc(html);
+ const bytes=new TextEncoder().encode(doc).length;
+ const st=$("preview-status");
+ if(bytes>1048576){
+  if(st)st.textContent="Preview refused: "+bytes+
+   " B over the 1048576 B cap.";
+  announce("Preview refused: too large.");return false;}
+ $("live-preview").srcdoc=doc;previewRenders++;
+ previewSource=source;
+ document.body.classList.add("preview-on");
+ $("preview-toggle").setAttribute("aria-pressed","true");
+ if(st)st.textContent="Live preview: "+source+" · "+bytes+
+  " B · render #"+previewRenders+
+  " · sandbox + CSP: scripts, forms, network blocked.";
+ announce("Live preview: "+source+", "+bytes+
+  " bytes, sandboxed. Nothing was sent.");
+ return true;}
+$("preview-toggle").onclick=()=>{
+ const on=document.body.classList.toggle("preview-on");
+ $("preview-toggle").setAttribute("aria-pressed",String(on));
+ if(on&&!previewRenders)
+  showPreview("<p style='font:14px system-ui;padding:16px'>"+
+   "Paste HTML in the prompt and press Run, or drop an "+
+   ".html file here.</p>","empty");};
+$("send").onclick=()=>{const p=$("prompt").value.trim();if(!p)return;
+ const frigate=document.body.classList.contains("mode-vibe-coder");
+ if(frigate&&/<\/?[a-z][^>]*>/i.test(p)&&
+    showPreview(p,"prompt HTML (not saved)")){
+  $("term").textContent+="\n$ frigate preview - prompt HTML "+
+   "rendered locally in sandbox, not sent, no model ran";
+  return;}
+ $("term").textContent+="\n$ demo only - prompt not sent ("+data.data_kind+" data, no network): "+p;$("prompt").value="";};
+document.addEventListener("keydown",e=>{if((e.ctrlKey||e.metaKey)&&String(e.key).toLowerCase()==="k"){e.preventDefault();
+ document.body.classList.add("side-open");$("search").focus();}});
+const sideToggle=$("side-toggle");
+if(sideToggle)sideToggle.onclick=()=>{const open=document.body.classList.toggle("side-open");
+ sideToggle.setAttribute("aria-expanded",String(open));};
+$("tabs").addEventListener("keydown",e=>{
+ if(!["ArrowRight","ArrowLeft","Home","End"].includes(e.key))return;
+ const tabsEls=[...document.querySelectorAll("[data-tab]")];
+ const i=tabsEls.indexOf(document.activeElement);if(i<0)return;
+ e.preventDefault();
+ const next=e.key==="Home"?tabsEls[0]
+  :e.key==="End"?tabsEls[tabsEls.length-1]
+  :tabsEls[(i+(e.key==="ArrowRight"?1:-1)+tabsEls.length)%tabsEls.length];
+ next.focus();next.click();});
+renderTree();renderClaims("all");renderDiffs();
+if(selectedClaim)showEvidence(selectedClaim);else renderEditor();
+
+
+/* Interaction canon: tooltip, popup, retract, resize, drag-drop,
+   shortcuts. Guarded so the node probe stub (no style) skips it. */
+if(document.body&&document.body.style&&document.querySelector){
+(function(){
+const root=document.documentElement,body=document.body;
+function announce(t){const el=$("ws-status");if(el)el.textContent=t;}
+/* layout restore */
+try{const saved=JSON.parse(localStorage.getItem("ms-ws-layout")||"{}");
+ ["--side-w","--panel-w","--term-h"].forEach(k=>{
+  if(Number.isFinite(saved[k]))root.style.setProperty(k,saved[k]+"px");});
+ ["side-hidden","panel-hidden","term-hidden","dock-swapped"].forEach(c=>{
+  if(saved[c])body.classList.add(c);});}catch(e){}
+function persist(){try{const o={};
+ ["--side-w","--panel-w","--term-h"].forEach(k=>{
+  o[k]=parseInt(getComputedStyle(root).getPropertyValue(k),10)||null;});
+ ["side-hidden","panel-hidden","term-hidden","dock-swapped"].forEach(c=>{
+  o[c]=body.classList.contains(c);});
+ o.mode=currentMode;o.modes=modeStates;
+ localStorage.setItem("ms-ws-layout",JSON.stringify(o));}catch(e){}}
+/* Three interface modes, per-mode layout state saved.
+   Developer is the default; saved Researcher migrates to
+   MotherShip and saved Focus to Developer. */
+const MODES=["developer","vibe-coder","mothership"];
+const MODE_DEFAULTS={
+ developer:{sideW:232,panelW:340,termH:176,
+  sideHidden:false,panelHidden:true,termHidden:false},
+ "vibe-coder":{sideW:232,panelW:340,termH:150,
+  sideHidden:true,panelHidden:true,termHidden:false},
+ mothership:{sideW:232,panelW:420,termH:176,
+  sideHidden:false,panelHidden:false,termHidden:false}};
+const MODE_LABEL={developer:"Cruiser",
+ "vibe-coder":"Frigate",mothership:"MotherShip"};
+let currentMode=null,modeStates={};
+try{const savedAll=JSON.parse(
+ localStorage.getItem("ms-ws-layout")||"{}");
+ if(savedAll.modes&&typeof savedAll.modes==="object"){
+  modeStates=savedAll.modes;
+  if(modeStates.agentic&&!modeStates.mothership)
+   modeStates.mothership=modeStates.agentic;
+  if(modeStates.vibe&&!modeStates["vibe-coder"])
+   modeStates["vibe-coder"]=modeStates.vibe;
+  if(modeStates.researcher&&!modeStates.mothership)
+   modeStates.mothership=modeStates.researcher;
+  if(modeStates.focus&&!modeStates.developer)
+   modeStates.developer=modeStates.focus;}}catch(e){}
+function captureLayout(){
+ const cs=getComputedStyle(root);
+ const num=(k,d)=>parseInt(cs.getPropertyValue(k),10)||d;
+ return {sideW:num("--side-w",232),panelW:num("--panel-w",340),
+  termH:num("--term-h",176),
+  sideHidden:body.classList.contains("side-hidden"),
+  panelHidden:body.classList.contains("panel-hidden"),
+  termHidden:body.classList.contains("term-hidden")};}
+function applyLayout(s){
+ root.style.setProperty("--side-w",s.sideW+"px");
+ root.style.setProperty("--panel-w",s.panelW+"px");
+ root.style.setProperty("--term-h",s.termH+"px");
+ [["side-hidden",s.sideHidden,"side-collapse","explorer panel"],
+  ["panel-hidden",s.panelHidden,"panel-collapse","proof panel"],
+  ["term-hidden",s.termHidden,"term-collapse","terminal panel"]]
+ .forEach(([cls,hidden,btnId,label])=>{
+  body.classList.toggle(cls,!!hidden);
+  const btn=$(btnId);
+  if(btn){btn.setAttribute("aria-expanded",String(!hidden));
+   btn.setAttribute("aria-label",
+    (hidden?"Show ":"Collapse ")+label);}});}
+/* Nano transformer transition between modes. First: capture
+   panel rects. Last: apply the new mode layout instantly.
+   Invert+Play: animate transform/opacity only, panels fold
+   from their dock edge, resizes morph via clamped scale, a
+   vanishing panel leaves a short-lived inert ghost that
+   folds away over the centre. 240ms, staggered 0-45ms,
+   no layout property is ever animated. Reduced motion or
+   a quiet (initial) switch applies instantly. Rapid
+   switching cancels the previous run before capturing, so
+   rects are always the true layout. */
+const reducedMotion=()=>body.classList.contains("ms-reduced-motion")||
+ matchMedia(
+ "(prefers-reduced-motion: reduce)").matches;
+const NANO_EASE="cubic-bezier(.32,.72,.24,1)";
+const NANO_TARGETS=[
+ {sel:".rail",edge:"left",delay:0},
+ {sel:".side",edge:"left",delay:15},
+ {sel:".panel",edge:"right",delay:30},
+ {sel:".term",edge:"bottom",delay:45},
+ {sel:".composer",edge:"bottom",delay:25,soft:true,axisY:true},
+ {sel:".search",edge:"left",delay:0,soft:true}];
+const NANO_CHROME=[".tagline","#run-label","#data-kind",
+ "#consensus-label",".payload",".surfaces","#shortcuts-open",
+ "#palette-open"];
+const NANO_ORIGIN={left:"0 50%",right:"100% 50%",
+ bottom:"50% 100%",top:"50% 0"};
+const NANO_FOLD={left:"translate3d(-22px,0,0) scaleX(.9)",
+ right:"translate3d(22px,0,0) scaleX(.9)",
+ bottom:"translate3d(0,18px,0) scaleY(.92)",
+ top:"translate3d(0,-10px,0) scaleY(.94)"};
+let nanoAnims=[],nanoGhosts=[];
+function nanoRect(el){
+ const r=el.getBoundingClientRect();
+ if(r.width<2||r.height<2)return null;
+ const cs=getComputedStyle(el);
+ if(cs.display==="none"||cs.visibility==="hidden")return null;
+ return{left:r.left,top:r.top,width:r.width,height:r.height,
+  display:cs.display};}
+function nanoCancel(){
+ nanoAnims.forEach(a=>{try{a.cancel();}catch(e){}});
+ nanoAnims=[];nanoGhosts.forEach(g=>g.remove());nanoGhosts=[];
+ document.querySelectorAll(".nano-anim")
+  .forEach(el=>el.classList.remove("nano-anim"));}
+function nanoRun(el,frames,delay,dur,large){
+ if(large)el.classList.add("nano-anim");
+ const a=el.animate(frames,{duration:dur,delay:delay,
+  easing:NANO_EASE,fill:"backwards"});
+ nanoAnims.push(a);
+ const done=()=>{el.classList.remove("nano-anim");
+  nanoAnims=nanoAnims.filter(x=>x!==a);};
+ if(a.finished)a.finished.then(done,done);else a.onfinish=done;
+ return a;}
+function nanoGhost(el,rect,edge,delay){
+ const g=el.cloneNode(true);
+ g.removeAttribute("id");
+ g.querySelectorAll("[id]")
+  .forEach(n=>n.removeAttribute("id"));
+ g.setAttribute("aria-hidden","true");
+ try{g.inert=true;}catch(e){}
+ g.classList.add("nano-ghost");
+ Object.assign(g.style,{left:rect.left+"px",
+  top:rect.top+"px",width:rect.width+"px",
+  height:rect.height+"px",display:rect.display||"block",
+  transformOrigin:NANO_ORIGIN[edge]});
+ document.body.appendChild(g);nanoGhosts.push(g);
+ const a=nanoRun(g,[{transform:"none",opacity:1},
+  {transform:NANO_FOLD[edge],opacity:0}],delay,220,true);
+ const rm=()=>{g.remove();
+  nanoGhosts=nanoGhosts.filter(x=>x!==g);};
+ if(a.finished)a.finished.then(rm,rm);
+ else setTimeout(rm,delay+220);}
+function nanoCapture(){
+ const items=[];
+ NANO_TARGETS.forEach(t=>{
+  const el=document.querySelector(t.sel);
+  if(el)items.push(Object.assign({},t,
+   {el:el,rect:nanoRect(el)}));});
+ NANO_CHROME.forEach((sel,i)=>{
+  const el=document.querySelector(sel);
+  if(el)items.push({sel:sel,el:el,edge:"top",chrome:true,
+   delay:i*10,rect:nanoRect(el)});});
+ return items;}
+function nanoPlay(items){
+ items.forEach(it=>{
+  const now=nanoRect(it.el);
+  if(it.rect&&!now){
+   if(!it.chrome)
+    nanoGhost(it.el,it.rect,it.edge,it.delay);
+   return;}
+  if(!now)return;
+  it.el.style.transformOrigin=NANO_ORIGIN[it.edge];
+  if(!it.rect){
+   nanoRun(it.el,[{transform:it.chrome?
+     "translate3d(0,-6px,0)":NANO_FOLD[it.edge],opacity:0},
+    {transform:"none",opacity:1}],
+    it.delay,it.chrome?180:240,!it.chrome);
+   return;}
+  let dx=it.rect.left-now.left;
+  const dy=it.rect.top-now.top;
+  let sx=it.rect.width/now.width,
+   sy=it.rect.height/now.height;
+  if(it.axisY){dx=0;sx=1;}
+  if(it.chrome){sx=1;sy=1;}
+  if(it.soft){sx=1+(sx-1)*.55;sy=1+(sy-1)*.55;}
+  sx=Math.max(.82,Math.min(1.22,sx));
+  sy=Math.max(.82,Math.min(1.22,sy));
+  if(Math.abs(dx)<1&&Math.abs(dy)<1&&
+   Math.abs(sx-1)<.01&&Math.abs(sy-1)<.01)return;
+  nanoRun(it.el,[{transform:"translate3d("+dx+"px,"+dy+
+     "px,0) scale("+sx+","+sy+")",
+    opacity:it.chrome?.35:.92},
+   {transform:"none",opacity:1}],
+   it.delay,it.chrome?180:240,!it.chrome);});}
+/* Sliding mode indicator: transform only (translate+scaleX
+   over a fixed 100px base), enabled after first placement. */
+const modeSwitch=document.querySelector(".mode-switch");
+let modeIndicator=null;
+if(modeSwitch){
+ modeIndicator=document.createElement("span");
+ modeIndicator.className="mode-indicator";
+ modeIndicator.setAttribute("aria-hidden","true");
+ modeSwitch.appendChild(modeIndicator);}
+function moveIndicator(){
+ if(!modeIndicator||!modeSwitch)return;
+ const btn=modeSwitch.querySelector(
+  'button[aria-pressed="true"]');
+ if(!btn)return;
+ modeIndicator.style.transform="translate3d("+
+  btn.offsetLeft+"px,0,0) scaleX("+
+  (btn.offsetWidth/100)+")";}
+function setMode(mode,quiet){
+ if(!MODES.includes(mode))mode="developer";
+ const switching=!!(currentMode&&currentMode!==mode);
+ let captured=null;
+ if(switching&&!quiet&&!reducedMotion()&&
+  document.body.animate){
+  nanoCancel();captured=nanoCapture();}
+ if(switching)
+  modeStates[currentMode]=captureLayout();
+ currentMode=mode;
+ MODES.forEach(m=>body.classList.toggle("mode-"+m,m===mode));
+ applyLayout(modeStates[mode]||MODE_DEFAULTS[mode]);
+ document.querySelectorAll(".mode-switch button[data-mode]")
+  .forEach(b=>b.setAttribute("aria-pressed",
+   String(b.dataset.mode===mode)));
+ moveIndicator();
+ if(window.__msSyncSettings)window.__msSyncSettings();
+ if(captured)nanoPlay(captured);
+ if(!quiet)announce(MODE_LABEL[mode]+" mode. "+
+  "Alt M cycles modes, layout is saved per mode.");
+ persist();}
+function toggleMode(){
+ const i=MODES.indexOf(currentMode);
+ setMode(MODES[(i+1)%MODES.length]);}
+try{const savedModeRaw=JSON.parse(
+ localStorage.getItem("ms-ws-layout")||"{}").mode;
+ const migrated=savedModeRaw==="full"||savedModeRaw==="agentic"||
+  savedModeRaw==="researcher"?"mothership":
+  savedModeRaw==="minimal"||savedModeRaw==="focus"?"developer":
+  savedModeRaw==="vibe"?"vibe-coder":savedModeRaw;
+ setMode(MODES.includes(migrated)?migrated:"developer",true);
+}catch(e){setMode("developer",true);}
+document.querySelectorAll(".mode-switch button[data-mode]")
+ .forEach(b=>{b.onclick=()=>setMode(b.dataset.mode);});
+moveIndicator();
+requestAnimationFrame(()=>body.classList.add("nano-ready"));
+addEventListener("resize",moveIndicator);
+addEventListener("load",moveIndicator);
+/* tooltip */
+const tip=$("tooltip");let tipTimer=null,tipFor=null,tipWarmUntil=0;
+function hideTip(){clearTimeout(tipTimer);
+ if(tipFor)tipWarmUntil=Date.now()+800;
+ tip.style.display="none";tipFor=null;}
+function showTip(el,instant){if(body.classList.contains("ms-no-tooltips"))return;
+ const text=el.getAttribute("data-tip");if(!text)return;
+ const ddEl=$("theme-dd");
+ if(ddEl&&ddEl.classList.contains("open")&&el.id==="theme-trigger")return;
+ tip.textContent=text;tip.style.display="block";
+ const r=el.getBoundingClientRect();
+ let x=Math.min(r.left,innerWidth-tip.offsetWidth-12);
+ let y=r.bottom+8;
+ if(el.closest&&el.closest(".theme-menu")){
+  const mr=$("theme-menu").getBoundingClientRect();
+  x=mr.left-tip.offsetWidth-8;y=r.top;
+  if(x<8){x=Math.max(8,mr.left);y=mr.top-tip.offsetHeight-8;}}
+ const below=y+tip.offsetHeight<=innerHeight-8;
+ if(!below)y=r.top-tip.offsetHeight-8;
+ tip.style.left=Math.max(8,x)+"px";tip.style.top=Math.max(8,y)+"px";
+ const ox=Math.max(0,Math.min(tip.offsetWidth,
+  r.left+r.width/2-x));
+ tip.style.transformOrigin=ox+"px "+(below?"0":"100%");
+ tipFor=el;tipWarmUntil=Date.now()+800;
+ if(!instant&&!reducedMotion())tip.animate(
+  [{transform:"scale(.97)",opacity:0},
+   {transform:"scale(1)",opacity:1}],
+  {duration:150,easing:"ease-out"});}
+document.addEventListener("mouseover",e=>{
+ const el=e.target.closest("[data-tip]");
+ if(!el||el===tipFor)return;
+ const warm=Date.now()<tipWarmUntil;hideTip();
+ tipTimer=setTimeout(()=>showTip(el,warm),warm?0:350);});
+document.addEventListener("mouseout",e=>{
+ if(e.target.closest&&e.target.closest("[data-tip]"))hideTip();});
+document.addEventListener("focusin",e=>{
+ const el=e.target.closest&&e.target.closest("[data-tip]");
+ if(el){const warm=Date.now()<tipWarmUntil;hideTip();
+  tipTimer=setTimeout(()=>showTip(el,warm),warm?0:350);}});
+document.addEventListener("focusout",hideTip);
+addEventListener("scroll",hideTip,true);
+/* retract panels */
+function togglePanel(cls,btnId,label){
+ const hidden=body.classList.toggle(cls);
+ const btn=$(btnId);
+ if(btn){btn.setAttribute("aria-expanded",String(!hidden));
+  btn.setAttribute("aria-label",(hidden?"Show ":"Collapse ")+label);}
+ announce(label+(hidden?" collapsed.":" shown."));persist();
+ if(window.__msSyncSettings)window.__msSyncSettings();}
+const sc=$("side-collapse");if(sc)sc.onclick=()=>togglePanel("side-hidden","side-collapse","explorer panel");
+/* Reasoning and steps hide/view. Turn 2: showing steps also opens
+   the proof panel when it is collapsed, otherwise the click
+   changed nothing visible (Cruiser/Frigate default). Hiding
+   steps never closes the panel; approvals stay. */
+const stepsBtns=[$("steps-toggle"),$("steps-toggle-main")].filter(Boolean);
+function applySteps(show){document.body.classList.toggle("steps-hidden",!show);stepsBtns.forEach(b=>{b.setAttribute("aria-expanded",String(show));b.setAttribute("aria-label",(show?"Hide":"Show")+" reasoning and steps");});try{localStorage.setItem("mothership-steps",show?"show":"hide")}catch(e){}}
+try{applySteps(localStorage.getItem("mothership-steps")!=="hide")}catch(e){applySteps(true)}
+stepsBtns.forEach(b=>b.onclick=()=>{const panelHidden=document.body.classList.contains("panel-hidden");const stepsHidden=document.body.classList.contains("steps-hidden");if(panelHidden||stepsHidden){applySteps(true);if(panelHidden)togglePanel("panel-hidden","panel-collapse","proof panel");announce("Reasoning and steps shown.");}else{applySteps(false);announce("Reasoning and steps hidden. Approval buttons stay visible.");}});
+const pc=$("panel-collapse");if(pc)pc.onclick=()=>togglePanel("panel-hidden","panel-collapse","proof panel");
+const tc=$("term-collapse");if(tc)tc.onclick=()=>togglePanel("term-hidden","term-collapse","terminal panel");
+/* resize grips: pointer drag + arrow keys */
+function grip(id,varName,min,max,axis,sign){
+ const el=$(id);if(!el)return;
+ const get=()=>parseInt(getComputedStyle(root).getPropertyValue(varName),10)||min;
+ const set=v=>{v=Math.max(min,Math.min(max,Math.round(v)));
+  root.style.setProperty(varName,v+"px");
+  el.setAttribute("aria-valuenow",String(v));};
+ set(get());
+ el.addEventListener("pointerdown",e=>{e.preventDefault();
+  el.setPointerCapture(e.pointerId);el.classList.add("dragging");
+  const start=axis==="x"?e.clientX:e.clientY,from=get();
+  const move=ev=>set(from+sign*((axis==="x"?ev.clientX:ev.clientY)-start));
+  const up=()=>{el.classList.remove("dragging");
+   el.removeEventListener("pointermove",move);
+   el.removeEventListener("pointerup",up);persist();
+   announce("Panel resized to "+get()+" pixels.");};
+  el.addEventListener("pointermove",move);
+  el.addEventListener("pointerup",up);});
+ el.addEventListener("keydown",e=>{
+  const step=e.shiftKey?48:12;let d=0;
+  if(axis==="x"&&e.key==="ArrowRight")d=step*sign;
+  if(axis==="x"&&e.key==="ArrowLeft")d=-step*sign;
+  if(axis==="y"&&e.key==="ArrowUp")d=step*sign;
+  if(axis==="y"&&e.key==="ArrowDown")d=-step*sign;
+  if(d){e.preventDefault();set(get()+d);persist();}});}
+grip("grip-side","--side-w",160,420,"x",1);
+grip("grip-panel","--panel-w",240,560,"x",-1);
+grip("grip-term","--term-h",90,420,"y",-1);
+/* Settings overlay: fixed drawer over the workspace. Opening
+   it never touches the shell grid, so editor, side and proof
+   panels keep their geometry. Close on scrim click, Esc,
+   Ctrl+, or the close button; focus is trapped inside while
+   open and returned to the trigger on close. Width is
+   sizable by the left-edge grip and persisted. */
+const settingsPanel=$("settings-panel"),settingsScrim=$("settings-scrim");
+let settingsOpen=false,settingsReturnFocus=null;
+const settingsState={density:"comfortable",tooltips:true,motion:false,width:360,theme:(window.MSTheme?MSTheme.get():"hull")};
+try{const sv=JSON.parse(localStorage.getItem("ms-ws-settings")||"{}");
+ if(sv.density==="compact")settingsState.density="compact";
+ if(sv.tooltips===false)settingsState.tooltips=false;
+ if(sv.motion===true)settingsState.motion=true;
+ if(["hull","graphite","daylight","beacon","monogram"].includes(sv.theme))settingsState.theme=sv.theme;
+ if(Number.isFinite(sv.width))settingsState.width=
+  Math.max(280,Math.min(560,Math.round(sv.width)));}catch(e){}
+function persistSettings(){try{localStorage.setItem("ms-ws-settings",
+ JSON.stringify(settingsState));}catch(e){}}
+function applySettings(){
+ body.classList.toggle("compact",settingsState.density==="compact");
+ body.classList.toggle("ms-no-tooltips",!settingsState.tooltips);
+ body.classList.toggle("ms-reduced-motion",settingsState.motion);
+ if(window.MSTheme)MSTheme.apply(settingsState.theme);
+ root.style.setProperty("--settings-w",settingsState.width+"px");
+ const gripEl=$("settings-grip");
+ if(gripEl)gripEl.setAttribute("aria-valuenow",String(settingsState.width));
+ if(!settingsState.tooltips)hideTip();}
+function syncSettings(){
+ const c=settingsState.density==="compact";
+ $("set-density-comfort").setAttribute("aria-pressed",String(!c));
+ $("set-density-compact").setAttribute("aria-pressed",String(c));
+ $("set-tooltips").setAttribute("aria-checked",String(settingsState.tooltips));
+ $("set-motion").setAttribute("aria-checked",String(settingsState.motion));
+ document.querySelectorAll("[data-theme-option]").forEach(b=>{
+  const on=b.dataset.themeOption===settingsState.theme;
+  b.setAttribute("aria-selected",String(on));
+  if(on){const nm=$("theme-trigger-name"),sw=$("theme-trigger-sw");
+   if(nm)nm.textContent=b.querySelector("strong").textContent;
+   if(sw)sw.className="sw sw-"+settingsState.theme;}});
+ document.querySelectorAll("[data-set-mode]").forEach(b=>
+  b.setAttribute("aria-pressed",String(b.dataset.setMode===currentMode)));
+ $("set-panel-side").setAttribute("aria-checked",
+  String(!body.classList.contains("side-hidden")));
+ $("set-panel-proof").setAttribute("aria-checked",
+  String(!body.classList.contains("panel-hidden")));
+ $("set-panel-term").setAttribute("aria-checked",
+  String(!body.classList.contains("term-hidden")));}
+window.__msSyncSettings=syncSettings;
+function settingsTriggers(){
+ return [$("settings-open"),$("settings-rail")].filter(Boolean);}
+function openSettings(trigger){
+ if(settingsOpen)return;
+ settingsOpen=true;
+ settingsReturnFocus=(trigger&&trigger.focus)?trigger:document.activeElement;
+ body.classList.add("settings-open");
+ settingsPanel.removeAttribute("aria-hidden");
+ try{settingsPanel.inert=false;}catch(e){}
+ settingsTriggers().forEach(b=>b.setAttribute("aria-expanded","true"));
+ hideTip();syncSettings();
+ $("settings-close").focus();
+ announce("Settings open over the workspace. Esc or click outside to close.");}
+function closeSettings(){
+ if(!settingsOpen)return;
+ settingsOpen=false;
+ if(window.__msCloseThemeMenu)window.__msCloseThemeMenu();
+ body.classList.remove("settings-open");
+ settingsTriggers().forEach(b=>b.setAttribute("aria-expanded","false"));
+ const back=settingsReturnFocus;settingsReturnFocus=null;
+ if(back&&back.focus&&document.contains(back))back.focus();
+ settingsPanel.setAttribute("aria-hidden","true");
+ try{settingsPanel.inert=true;}catch(e){}
+ announce("Settings closed.");}
+function toggleSettings(trigger){
+ if(settingsOpen)closeSettings();else openSettings(trigger);}
+window.__msToggleSettings=toggleSettings;
+settingsTriggers().forEach(b=>{b.onclick=()=>toggleSettings(b);});
+$("settings-close").onclick=closeSettings;
+settingsScrim.addEventListener("click",closeSettings);
+document.addEventListener("pointerdown",e=>{
+ if(!settingsOpen)return;
+ if(settingsPanel.contains(e.target))return;
+ if(settingsTriggers().some(b=>b.contains(e.target)))return;
+ e.preventDefault();closeSettings();},true);
+settingsPanel.addEventListener("keydown",e=>{
+ if(e.key==="Escape"){e.preventDefault();e.stopPropagation();
+  closeSettings();return;}
+ if(e.key!=="Tab")return;
+ const items=[...settingsPanel.querySelectorAll(
+  "button,[tabindex]")].filter(el=>!el.disabled&&
+  el.offsetParent!==null);
+ if(!items.length)return;
+ const first=items[0],last=items[items.length-1];
+ if(e.shiftKey&&document.activeElement===first){
+  e.preventDefault();last.focus();}
+ else if(!e.shiftKey&&document.activeElement===last){
+  e.preventDefault();first.focus();}});
+$("set-density-comfort").onclick=()=>{
+ settingsState.density="comfortable";applySettings();syncSettings();
+ persistSettings();announce("Density comfortable.");};
+$("set-density-compact").onclick=()=>{
+ settingsState.density="compact";applySettings();syncSettings();
+ persistSettings();announce("Density compact.");};
+$("set-tooltips").onclick=()=>{
+ settingsState.tooltips=!settingsState.tooltips;
+ applySettings();syncSettings();persistSettings();
+ announce("Tooltips "+(settingsState.tooltips?"on.":"off."));};
+$("set-motion").onclick=()=>{
+ settingsState.motion=!settingsState.motion;
+ applySettings();syncSettings();persistSettings();
+ announce("Reduce motion "+(settingsState.motion?
+  "on: transitions are instant.":"off: follows your system."));};
+/* Theme dropdown: one slim row, menu overlays the panel.
+   Opens from the trigger, arrows move, Enter picks, Esc
+   closes and focus returns to the trigger. */
+(function(){
+ const dd=$("theme-dd"),trigger=$("theme-trigger"),menu=$("theme-menu");
+ if(!dd||!trigger||!menu)return;
+ const options=[...menu.querySelectorAll("[data-theme-option]")];
+ let open=false;
+ function setOpen(next,focusIdx){
+  open=next;
+  dd.classList.toggle("open",open);
+  trigger.setAttribute("aria-expanded",String(open));
+  menu.setAttribute("aria-hidden",String(!open));
+  if(open&&typeof hideTip==="function")hideTip();
+  if(open&&focusIdx!=null&&options[focusIdx])options[focusIdx].focus();}
+ function selectedIdx(){
+  const i=options.findIndex(b=>b.dataset.themeOption===settingsState.theme);
+  return i<0?0:i;}
+ function pick(b){
+  settingsState.theme=b.dataset.themeOption;
+  if(window.MSTheme)MSTheme.set(settingsState.theme);
+  applySettings();syncSettings();persistSettings();
+  setOpen(false);trigger.focus();
+  announce("Theme "+b.querySelector("strong").textContent+".");}
+ trigger.addEventListener("click",()=>setOpen(!open));
+ trigger.addEventListener("keydown",e=>{
+  if(e.key==="ArrowDown"||e.key==="ArrowUp"){
+   e.preventDefault();setOpen(true,selectedIdx());}
+  else if(e.key==="Escape"&&open){
+   e.preventDefault();e.stopPropagation();setOpen(false);}});
+ menu.addEventListener("keydown",e=>{
+  const i=options.indexOf(document.activeElement);
+  if(e.key==="Escape"){e.preventDefault();e.stopPropagation();
+   setOpen(false);trigger.focus();}
+  else if(e.key==="ArrowDown"){e.preventDefault();
+   options[(i+1)%options.length].focus();}
+  else if(e.key==="ArrowUp"){e.preventDefault();
+   options[(i-1+options.length)%options.length].focus();}
+  else if(e.key==="Home"){e.preventDefault();options[0].focus();}
+  else if(e.key==="End"){e.preventDefault();
+   options[options.length-1].focus();}
+  else if(e.key==="Tab"){setOpen(false);}});
+ options.forEach(b=>{b.addEventListener("click",()=>pick(b));});
+ document.addEventListener("pointerdown",e=>{
+  if(open&&!dd.contains(e.target))setOpen(false);},true);
+ window.__msCloseThemeMenu=()=>setOpen(false);
+})();
+document.querySelectorAll("[data-set-mode]").forEach(b=>{
+ b.onclick=()=>{setMode(b.dataset.setMode);syncSettings();};});
+[["set-panel-side","side-hidden","side-collapse","explorer panel"],
+ ["set-panel-proof","panel-hidden","panel-collapse","proof panel"],
+ ["set-panel-term","term-hidden","term-collapse","terminal panel"]]
+.forEach(([id,cls,btn,label])=>{
+ $(id).onclick=()=>{togglePanel(cls,btn,label);syncSettings();};});
+$("set-reset").onclick=()=>{
+ try{localStorage.removeItem("ms-ws-layout");}catch(e){}
+ body.classList.remove("dock-swapped","side-open");
+ modeStates={};setMode("developer",true);
+ modeStates={};persist();syncSettings();
+ announce("Layout reset to Developer defaults.");};
+/* settings grip: drag or arrow keys, double click resets */
+(function(){const el=$("settings-grip");if(!el)return;
+ const setW=v=>{settingsState.width=Math.max(280,Math.min(560,
+   Math.min(Math.round(v),innerWidth-20)));
+  root.style.setProperty("--settings-w",settingsState.width+"px");
+  el.setAttribute("aria-valuenow",String(settingsState.width));};
+ el.addEventListener("pointerdown",e=>{e.preventDefault();
+  el.setPointerCapture(e.pointerId);el.classList.add("dragging");
+  const startX=e.clientX,from=settingsState.width;
+  const move=ev=>setW(from+(startX-ev.clientX));
+  const up=()=>{el.classList.remove("dragging");
+   el.removeEventListener("pointermove",move);
+   el.removeEventListener("pointerup",up);persistSettings();
+   announce("Settings panel resized to "+settingsState.width+" pixels.");};
+  el.addEventListener("pointermove",move);
+  el.addEventListener("pointerup",up);});
+ el.addEventListener("keydown",e=>{
+  const step=e.shiftKey?48:12;let d=0;
+  if(e.key==="ArrowLeft")d=step;
+  if(e.key==="ArrowRight")d=-step;
+  if(d){e.preventDefault();setW(settingsState.width+d);
+   persistSettings();}});
+ el.addEventListener("dblclick",()=>{setW(360);persistSettings();
+  announce("Settings panel width reset.");});})();
+applySettings();syncSettings();
+try{settingsPanel.inert=true;}catch(e){}
+/* modal popup with focus trap, Esc, return focus */
+const overlay=$("modal-overlay");let lastFocus=null;
+function openModal(title,sub,build){
+ lastFocus=document.activeElement;
+ $("modal-title").textContent=title;$("modal-sub").textContent=sub;
+ const bodyEl=$("modal-body");bodyEl.innerHTML="";build(bodyEl);
+ overlay.classList.add("open");hideTip();
+ const first=bodyEl.querySelector("input,button")||$("modal-close");
+ first.focus();}
+function closeModal(){overlay.classList.remove("open");
+ if(lastFocus&&lastFocus.focus)lastFocus.focus();}
+$("modal-close").onclick=closeModal;
+overlay.addEventListener("click",e=>{if(e.target===overlay)closeModal();});
+overlay.addEventListener("keydown",e=>{
+ if(e.key==="Escape"){e.preventDefault();closeModal();return;}
+ if(e.key!=="Tab")return;
+ const items=[...overlay.querySelectorAll("button,input,[tabindex]")]
+  .filter(el=>!el.disabled&&el.offsetParent!==null);
+ if(!items.length)return;
+ const first=items[0],last=items[items.length-1];
+ if(e.shiftKey&&document.activeElement===first){
+  e.preventDefault();last.focus();}
+ else if(!e.shiftKey&&document.activeElement===last){
+  e.preventDefault();first.focus();}});
+const SHORTCUTS=[
+ ["Ctrl K","Search files and claims"],
+ ["Ctrl P","Command palette"],
+ ["Ctrl B","Collapse or show the explorer panel"],
+ ["Ctrl Shift B","Collapse or show the proof panel"],
+ ["Ctrl J","Collapse or show the terminal panel"],
+ ["Alt 1 to 5","Explorer, search, source, runs, agents"],
+ ["Alt M","Cycle interface mode: Cruiser, Frigate, MotherShip"],
+ ["Ctrl ,","Settings overlay panel, over the workspace"],
+ ["Arrow keys on a grip","Resize the panel beside the grip"],
+ ["?","This shortcut list"],
+ ["Esc","Close settings, popup or tooltip"]];
+function openShortcuts(){openModal("Keyboard shortcuts",
+ "Every shortcut below works in this recorded workspace preview.",
+ el=>{const t=document.createElement("table");
+  t.innerHTML=SHORTCUTS.map(r=>"<tr><td><kbd>"+esc(r[0])+
+   "</kbd></td><td>"+esc(r[1])+"</td></tr>").join("");
+  el.appendChild(t);});}
+const ACTIONS=[
+ ["Collapse or show explorer","Ctrl B",()=>togglePanel("side-hidden","side-collapse","explorer panel")],
+ ["Collapse or show proof panel","Ctrl Shift B",()=>togglePanel("panel-hidden","panel-collapse","proof panel")],
+ ["Collapse or show terminal","Ctrl J",()=>togglePanel("term-hidden","term-collapse","terminal panel")],
+ ["Swap explorer and proof panels","drag panel head",()=>{
+   body.classList.toggle("dock-swapped");persist();
+   announce("Panels swapped.");}],
+ ["Mode: Cruiser (daily driver)","","developer"],
+ ["Mode: Frigate (vibe coding)","","vibe-coder"],
+ ["Mode: MotherShip (complete organism)","","mothership"],
+ ["Cycle interface mode","Alt M",toggleMode],
+ ["Open settings","Ctrl ,",()=>openSettings()],
+ ["Toggle compact density","",()=>{settingsState.density=
+   settingsState.density==="compact"?"comfortable":"compact";
+   applySettings();syncSettings();persistSettings();
+   announce("Density "+settingsState.density+".");}],
+ ["Focus search","Ctrl K",()=>$("search").focus()],
+ ["Focus prompt","",()=>$("prompt").focus()],
+ ["Keyboard shortcuts","?",openShortcuts]];
+function openPalette(){openModal("Commands",
+ "Type to filter, arrow keys to choose, Enter to run, Esc to close.",
+ el=>{const input=document.createElement("input");
+  input.id="palette-input";input.type="text";
+  input.setAttribute("aria-label","Filter commands");
+  input.placeholder="Type a command";
+  const list=document.createElement("div");list.className="palette-list";
+  list.setAttribute("role","listbox");
+  el.appendChild(input);el.appendChild(list);
+  let sel=0,shown=ACTIONS;
+  function draw(){list.innerHTML="";shown.forEach((a,i)=>{
+   const b=document.createElement("button");b.type="button";
+   b.setAttribute("role","option");
+   b.setAttribute("aria-selected",String(i===sel));
+   b.innerHTML="<span>"+esc(a[0])+"</span><small>"+esc(a[1])+"</small>";
+   b.onclick=()=>{closeModal();if(typeof a[2]==="function")a[2]();else setMode(a[2]);};list.appendChild(b);});}
+  input.addEventListener("input",()=>{
+   const q=input.value.toLowerCase();
+   shown=ACTIONS.filter(a=>a[0].toLowerCase().includes(q));
+   sel=0;draw();});
+  input.addEventListener("keydown",e=>{
+   if(e.key==="ArrowDown"){e.preventDefault();
+    sel=Math.min(shown.length-1,sel+1);draw();}
+   else if(e.key==="ArrowUp"){e.preventDefault();
+    sel=Math.max(0,sel-1);draw();}
+   else if(e.key==="Enter"&&shown[sel]){
+    e.preventDefault();const run=shown[sel][2];
+    closeModal();run();}});
+  draw();});}
+const po=$("palette-open");if(po)po.onclick=openPalette;
+const so=$("shortcuts-open");if(so)so.onclick=openShortcuts;
+document.querySelectorAll("[data-open-shortcuts]").forEach(b=>b.onclick=openShortcuts);
+/* drag and drop: claims and tree items into the prompt,
+   text files into the editor, panel heads to swap docks */
+document.addEventListener("dragstart",e=>{
+ const el=e.target.closest&&e.target.closest(".claim,.tree button");
+ if(el&&e.dataTransfer){
+  const parts=[...el.querySelectorAll("span,small")]
+   .map(n=>n.textContent.trim()).filter(Boolean);
+  e.dataTransfer.setData("text/plain",
+   "[reference] "+(parts.join(" · ")||
+   el.textContent.trim().replace(/\s+/g," "))+" ");
+  e.dataTransfer.effectAllowed="copy";}});
+const composer=document.querySelector(".composer");
+const center=document.querySelector(".center");
+function hasFiles(e){return e.dataTransfer&&
+ [...(e.dataTransfer.types||[])].includes("Files");}
+document.addEventListener("dragover",e=>{
+ if(hasFiles(e)){e.preventDefault();center.classList.add("dropping");}});
+document.addEventListener("dragleave",e=>{
+ if(!e.relatedTarget)center.classList.remove("dropping");});
+composer.addEventListener("dragover",e=>{e.preventDefault();
+ composer.classList.add("dropping");});
+composer.addEventListener("dragleave",()=>
+ composer.classList.remove("dropping"));
+composer.addEventListener("drop",e=>{
+ if(hasFiles(e))return;
+ e.preventDefault();composer.classList.remove("dropping");
+ const text=e.dataTransfer.getData("text/plain");
+ if(text){const p=$("prompt");p.value+=text;p.focus();
+  announce("Reference added to the prompt.");}});
+document.addEventListener("drop",e=>{
+ center.classList.remove("dropping");
+ if(!hasFiles(e))return;
+ e.preventDefault();
+ const file=e.dataTransfer.files[0];if(!file)return;
+ if(file.size>204800){announce("File too large for a local preview (200 KB limit). Nothing was read.");return;}
+ file.text().then(text=>{
+  const lines=text.split("\n").slice(0,400);
+  $("editor").innerHTML=lines.map((l,i)=>
+   '<div class="line"><span class="ln">'+(i+1)+"</span><span>"+
+   (esc(l)||" ")+"</span></div>").join("");
+  const crumb=document.querySelector(".crumb");
+  if(crumb)crumb.textContent=file.name+" (dropped, local preview)";
+  if(/\.html?$/i.test(file.name)&&
+     document.body.classList.contains("mode-vibe-coder")&&
+     showPreview(text,file.name+" (dropped, not saved)"))return;
+  announce("Previewing "+file.name+" locally. Nothing was saved or sent.");
+ }).catch(()=>announce("That file could not be read as text."));});
+let dragDock=null;
+[["side-panel","side"],["panel","panel"]].forEach(([id,name])=>{
+ const el=$(id);if(!el)return;
+ const head=el.querySelector("h2");if(!head)return;
+ head.draggable=true;
+ head.setAttribute("data-tip","Drag this panel head onto the other panel to swap sides.");
+ head.addEventListener("dragstart",e=>{dragDock=name;
+  if(e.dataTransfer)e.dataTransfer.setData("text/plain","");});
+ el.addEventListener("dragover",e=>{if(dragDock&&dragDock!==name){
+  e.preventDefault();el.classList.add("dock-target");}});
+ el.addEventListener("dragleave",()=>el.classList.remove("dock-target"));
+ el.addEventListener("drop",e=>{el.classList.remove("dock-target");
+  if(dragDock&&dragDock!==name){e.preventDefault();
+   body.classList.toggle("dock-swapped");persist();
+   announce("Panels swapped.");}dragDock=null;});});
+/* keyboard shortcuts */
+document.addEventListener("keydown",e=>{
+ const tag=(e.target&&e.target.tagName)||"";
+ const typing=tag==="INPUT"||tag==="TEXTAREA";
+ const mod=e.ctrlKey||e.metaKey,key=String(e.key||"").toLowerCase();
+ if(e.key==="Escape"){hideTip();
+  if(settingsOpen&&!overlay.classList.contains("open"))closeSettings();
+  return;}
+ if(mod&&key===","){e.preventDefault();
+  toggleSettings(document.activeElement);return;}
+ if(mod&&key==="p"){e.preventDefault();openPalette();return;}
+ if(mod&&key==="b"&&e.shiftKey){e.preventDefault();
+  togglePanel("panel-hidden","panel-collapse","proof panel");return;}
+ if(mod&&key==="b"){e.preventDefault();
+  togglePanel("side-hidden","side-collapse","explorer panel");return;}
+ if(mod&&key==="j"){e.preventDefault();
+  togglePanel("term-hidden","term-collapse","terminal panel");return;}
+ if(e.altKey&&key==="m"){e.preventDefault();toggleMode();return;}
+ if(e.altKey&&["1","2","3","4","5"].includes(e.key)){
+  e.preventDefault();
+  const views=["explorer","search","source","runs","agents"];
+  const btn=document.querySelector(
+   '.rail button[data-view="'+views[Number(e.key)-1]+'"]');
+  if(btn)btn.click();return;}
+ if(!typing&&e.key==="?"){e.preventDefault();openShortcuts();}});
+announce("Workspace ready. Press ? for shortcuts.");
+})();
+}
+
+if("serviceWorker" in navigator&&location.protocol!=="file:")navigator.serviceWorker.register("sw.js").catch(function(){});
+</script></body></html>

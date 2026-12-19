@@ -1,0 +1,648 @@
+"""Full-duplex voice lane: chunking, energy VAD, barge-in,
+transcript gate. Pure stdlib, no model, no key, no network.
+
+Canonical labels live here so GUI, TUI/CLI (settings cards)
+and docs say the same thing. Models are never in the repo:
+SWARAI Nano TTS and Whisper tiny multilingual arrive as a
+separate voice pack / local install and are lazy-loaded,
+then unloaded after idle. Kroko ONNX is non-commercial and
+is never bundled.
+
+Night lane 18 Dec 2026 (merge into revision only after
+freeze): normalisation now expands dates / numbers / names
+to spoken words BEFORE chunking, so chunk length is the
+spoken length (raw "Rp1.500.000" is 11 chars, spoken is 32;
+chunking raw text ballooned chunks 2-3x and broke long
+paragraph tails). Expansion follows the ear-locked Nano
+rules (INFERENCE-CONFIG.md): scale word before "rupiah",
+comma after a money nominal dropped, decimal comma read
+"koma ...". Words produced here pass through g2p.normalize
+unchanged (idempotent), so the worker needs no change.
+Respellings in _NAME_SPELL are proposals pending the founder's
+ear gate, not locked.
+"""
+import math
+import re
+import struct
+import threading
+import time
+import wave
+import io
+
+VOICE_LABEL = ("Experimental: voice control (default OFF). "
+               "Local SWARAI Nano TTS + local Whisper tiny "
+               "multilingual ASR, keyless, audio stays on "
+               "this machine; browser speech is the "
+               "labelled fallback and may send audio to "
+               "the browser vendor.")
+VOICE_DISCLAIMER = ("Indonesian accuracy is limited "
+                    "(Whisper tiny as-is); the transcript "
+                    "is shown for review and context-"
+                    "checked by Savant before any command "
+                    "runs. Nothing is auto-sent.")
+VOICE_PACK_LABEL = ("Voice models are not in the repo and "
+                    "never download silently: install the "
+                    "voice pack (SWARAI Nano + Whisper "
+                    "tiny multilingual) locally, models "
+                    "lazy-load on first use and unload "
+                    "after idle.")
+IDLE_UNLOAD_S = 180
+
+# --- Indonesian number words (mirror of Nano g2p rules) -----
+_ONES = ["nol", "satu", "dua", "tiga", "empat", "lima",
+         "enam", "tujuh", "delapan", "sembilan", "sepuluh",
+         "sebelas"]
+NUM_WORDS = frozenset(_ONES + [
+    "belas", "puluh", "ratus", "seratus", "ribu", "seribu",
+    "juta", "miliar", "triliun", "koma", "minus", "rupiah",
+    "persen", "dolar", "euro"])
+
+
+def num_words(n):
+    if n < 0:
+        return "minus " + num_words(-n)
+    if n < 12:
+        return _ONES[n]
+    if n < 20:
+        return _ONES[n - 10] + " belas"
+    if n < 100:
+        return (_ONES[n // 10] + " puluh " +
+                (_ONES[n % 10] if n % 10 else "")).strip()
+    if n < 200:
+        return ("seratus " +
+                (num_words(n - 100) if n % 100 else "")).strip()
+    if n < 1000:
+        return (_ONES[n // 100] + " ratus " +
+                (num_words(n % 100) if n % 100 else "")).strip()
+    if n < 2000:
+        return ("seribu " +
+                (num_words(n - 1000) if n % 1000 else "")).strip()
+    for scale, name in ((10**12, "triliun"), (10**9, "miliar"),
+                        (10**6, "juta"), (10**3, "ribu")):
+        if n >= scale:
+            return (num_words(n // scale) + " " + name + " " +
+                    (num_words(n % scale)
+                     if n % scale else "")).strip()
+    return str(n)
+
+
+def _expand_number(tok):
+    """'1.500.000' -> words; '3,5' -> tiga koma lima;
+    '500.000,00' -> sen dropped; >=7 digits read per digit
+    (phone / ID), except a bare 4-digit year stays whole."""
+    tok = tok.strip()
+    m = re.fullmatch(r"(\d{1,3}(?:\.\d{3})+),(\d+)", tok)
+    if m:
+        base = num_words(int(m.group(1).replace(".", "")))
+        if set(m.group(2)) == {"0"}:
+            return base
+        return base + " koma " + " ".join(
+            _ONES[int(d)] for d in m.group(2))
+    if re.fullmatch(r"\d{1,3}(\.\d{3})+", tok):
+        return num_words(int(tok.replace(".", "")))
+    if re.fullmatch(r"\d+,\d+", tok):
+        a, b = tok.split(",")
+        return num_words(int(a)) + " koma " + " ".join(
+            _ONES[int(d)] for d in b)
+    if tok.isdigit():
+        if len(tok) >= 7:
+            return " ".join(_ONES[int(d)] for d in tok)
+        return num_words(int(tok))
+    return tok
+
+
+_MONTHS = {
+    "jan": "januari", "januari": "januari", "january": "januari",
+    "feb": "februari", "februari": "februari",
+    "february": "februari", "mar": "maret", "maret": "maret",
+    "march": "maret", "apr": "april", "april": "april",
+    "mei": "mei", "may": "mei", "jun": "juni", "juni": "juni",
+    "june": "juni", "jul": "juli", "juli": "juli",
+    "july": "juli", "agu": "agustus", "agt": "agustus",
+    "agustus": "agustus", "aug": "agustus",
+    "august": "agustus", "sep": "september",
+    "september": "september", "okt": "oktober",
+    "oktober": "oktober", "oct": "oktober",
+    "october": "oktober", "nov": "november",
+    "november": "november", "des": "desember",
+    "desember": "desember", "dec": "desember",
+    "december": "desember"}
+_MONTH_NUM = ["januari", "februari", "maret", "april", "mei",
+              "juni", "juli", "agustus", "september",
+              "oktober", "november", "desember"]
+_MONTH_WORDS = frozenset(_MONTH_NUM)
+
+# Names g2p would mangle. neugi/swarai/smar/webiz/rangga/
+# hermawan are already in the Nano g2p lexicon: leave them.
+# Values here are ear-gate proposals, not locked spellings.
+_NAME_SPELL = {
+    "mothership": "mother ship", "subq": "sub kyu",
+    "savant": "savant", "snap": "snap", "kilo": "kilo",
+    "wib": "waktu indonesia barat",
+    "wita": "waktu indonesia tengah",
+    "wit": "waktu indonesia timur",
+    "utc": "u ti si", "gmt": "ji em ti",
+}
+_ABBR = [(r"\bdll\.", "dan lain-lain"),
+         (r"\bdsb\.", "dan sebagainya"),
+         (r"\bmis\.", "misalnya"), (r"&", " dan "),
+         (r"\bAI\b", "ey ay")]
+_MD = re.compile(r"```.*?```|`([^`]*)`|\*\*?([^*]+)\*\*?|"
+                 r"\[([^\]]+)\]\([^)]+\)", re.S)
+_URL = re.compile(r"https?://\S+|www\.\S+")
+_MONTH_RE = "|".join(sorted(_MONTHS, key=len, reverse=True))
+
+
+def _date_words(day, month_word, year):
+    return "%s %s %s" % (num_words(int(day)), month_word,
+                         num_words(int(year)))
+
+
+def _expand_dates(text):
+    # ISO 2026-12-19
+    text = re.sub(
+        r"\b(19|20)(\d{2})-(0?[1-9]|1[0-2])-"
+        r"(0?[1-9]|[12]\d|3[01])\b",
+        lambda m: _date_words(m.group(4),
+                              _MONTH_NUM[int(m.group(3)) - 1],
+                              m.group(1) + m.group(2)), text)
+    # 19/12/2026 or 19-12-2026 (day first, Indonesian order)
+    text = re.sub(
+        r"\b(0?[1-9]|[12]\d|3[01])[/-](0?[1-9]|1[0-2])[/-]"
+        r"((?:19|20)\d{2})\b",
+        lambda m: _date_words(m.group(1),
+                              _MONTH_NUM[int(m.group(2)) - 1],
+                              m.group(3)), text)
+    # 19 Des 2026 / 19 Desember 2026
+    text = re.sub(
+        r"\b(0?[1-9]|[12]\d|3[01])\s+(%s)\.?\s+"
+        r"((?:19|20)\d{2})\b" % _MONTH_RE,
+        lambda m: _date_words(m.group(1),
+                              _MONTHS[m.group(2).lower()],
+                              m.group(3)), text, flags=re.I)
+    # December 19, 2026
+    text = re.sub(
+        r"\b(%s)\.?\s+(0?[1-9]|[12]\d|3[01]),?\s+"
+        r"((?:19|20)\d{2})\b" % _MONTH_RE,
+        lambda m: _date_words(m.group(2),
+                              _MONTHS[m.group(1).lower()],
+                              m.group(3)), text, flags=re.I)
+    # bare month+year: Des 2026 -> desember dua ribu ...
+    text = re.sub(
+        r"\b(%s)\.?\s+((?:19|20)\d{2})\b" % _MONTH_RE,
+        lambda m: "%s %s" % (_MONTHS[m.group(1).lower()],
+                             num_words(int(m.group(2)))),
+        text, flags=re.I)
+    return text
+
+
+def normalize_for_tts(text):
+    """Speakable plain text, numbers/dates/names expanded to
+    words, paragraph breaks preserved as blank lines.
+    Idempotent through Nano g2p.normalize."""
+    text = _MD.sub(lambda m: next(
+        (g for g in m.groups() if g), " "), text or "")
+    text = _URL.sub("tautan", text)
+    # domain: neugi.com -> neugi dot kom (g2p lexicon word)
+    text = re.sub(r"\b([\w-]+)\.(com|id|co\.id|net|org|io|"
+                  r"ai|dev|app)\b",
+                  lambda m: "%s dot %s" % (
+                      m.group(1),
+                      m.group(2).replace(".", " dot ")),
+                  text, flags=re.I)
+    text = _expand_dates(text)
+    # version v0.9.3 -> versi nol titik sembilan titik tiga
+    text = re.sub(
+        r"\bv(\d+(?:\.\d+){1,3})\b",
+        lambda m: "versi " + " titik ".join(
+            num_words(int(p)) for p in m.group(1).split(".")),
+        text, flags=re.I)
+    # clock 14:59 / 07.05 -> empat belas lima puluh sembilan
+    # / tujuh nol lima (minute <10 keeps its nol)
+    def _clock(m):
+        h, minute = int(m.group(1)), int(m.group(2))
+        if minute == 0:
+            return num_words(h) + " tepat"
+        if minute < 10:
+            return num_words(h) + " nol " + _ONES[minute]
+        return num_words(h) + " " + num_words(minute)
+    text = re.sub(r"\b([01]?\d|2[0-3])[:.]([0-5]\d)\b",
+                  _clock, text)
+    # money, ear-locked: scale before rupiah, comma after the
+    # nominal dropped (never moved after "rupiah")
+    text = re.sub(
+        r"(?i)\brp\.?\s*(\d{1,3}(?:\.\d{3})+(?:,\d+)?|"
+        r"\d+(?:,\d+)?)(\s+(?:ribu|juta|miliar|triliun)\b)?"
+        r"(?:\s*,(?!\d))?",
+        lambda m: _expand_number(m.group(1)) +
+        (m.group(2) or "") + " rupiah", text)
+    text = re.sub(r"\$\s*(\d[\d.,]*)",
+                  lambda m: _expand_number(
+                      m.group(1).rstrip(".,")) + " dolar", text)
+    # ordinal + range + fraction before plain numbers
+    text = re.sub(r"\bke-(\d+)\b",
+                  lambda m: "ke" + num_words(int(m.group(1))),
+                  text, flags=re.I)
+    text = re.sub(r"\b(\d+)\s*[-–]\s*(\d+)\b",
+                  lambda m: "%s sampai %s" % (
+                      num_words(int(m.group(1))),
+                      num_words(int(m.group(2)))), text)
+    text = re.sub(r"\b(\d+)\s*/\s*(\d+)\b",
+                  lambda m: "%s per %s" % (
+                      num_words(int(m.group(1))),
+                      num_words(int(m.group(2)))), text)
+    text = re.sub(r"(\d[\d.,]*)\s*%",
+                  lambda m: _expand_number(
+                      m.group(1).rstrip(".,")) + " persen", text)
+    text = re.sub(r"\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d+,\d+|\d+",
+                  lambda m: _expand_number(m.group(0)), text)
+    for pat, rep in _ABBR:
+        text = re.sub(pat, rep, text)
+    # names + camelCase split (MotherShip -> mother ship)
+    def _name(m):
+        w = m.group(0)
+        low = w.lower()
+        if low in _NAME_SPELL:
+            return _NAME_SPELL[low]
+        return re.sub(r"(?<=[a-z])(?=[A-Z])", " ", w)
+    text = re.sub(r"\b[A-Za-z][A-Za-z0-9]*\b", _name, text)
+    text = "".join(c for c in text
+                   if (c.isprintable() or c == "\n") and ord(c) < 0x2500)
+    text = re.sub(r"[*_#>|~^=]{1,}", " ", text)
+    paras = [re.sub(r"[ \t]+", " ", p).strip()
+             for p in re.split(r"\n\s*\n", text)]
+    return "\n\n".join(p for p in paras if p)
+
+
+def _safe_cut(sent, lo, hi, earliest=False):
+    """Best clause/space cut in sent[lo:hi] that does not
+    split a number/date phrase, or -1."""
+    best, best_cut = -1, -1
+    for m in re.finditer(r"[,;] | ", sent[:hi + 1]):
+        cut = m.start()
+        if cut < lo:
+            continue
+        before = sent[:cut].rstrip(",; ").rsplit(" ", 1)[-1]
+        after = sent[cut:].strip(",; ").split(" ", 1)[0]
+        if before.lower() in NUM_WORDS and (
+                after.lower() in NUM_WORDS
+                or after.lower() in _MONTH_WORDS):
+            continue
+        if after.lower() in _MONTH_WORDS:
+            continue
+        if before.lower() in ("pukul", "jam", "tanggal",
+                              "versi", "ke"):
+            continue
+        if earliest:
+            return cut
+        score = cut + (20 if sent[cut] in ",;" else 0)
+        if score > best:
+            best, best_cut = score, cut
+    return best_cut
+
+
+def _split_long(sent, limit):
+    """Split one sentence at clause boundaries; never cut
+    inside a number/date phrase. A long atomic phrase may
+    exceed the limit rather than be cut mid-phrase."""
+    pieces = []
+    while len(sent) > limit:
+        cut = _safe_cut(sent, limit // 3, limit)
+        if cut <= 0:  # atomic phrase: overflow to next safe cut
+            cut = _safe_cut(sent, limit // 3, limit + 80, earliest=True)
+        if cut <= 0:
+            cut = sent.rfind(" ", 0, limit)
+        if cut <= 0:
+            cut = limit
+        # tiny remainder: move the cut back instead of
+        # merging past the limit afterwards
+        while len(sent) - cut < 18 and cut > limit // 3:
+            earlier = _safe_cut(sent, limit // 3, cut - 1)
+            if earlier <= 0 or earlier >= cut:
+                break
+            cut = earlier
+        head = sent[:cut].strip()
+        if sent[cut:cut + 1] in ",;":
+            head += ","  # clause comma = pause command
+        pieces.append(head)
+        sent = sent[cut:].strip(" ,;")
+    if sent:
+        pieces.append(sent)
+    if len(pieces) > 1 and len(pieces[-1]) < 18 and (
+            len(pieces[-2]) + 1 + len(pieces[-1]) <= limit
+            or len(pieces[-1]) < 10):
+        tail = pieces.pop()
+        pieces[-1] += " " + tail
+    return pieces
+
+
+def chunk_for_tts(text, first_max=60, max_chars=90):
+    """Paragraph-aware sentence chunks of SPOKEN text.
+    First chunk short (fast first audio), later <=90 chars,
+    never merged across a paragraph, never split inside a
+    number/date phrase, no tiny tail chunk."""
+    text = normalize_for_tts(text)
+    if not text:
+        return []
+    chunks, limit = [], first_max
+    for para in text.split("\n\n"):
+        sentences = re.split(r"(?<=[.!?])\s+", para)
+        para_chunks = []
+        for sent in sentences:
+            sent = sent.strip()
+            if not sent:
+                continue
+            for piece in _split_long(sent, limit):
+                if (para_chunks and len(para_chunks[-1]) + 1
+                        + len(piece) <= limit
+                        and len(chunks) + len(para_chunks) > 1):
+                    para_chunks[-1] += " " + piece
+                else:
+                    para_chunks.append(piece)
+                limit = max_chars
+        if para_chunks and para_chunks[-1][-1] not in ".!?":
+            para_chunks[-1] += "."
+        chunks.extend(para_chunks)
+        limit = max_chars
+    return [c for c in chunks if c]
+
+
+# --- Energy VAD ---------------------------------------------
+def _rms_dbfs(samples):
+    if not samples:
+        return -999.0
+    ms = sum(s * s for s in samples) / len(samples)
+    if ms <= 0:
+        return -999.0
+    return 20 * math.log10(math.sqrt(ms) / 32768.0)
+
+
+class EnergyVAD:
+    """Own energy VAD: adaptive noise floor, hangover,
+    endpointing, stricter barge-in while TTS speaks
+    (echo guard). Feed PCM16 mono frames."""
+
+    def __init__(self, sample_rate=16000, frame_ms=20,
+                 hangover_ms=300, endpoint_ms=700,
+                 min_speech_ms=120, barge_in_ms=180):
+        self.sr, self.frame_ms = sample_rate, frame_ms
+        self.frame = sample_rate * frame_ms // 1000
+        self.hangover = hangover_ms // frame_ms
+        self.endpoint = endpoint_ms // frame_ms
+        self.min_speech = max(1, min_speech_ms // frame_ms)
+        self.barge_frames = max(1, barge_in_ms // frame_ms)
+        self.noise_db = -60.0
+        self.state = "silence"   # silence|speech
+        self.speaking_tts = False
+        self._above = self._below = 0
+        self._t_ms = 0
+        self._speech_start = None
+
+    def threshold_db(self):
+        base = max(-50.0, self.noise_db + 12.0)
+        return base + (8.0 if self.speaking_tts else 0.0)
+
+    def feed(self, pcm16):
+        """Return list of (event, t_ms): speech_start,
+        speech_end, barge_in."""
+        events = []
+        n = len(pcm16) // 2
+        samples = struct.unpack("<%dh" % n, pcm16[:n * 2])
+        for i in range(0, n - self.frame + 1, self.frame):
+            db = _rms_dbfs(samples[i:i + self.frame])
+            self._t_ms += self.frame_ms
+            if db > self.threshold_db():
+                self._above += 1
+                self._below = 0
+                need = (self.barge_frames if self.speaking_tts
+                        else self.min_speech)
+                if self.state == "silence" and \
+                        self._above >= need:
+                    self.state = "speech"
+                    self._speech_start = self._t_ms
+                    events.append((
+                        "barge_in" if self.speaking_tts
+                        else "speech_start", self._t_ms))
+            else:
+                if db > -999:
+                    self.noise_db = (0.95 * self.noise_db
+                                     + 0.05 * db)
+                self._below += 1
+                self._above = 0
+                if self.state == "speech" and \
+                        self._below >= max(
+                            self.hangover, self.endpoint):
+                    self.state = "silence"
+                    events.append(("speech_end", self._t_ms))
+        return events
+
+
+def wav_energy_gate(data):
+    """Silence/noise gate for WAV PCM: non-speech must never
+    reach Whisper (it hallucinates 'you' on silence, phrases
+    on hum/fan). Adaptive: threshold follows the recording's
+    own floor, so quiet speech passes and a short utterance
+    in a long recording passes, while a lone click and
+    constant-level noise are gated. Returns stats or None
+    if not parseable WAV."""
+    try:
+        with wave.open(io.BytesIO(data)) as w:
+            frames, ch, width, sr = (w.getnframes(),
+                                     w.getnchannels(),
+                                     w.getsampwidth(),
+                                     w.getframerate())
+            raw = w.readframes(frames)
+    except (wave.Error, EOFError, OSError):
+        return None
+    if width != 2 or not raw:
+        return None
+    n = len(raw) // 2
+    samples = struct.unpack("<%dh" % n, raw[:n * 2])
+    if ch > 1:
+        samples = samples[::ch]
+    frame = max(1, sr // 50)  # 20 ms
+    dbs = [_rms_dbfs(samples[i:i + frame])
+           for i in range(0, len(samples) - frame + 1, frame)]
+    if not dbs:
+        return None
+    ordered = sorted(dbs)
+    pct = lambda q: ordered[min(len(ordered) - 1,
+                                 int(q * len(ordered)))]
+    floor, p50, p90 = pct(0.2), pct(0.5), pct(0.9)
+    rms = _rms_dbfs(samples)
+    peak = max(abs(s) for s in samples)
+    peak_db = 20 * math.log10(peak / 32768.0) if peak else -999.0
+    # cap: a file with no quiet reference must not
+    # raise the threshold above real speech
+    thr = max(-52.0, min(floor + 10.0, -32.0))
+    above = [d > thr for d in dbs]
+    speech_pct = 100.0 * sum(above) / len(dbs)
+    longest = run = 0
+    for a in above:
+        run = run + 1 if a else 0
+        longest = max(longest, run)
+    longest_ms = longest * 20
+    dynamic = p90 - floor
+    crossings = sum(1 for a, b in zip(samples, samples[1:])
+                    if (a < 0) != (b < 0))
+    zcr = crossings / max(1, len(samples) - 1)
+    if rms < -55.0 or peak_db < -50.0:
+        verdict, reason = "silence", "below_energy_floor"
+    elif longest_ms < 120:
+        verdict, reason = "silence", "transient_only"
+    elif dynamic < 4.0 and speech_pct > 80.0 and (
+            zcr < 0.02 or zcr > 0.25):
+        # constant hum (low ZCR) or fan hiss (high ZCR);
+        # constant mid-ZCR is sustained voicing, keep it
+        verdict, reason = "noise", "constant_level_noise"
+    else:
+        verdict, reason = "speech", "speech_energy"
+    return {"rms_dbfs": round(rms, 1),
+            "peak_dbfs": round(peak_db, 1),
+            "floor_dbfs": round(floor, 1),
+            "threshold_dbfs": round(thr, 1),
+            "speech_frame_pct": round(speech_pct, 1),
+            "longest_speech_ms": longest_ms,
+            "zcr": round(zcr, 4),
+            "duration_s": round(len(samples) / sr, 3),
+            "verdict": verdict, "reason": reason,
+            "is_silence": verdict != "speech"}
+
+
+# --- Whisper hallucination post-gate ------------------------
+_HALLUCINATIONS = frozenset([
+    "you", "thank you", "thanks for watching",
+    "thank you for watching", "please subscribe",
+    "terima kasih", "sampai jumpa", "bye", "goodbye",
+    "silence", "music", "applause", "subtitle",
+    "subtitles by the amara.org community"])
+
+
+def hallucination_gate(text, vad=None, segments=None):
+    """Drop Whisper output that is likely hallucinated:
+    known silence phrases only when the audio/segment
+    evidence is weak (strong speech saying 'terima kasih'
+    is kept), segments with no_speech_prob>0.6 /
+    avg_logprob<-1 / compression_ratio>2.4, and token
+    loops. Returns kept text + what was dropped and why."""
+    weak_audio = bool(vad) and (
+        vad.get("is_silence")
+        or vad.get("speech_frame_pct", 100) < 8.0
+        or vad.get("rms_dbfs", 0) < -45.0)
+    dropped, kept = [], []
+    if segments:
+        for seg in segments:
+            seg_text = (seg.get("text") or "").strip()
+            if not seg_text:
+                continue
+            why = None
+            if seg.get("no_speech_prob", 0) > 0.6:
+                why = "no_speech_prob"
+            elif seg.get("avg_logprob", 0) < -1.0:
+                why = "avg_logprob"
+            elif seg.get("compression_ratio", 0) > 2.4:
+                why = "compression_ratio"
+            elif weak_audio and seg_text.lower().strip(
+                    " .!?") in _HALLUCINATIONS:
+                why = "silence_phrase_weak_audio"
+            (dropped if why else kept).append(
+                {"text": seg_text, "reason": why}
+                if why else seg_text)
+        result = " ".join(kept)
+    else:
+        result = (text or "").strip()
+        if weak_audio and result.lower().strip(
+                " .!?") in _HALLUCINATIONS:
+            dropped.append({"text": result,
+                            "reason": "silence_phrase_weak_audio"})
+            result = ""
+    words = result.lower().split()
+    if len(words) >= 6:
+        top = max(words.count(w) for w in set(words))
+        if top / len(words) > 0.5:
+            dropped.append({"text": result,
+                            "reason": "token_loop"})
+            result = ""
+    return {"text": result, "dropped": dropped,
+            "hallucination_gated": bool(dropped)}
+
+
+# --- Duplex session: race/cancel + transcript gate ----------
+RISKY = ("hapus", "delete", "kirim", "send", "bayar", "pay",
+         "deploy", "publish", "submit", "rm ", "format",
+         "transfer", "beli", "buy", "push", "merge")
+
+
+class DuplexSession:
+    """Generation-counter session: barge-in / cancel bumps
+    the generation so stale TTS chunks are dropped, never
+    played. A final transcript never dispatches directly:
+    Savant context-check first, risky verbs also need
+    explicit human confirmation."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self.generation = 0
+        self.state = "idle"  # idle|speaking|listening
+        self.partial = ""
+
+    def begin_speaking(self):
+        with self._lock:
+            self.generation += 1
+            self.state = "speaking"
+            return self.generation
+
+    def chunk_current(self, generation):
+        with self._lock:
+            return (generation == self.generation
+                    and self.state == "speaking")
+
+    def barge_in(self):
+        with self._lock:
+            self.generation += 1
+            self.state = "listening"
+            self.partial = ""
+            return {"state": self.state,
+                    "generation": self.generation,
+                    "tts_cancelled": True}
+
+    def cancel(self):
+        with self._lock:
+            self.generation += 1
+            self.state = "idle"
+            self.partial = ""
+            return {"state": self.state,
+                    "generation": self.generation}
+
+    def on_partial(self, text):
+        with self._lock:
+            self.partial = text or ""
+            return self.partial
+
+    @staticmethod
+    def gate_transcript(text):
+        low = " " + (text or "").lower() + " "
+        risky = [v.strip() for v in RISKY if v in low]
+        return {"text": (text or "").strip(),
+                "auto_dispatch": False,
+                "savant_context_check_required": True,
+                "human_confirmation_required": bool(risky),
+                "risky_verbs": risky,
+                "disclaimer": VOICE_DISCLAIMER}
+
+
+class IdleUnload:
+    def __init__(self, idle_s=IDLE_UNLOAD_S):
+        self.idle_s = idle_s
+        self.last_used = None
+
+    def touch(self, now=None):
+        self.last_used = time.monotonic() if now is None \
+            else now
+
+    def should_unload(self, now=None, running=True):
+        if not running or not self.idle_s \
+                or self.last_used is None:
+            return False
+        now = time.monotonic() if now is None else now
+        return now - self.last_used >= self.idle_s

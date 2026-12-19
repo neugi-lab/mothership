@@ -1,0 +1,131 @@
+/* MotherShip theme tokens, 15 Des 2026.
+   Default Hull Signal is measured from the slim logo header:
+   orange median #f97002, silver median #d7d8d9. One strong
+   accent, used sparingly for focus, active mode and primary
+   action. Themes change colour tokens only, never layout. */
+:root{
+  --theme-accent:#f97002;
+  --theme-silver:#d7d8d9;
+}
+html[data-theme="hull"]{
+  color-scheme:dark;
+  --bg:#141311;--panel:#1c1a17;--panel2:#24211d;--panel3:#2d2924;
+  --surface:#1c1a17;--surface2:#24211d;--surface-2:#24211d;
+  --line:#38332c;--line2:#4c463c;--border:#38332c;
+  --text:#f2f0ec;--muted:#c9c6c0;--faint:#a8a49c;
+  --accent:#f97002;--on-accent:#1a0e02;--accent-ink:#1a0e02;
+  --ok:#43d69a;--warn:#ffb454;--bad:#ff7a7a;--blue:#9db8a6;--quar:#e0b184;--hl:#ffe08a;
+}
+html[data-theme="graphite"]{
+  color-scheme:dark;
+  --bg:#101214;--panel:#171a1d;--panel2:#1f2327;--panel3:#282e33;
+  --surface:#171a1d;--surface2:#1f2327;--surface-2:#1f2327;
+  --line:#2c3238;--line2:#3f474f;--border:#2c3238;
+  --text:#eceff1;--muted:#b9c0c6;--faint:#98a1a8;
+  --accent:#d7d8d9;--on-accent:#14171a;--accent-ink:#14171a;
+  --ok:#43d69a;--warn:#ffb454;--bad:#ff7a7a;--blue:#9db8a6;--quar:#c9c6c0;--hl:#ffe08a;
+}
+html[data-theme="daylight"]{
+  color-scheme:light;
+  --bg:#f4f1ea;--panel:#fffdf8;--panel2:#ece7db;--panel3:#e0d9c9;
+  --surface:#fffdf8;--surface2:#ece7db;--surface-2:#ece7db;
+  --line:#d8d0bf;--line2:#b8ad94;--border:#d8d0bf;
+  --text:#1d1a16;--muted:#4f483d;--faint:#655c4e;
+  --accent:#b34a00;--on-accent:#fff8f0;--accent-ink:#fff8f0;
+  --ok:#0c6b3f;--warn:#8a5200;--bad:#b3261e;--blue:#315c46;--quar:#7a4a12;--hl:#ffe08a;
+}
+html[data-theme="beacon"]{
+  color-scheme:dark;
+  --bg:#000000;--panel:#0a0a0a;--panel2:#161616;--panel3:#222222;
+  --surface:#0a0a0a;--surface2:#161616;--surface-2:#161616;
+  --line:#5a5a5a;--line2:#8a8a8a;--border:#5a5a5a;
+  --text:#ffffff;--muted:#e8e8e8;--faint:#cfcfcf;
+  --accent:#ffd400;--on-accent:#000000;--accent-ink:#000000;
+  --ok:#5cff9d;--warn:#ffd400;--bad:#ff8a8a;--blue:#a8e6c3;--quar:#ffd9a8;--hl:#ffd400;
+}
+html[data-theme="monogram"]{
+  color-scheme:dark;
+  --bg:#050505;--panel:#0c0c0c;--panel2:#141414;--panel3:#1e1e1e;
+  --surface:#0c0c0c;--surface2:#141414;--surface-2:#141414;
+  --line:#2a2a2a;--line2:#454545;--border:#2a2a2a;
+  --text:#f5f5f5;--muted:#c8c8c8;--faint:#a3a3a3;
+  --accent:#ffffff;--on-accent:#000000;--accent-ink:#000000;
+  --ok:#e8e8e8;--warn:#cfcfcf;--bad:#ffffff;--blue:#bdbdbd;--quar:#d4d4d4;--hl:#ffffff;
+}
+/* Hardcoded chrome follows the theme tokens. */
+html[data-theme] .top,html[data-theme] .rail{background:var(--panel)}
+html[data-theme] #tooltip{background:var(--panel2)}
+html[data-theme] .line:hover{background:var(--panel2)}
+html[data-theme] .ln{color:var(--faint)}
+html[data-theme] .seg button[aria-pressed="true"]{background:var(--panel3)}
+html[data-theme] .switch[aria-checked="true"]{background:var(--panel3)}
+html[data-theme] .drop-hint{background:var(--bg)}
+/* Short token transition, no layout animation. */
+body,.top,.rail,.side,.panel,.settings-panel,.tabs,.composer{
+  transition:background-color 180ms ease-out,color 180ms ease-out,border-color 180ms ease-out;
+}
+@media(prefers-reduced-motion:reduce){
+  body,.top,.rail,.side,.panel,.settings-panel,.tabs,.composer{transition:none}
+}
+body.ms-reduced-motion .top,body.ms-reduced-motion .rail,
+body.ms-reduced-motion .side,body.ms-reduced-motion .panel,
+body.ms-reduced-motion .settings-panel{transition:none}
+/* Theme dropdown in Settings: one slim row, menu overlays
+   the panel from the trigger. Colour tokens only. */
+.theme-row{position:relative}
+.theme-dd{position:relative;flex:none}
+.theme-trigger{display:flex;align-items:center;gap:8px;
+  background:var(--panel);border:1px solid var(--line);
+  border-radius:6px;padding:5px 8px 5px 6px;color:var(--text);
+  font-size:12.5px;font-weight:600;min-height:32px;cursor:pointer;
+  transition:transform 120ms ease-out,border-color 120ms ease-out}
+.theme-trigger:active{transform:scale(.98)}
+.theme-trigger:hover{border-color:var(--line2)}
+.theme-trigger:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.theme-trigger .chev{width:14px;height:14px;flex:none;color:var(--muted);
+  transition:transform 160ms ease-out}
+.theme-dd.open .theme-trigger{border-color:var(--accent)}
+.theme-dd.open .chev{transform:rotate(180deg)}
+.theme-dd .sw{display:flex;flex:none;border:1px solid var(--line2);
+  border-radius:4px;overflow:hidden}
+.theme-dd .sw i{display:block;width:8px;height:16px}
+.theme-menu{position:absolute;right:0;top:calc(100% + 6px);z-index:60;
+  width:252px;max-width:calc(100vw - 44px);padding:4px;
+  background:var(--panel2);border:1px solid var(--line2);
+  border-radius:8px;box-shadow:0 14px 34px rgba(0,0,0,.42);
+  opacity:0;visibility:hidden;pointer-events:none;
+  transform:translateY(-4px) scale(.98);transform-origin:top right;
+  transition:opacity 160ms ease-out,transform 160ms ease-out,
+    visibility 0s linear 160ms}
+.theme-dd.open .theme-menu{opacity:1;visibility:visible;
+  pointer-events:auto;transform:none;
+  transition:opacity 160ms ease-out,transform 160ms ease-out}
+.theme-menu button{display:flex;align-items:center;gap:9px;width:100%;
+  text-align:left;background:transparent;border:1px solid transparent;
+  border-radius:6px;padding:6px 8px;color:var(--muted);min-height:40px;
+  cursor:pointer;transition:transform 120ms ease-out,
+    border-color 120ms ease-out,background-color 120ms ease-out}
+.theme-menu button:active{transform:scale(.98)}
+.theme-menu button:hover,.theme-menu button:focus-visible{
+  color:var(--text);background:var(--panel3)}
+.theme-menu button:focus-visible{outline:2px solid var(--accent);
+  outline-offset:-2px}
+.theme-menu button[aria-selected="true"]{color:var(--text);
+  box-shadow:inset 2px 0 var(--accent)}
+.theme-menu .opt-txt{min-width:0}
+.theme-menu strong{display:block;font-size:12.5px;font-weight:650;color:var(--text)}
+.theme-menu small{display:block;font-size:11px;color:var(--faint)}
+.theme-menu .picked{margin-left:auto;display:flex;align-items:center;gap:4px;
+  font-size:11px;font-weight:650;color:var(--accent);visibility:hidden}
+.theme-menu .picked svg{width:13px;height:13px}
+.theme-menu button[aria-selected="true"] .picked{visibility:visible}
+@media(prefers-reduced-motion:reduce){
+  .theme-menu,.theme-trigger,.theme-trigger .chev,
+  .theme-menu button{transition:none}}
+body.ms-reduced-motion .theme-menu,body.ms-reduced-motion .theme-trigger,
+body.ms-reduced-motion .theme-menu button{transition:none}
+.sw-hull i:nth-child(1){background:#141311}.sw-hull i:nth-child(2){background:#d7d8d9}.sw-hull i:nth-child(3){background:#f97002}
+.sw-graphite i:nth-child(1){background:#101214}.sw-graphite i:nth-child(2){background:#eceff1}.sw-graphite i:nth-child(3){background:#d7d8d9}
+.sw-daylight i:nth-child(1){background:#f4f1ea}.sw-daylight i:nth-child(2){background:#1d1a16}.sw-daylight i:nth-child(3){background:#b34a00}
+.sw-beacon i:nth-child(1){background:#000000}.sw-beacon i:nth-child(2){background:#ffffff}.sw-beacon i:nth-child(3){background:#ffd400}
+.sw-monogram i:nth-child(1){background:#050505}.sw-monogram i:nth-child(2){background:#f5f5f5}.sw-monogram i:nth-child(3){background:#8a8a8a}

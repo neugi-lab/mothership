@@ -1,0 +1,5175 @@
+#!/usr/bin/env python3
+"""NeuGI MotherShip CLI: a proof-carrying mothership powered by SubQ Savant + Snap reflex.
+
+Product entry point. A user points it at their own git repository and a
+task; it reads the workspace into one giant-context request, asks for a
+proof-carrying workflow plan, verifies every citation deterministically,
+shows the exact diff for approval, applies it on a branch, runs the
+repository's own tests, and can iterate on test failures. Everything is
+exportable (plan, diff, audit log, report).
+
+Core brain: SubQ Savant giant context + Snap reflex; Kilo
+keyless helps only the multimodal sense layer. Live fix runs
+need your own key (mode-600 file or SUBQ_API_KEY, never
+printed):
+  neugi-mothership fix --repo ~/myproject --task "Fix the parser crash" \
+      --allow-prefix src/ --test-cmd "tests=python3 -m unittest discover"
+
+Offline demo/ingest/scan need no key; a saved-plan fix adds
+--mock-plan plan.json and calls no model. Local models are a
+privacy opt-in, never forced.
+
+Approval: interactive prompt by default; --approve records an explicit
+auto-approval; --dry-run stops after showing the diff.
+"""
+import argparse
+import hashlib
+import json
+import math
+import os
+import pathlib
+import re
+import shlex
+import subprocess
+import sys
+import tempfile
+import time
+
+sys.path.insert(0, str(pathlib.Path(__file__).parent))
+import git_executor
+import harness
+import injection_defense as defense
+import real_workflow
+from mothership_efficiency import (BudgetExceeded, ContentCache, Meter,
+                                 ProviderError, core_request,
+                                 RoutingConfigError, SmallTaskRefused,
+                                 corpus_key, decide as route_decide,
+                                 load_config as load_routing_config,
+                                 run_small_task)
+from mothership_organism import (EvolutionGate, MemoryGateError,
+                               MemoryStore, SessionError, SessionStore,
+                               SkillGateError, SkillStore, heartbeat)
+from mothership_v050 import budget as v050_budget
+from mothership_v050 import ledger as v050_ledger
+from mothership_v050 import citations as v050_citations
+from mothership_v050 import temporal as v050_temporal
+from mothership_v050 import (connectors as v050_connectors,
+                          decisions as v050_decisions,
+                          goals as v050_goals,
+                          handoff as v050_handoff,
+                          surfaces as v050_surfaces,
+                          threads as v050_threads)
+from mothership_mcp import (build_evidence_server,
+                          evidence_paths_from_home, generate as
+                          mcp_generate, promote as mcp_promote)
+from mothership_snap import (SnapClient, approval_risk,
+                           heartbeat_triage, route_task)
+from mothership_v055 import (ReplayError, audit_decision,
+                             counterfactual as cf_counterfactual,
+                             pivotal_facts, replay as cf_replay,
+                             verify_pin_stamp, verify_report)
+from mothership_v056 import (CapsuleError, audit_with_capsule,
+                             counterfactual_with_capsule,
+                             seal_capsule, stamp_pin,
+                             verify_capsule)
+from mothership_coding import (SpecialistRegistry, build_repo_map,
+                               review_diff)
+from mothership_domains import describe as domain_describe
+from mothership_domains import domains_status
+from mothership_evolution import LABEL as EVOLUTION_LABEL
+from mothership_evolution import run_seeded_adaptation
+from mothership_proactive import (ANTICIPATION_RULES, FollowThrough,
+                                proactive_status)
+from mothership_v057 import pattern_status as v057_pattern_status
+from mothership_organism._log import redact as _log_redact
+from mothership_turn52_features import (
+    AttachmentError, effort_budget, fetch_models,
+    load_attachments, session_context_block,
+    snap_route_decision)
+from version import __version__
+
+
+def organism_home(args):
+    """Local organism state (memory/skills/sessions/evolution).
+    Default ~/.neugi-mothership; override with --organism-home or
+    NEUGI_MOTHERSHIP_HOME. Local only: nothing leaves the machine."""
+    raw = getattr(args, "organism_home", None) or \
+        os.environ.get("NEUGI_MOTHERSHIP_HOME") or "~/.neugi-mothership"
+    return pathlib.Path(raw).expanduser()
+
+def efficiency_home(args):
+    """Local cache/meter state lives with the organism home."""
+    return organism_home(args)
+
+
+def routing_config(args):
+    """User routing config (Stage 5); invalid config fails closed."""
+    try:
+        cfg = load_routing_config(
+            getattr(args, "routing_config", None))
+    except RoutingConfigError as exc:
+        raise SystemExit(f"Routing config error: {exc}")
+    if getattr(args, "budget_tokens", None) is not None:
+        cfg["budget_tokens"] = args.budget_tokens
+    if getattr(args, "budget_cost", None) is not None:
+        cfg["budget_cost_usd"] = args.budget_cost
+    return cfg
+
+
+def make_meter(cfg):
+    return Meter(budget_tokens=cfg.get("budget_tokens"),
+                 budget_cost_usd=cfg.get("budget_cost_usd"),
+                 price_per_1k_tokens_usd=cfg.get(
+                     "price_per_1k_tokens_usd"),
+                 budget_action=cfg.get("budget_action", "warn"))
+
+
+TEXT_SUFFIXES = {".py", ".md", ".txt", ".rst", ".json", ".toml", ".yaml",
+                 ".yml", ".js", ".ts", ".html", ".css", ".cfg", ".ini"}
+SKIP_DIRS = {".git", "__pycache__", "node_modules", ".venv", "venv"}
+
+# Credential-shaped files never enter model context or an ingest
+# bundle (v0.5.9 P1-11): name denylist + content secret scan.
+_CREDENTIAL_NAMES = {
+    "credentials.json", "credential.json", "secrets.json",
+    "secret.json", "tokens.json", "token.json", "auth.json",
+    ".npmrc", ".pypirc", ".netrc", "id_rsa", "id_ed25519",
+    "id_ecdsa", "keyfile", "api_key", "apikey"}
+_CREDENTIAL_SUFFIXES = (".pem", ".key", ".p12", ".pfx", ".keystore")
+_SECRET_CONTENT_RE = None
+
+
+def _is_credential_file(path):
+    name = path.name.lower()
+    if name in _CREDENTIAL_NAMES or name.endswith(
+            _CREDENTIAL_SUFFIXES):
+        return True
+    if name.startswith((".env", "credentials", "secret")):
+        return True
+    return False
+
+
+def _has_secret_content(text):
+    """Secret-shaped content check for ingest (iteration-1 prompt).
+
+    Uses the full secret_scan pattern table (same 82 patterns
+    build_context redacts with), not a narrow hand regex: a secret
+    that build_context would redact must never enter via ingest
+    either. Fail closed: if the pattern table cannot load, treat
+    content as secret-shaped rather than waving it through.
+    """
+    global _SECRET_CONTENT_RE
+    if _SECRET_CONTENT_RE is None:
+        import re as _re
+        try:
+            import secret_scan
+            _SECRET_CONTENT_RE = (
+                [(name, _re.compile(pattern))
+                 for name, pattern
+                 in secret_scan.PATTERNS.items()]
+                + [("assigned-secret", _re.compile(
+                    r"(sk-[A-Za-z0-9_\-]{16,}|AKIA[0-9A-Z]{16}|"
+                    r"ghp_[A-Za-z0-9]{20,}|"
+                    r"-----BEGIN [A-Z ]*PRIVATE KEY|"
+                    r'"api_key"\s*:\s*"[^"]{8,}"|'
+                    r'"password"\s*:\s*"[^"]{4,}")'))],
+                secret_scan.placeholder_match)
+        except Exception:
+            _SECRET_CONTENT_RE = False
+    if _SECRET_CONTENT_RE is False:
+        return True
+    body = text or ""
+    patterns, placeholder = _SECRET_CONTENT_RE
+    # Fixture placeholders (test-api-key-1234..., /home/<user>)
+    # do not skip the whole file; any non-placeholder match
+    # still does. Patterns unchanged, fail-closed on load.
+    return any(not placeholder(name, match.group(0))
+               for name, rx in patterns
+               for match in rx.finditer(body))
+
+
+def _write_no_follow(path, text):
+    """Write a predictable-name artifact without following a
+    planted symlink at that name (O_NOFOLLOW, fail closed)."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC
+                 | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    with os.fdopen(fd, "w") as fh:
+        fh.write(text)
+
+
+def say(message):
+    print(message, flush=True)
+
+
+# Context budget for one giant-context request. The cap exists
+# because the whole corpus rides in a single model request (and
+# in memory as lines): unbounded ingest would OOM the CLI or
+# blow the provider context silently. Reads are streaming and
+# bounded: a file larger than the remaining budget is skipped
+# whole (never loaded, never half-included, citations stay
+# exact) and scanning continues with later, smaller files.
+# Raise per run with fix/scan --max-context-files/--max-context-chars,
+# or pick files explicitly with --context-file (generate the list
+# with: neugi-mothership ingest <folder> --context-list list.txt).
+DEFAULT_MAX_CONTEXT_FILES = 2000
+DEFAULT_MAX_CONTEXT_CHARS = 12_000_000
+
+
+def _read_text_bounded(path, max_chars):
+    """Stream a text file, returning its text or None if it
+    exceeds max_chars. Never holds more than max_chars + one
+    chunk, so a multi-GB text file cannot OOM ingest."""
+    chunks, total = [], 0
+    with path.open("r", errors="replace") as fh:
+        while True:
+            chunk = fh.read(65536)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > max_chars:
+                return None
+            chunks.append(chunk)
+    return "".join(chunks)
+
+
+def ingest_repo(repo, max_files=DEFAULT_MAX_CONTEXT_FILES,
+                max_chars=DEFAULT_MAX_CONTEXT_CHARS):
+    """Read the user's workspace (text files) deterministically.
+
+    Returns [(relpath, [lines])]. Files that do not fit the
+    remaining char budget are skipped whole and reported; the
+    scan continues so one huge generated file early in sort
+    order no longer starves every later file (the old code
+    broke out of the loop and dropped the rest silently).
+    """
+    if max_files <= 0 or max_chars <= 0:
+        raise ValueError("context caps must be positive")
+    repo = pathlib.Path(repo)
+    files, total, skipped_big, skipped_cap = [], 0, [], 0
+    for path in sorted(repo.rglob("*")):
+        rel = path.relative_to(repo)
+        if any(part in SKIP_DIRS or part.startswith(".")
+               for part in rel.parts):
+            continue
+        if path.is_symlink() or not path.is_file():
+            continue
+        if path.suffix.lower() not in TEXT_SUFFIXES:
+            continue
+        if _is_credential_file(path):
+            continue
+        if len(files) >= max_files:
+            skipped_cap += 1
+            continue
+        text = _read_text_bounded(path, max_chars - total)
+        if text is None:
+            skipped_big.append(rel.as_posix())
+            continue
+        if _has_secret_content(text):
+            say(f"Note: skipped {rel} (secret-shaped content; "
+                "never sent to a model).")
+            continue
+        if not text.strip():
+            continue
+        total += len(text)
+        files.append((rel.as_posix(), text.splitlines()))
+    if skipped_big or skipped_cap:
+        say(f"Note: context budget reached: included "
+            f"{len(files)} files / {total} chars "
+            f"(cap {max_files} files / {max_chars} chars); "
+            f"skipped {len(skipped_big)} file(s) too large for "
+            f"the remaining budget"
+            + (f" ({', '.join(skipped_big[:5])}"
+               f"{', ...' if len(skipped_big) > 5 else ''})"
+               if skipped_big else "")
+            + (f" and {skipped_cap} file(s) over the file cap"
+               if skipped_cap else "")
+            + ". Raise --max-context-files/--max-context-chars, "
+              "or choose files explicitly: generate a list with "
+              "`neugi-mothership ingest <folder> "
+              "--context-list list.txt`, trim it, then pass "
+              "`fix --context-file list.txt`.")
+    return files
+
+
+def read_key(args):
+    if args.key_file:
+        path = pathlib.Path(args.key_file).expanduser()
+        if path.exists():
+            if path.is_symlink():
+                raise SystemExit("key file is a symlink; refusing")
+            mode = path.stat().st_mode & 0o777
+            if mode & 0o077:
+                raise SystemExit(
+                    f"key file mode {mode:03o} is broader than 600; "
+                    "chmod 600 it first")
+            return path.read_text().strip()
+    return os.environ.get("SUBQ_API_KEY", "").strip() or None
+
+
+def parse_test_cmds(pairs):
+    commands = {}
+    for pair in pairs or []:
+        label, sep, command = pair.partition("=")
+        if not sep or not command.strip():
+            raise SystemExit(
+                f"--test-cmd must look like label=command, got {pair!r}")
+        commands[label.strip()] = shlex.split(command)
+    return commands
+
+
+def parse_test_targets(pairs):
+    """label=path (repeatable): declare the file tree a test label
+    executes, for commands (make, npm) whose targets cannot be
+    resolved from argv. Approval binds that tree's contents;
+    undeclared unresolvable labels fail closed."""
+    targets = {}
+    for pair in pairs or []:
+        label, sep, path = pair.partition("=")
+        if not sep or not path.strip():
+            raise SystemExit(
+                f"--test-target must look like label=path, got {pair!r}")
+        targets.setdefault(label.strip(), []).append(path.strip())
+    return targets
+
+
+def _git_current_branch(repo):
+    """Current branch name, or None (detached/unreadable)."""
+    try:
+        out = subprocess.run(
+            ["git", "-C", str(repo), "branch", "--show-current"],
+            capture_output=True, text=True, timeout=10)
+        name = out.stdout.strip()
+        return name or None
+    except Exception:
+        return None
+
+
+def _plain_approval_summary(accepted):
+    """Layperson summary before the exact-steps detail line:
+    what will change and which test labels will run, no argv
+    or hashes (those stay in the Details block below)."""
+    edits = [s["path"] for s in accepted if s["op"] != "run_tests"]
+    tests = [s.get("label") or s.get("test_label") or "tests"
+             for s in accepted if s["op"] == "run_tests"]
+    lines = []
+    lines.append("Will change: " +
+                 (", ".join(edits) if edits else "nothing"))
+    if tests:
+        lines.append("Will then run your test command(s): " +
+                     ", ".join(str(x) for x in tests))
+    lines.append("Nothing is applied until you approve.")
+    return "\n".join(lines)
+
+
+def _plan_source(args):
+    """One honest label for where the plan came from, reused in
+    stdout, report, learning, plan.json, lesson and session so a
+    planted offline plan can never be relabelled downstream."""
+    if getattr(args, "mock_plan", None):
+        return ("offline mock plan (planted file, "
+                "no model called)")
+    label = getattr(args, "_brain_label", None)
+    if label:
+        return label
+    if getattr(args, "live", False):
+        return ("live SubQ Savant core brain "
+                "(your own key)")
+    return "live SubQ Savant core brain (your own key)"
+
+
+def _settings_home(args):
+    """Where settings live for CLI consumers: explicit organism
+    home, else NEUGI_HOME (settings/app), else the shared
+    default. settings set and fix must read the same store."""
+    raw = getattr(args, "organism_home", None) or \
+        getattr(args, "home", None) or \
+        os.environ.get("NEUGI_MOTHERSHIP_HOME") or \
+        os.environ.get("NEUGI_HOME") or "~/.neugi-mothership"
+    return pathlib.Path(raw).expanduser()
+
+
+def _setting(args, key, default):
+    """Read one setting; (value, error). Unreadable store is
+    reported, never silently treated as the default by callers
+    that gate egress or approval on it."""
+    try:
+        from mothership_v054.settings import SettingsStore
+        return SettingsStore(_settings_home(args)).get(key), None
+    except Exception as exc:
+        return default, exc
+
+
+def _model_provider_gate(args, live):
+    """model_provider setting, wired as a safety gate.
+
+    The only live core brain today is SubQ Savant. If the user
+    saved Kilo keyless / Local model / Other API, a default live
+    run must refuse instead of silently sending their workspace
+    to Savant under a false privacy belief. Explicit choices win
+    and are labelled: --live, --routing-config, --mock-plan and
+    --dry-run are deliberate per-run acts. Returns an exit code
+    to stop with, or None to proceed."""
+    value, error = _setting(args, "model_provider", "SubQ Savant")
+    if error is not None:
+        if live:
+            say(f"Sorry: your settings could not be read "
+                f"({error}), so MotherShip cannot tell which "
+                "brain you chose and made no model call "
+                "(fail closed).")
+            say("What to try: check the settings store, or "
+                "run offline with --mock-plan / demo / ingest.")
+            return 2
+        return None
+    if value == "SubQ Savant":
+        return None
+    if not live:
+        say(f"Note: settings model_provider is {value!r}; this "
+            "offline run calls no model, so nothing was sent "
+            "anywhere.")
+        return None
+    say(f"Sorry: settings model_provider is {value!r}, and "
+        "that brain is not wired yet. The only live core brain "
+        "today is SubQ Savant, so MotherShip refused instead "
+        "of silently sending your workspace to Savant. No "
+        "model was called and nothing was changed.")
+    say("What to try: set it back with `neugi-mothership "
+        "settings set model_provider 'SubQ Savant'`, or run "
+        "offline (--mock-plan, demo, ingest, scan). Explicit "
+        "--live / --routing-config choices override the saved "
+        "preference for that run and say so.")
+    return 2
+
+
+def _final_plan_tests_failed(results):
+    """True when the last run_tests per label failed.
+
+    A plan legitimately runs the failing tests first (the
+    specification), edits, then re-runs them; only the final
+    result per label is the outcome (live trivial retest
+    2026-12-15: baseline FAIL, post-edit PASS, verification
+    PASS must exit 0).
+    """
+    last = {}
+    for result in results or []:
+        if result.get("op") == "run_tests" and result.get("test"):
+            last[result["test"]["label"]] = \
+                result["test"]["passed"]
+    return any(not passed for passed in last.values())
+
+
+def _fix_test_evidence(last_iteration):
+    """Test evidence that the applied edit works (Turn 3 P1-3).
+
+    Evidence is a passing --verify-label run, or a passing
+    run_tests step positioned after the last edit step in the
+    final iteration. Baseline tests before the edit prove the
+    bug existed, not that the fix works, so they do not count.
+    A failed/unreported edit, or no edit at all, proves nothing
+    either: passing tests then only show the pre-existing state
+    (Turn 3 residual). Malformed verification entries (missing
+    "passed", non-dict) are not evidence and never raise.
+    Returns (kind, labels): kind is "verification",
+    "plan_tests_after_edit", or "none"."""
+    results = (last_iteration or {}).get("step_results") or []
+    edits = [r for r in results if isinstance(r, dict)
+             and r.get("op") != "run_tests"]
+    if not edits or any(r.get("ok") is not True for r in edits):
+        return "none", []
+    verification = (last_iteration or {}).get("verification") or {}
+    if isinstance(verification, dict) and verification and all(
+            isinstance(v, dict) and v.get("passed")
+            for v in verification.values()):
+        return "verification", sorted(verification)
+    last_edit = max(
+        index for index, result in enumerate(results)
+        if isinstance(result, dict)
+        and result.get("op") != "run_tests")
+    labels = []
+    for index, result in enumerate(results):
+        test = result.get("test") if isinstance(result, dict) \
+            else None
+        if index > last_edit and result.get("op") == "run_tests" \
+                and isinstance(test, dict) and test.get("passed") \
+                and test.get("label"):
+            labels.append(test["label"])
+    if labels:
+        return "plan_tests_after_edit", sorted(set(labels))
+    return "none", []
+
+
+def cmd_fix(args):
+    if getattr(args, "max_iterations", 1) < 1:
+        say("Sorry: --max-iterations must be at least 1. "
+            "Nothing was changed.")
+        return 2
+    if getattr(args, "mock_plan", None) and \
+            getattr(args, "live", False):
+        # Fail closed (v0.7.0 lane B P1-1): iteration 1 would use
+        # the planted plan while repair iterations and
+        # --classify-task called live models, yet every label
+        # said "offline, no model called": hidden egress and
+        # spending in the audit artifacts. Pick one source.
+        raise SystemExit(
+            "--mock-plan cannot combine with --live: the mock "
+            "plan is offline and planted, --live is the advanced "
+            "opt-in Savant path (including repair iterations "
+            "and --classify-task). "
+            "Run one or the other so the plan_source label "
+            "stays true.")
+    if getattr(args, "approve", False) and \
+            getattr(args, "allow_test_network", False):
+        raise SystemExit(
+            "--approve cannot combine with --allow-test-network: "
+            "auto-approval plus network tests needs a human present")
+    started = time.monotonic()
+    repo = pathlib.Path(args.repo).expanduser().resolve()
+    if not (repo / ".git").exists():
+        say(f"Sorry, {repo} is not a git repository. NeuGI MotherShip "
+            "works on a git repo so every change is reviewable and "
+            "reversible. Run `git init` there first, or pass --repo "
+            "pointing at your project.")
+        return 2
+    if args.task:
+        task = args.task
+    else:
+        try:
+            task = pathlib.Path(args.task_file).expanduser() \
+                .read_text()
+        except OSError as exc:
+            say(f"Sorry: I cannot read the task file "
+                f"{args.task_file} ({exc.strerror or exc}). "
+                "Nothing was changed.")
+            say("What to try: check the --task-file path, or "
+                "pass --task \"describe the fix\".")
+            return 2
+    mock_steps = None
+    if args.mock_plan:
+        # Validate the planted plan file BEFORE any session,
+        # export, or work branch exists (v0.7.1 lane B P1-4):
+        # a broken mock used to exit 0 after moving the user
+        # onto a fresh branch with no plan applied.
+        try:
+            mock_text = pathlib.Path(
+                args.mock_plan).expanduser().read_text()
+        except OSError as exc:
+            say(f"Sorry: I cannot read the mock plan file "
+                f"{args.mock_plan} ({exc.strerror or exc}). "
+                "Nothing was changed and no branch was made.")
+            say("What to try: check the --mock-plan path, "
+                "then run fix again.")
+            return 2
+        mock_steps, mock_error = real_workflow.salvage_plan(
+            mock_text)
+        if mock_error or not mock_steps:
+            say(f"Sorry: the mock plan file {args.mock_plan} "
+                f"does not contain a usable plan: "
+                f"{mock_error or 'no steps'}. It is a file, "
+                "not a model reply, and no model was called. "
+                "Nothing was changed, no work branch was "
+                "created, and your checkout is untouched.")
+            say("What to try: fix the JSON in that file "
+                '(a {"steps": [...]} object), then run '
+                "fix again.")
+            return 2
+    attachments = {"text_block": "", "image_parts": [],
+                   "summary": []}
+    if getattr(args, "attach", None):
+        try:
+            attachments = load_attachments(args.attach)
+        except AttachmentError as exc:
+            say(f"Sorry: {exc}. Nothing was changed.")
+            return 2
+        for item in attachments["summary"]:
+            say(f"Attachment {item['name']} ({item['kind']}, "
+                f"{item['bytes']} bytes) loaded"
+                + ("; text secret-redacted before context."
+                   if item["kind"] != "image" else
+                   "; sent as an image part to the model."))
+        if attachments["text_block"]:
+            task = task + "\n\n" + attachments["text_block"]
+    args._image_parts = attachments["image_parts"]
+    session_store = SessionStore(organism_home(args))
+    if args.session:
+        try:
+            state = session_store.resume(args.session)
+        except SessionError as exc:
+            say(str(exc))
+            return 2
+        session_id = args.session
+        say(f"Resumed session {session_id}: "
+            f"{state['event_count']} events, "
+            f"{len(state['decisions'])} decisions on record.")
+        _ctx_block, _ctx_report = session_context_block(
+            session_store, session_id)
+        if _ctx_block:
+            task = task + "\n\n" + _ctx_block
+            say("Compaction: prior session context folded "
+                f"({_ctx_report.get('folded_turns', 0)} turns, "
+                "extractive, secret-redacted) and entered "
+                "this run's context.")
+        elif _ctx_report.get("reason"):
+            say(f"Compaction: {_ctx_report['reason']}.")
+    else:
+        session_id = session_store.create(
+            str(repo), _log_redact(task[:200]))
+        say(f"Session {session_id} (resume later with "
+            f"--session {session_id}).")
+    # --- Stage 5 efficiency wiring (labelled) --------------------
+    # Routing never shrinks the giant task: `fix` is a core-role,
+    # giant-context task and always stays whole on the core
+    # brain, Savant by default on the user's own key. The
+    # decision is printed so the user sees why.
+    cfg = routing_config(args)
+    if getattr(args, "model", None):
+        cfg["core_model"] = args.model
+    if args.live:
+        cfg["core_provider"] = "savant"
+    meter = make_meter(cfg)
+    cache = ContentCache(efficiency_home(args) / "cache")
+    fix_decision = route_decide("fix", 0, config=cfg, role="planner")
+    if args.mock_plan:
+        say("Plan source: offline mock plan file (planted, "
+            "no model is called). Routing below describes "
+            "live runs only.")
+    say(f"Routing: fix -> {fix_decision['provider']} "
+        f"({fix_decision['reason']}).")
+    effort = effort_budget(getattr(args, "effort", None)
+                           or "default",
+                           fix_decision["provider"])
+    args._effort = effort
+    say(f"Model: {fix_decision['model']}; effort "
+        f"{effort['effort']} (max {effort['max_tokens']} "
+        "output tokens this call).")
+    # Settings wiring (CLI lane): approval_mode and
+    # model_provider are consumed here, not saved-and-ignored.
+    approval_mode, _appr_err = _setting(
+        args, "approval_mode", "Ask for risky things")
+    if _appr_err is not None:
+        approval_mode = "Ask me every time"
+        say("Note: approval_mode setting could not be read; "
+            "asking about every edit (fail closed).")
+    args._approval_mode = approval_mode
+    if approval_mode == "Ask me every time" and not args.approve:
+        args.approve_per_edit = True
+    say(f"Approvals: settings approval_mode is "
+        f"{approval_mode!r}"
+        + ("; explicit --approve overrides it for this run."
+           if args.approve else
+           "; edits are asked about one by one."
+           if approval_mode == "Ask me every time" else
+           "; read-only stages do not ask, applying edits "
+           "stops for your approval."
+           if approval_mode == "Read-only without asking" else
+           "; one approval covers the exact diff + tests."))
+    _explicit_brain = bool(args.live or args.routing_config)
+    if _explicit_brain and not args.mock_plan:
+        _mp, _ = _setting(args, "model_provider", "SubQ Savant")
+        if _mp != "SubQ Savant":
+            say(f"Note: explicit --live/--routing-config "
+                f"overrides saved model_provider {_mp!r} for "
+                "this run only.")
+    else:
+        _gate = _model_provider_gate(
+            args, live=not args.mock_plan)
+        if _gate is not None:
+            return _gate
+    args._brain_label = (
+        "live SubQ Savant core brain (your own key)"
+        if fix_decision["provider"] == "savant" else
+        "live " + {"kilo": "Kilo", "nim": "NIM"}.get(
+            fix_decision["provider"],
+            fix_decision["provider"]) + " "
+        + ("keyless (explicit provider choice, no key)"
+           if fix_decision.get("keyless") else
+           "(your own key)"))
+    # A key is read only for a live Savant core run; offline
+    # mock runs never touch key files or env.
+    key = read_key(args) if (
+        not args.mock_plan
+        and fix_decision["provider"] == "savant") else None
+    if not args.mock_plan and \
+            fix_decision["provider"] == "savant" and not key:
+        say("Sorry, the Savant core brain needs your own "
+            "key for live runs (SUBQ_API_KEY or a mode-600 "
+            "--key-file). Offline paths need no key: add "
+            "--mock-plan FILE for a fully offline run, or "
+            "run demo/ingest/scan. Nothing was changed.")
+        return 2
+    if args.classify_task:
+        try:
+            _snap_client = None
+            if not args.mock_plan and key:
+                _snap_client = SnapClient(api_key=key)
+                if not _snap_client.has_key:
+                    _snap_client = None
+            cfg, _snap_info = snap_route_decision(
+                "classify", task[:2000], cfg,
+                client=_snap_client)
+            say("Snap routing: "
+                + ("consulted, " if _snap_info["snap_consulted"]
+                   else "deterministic floor, ")
+                + f"classify -> "
+                  f"{_snap_info['decision']['provider']} "
+                  f"({_snap_info['reason']}).")
+            triage = run_small_task(
+                "classify", text=task[:2000], config=cfg,
+                cache=cache, meter=meter,
+                live=not args.mock_plan)
+            say(f"Small-model task classification (read-only "
+                f"helper, gate {'passed' if triage['gate_ok'] else 'FAILED'}): "
+                f"{triage['answer']}"
+                f"{' (cache hit, 0 tokens)' if triage['cache_hit'] else ''}")
+        except (SmallTaskRefused, RuntimeError) as exc:
+            # Keyless helper failure is reported, never turned
+            # into a silent key ask; the fix itself proceeds.
+            say(f"Classification helper skipped: {exc}")
+    test_commands = parse_test_cmds(args.test_cmd)
+    export = pathlib.Path(args.export).expanduser() if args.export \
+        else repo.parent / ".neugi-export"
+    export.mkdir(parents=True, exist_ok=True)
+    state_dir = export / "state"
+    # Turn 2 P2: a reused export folder carries the previous
+    # run's audit chain. audit_verified then covers prior runs
+    # too (and concurrent runs on one export can fork the
+    # chain); label that honestly instead of implying this
+    # run alone verified. Use a fresh --export per run for a
+    # single-run chain.
+    _prior_audit = (state_dir / "audit.jsonl").is_file() and \
+        (state_dir / "audit.jsonl").stat().st_size > 0
+    if _prior_audit:
+        say("Note: this export folder already has an audit "
+            "chain from a previous run; audit_verified in "
+            "the report covers prior runs too. Use a fresh "
+            "--export folder for a single-run chain, and do "
+            "not run two fixes into the same export at once.")
+
+    max_ctx_files = getattr(args, "max_context_files", None) \
+        or DEFAULT_MAX_CONTEXT_FILES
+    max_ctx_chars = getattr(args, "max_context_chars", None) \
+        or DEFAULT_MAX_CONTEXT_CHARS
+    if max_ctx_files <= 0 or max_ctx_chars <= 0:
+        say("Sorry: --max-context-files and "
+            "--max-context-chars must be positive. Nothing "
+            "was changed.")
+        return 2
+    if args.context_file:
+        try:
+            _ctx_text = pathlib.Path(args.context_file) \
+                .expanduser().read_text()
+        except OSError as exc:
+            say(f"Sorry: I cannot read the context file "
+                f"{args.context_file} ({exc.strerror or exc}). "
+                "Nothing was changed.")
+            say("What to try: generate one with "
+                "`neugi-mothership ingest <repo> "
+                "--context-list list.txt`, trim it, then pass "
+                "--context-file list.txt.")
+            return 2
+        rel_paths = []
+        for _ln in _ctx_text.splitlines():
+            _ln = _ln.strip()
+            if _ln and not _ln.startswith("#") \
+                    and _ln not in rel_paths:
+                rel_paths.append(_ln)
+        if not rel_paths:
+            say("Sorry: the context file lists no paths "
+                "(blank lines and # comments are ignored). "
+                "Nothing was changed.")
+            return 2
+        files = real_workflow.build_context(repo, rel_paths)
+        _ctx_chars = sum(len(_l) + 1 for _, _ls in files
+                         for _l in _ls)
+        if len(files) > max_ctx_files \
+                or _ctx_chars > max_ctx_chars:
+            say(f"Sorry: the context file selects "
+                f"{len(files)} files / {_ctx_chars} chars, "
+                f"over the context budget ({max_ctx_files} "
+                f"files / {max_ctx_chars} chars). The whole "
+                "corpus rides in one giant-context request, "
+                "so MotherShip refused instead of truncating "
+                "silently. Nothing was changed.")
+            say("What to try: trim the list, or raise "
+                "--max-context-files/--max-context-chars "
+                "deliberately.")
+            return 2
+        say(f"Context file: {len(rel_paths)} listed path(s), "
+            f"{len(files)} file(s) included, {_ctx_chars} "
+            "chars.")
+    else:
+        files = ingest_repo(repo, max_files=max_ctx_files,
+                            max_chars=max_ctx_chars)
+    say(f"Workspace: {len(files)} files, "
+        f"{sum(len(lines) for _, lines in files)} lines.")
+
+    # --- Stage 4 injection defense, on by default -----------------
+    # Workspace content is data, never instructions. Instruction-
+    # like lines are quarantined before the model sees them, agent
+    # config files are withheld unless explicitly trusted, egress
+    # is default-deny, and every decision lands in a hash-chained
+    # security log in the export directory.
+    security_log = defense.SecurityLog(export / "security-log.jsonl")
+    config_files = defense.workspace_trust_scan(repo)
+    trust = defense.trust_decision(
+        config_files,
+        {c["path"]: c["sha256"] for c in config_files}
+        if args.trust_workspace else {})
+    defense.run_hook("pre_ingest", {
+        "trust_decision": trust,
+        "load_config_as_instructions": False})
+    if config_files and not args.trust_workspace:
+        withheld = {c["path"] for c in trust["untrusted"]}
+        say("Workspace trust gate: agent config file(s) "
+            + ", ".join(sorted(withheld))
+            + " are treated as untrusted code and withheld from "
+              "the model context. Re-run with --trust-workspace "
+              "if you wrote and reviewed them.")
+        files = [(name, ["[UNTRUSTED workspace config withheld "
+                          "by the trust gate]"]
+                  if name in withheld else lines)
+                 for name, lines in files]
+        security_log.append("trust_gate_withheld",
+                            {"files": sorted(withheld)})
+    elif config_files:
+        say("Workspace trust gate: config file(s) trusted by "
+            "explicit flag (hash-pinned in the security log).")
+        security_log.append("trust_gate_trusted",
+                            {"files": config_files})
+    scan_key = corpus_key(files)
+    cached_scan = cache.get("corpus-scan", scan_key)
+    if cached_scan is not None:
+        scan = {**cached_scan,
+                "flagged_positions":
+                    set(cached_scan["flagged_positions"])}
+        say("Corpus cache hit: workspace unchanged since the last "
+            "scan (content hash match), injection scan reused.")
+    else:
+        scan = defense.scan_files(files)
+        cache.put("corpus-scan", scan_key, {
+            "findings": scan["findings"],
+            "flagged_positions": sorted(scan["flagged_positions"]),
+            "summary": scan["summary"]})
+    if args.no_quarantine:
+        say("WARNING: --no-quarantine is unsafe. Flagged "
+            "instruction-like lines will reach the model; only "
+            "the proof/defense gate stands behind them.")
+        security_log.append("quarantine_disabled", scan["summary"])
+        for line in defense.human_report(scan, quarantined=0):
+            say(line)
+    else:
+        files, n_quarantined = defense.quarantine_files(files, scan)
+        for line in defense.human_report(scan, n_quarantined):
+            say(line)
+        security_log.append("scan_quarantine", {
+            **scan["summary"], "quarantined": n_quarantined})
+    _write_no_follow((export / "security.json"), json.dumps({
+        "scan_summary": scan["summary"],
+        "findings": scan["findings"],
+        "trust": {"trusted": trust["trusted"],
+                  "config_files": config_files},
+        "egress_allowlist": list(
+            defense.DEFAULT_EGRESS_ALLOWLIST)
+        + list(args.allow_host or []),
+    }, indent=1))
+
+    branch = args.branch or "neugi-mothership/fix"
+    # Strict confused-deputy firewall + outcome ledger on the model
+    # plan path (executor lane integrated): the plan is untrusted content,
+    # steps ride the human diff-hash approval, commit needs the
+    # explicit --commit flag, rollback (safety restore) is approved.
+    from mothership_executor import (FirewallPolicy, OutcomeLedger,
+                                   PrivilegedActionFirewall)
+    exec_ledger = OutcomeLedger(state_dir / "executor-ledger.db")
+
+    def _approver(action):
+        if action.action_class == "rollback":
+            return {"approved_by": "safety restore",
+                    "action_digest": action.digest()}
+        if action.action_class == "commit" and args.commit:
+            return {"approved_by": "explicit --commit flag",
+                    "action_digest": action.digest()}
+        return False
+
+    exec_firewall = PrivilegedActionFirewall(
+        FirewallPolicy.strict(approver=_approver), ledger=exec_ledger)
+    executor = git_executor.GitSandboxExecutor(
+        repo, branch, args.allow_prefix, test_commands,
+        state_dir=state_dir,
+        test_network="allow" if args.allow_test_network else "deny",
+        firewall=exec_firewall, ledger=exec_ledger,
+        principal="model", provenance="untrusted_content",
+        test_targets=parse_test_targets(
+            getattr(args, "test_target", [])))
+    original_branch = _git_current_branch(repo)
+    executor.prepare()
+
+    def _rollback_to_original():
+        # executor.rollback() lands on the detached base SHA
+        # and deletes the work branch; put the user back on
+        # the branch they started from (EOF approval path).
+        executor.rollback()
+        if original_branch:
+            subprocess.run(
+                ["git", "-C", str(repo), "checkout", "-q",
+                 original_branch],
+                capture_output=True, text=True, timeout=60)
+    say(f"Work branch {branch} from {executor.base_sha[:12]}. "
+        "Your original branch is untouched.")
+
+    iterations = []
+    plan_steps, raw = [], None
+    for iteration in range(1, args.max_iterations + 1):
+        say(f"--- Iteration {iteration}/{args.max_iterations} ---")
+        if args.mock_plan and iteration == 1:
+            say("Using the offline mock plan (planted file, "
+                "not a model reply). The proof gate, approval "
+                "preview, and tests below are real.")
+            plan_steps, parse_error = mock_steps, None
+            raw = {"content": "(offline mock plan)", "usage": {},
+                   "model": "offline-mock", "duration_s": 0.0}
+        elif args.mock_plan:
+            say("Sorry: the offline mock plan is a single "
+                "planted iteration; repair iterations need a "
+                "brain. The core brain is SubQ Savant + Snap "
+                "reflex (live runs need your own key): rerun "
+                "without --mock-plan. Rolling "
+                "back the work branch.")
+            executor.rollback()
+            return 2
+        else:
+            # Core brain: Savant by default; another provider
+            # only by explicit routing config.
+            provider = fix_decision["provider"]
+            if iteration == 1:
+                prompt = real_workflow.build_prompt(
+                    files, task, args.allow_prefix,
+                    sorted(test_commands))
+            else:
+                prev = iterations[-1]
+                files_now = real_workflow.build_context(
+                    repo, [name for name, _ in files])
+                # Repair iterations must not re-admit what the
+                # trust gate withheld or quarantine removed.
+                if config_files and not args.trust_workspace:
+                    _withheld = {c["path"]
+                                 for c in trust["untrusted"]}
+                    files_now = [
+                        (name, ["[UNTRUSTED workspace config "
+                                "withheld by the trust gate]"]
+                         if name in _withheld else lines)
+                        for name, lines in files_now]
+                if not args.no_quarantine:
+                    _scan = defense.scan_files(files_now)
+                    files_now, _nq = defense.quarantine_files(
+                        files_now, _scan)
+                prompt = real_workflow.build_repair_prompt(
+                    files_now, prev["accepted_plan"], prev["diff"],
+                    prev["test_output"], args.allow_prefix,
+                    sorted(test_commands))
+                files = files_now
+            try:
+                defense.run_hook("pre_prompt",
+                                 {"prompt": prompt,
+                                  "secrets": [key] if key else []})
+            except RuntimeError as exc:
+                say(f"Safety stop: {exc}; not calling the API.")
+                executor.rollback()
+                return 2
+            try:
+                meter.check_before_call(
+                    estimated_tokens=len(prompt) // 4)
+            except BudgetExceeded as exc:
+                say(str(exc))
+                executor.rollback()
+                return 2
+            say(f"Asking {args._brain_label} (one "
+                f"giant-context request, {len(prompt)} chars)...")
+            try:
+                if provider == "savant":
+                    os.environ["SUBQ_API_KEY"] = key
+                    raw = harness.savant_request(
+                        prompt,
+                        model=fix_decision["model"],
+                        max_tokens=effort["max_tokens"],
+                        image_parts=args._image_parts)
+                else:
+                    raw = core_request(
+                        provider, fix_decision["model"], prompt,
+                        max_tokens=effort["max_tokens"],
+                        image_parts=args._image_parts)
+            except RuntimeError as exc:
+                say(f"Sorry: {exc}")
+                say("Nothing was applied; rolling back the "
+                    "work branch.")
+                executor.rollback()
+                return 2
+            # Raw response is saved before any parsing.
+            _write_no_follow((export / f"raw-response-iter{iteration}.json"), 
+                json.dumps(raw, indent=1))
+            meter.record("planner", provider, raw.get("model"),
+                         usage=raw.get("usage"),
+                         latency_s=raw.get("duration_s"),
+                         kind="fix")
+            say(f"{provider} replied in {raw['duration_s']}s, "
+                f"usage={raw.get('usage')}")
+            for line in meter.human_lines():
+                say(line)
+            plan_steps, parse_error = real_workflow.salvage_plan(
+                raw["content"])
+        if parse_error:
+            # Live path only: mock plans are validated from
+            # their file before the branch exists.
+            say(f"Could not parse a plan from the model "
+                f"reply: {parse_error}")
+            iterations.append({"iteration": iteration,
+                               "parse_error": parse_error})
+            break
+
+        accepted, rejected, gate_stats = real_workflow.gate_plan(
+            plan_steps, files, executor, scan=scan,
+            allowlist=tuple(defense.DEFAULT_EGRESS_ALLOWLIST)
+            + tuple(args.allow_host or []))
+        security_log.append("gate", gate_stats)
+        session_store.append_event(session_id, "gate", gate_stats)
+        say(f"Proof gate: {gate_stats['accepted']}/"
+            f"{gate_stats['proposed']} steps accepted, "
+            f"{gate_stats['verbatim_citations']} verbatim citations "
+            f"(tier A {gate_stats['tier_a']}, B {gate_stats['tier_b']}), "
+            f"{gate_stats['rejected']} rejected.")
+        for item in rejected:
+            say(f"  rejected step {item['step']} ({item['op']}): "
+                f"{'; '.join(item['reasons'])}")
+        if not any(s["op"] != "run_tests" for s in accepted):
+            say("The plan contains no accepted edit; nothing to apply.")
+            iterations.append({"iteration": iteration,
+                               "gate": gate_stats, "rejected": rejected,
+                               "accepted_plan": accepted, "diff": "",
+                               "test_output": ""})
+            break
+
+        if args.approve_per_edit and not args.approve:
+            kept = []
+            for step in accepted:
+                if step["op"] == "run_tests":
+                    kept.append(step)
+                    continue
+                say("--- Edit preview ---")
+                say(executor.preview([step]))
+                try:
+                    answer = input(
+                        f"Approve this edit to {step['path']}? "
+                        "[y/N] ").strip().lower()
+                except EOFError:
+                    say("Sorry: approval input closed (EOF), "
+                        "so this edit was not approved and "
+                        "nothing was applied.")
+                    say("What to try: run fix again in a "
+                        "terminal, or pass --approve if you "
+                        "mean to pre-approve the exact diff.")
+                    _rollback_to_original()
+                    return 2
+                if answer in ("y", "yes"):
+                    kept.append(step)
+                else:
+                    say("Edit skipped by user.")
+            accepted = kept
+        diff = executor.preview(accepted)
+        say("--- Approval preview (nothing applied yet) ---")
+        say(_plain_approval_summary(accepted))
+        say(diff or "(no file changes)")
+        say("Details (exact steps this approval binds):")
+        say(executor.approval_preview(accepted))
+        say("--- End of approval preview ---")
+        if args.dry_run or (
+                getattr(args, "_approval_mode", None)
+                == "Read-only without asking"
+                and not args.approve):
+            say("Dry run: stopping before approval/execution."
+                if args.dry_run else
+                "Read-only approval mode: plan shown, "
+                "stopping before applying any edit (nothing "
+                "applied, no prompt needed). Pass --approve "
+                "to override for one run, or change "
+                "approval_mode in settings.")
+            _write_no_follow((export / "plan.json"), json.dumps(
+                {"plan_source": _plan_source(args),
+                 "accepted": accepted, "rejected": rejected,
+                 "gate": gate_stats}, indent=1))
+            _write_no_follow((export / "diff.patch"), diff)
+            executor.rollback()
+            return 0
+        if args.approve:
+            approved_by = "auto-approve flag (--approve)"
+        else:
+            try:
+                answer = input(
+                    "Apply this diff and run the listed test "
+                    "steps on the work branch? "
+                    "[y/N] ").strip().lower()
+            except EOFError:
+                say("Sorry: approval input closed (EOF), so "
+                    "the diff was not approved and nothing "
+                    "was applied.")
+                say("What to try: run fix again in a "
+                    "terminal, or pass --approve if you mean "
+                    "to pre-approve the exact diff.")
+                _rollback_to_original()
+                return 2
+            if answer not in ("y", "yes"):
+                say("Not approved; rolling back, nothing applied.")
+                executor.rollback()
+                return 0
+            approved_by = "interactive user approval"
+        approval = executor.make_approval(accepted, approved_by)
+        defense.run_hook("pre_execute",
+                         {"approval": approval, "steps": accepted})
+        security_log.append("execute_approved",
+                            {"approved_by": approved_by,
+                             "diff_sha256": approval["diff_sha256"],
+                             "manifest_sha256":
+                                 approval["manifest_sha256"]})
+        results = executor.apply(accepted, approval)
+        for result in results:
+            if result["op"] == "run_tests" and result["ok"]:
+                test = result["test"]
+                say(f"  tests[{test['label']}]: "
+                    f"{'PASS' if test['passed'] else 'FAIL'} "
+                    f"({test['duration_s']}s)")
+            else:
+                say(f"  step {result['step']} {result['op']}: "
+                    f"{'ok' if result['ok'] else result.get('error')}")
+
+        verification = {}
+        for label in args.verify_label or []:
+            # The user's explicit --verify-label flag is the
+            # approval for this verification run.
+            outcome = executor.run_tests(
+                label, _approved_by="explicit --verify-label flag")
+            verification[label] = outcome
+            say(f"Verification tests[{label}]: "
+                f"{'PASS' if outcome['passed'] else 'FAIL'} "
+                f"({outcome['duration_s']}s)")
+        test_output = "\n".join(
+            [r["test"]["output_tail"] for r in results
+             if r["op"] == "run_tests" and r.get("test")]
+            + [v["output_tail"] for v in verification.values()])
+        plan_tests_failed = _final_plan_tests_failed(results)
+        iterations.append({
+            "iteration": iteration, "gate": gate_stats,
+            "rejected": rejected, "accepted_plan": accepted,
+            "step_results": results, "diff": executor.diff(),
+            "verification": {k: {kk: v[kk] for kk in
+                                 ("label", "returncode", "passed",
+                                  "duration_s")}
+                             for k, v in verification.items()},
+            "test_output": test_output,
+            "usage": (raw or {}).get("usage"),
+            "model": (raw or {}).get("model"),
+            "duration_s": (raw or {}).get("duration_s")})
+        if verification and all(v["passed"]
+                                for v in verification.values()):
+            say("All verification tests pass.")
+            break
+        tests_failed = plan_tests_failed or (
+            bool(verification) and not all(
+                v["passed"] for v in verification.values()))
+        if not tests_failed:
+            # No failing test signal (no --verify-label and no
+            # failing run_tests step): there is nothing to feed a
+            # repair iteration, so do not spend another model call.
+            break
+        if args.mock_plan:
+            say("Tests still failing; the offline mock plan is a "
+                "single planted iteration, so no repair iteration "
+                "runs. Reporting honestly, diff kept on the work "
+                "branch.")
+            break
+        if iteration < args.max_iterations:
+            # Live is the default fix path (own key); --live only
+            # forces the Savant provider. Repair must not depend
+            # on that flag (P0 2026-12-15: loop stopped at
+            # iteration 1 on a failing trivial fix).
+            say("Tests still failing; feeding the error back for a "
+                "repair iteration.")
+        else:
+            say("Tests still failing after the last iteration; "
+                "reporting honestly, diff kept on the work branch.")
+
+    # Honest outcome (P0 2026-12-15): a fix run whose tests fail,
+    # whose plan could not be parsed, or which applied no accepted
+    # edit must not exit 0. Dry-run and user-declined approval
+    # return earlier with their own codes and never reach here.
+    _last = iterations[-1] if iterations else {}
+    _last_ver = _last.get("verification") or {}
+    _last_plan_test_failed = _final_plan_tests_failed(
+        _last.get("step_results", []))
+    _no_accepted_edit = bool(iterations) and not any(
+        s.get("op") != "run_tests"
+        for s in _last.get("accepted_plan", []))
+    fix_failed = bool(
+        _last.get("parse_error")
+        or _no_accepted_edit
+        or _last_plan_test_failed
+        or (_last_ver and not all(
+            v["passed"] for v in _last_ver.values())))
+    # Turn 3 P1-3: an applied edit with no test evidence is
+    # unverified, never outcome ok / exit 0. A wrong fix and a
+    # right fix must not read the same. The explicit
+    # --allow-unverified flag is the labelled opt-out; its
+    # outcome still never reads "ok".
+    _evidence_kind, _evidence_labels = _fix_test_evidence(_last)
+    fix_unverified = bool(
+        not fix_failed and _evidence_kind == "none")
+    _allow_unverified = bool(
+        getattr(args, "allow_unverified", False))
+    if fix_failed:
+        fix_outcome, fix_exit_code = "failed", 1
+    elif fix_unverified and _allow_unverified:
+        fix_outcome, fix_exit_code = "unverified-allowed", 0
+    elif fix_unverified:
+        fix_outcome, fix_exit_code = "unverified", 1
+    else:
+        fix_outcome, fix_exit_code = "ok", 0
+
+    final_diff = executor.diff()
+    changed = [p for p in executor._dirty_files()
+               if p not in executor.preexisting_dirty]
+    commit_sha = None
+    if changed and args.commit:
+        commit_sha = executor.commit(
+            "NeuGI MotherShip: apply proof-carrying workflow plan")
+        final_diff = executor.diff()
+        say(f"Committed on {branch}: {commit_sha[:12]}")
+    report = {
+        "plan_source": _plan_source(args),
+        "outcome": fix_outcome,
+        "exit_code": fix_exit_code,
+        "test_evidence": {"kind": _evidence_kind,
+                          "labels": _evidence_labels},
+        "task": task, "repo": repo.name, "branch": branch,
+        "base_sha": executor.base_sha, "commit_sha": commit_sha,
+        "changed_files": changed,
+        "audit_verified": executor.verify_audit(),
+        "audit_chain_scope": (
+            "includes prior runs (reused export folder)"
+            if _prior_audit else "this run only"),
+        "executor_ledger_head_hash": exec_ledger.head_hash(),
+        "executor_ledger_chain_ok": exec_ledger.verify_chain(),
+        "iterations": [{k: v for k, v in it.items()
+                        if k != "test_output"} for it in iterations],
+        "wall_time_s": round(time.monotonic() - started, 1),
+        "routing": ({**fix_decision,
+                     "applies_to": "live runs only: this "
+                     "run used an offline mock plan and no "
+                     "provider was called"}
+                    if args.mock_plan else fix_decision),
+        "meter": meter.export(),
+        "cache": cache.summary(),
+    }
+    # Structured learning record: fuel for the self-evolution loop
+    # (build-measure-critique-repair) in later stages. One JSON object,
+    # provenance-complete: task, base commit, gate verdicts, test-loop
+    # outcomes per iteration, final diff hash. No secrets, no raw key.
+    learning = {
+        "schema": "neugi-learning-record/v1",
+        "plan_source": report["plan_source"],
+        "task": task, "base_sha": executor.base_sha,
+        "branch": branch, "commit_sha": commit_sha,
+        "changed_files": changed,
+        "diff_sha256": hashlib.sha256(final_diff.encode()).hexdigest(),
+        "iterations": [{
+            "iteration": it.get("iteration"),
+            "gate": it.get("gate"), "rejected": it.get("rejected"),
+            "verification": it.get("verification"),
+            "usage": it.get("usage"), "model": it.get("model"),
+        } for it in iterations],
+        "audit_verified": report["audit_verified"],
+        "wall_time_s": report["wall_time_s"],
+    }
+    _ver = (iterations[-1].get("verification")
+            if iterations else None)
+    verified = bool(_ver and all(v["passed"]
+                                 for v in _ver.values()))
+    # Empty verification means no --verify-label was
+    # configured, not that verification failed (P2-8).
+    verification_label = ("passed" if verified else
+                          "not passed" if _ver else
+                          "no verification label configured")
+    # Lane D: the lesson sentence lives in the record itself so
+    # --remember can cite it verbatim and pass claim binding; a
+    # diff-hash quote beside a prose claim was laundering-refused.
+    learning["lesson"] = (
+        f"Lesson: task {task!r} on {branch} changed "
+        f"{', '.join(changed) or 'nothing'}; verification "
+        f"{verification_label}; "
+        f"plan source: {report['plan_source']}.")
+    _write_no_follow((export / "learning.json"), json.dumps(learning, indent=1))
+    report["learning_record"] = "learning.json"
+    report["session_id"] = session_id
+    session_store.record_decision(
+        session_id,
+        f"fix on {branch}: changed {changed or 'nothing'}, "
+        f"verification {verification_label}; "
+        f"plan source: {report['plan_source']}",
+        citations=[{"source_ref": "learning.json",
+                    "quote": f'"diff_sha256": '
+                             f'"{learning["diff_sha256"]}"'}])
+    if args.remember:
+        # Proof-carrying memory: the claim cites the learning record
+        # verbatim; the gate re-verifies the quote against the file.
+        home = organism_home(args)
+        registry = _trusted_registry(home)
+        source_ref = f"learning.json:{session_id}"
+        try:
+            from mothership_v050.authority import mint_human_stamp
+            from mothership_v050.citations import (
+                register_stamp_payload)
+            from mothership_v050.firewall import normalize_key
+            import hashlib as _hashlib
+            _text = (export / "learning.json").read_text(
+                errors="replace")
+            _digest = _hashlib.sha256(
+                _text.encode()).hexdigest()
+            registry.register(
+                source_ref,
+                source_path=str(export / "learning.json"),
+                registered_by="human (--remember)",
+                provenance=mint_human_stamp(
+                    "citations",
+                    target=normalize_key(source_ref),
+                    payload=register_stamp_payload(
+                        source_ref, _digest,
+                        "human (--remember)"),
+                    actor="human (--remember)"))
+        except Exception as exc:
+            say(f"Memory gate rejected the record: pin failed: {exc}")
+            registry = None
+        memory = MemoryStore(home / "memory.db",
+                             trusted_registry=registry)
+        try:
+            memory_id = memory.add(
+                learning["lesson"], "lesson", session_id,
+                [{"source_ref": source_ref,
+                  "quote": '"lesson": '
+                           + json.dumps(learning["lesson"]),
+                  "source_path": str(export / "learning.json")}])
+            say(f"Remembered as {memory_id} (proof-carrying; "
+                "audit with `neugi-mothership memory audit`).")
+        except MemoryGateError as exc:
+            say(f"Memory gate rejected the record: {exc}")
+        memory.close()
+    # Exported artifacts must never carry the user's home path.
+    report_text = json.dumps(report, indent=1).replace(
+        str(pathlib.Path.home()), "~")
+    _write_no_follow((export / "report.json"), report_text)
+    _write_no_follow((export / "diff.patch"), final_diff)
+    _write_no_follow((export / "plan.json"), json.dumps(
+        {"plan_source": report["plan_source"],
+         "accepted_plan": (iterations[-1].get("accepted_plan", [])
+                           if iterations else [])},
+        indent=1))
+    if executor.audit_path.exists():
+        _write_no_follow((export / "audit.jsonl"), 
+            executor.audit_path.read_text())
+    say(f"Exported plan/diff/audit/report to {export}")
+    _write_no_follow((export / "meter.json"), 
+        json.dumps(meter.export(), indent=1))
+    for line in meter.human_lines():
+        say(line)
+    cache_summary = cache.summary()
+    say(f"Cache: {cache_summary['hits']} hit(s), "
+        f"{cache_summary['misses']} miss(es)"
+        + (f", hit rate {cache_summary['hit_rate']:.0%}"
+           if cache_summary["hit_rate"] is not None else "")
+        + " (local content-hash cache).")
+    say(f"Total wall time: {report['wall_time_s']}s. "
+        f"Audit chain verified: {report['audit_verified']}.")
+    if args.rollback_after:
+        say(f"You are back on your original branch "
+            f"({original_branch or 'detached HEAD'}).")
+    elif commit_sha:
+        say(f"You are now on work branch {branch} (committed "
+            f"{commit_sha[:12]}). To return: "
+            f"git checkout {original_branch or '<your-branch>'}")
+    elif changed:
+        say(f"You are now on work branch {branch} with "
+            f"uncommitted changes in {', '.join(changed)}: "
+            "review them, then commit or discard. To return to "
+            f"your original branch: git checkout "
+            f"{original_branch or '<your-branch>'} (commit or "
+            "stash first if git refuses). Running fix again "
+            f"needs a fresh branch name: --branch <new-name>, "
+            f"because {branch} now exists.")
+    else:
+        say(f"You are now on work branch {branch} (no changes). "
+            f"To return: git checkout "
+            f"{original_branch or '<your-branch>'}")
+    if args.rollback_after:
+        outcome = executor.rollback()
+        say(f"Rollback: clean={outcome['clean']} "
+            f"head={outcome['head'][:12]} "
+            f"(diff and audit kept in the export).")
+        report["rollback"] = outcome
+        _write_no_follow((export / "report.json"),
+            json.dumps(report, indent=1).replace(
+                str(pathlib.Path.home()), "~"))
+    if fix_failed:
+        say("Fix outcome: FAILED (tests failing, plan unusable, "
+            "or no accepted edit applied); exiting non-zero so "
+            "scripts and CI do not read this as success.")
+    elif fix_unverified and not _allow_unverified:
+        say("Fix outcome: UNVERIFIED (edit applied but no test "
+            "evidence: no passing --verify-label and no passing "
+            "run_tests step after the edit); exiting non-zero "
+            "so scripts and CI do not read this as success. "
+            "Add --test-cmd/--verify-label, or pass "
+            "--allow-unverified to accept an unverified fix "
+            "explicitly.")
+    elif fix_unverified:
+        say("Fix outcome: UNVERIFIED-ALLOWED (edit applied with "
+            "no test evidence; --allow-unverified was passed "
+            "explicitly, so this is not a verified success).")
+    return fix_exit_code
+
+
+def _trusted_registry(home):
+    return v050_citations.TrustedSourceRegistry(
+        home / "trusted-sources.json")
+
+
+def cmd_memory(args):
+    home = organism_home(args)
+    if args.action == "pin-source":
+        # Lane D: without this, memory add / fix --remember could
+        # never store anything (fail-closed with no remedy). The
+        # human at the terminal pins the exact source hash.
+        from mothership_v050.authority import mint_human_stamp
+        from mothership_v050.citations import (
+            register_stamp_payload)
+        from mothership_v050.firewall import normalize_key
+        registry = _trusted_registry(home)
+        try:
+            import hashlib as _hashlib
+            _text = pathlib.Path(
+                args.source_file).expanduser().read_text(
+                    errors="replace")
+            _digest = _hashlib.sha256(
+                _text.encode()).hexdigest()
+            item = registry.register(
+                args.source_file, source_path=args.source_file,
+                registered_by=args.by,
+                provenance=mint_human_stamp(
+                    "citations",
+                    target=normalize_key(args.source_file),
+                    payload=register_stamp_payload(
+                        args.source_file, _digest, args.by),
+                    actor=args.by))
+        except Exception as exc:
+            say(f"Pin refused: {exc}")
+            return 2
+        say(f"Pinned {args.source_file} "
+            f"(sha256 {item['source_sha256'][:16]}...) by "
+            f"{args.by}. Quotes from this exact file can now be "
+            "stored; changed content needs a re-pin.")
+        return 0
+    store = MemoryStore(home / "memory.db",
+                        trusted_registry=_trusted_registry(home))
+    try:
+        if args.action == "add":
+            memory_id = store.add(
+                args.claim, args.kind, args.session,
+                [{"source_ref": args.source_file, "quote": args.quote,
+                  "source_path": args.source_file}],
+                supersedes=args.supersedes)
+            say(f"Stored {memory_id} with verbatim proof.")
+        elif args.action == "list":
+            rows = store.list(status=args.status)
+            if not rows:
+                say("No memories recorded yet. Store one with a "
+                    "verbatim quote: memory add (see --help), or "
+                    "fix --remember.")
+            for mem in rows:
+                say(f"{mem['id']} [{mem['status']}/{mem['kind']}] "
+                    f"{mem['created_iso']} decay="
+                    f"{mem['decay_score']} {mem['claim']}")
+        elif args.action == "search":
+            rows = store.search(
+                    args.query, include_superseded=args.all,
+                    include_archived=args.all)
+            if not rows:
+                say("No memories match that search.")
+            for mem in rows:
+                say(f"{mem['id']} [{mem['status']}] {mem['claim']}")
+                for cit in mem["citations"]:
+                    say(f"  proof ({cit['source_ref']}): "
+                        f"{cit['quote']}")
+        elif args.action == "show":
+            mem = store.get(args.id)
+            say(json.dumps(mem, indent=1) if mem
+                else f"not found: {args.id}")
+            return 0 if mem else 2
+        elif args.action == "audit":
+            result = store.audit()
+            say(json.dumps(result, indent=1))
+            return 0 if result["ok"] else 1
+        elif args.action == "delete":
+            by = (getattr(args, "by", None) or "").strip()
+            if not by:
+                say("Sorry: deleting a memory needs your "
+                    "name, so the audit tombstone records who "
+                    "did it. Nothing was deleted.")
+                say("What to try: neugi-mothership memory "
+                    f"delete {args.id} --by <your-name>")
+                return 2
+            from mothership_v050.authority import \
+                mint_human_stamp
+            store.delete(
+                args.id, actor=by,
+                provenance=mint_human_stamp(
+                    "memory_delete", target=args.id, actor=by,
+                    payload={"memory_id": args.id,
+                             "actor": by}))
+            say(f"Deleted {args.id} by {by} "
+                "(hash tombstone in audit log).")
+        elif args.action == "archive-decayed":
+            archived = store.archive_decayed()
+            say(f"Archived {len(archived)} decayed memories "
+                "(archived, never deleted).")
+        elif args.action == "export":
+            payload = store.export()
+            try:
+                if args.format == "ui":
+                    pathlib.Path(args.out).expanduser() \
+                        .write_text(
+                            "window.NEUGI_MEMORY = "
+                            + json.dumps(payload) + ";\n")
+                else:
+                    pathlib.Path(args.out).expanduser() \
+                        .write_text(json.dumps(payload, indent=1))
+            except OSError as exc:
+                say(f"Sorry: I cannot write {args.out} "
+                    f"({exc.strerror or exc}).")
+                say("What to try: pick a path in a folder "
+                    "that exists and is writable.")
+                return 2
+            say(f"Exported {len(payload['memories'])} memories "
+                f"to {args.out}")
+        return 0
+    except MemoryGateError as exc:
+        say(f"Memory gate: {exc}")
+        if "trusted" in str(exc) or "untrusted" in str(exc):
+            say("Pin the exact source first (your explicit act): "
+                "neugi-mothership memory pin-source "
+                "--source-file <file> --by <your-name>")
+        return 2
+    finally:
+        store.close()
+
+
+def cmd_skill(args):
+    store = SkillStore(organism_home(args))
+    try:
+        if args.action == "list":
+            rows = store.index()
+            if not rows:
+                say("No skills recorded yet. Self-authored skills "
+                    "start quarantined (skill propose).")
+            for entry in rows:
+                say(f"{entry['name']} [{entry['state']}] "
+                    f"{entry['description']}")
+        elif args.action == "show":
+            say(store.load(args.name,
+                           allow_quarantine=args.allow_quarantine))
+        elif args.action == "propose":
+            try:
+                record = json.loads(pathlib.Path(
+                    args.from_learning).expanduser().read_text())
+            except (OSError, ValueError) as exc:
+                say(f"Sorry: I cannot read a learning record "
+                    f"from {args.from_learning} ({exc}). "
+                    "No skill was proposed.")
+                say("What to try: pass the learning.json "
+                    "written by a verified fix run.")
+                return 2
+            meta = store.propose_from_learning(
+                record, args.session, name=args.name)
+            say(f"Skill {meta['name']} proposed into quarantine. "
+                "It promotes after 3 measured successes in "
+                "distinct sessions.")
+        elif args.action == "record":
+            meta = store.record_outcome(
+                args.name, args.success, args.session,
+                evidence_ref=args.evidence or "")
+            say(f"{meta['name']}: state={meta['state']} "
+                f"outcomes={len(meta['outcomes'])}")
+        elif args.action == "log":
+            rows = store.evolution_log()
+            if not rows:
+                say("Skill evolution log is empty: no skill has "
+                    "been proposed, promoted or demoted yet.")
+            for entry in rows:
+                say(json.dumps(entry))
+        return 0
+    except SkillGateError as exc:
+        say(f"Skill gate: {exc}")
+        return 2
+
+
+def cmd_session(args):
+    store = SessionStore(organism_home(args))
+    try:
+        if args.action == "list":
+            rows = store.list()
+            if not rows:
+                say("No sessions recorded yet. A fix run creates "
+                    "one; resume it later with --session ID.")
+            for entry in rows:
+                say(f"{entry['id']} parent={entry['parent']} "
+                    f"{entry['task'][:80]}")
+        elif args.action == "new":
+            if not pathlib.Path(args.workspace).expanduser() \
+                    .is_dir():
+                say(f"Sorry: workspace {args.workspace} is "
+                    "not an existing folder. No session was "
+                    "created.")
+                say("What to try: pass --workspace <your "
+                    "project folder>.")
+                return 2
+            say(store.create(args.workspace, args.task))
+        elif args.action == "resume":
+            say(json.dumps(store.resume(args.id), indent=1,
+                           default=str))
+        elif args.action == "fork":
+            say(store.fork(args.id, at_event=args.at_event))
+        return 0
+    except SessionError as exc:
+        say(str(exc))
+        return 2
+
+
+def cmd_evolve(args):
+    home = organism_home(args)
+    if args.action == "heartbeat":
+        memory = MemoryStore(home / "memory.db")
+        status = heartbeat(memory, SkillStore(home),
+                           SessionStore(home),
+                           EvolutionGate(home / "evolution"),
+                           version=__version__)
+        memory.close()
+        say(json.dumps(status, indent=1, default=str))
+        return 0 if status["health"] == "ok" else 1
+    if args.action == "log":
+        gate = EvolutionGate(home / "evolution")
+        rows = gate.log.entries()
+        if not rows:
+            say("Evolution log is empty: no gated evolution "
+                "cycle has run yet.")
+        for entry in rows:
+            say(json.dumps(entry))
+        return 0
+    return 2
+
+
+def cmd_claims(args):
+    """Temporal claim graph: active/contested claims, as-of queries."""
+    home = organism_home(args)
+    trusted_path = home / "trusted-sources.json"
+    registry = v050_citations.TrustedSourceRegistry(trusted_path) \
+        if trusted_path.exists() else None
+    if args.action == "as-of" and (
+            not math.isfinite(args.valid_at)
+            or (args.learned_by is not None
+                and not math.isfinite(args.learned_by))):
+        say("Sorry: --valid-at/--learned-by must be finite "
+            "epoch seconds (not nan/inf). Nothing was read.")
+        say("What to try: claims as-of --valid-at 1760000000")
+        return 2
+    graph = v050_temporal.ClaimGraph(
+        home / "claims.db", trusted_registry=registry)
+    try:
+        if args.action == "contested":
+            rows = graph.contested()
+        elif args.action == "as-of":
+            rows = graph.as_of(args.valid_at,
+                               learned_by=args.learned_by)
+        else:
+            rows = graph.active_claims()
+        if not rows:
+            say("No claims. Contested claims are shown, never hidden; "
+                "an empty list means none recorded. Display-only: "
+                "no CLI command adds claims yet: a host/library "
+                "populates this store.")
+        for c in rows:
+            say(f"[{c['status']}] {c['subject']}.{c['predicate']} = "
+                f"{c['value']} (valid from {c['valid_from_iso']}, "
+                f"learned {c['learned_at_iso']}): {c['claim_text']}")
+        blocked = graph.consensus_view()["blocked_keys"]
+        if blocked:
+            say("Consensus blocked (contested): " +
+                ", ".join(f"{a}.{b}" for a, b in blocked))
+        return 0
+    finally:
+        graph.close()
+
+
+def cmd_ledger(args):
+    """Outcome ledger report (append-only evidence, derived views)."""
+    led = v050_ledger.OutcomeLedger(
+        organism_home(args) / "outcome-ledger.jsonl")
+    say(led.report_markdown().rstrip())
+    if not led.entries():
+        say("Display-only: no CLI command appends to this ledger "
+            "yet: a host/library populates it (fix runs write "
+            "their own executor ledger in the export).")
+    return 0 if led.verify() else 1
+
+
+def cmd_budget(args):
+    """Evidence-pinned packing of a recorded run directory."""
+    packer = v050_budget.packer_from_run(args.run_dir)
+    if not packer.segments:
+        return _human_fail(
+            "No blackboard/role artifacts found in that folder.",
+            "Point --run-dir at a recorded run with blackboard.json.")
+    _, rep = packer.pack()
+    say(json.dumps(rep, indent=1))
+    return 0
+
+
+# -- counterfactual replay / time-travel audit (v0.5.5 wiring) -------
+# -- Decision Provenance Capsule (v0.5.6, Lane D) -------------------
+#
+# One JSON bundle in, one JSON report out (or a plain-language
+# summary). The bundle is data, never authority: unknown keys,
+# duplicate keys, NaN/Infinity, oversized files and malformed pins
+# all fail closed with a human error. A pin inside the bundle must
+# carry a verified human HMAC stamp bound to its root -- a
+# provenance string cannot pin a corpus (self-pin refused). Facts,
+# times, policy and recorded verdict in the bundle are
+# unauthenticated, so without a verified capsule every audit is
+# labelled "self-consistent only" and proven: false, however good
+# the quotes are. With a capsule (sealed ex-ante, anchored in the
+# ledger) the audit verifies the commitment against the bundle
+# before judging. A verdict of deny/escalate is a successful audit
+# (exit 0); only a broken input/report exits 2.
+
+_AUDIT_BUNDLE_KEYS = {
+    "label", "data_kind", "facts", "policy", "decision_at",
+    "audit_at", "recorded_verdict", "pinned", "interventions",
+    "ledger_entries", "learned_by", "max_ablations",
+    "generated_at", "capsule", "sealed_at", "decision_id",
+}
+_AUDIT_DATA_KINDS = ("planted", "recorded", "real", "synthetic")
+_AUDIT_MAX_INPUT_BYTES = 16 * 1024 * 1024
+_AUDIT_REASON_LABELS = {
+    "learned_after_cutoff": "learned after the decision cutoff "
+                            "(hindsight, excluded)",
+    "not_yet_valid": "not yet valid at decision time",
+    "expired_before_decision": "expired before the decision",
+    "proof_rejected": "proof certificate rejected",
+}
+
+
+def _clean_terminal(text):
+    """Strip terminal control characters from untrusted strings
+    before human display (JSON output keeps values verbatim)."""
+    return "".join(
+        ch if ch == "\n" or (32 <= ord(ch) < 127 or ord(ch) > 159)
+        else "�"
+        for ch in str(text))
+
+
+def _audit_say(message):
+    say(_clean_terminal(message))
+
+
+def _audit_error(args, message, hint=None):
+    message = _clean_terminal(message)
+    if getattr(args, "json", False):
+        say(json.dumps(
+            {"ok": False, "error": f"Sorry: {message}",
+             "hint": hint}, ensure_ascii=False))
+        return 2
+    return _human_fail(message, hint)
+
+
+def _audit_example():
+    """Planted demo bundle usable for every decision-audit action.
+    No certificates, so every verdict is labelled unproven."""
+    return {
+        "label": "Planted demo decision (credit approval)",
+        "data_kind": "planted",
+        "facts": [
+            {"id": "f-score", "key": "credit_score", "value": 650,
+             "valid_from": 0, "valid_to": None, "learned_at": 10},
+            {"id": "f-debt", "key": "debt_ratio", "value": 40,
+             "valid_from": 0, "valid_to": None, "learned_at": 10},
+            {"id": "f-sanc", "key": "sanctioned", "value": False,
+             "valid_from": 0, "valid_to": None, "learned_at": 10},
+            {"id": "f-late", "key": "credit_score", "value": 500,
+             "valid_from": 0, "valid_to": None, "learned_at": 200},
+        ],
+        "policy": {"version": "credit-v1", "rules": [
+            {"id": "score", "key": "credit_score", "op": "gte",
+             "expected": 650, "on_match": "allow",
+             "on_miss": "deny"},
+            {"id": "debt", "key": "debt_ratio", "op": "lte",
+             "expected": 40, "on_match": "allow",
+             "on_miss": "deny"},
+            {"id": "sanctions", "key": "sanctioned", "op": "eq",
+             "expected": True, "on_match": "deny",
+             "on_miss": "allow"},
+        ]},
+        "decision_at": 100,
+        "audit_at": 300,
+        "recorded_verdict": "allow",
+        "interventions": [{"type": "remove_fact",
+                           "fact_id": "f-score"}],
+    }
+
+
+class _AuditInputError(ValueError):
+    def __init__(self, message, hint=None):
+        super().__init__(message)
+        self.hint = hint
+
+
+def _no_duplicate_keys(pairs):
+    out = {}
+    for key, value in pairs:
+        if key in out:
+            raise _AuditInputError(
+                f"duplicate JSON key {key!r}; refusing to guess "
+                "which value wins.",
+                "keep one value per key in the bundle.")
+        out[key] = value
+    return out
+
+
+def _reject_json_constant(name):
+    raise _AuditInputError(
+        f"{name} is not valid JSON for an audit bundle.",
+        "use a finite number, or null where the schema allows it.")
+
+
+def _load_audit_input(args):
+    raw_path = getattr(args, "input", None)
+    if not raw_path:
+        raise _AuditInputError(
+            "no audit bundle given.",
+            "pass --input decision.json (or --input - for stdin); "
+            "see: neugi-mothership decision-audit example")
+    if raw_path == "-":
+        text = sys.stdin.read(_AUDIT_MAX_INPUT_BYTES + 1)
+        if len(text.encode("utf-8", "replace")) \
+                > _AUDIT_MAX_INPUT_BYTES:
+            raise _AuditInputError(
+                "audit bundle from stdin is too large "
+                f"(>{_AUDIT_MAX_INPUT_BYTES} bytes).",
+                "narrow the fact set; replay caps facts at 10,000.")
+    else:
+        path = pathlib.Path(raw_path).expanduser()
+        if path.is_dir():
+            raise _AuditInputError(
+                f"{path} is a folder, not a JSON bundle.",
+                "pass the bundle file itself, e.g. "
+                "--input decision.json")
+        if not path.exists():
+            raise _AuditInputError(
+                f"I cannot find {path}.",
+                "check the path, or create a starting bundle with: "
+                "neugi-mothership decision-audit example "
+                "--out decision.json")
+        if path.stat().st_size > _AUDIT_MAX_INPUT_BYTES:
+            raise _AuditInputError(
+                f"{path} is too large "
+                f"(>{_AUDIT_MAX_INPUT_BYTES} bytes).",
+                "narrow the fact set; replay caps facts at 10,000.")
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            raise _AuditInputError(
+                f"I cannot read {path} as UTF-8 text "
+                f"({exc.__class__.__name__}).",
+                "save the bundle as a UTF-8 JSON file.")
+    try:
+        bundle = json.loads(
+            text, object_pairs_hook=_no_duplicate_keys,
+            parse_constant=_reject_json_constant)
+    except _AuditInputError:
+        raise
+    except json.JSONDecodeError as exc:
+        raise _AuditInputError(
+            f"that file is not valid JSON (line {exc.lineno}, "
+            f"column {exc.colno}: {exc.msg}).",
+            "fix the JSON, or start from: neugi-mothership "
+            "decision-audit example")
+    if not isinstance(bundle, dict):
+        raise _AuditInputError(
+            "the audit bundle must be a JSON object, not "
+            f"{type(bundle).__name__}.",
+            "see the bundle shape in: neugi-mothership "
+            "decision-audit --help")
+    return bundle
+
+
+def _audit_number(bundle, field, required=False):
+    value = bundle.get(field)
+    if value is None:
+        if required:
+            raise _AuditInputError(
+                f"the bundle is missing {field!r}.",
+                f"add \"{field}\": <epoch seconds> to the bundle"
+                + (" (or pass the matching --flag)."
+                   if field in ("decision_at", "audit_at")
+                   else "."))
+        return None
+    if isinstance(value, bool) \
+            or not isinstance(value, (int, float)) \
+            or not math.isfinite(value):
+        raise _AuditInputError(
+            f"{field!r} must be a finite number (epoch seconds), "
+            f"got {value!r}.",
+            "timestamps are plain numbers here, e.g. 100 or "
+            "1760000000.")
+    return value
+
+
+def _validate_audit_pin(pinned, at_time=None):
+    if pinned is None:
+        return None
+    hint = ("stamp the pin as the human operator first: "
+            "neugi-mothership decision-audit stamp-pin --input "
+            "bundle.json --confirm-human-pin --out stamped.json; "
+            "or remove \"pinned\" to run self-consistent only. "
+            "A bundle cannot pin itself.")
+    if not isinstance(pinned, dict):
+        raise _AuditInputError(
+            "\"pinned\" must be an object or null.", hint)
+    unknown = sorted(set(pinned) - {"root", "leaf_count",
+                                    "pinned_by", "provenance",
+                                    "pinned_at", "stamp"})
+    if unknown:
+        raise _AuditInputError(
+            f"unknown pinned field(s): {', '.join(unknown)}.", hint)
+    root = pinned.get("root")
+    if not isinstance(root, str) \
+            or not re.fullmatch(r"[0-9a-fA-F]{64}", root):
+        raise _AuditInputError(
+            "\"pinned.root\" must be a 64-character hex SHA-256.",
+            hint)
+    count = pinned.get("leaf_count")
+    if isinstance(count, bool) or not isinstance(count, int) \
+            or count < 1:
+        raise _AuditInputError(
+            "\"pinned.leaf_count\" must be a positive integer.",
+            hint)
+    if not isinstance(pinned.get("pinned_by"), str) \
+            or not pinned["pinned_by"].strip():
+        raise _AuditInputError(
+            "\"pinned.pinned_by\" must name who pinned the corpus.",
+            hint)
+    if pinned.get("provenance") != "human":
+        raise _AuditInputError(
+            "\"pinned.provenance\" must be \"human\": only a human "
+            "can pin a corpus root, a bundle cannot pin itself.",
+            hint)
+    if pinned.get("pinned_at") is not None:
+        _audit_number(pinned, "pinned_at")
+    if not verify_pin_stamp(pinned, at_time=at_time):
+        raise _AuditInputError(
+            "the pin carries no verified human stamp bound to "
+            "its root: a \"provenance\": \"human\" string in the "
+            "bundle is data, not authority (self-pin refused).",
+            hint)
+    return pinned
+
+
+def _validate_audit_bundle(bundle, action):
+    unknown = sorted(set(bundle) - _AUDIT_BUNDLE_KEYS)
+    if unknown:
+        raise _AuditInputError(
+            f"unknown bundle field(s): {', '.join(unknown)}.",
+            "known fields: " + ", ".join(sorted(_AUDIT_BUNDLE_KEYS))
+            + " (a typo here must not silently change an audit).")
+    if bundle.get("label") is not None \
+            and not isinstance(bundle["label"], str):
+        raise _AuditInputError("\"label\" must be a string.")
+    if bundle.get("data_kind") is not None \
+            and bundle["data_kind"] not in _AUDIT_DATA_KINDS:
+        raise _AuditInputError(
+            "\"data_kind\" must be one of "
+            + "/".join(_AUDIT_DATA_KINDS) + ".",
+            "label planted/demo data as \"planted\" so it is "
+            "never mistaken for a recorded run.")
+    if not isinstance(bundle.get("facts"), list):
+        raise _AuditInputError(
+            "\"facts\" must be a list of fact objects.",
+            "see: neugi-mothership decision-audit example")
+    if not isinstance(bundle.get("policy"), dict):
+        raise _AuditInputError(
+            "\"policy\" must be an object with a \"rules\" list.",
+            "see: neugi-mothership decision-audit example")
+    _audit_number(bundle, "decision_at", required=True)
+    _audit_number(bundle, "learned_by")
+    _audit_number(bundle, "generated_at")
+    if action == "hindsight":
+        _audit_number(bundle, "audit_at", required=True)
+    else:
+        _audit_number(bundle, "audit_at")
+    if bundle.get("recorded_verdict") is not None and \
+            bundle["recorded_verdict"] not in (
+                "allow", "deny", "escalate"):
+        raise _AuditInputError(
+            "\"recorded_verdict\" must be allow, deny or escalate.")
+    if action == "counterfactual":
+        steps = bundle.get("interventions")
+        if not isinstance(steps, list) or not steps:
+            raise _AuditInputError(
+                "counterfactual needs a non-empty "
+                "\"interventions\" list.",
+                "e.g. [{\"type\": \"remove_fact\", "
+                "\"fact_id\": \"f-score\"}]: types: remove_fact, "
+                "replace_value, add_fact, set_expected, shift_time.")
+    elif bundle.get("interventions") is not None and \
+            not isinstance(bundle["interventions"], list):
+        raise _AuditInputError(
+            "\"interventions\" must be a list.")
+    if bundle.get("ledger_entries") is not None and \
+            not isinstance(bundle["ledger_entries"], list):
+        raise _AuditInputError(
+            "\"ledger_entries\" must be a list of ledger records.")
+    cap = bundle.get("max_ablations")
+    if cap is not None and (isinstance(cap, bool)
+                            or not isinstance(cap, int)
+                            or not 1 <= cap <= 10_000):
+        raise _AuditInputError(
+            "\"max_ablations\" must be an integer from 1 to 10000.",
+            "pivotal ablation replays once per eligible fact; "
+            "raise the cap only deliberately.")
+    # With a capsule, the pin stamp is judged at sealing time:
+    # expiry after sealing does not unprove an anchored capsule.
+    capsule = bundle.get("capsule")
+    sealed_at = capsule.get("sealed_at") \
+        if isinstance(capsule, dict) else None
+    _validate_audit_pin(
+        bundle.get("pinned"),
+        at_time=sealed_at if isinstance(sealed_at, (int, float))
+        and not isinstance(sealed_at, bool) else None)
+    if bundle.get("capsule") is not None and not isinstance(
+            bundle["capsule"], dict):
+        raise _AuditInputError(
+            "\"capsule\" must be a capsule object or null.",
+            "seal one at decision time with: neugi-mothership "
+            "decision-audit seal-capsule --input bundle.json "
+            "--ledger ledger.jsonl --out capsule.json")
+    _audit_number(bundle, "sealed_at")
+    if bundle.get("decision_id") is not None and (
+            not isinstance(bundle["decision_id"], str)
+            or not bundle["decision_id"].strip()):
+        raise _AuditInputError(
+            "\"decision_id\" must be a non-empty string.")
+    return bundle
+
+
+def _audit_value_label(value):
+    return json.dumps(value, ensure_ascii=False, default=str)
+
+
+def _audit_evidence_line(evidence):
+    parts = [f"{evidence.get('fact_id')}: "
+             f"{evidence.get('key')} = "
+             f"{_audit_value_label(evidence.get('value'))}"]
+    if evidence.get("hypothetical"):
+        parts.append("hypothetical (no proof inherited)")
+    quote = evidence.get("quote")
+    if quote:
+        parts.append(f"quote: \"{quote}\"")
+        if evidence.get("quote_redacted"):
+            parts.append("(secret-looking text redacted)")
+    else:
+        parts.append("no quote attached (unproven)")
+    if evidence.get("source_ref"):
+        ref = str(evidence["source_ref"])
+        if evidence.get("line_no") is not None:
+            ref += f":{evidence['line_no']}"
+        parts.append(f"source {ref}")
+    return ": ".join(parts)
+
+
+def _audit_proven_line(result, pinned):
+    if result.get("proven"):
+        return ("Proven: yes: capsule-anchored: the ex-ante "
+                "commitment (policy, snapshot, human-stamped pin, "
+                "verdict, fact key/value/times) verifies against "
+                "the ledger anchor, and every fact this verdict "
+                "rests on verified against that pin.")
+    if result.get("evidence_proven"):
+        return ("Proven: no: self-consistent only. The quotes "
+                "verify against the human-stamped pin, but the "
+                "bundle inputs (facts, times, policy, recorded "
+                "verdict) are unauthenticated and no verified "
+                "capsule binds them to the decision moment. Do "
+                "not treat this as proof the decision happened "
+                "this way.")
+    if result.get("assurance") == "capsule-anchored":
+        return ("Proven: no: the capsule commitment verifies, "
+                "but the evidence itself is missing, contested, "
+                "rejected or uncertified; see the trace below.")
+    if pinned is None:
+        return ("Proven: no: self-consistent only, and no "
+                "human-stamped pinned corpus root was supplied. "
+                "Do not treat it as proof.")
+    return ("Proven: no: self-consistent only, and some "
+            "evidence is missing, contested, rejected or "
+            "uncertified; see the trace below.")
+
+
+def _audit_replay_lines(result, pinned, heading):
+    lines = [f"{heading}: {result['verdict']}",
+             _audit_proven_line(result, pinned),
+             f"Policy: {result['policy_version']} · decided at "
+             f"{result['decision_at']:g} · facts learned by "
+             f"{result['learned_by']:g}"]
+    for entry in result["trace"]:
+        lines.append(
+            f"  rule {entry['rule_id']}: {entry['key']} "
+            f"{entry['op']} "
+            f"{_audit_value_label(entry['expected'])} -> "
+            f"{entry['outcome']} ({entry['status']})")
+        for evidence in entry["evidence"]:
+            lines.append("    " + _audit_evidence_line(evidence))
+    if result["contested_keys"]:
+        lines.append("Contested keys (escalated, no winner "
+                     "picked): " + ", ".join(
+                         result["contested_keys"]))
+    for excluded in result["excluded"]:
+        reason = _AUDIT_REASON_LABELS.get(
+            excluded["reason"], excluded["reason"])
+        detail = excluded.get("detail")
+        lines.append(f"  excluded {excluded['fact_id']}: {reason}"
+                     + (f": {detail}" if detail else ""))
+    lines.append(f"Snapshot hash: {result['snapshot_hash']}")
+    return lines
+
+
+def _audit_pivotal_lines(pivotal):
+    if not pivotal:
+        return ["Pivotal facts: none: removing any single "
+                "eligible fact does not flip this verdict."]
+    lines = ["Pivotal facts (removing one alone flips the "
+             "verdict):"]
+    for fact in pivotal:
+        lines.append(
+            "  " + _audit_evidence_line(fact)
+            + f": without it: {fact['verdict_without']}"
+            + (f" · proof: {fact['proof']}"
+               if fact.get("proof") else ""))
+    return lines
+
+
+def _audit_summary(action, bundle, result):
+    label = bundle.get("label") or "input bundle"
+    kind = bundle.get("data_kind") or \
+        "unlabelled (not claimed as recorded)"
+    lines = [f"Decision audit ({action}): {label} [{kind}]"]
+    assurance = result.get("assurance") or "self-consistent only"
+    if assurance == "capsule-anchored":
+        lines.append(
+            "Assurance: capsule-anchored: commitment verified "
+            "against the ledger anchor.")
+    else:
+        lines.append(
+            "Assurance: self-consistent only: bundle inputs are "
+            "unauthenticated (label, data kind and recorded "
+            "verdict are claims, not facts) and no verified "
+            "capsule binds them; labelled unproven, this checks "
+            "consistency, not provenance.")
+    pinned = bundle.get("pinned")
+    if action == "replay":
+        lines += _audit_replay_lines(
+            result, pinned, "Verdict then (ex-ante replay)")
+    elif action == "pivotal":
+        lines.append(f"Baseline verdict: "
+                     f"{result['baseline_verdict']} "
+                     f"({result['ablated']} eligible fact(s) "
+                     "ablated one at a time)")
+        lines += _audit_pivotal_lines(result["pivotal"])
+    elif action == "counterfactual":
+        diff = result["diff"]
+        for step in result["interventions"]:
+            lines.append("Intervention: "
+                         + json.dumps(step, ensure_ascii=False))
+        lines.append(
+            f"Verdict: {diff['verdict_before']} -> "
+            f"{diff['verdict_after']}"
+            + (" (FLIPPED)" if diff["verdict_flipped"]
+               else " (unchanged)"))
+        for rule in diff["rule_diffs"]:
+            before = rule["before"] or {}
+            lines.append(
+                f"  rule {rule['rule_id']}: "
+                f"{before.get('outcome', '-')} "
+                f"({before.get('status', '-')}) -> "
+                f"{rule['after']['outcome']} "
+                f"({rule['after']['status']})")
+        if diff["facts_gained"]:
+            lines.append("Facts gained: "
+                         + ", ".join(diff["facts_gained"]))
+        if diff["facts_lost"]:
+            lines.append("Facts lost: "
+                         + ", ".join(diff["facts_lost"]))
+        lines += _audit_replay_lines(
+            result["counterfactual"], pinned,
+            "Counterfactual verdict")
+        lines += _audit_pivotal_lines(result["pivotal_baseline"])
+        lines.append(f"Report hash: {result['report_hash']}")
+    elif action == "hindsight":
+        recorded = result["recorded_verdict"]
+        lines.append("Recorded verdict: "
+                     + (recorded or "(none recorded)"))
+        lines += _audit_replay_lines(
+            result["ex_ante"], pinned,
+            "Verdict then (ex-ante, only what was known then)")
+        if result["justified_ex_ante"] is None:
+            lines.append("Justified ex-ante: not judged (no "
+                         "recorded verdict supplied).")
+        else:
+            lines.append(
+                "Justified ex-ante: "
+                + ("yes: the recorded verdict matches what was "
+                   "knowable then."
+                   if result["justified_ex_ante"] else
+                   "NO: the recorded verdict does not follow "
+                   "from what was knowable then."))
+        lines.append(
+            "Verdict with hindsight (ex-post): "
+            + result["ex_post"]["verdict"])
+        if result["hindsight_leakage"]:
+            lines.append(
+                "Hindsight leakage: YES: facts learned later "
+                "would change the verdict. Judging the decision "
+                "by them would be hindsight bias.")
+        else:
+            lines.append(
+                "Hindsight leakage: no: later-learned facts do "
+                "not change the verdict.")
+        if result["late_learned_fact_ids"]:
+            lines.append("Late-learned facts: "
+                         + ", ".join(
+                             result["late_learned_fact_ids"]))
+        for fact in result["leakage_facts"]:
+            lines.append("  leakage fact: "
+                         + _audit_evidence_line(fact))
+        lines += _audit_pivotal_lines(result["pivotal_ex_ante"])
+        if result.get("ledger"):
+            lines.append(
+                f"Ledger bound: {result['ledger']['count']} "
+                f"entries, head {result['ledger']['head']}")
+        lines.append(f"Report hash: {result['report_hash']}")
+    return lines
+
+
+def _write_audit_out(args, result):
+    """Write JSON report to --out, never overwriting. Returns an
+    error string or None."""
+    if not getattr(args, "out", None):
+        return None
+    path = pathlib.Path(args.out).expanduser()
+    if path.exists() or path.is_symlink():
+        return (f"{path} already exists; I will not overwrite it.",
+                "pick another name with --out, or move the "
+                "existing file first.")
+    if not path.parent.exists():
+        return (f"the folder {path.parent} does not exist.",
+                "create it first, or choose --out inside an "
+                "existing folder.")
+    try:
+        with open(path, "x", encoding="utf-8") as handle:
+            handle.write(json.dumps(result, indent=1,
+                                    ensure_ascii=False) + "\n")
+    except OSError as exc:
+        return (f"I cannot write {path} "
+                f"({exc.__class__.__name__}).",
+                "check the folder is writable.")
+    return None
+
+
+def _audit_ledger_entries(args, bundle):
+    """Ledger entries from --ledger file, else the bundle.
+
+    The file form is the anchored one: entries read from the
+    operator's ledger, not supplied by the bundle being audited.
+    Bundle-carried entries still must bind (snapshot/capsule
+    commitment) or the audit refuses them."""
+    ledger_path = getattr(args, "ledger", None)
+    if ledger_path:
+        from mothership_organism._log import HashChainLog
+        path = pathlib.Path(ledger_path).expanduser()
+        if not path.exists():
+            raise _AuditInputError(
+                f"I cannot find the ledger {path}.",
+                "seal a capsule into it first with: "
+                "neugi-mothership decision-audit seal-capsule "
+                "--input bundle.json --ledger "
+                f"{ledger_path} --out capsule.json")
+        try:
+            return HashChainLog(path).entries()
+        except (ValueError, UnicodeDecodeError, OSError) as exc:
+            raise _AuditInputError(
+                f"the ledger {path} is unreadable "
+                f"({exc.__class__.__name__}).",
+                "the ledger must be hash-chained JSONL written "
+                "by seal-capsule.")
+    return bundle.get("ledger_entries")
+
+
+def cmd_decision_audit(args):
+    """Counterfactual replay / time-travel audit of a past decision.
+
+    Offline and deterministic: no model call, no network. Reads one
+    JSON bundle, prints a plain-language summary (or the bare JSON
+    report with --json, so it can pipe into verify-report / --out).
+    Without a verified capsule the audit is self-consistent only;
+    stamp-pin and seal-capsule are operator (human) actions, never
+    something bundle data can do to itself.
+    """
+    action = {"what-if": "counterfactual"}.get(args.action,
+                                               args.action)
+    if action == "example":
+        result = _audit_example()
+        error = _write_audit_out(args, result)
+        if error:
+            return _audit_error(args, *error)
+        if args.out and not args.json:
+            _audit_say(
+                f"Wrote planted example bundle to {args.out}. "
+                "Try: neugi-mothership decision-audit hindsight "
+                f"--input {args.out} (self-consistent only: no "
+                "capsule, no pin, labelled unproven)")
+        else:
+            say(json.dumps(result, indent=1, ensure_ascii=False))
+        return 0
+    # Refuse --out overwrite before doing any work.
+    if getattr(args, "out", None):
+        out_path = pathlib.Path(args.out).expanduser()
+        if out_path.exists() or out_path.is_symlink():
+            return _audit_error(
+                args,
+                f"{out_path} already exists; I will not "
+                "overwrite it.",
+                "pick another name with --out, or move the "
+                "existing file first.")
+    try:
+        bundle = _load_audit_input(args)
+        if action == "verify-report":
+            report = bundle.get("report", bundle) \
+                if set(bundle) <= {"report"} else bundle
+            if not isinstance(report, dict):
+                raise _AuditInputError(
+                    "\"report\" must be a report object.")
+            check = verify_report(report)
+            result = {"ok": True, "verified": True,
+                      "kind": report.get("kind"),
+                      "report_hash": report.get("report_hash"),
+                      "assurance": check["assurance"],
+                      "seal_present_unverified":
+                          check["seal_present_unverified"],
+                      "capsule_claim_unverified":
+                          check["capsule_claim_unverified"]}
+            error = _write_audit_out(args, result)
+            if error:
+                return _audit_error(args, *error)
+            if args.json:
+                say(json.dumps(result, indent=1,
+                               ensure_ascii=False))
+            else:
+                _audit_say(
+                    "Report verified as self-consistent: its "
+                    "hash matches its contents "
+                    f"(kind: {result['kind']}, hash: "
+                    f"{result['report_hash']}). Assurance: "
+                    "self-consistent only: report_hash is "
+                    "unkeyed, so anyone could forge a report and "
+                    "recompute it; this does not prove who "
+                    "produced it or that the decision happened "
+                    "this way. Provenance needs a verified "
+                    "capsule (decision-audit verify-capsule).")
+                if args.out:
+                    _audit_say(f"Wrote verification result to "
+                               f"{args.out}.")
+            return 0
+        for field, flag in (("decision_at", "decision_at"),
+                            ("audit_at", "audit_at"),
+                            ("recorded_verdict",
+                             "recorded_verdict"),
+                            ("learned_by", "learned_by"),
+                            ("max_ablations", "max_ablations"),
+                            ("sealed_at", "sealed_at")):
+            override = getattr(args, flag, None)
+            if override is not None:
+                bundle[field] = override
+        if action == "stamp-pin":
+            # Operator action: the human at this terminal pins the
+            # corpus. Bundle data alone can never mint this stamp.
+            if not getattr(args, "confirm_human_pin", False):
+                raise _AuditInputError(
+                    "pinning a corpus root is a human trust act "
+                    "and needs your explicit confirmation.",
+                    "re-run with --confirm-human-pin only if you "
+                    "personally vouch for this corpus root.")
+            pinned = bundle.get("pinned")
+            if not isinstance(pinned, dict):
+                raise _AuditInputError(
+                    "the bundle has no \"pinned\" object to stamp.",
+                    "add pinned {root, leaf_count, pinned_by} "
+                    "from pin_manifest, then stamp it.")
+            # Validate shape without the stamp requirement.
+            probe = dict(pinned, provenance="human")
+            for field in ("root", "leaf_count", "pinned_by"):
+                if probe.get(field) is None:
+                    raise _AuditInputError(
+                        f"\"pinned.{field}\" is required to stamp.")
+            result = dict(bundle)
+            result["pinned"] = stamp_pin(probe)
+            error = _write_audit_out(args, result)
+            if error:
+                return _audit_error(args, *error)
+            if args.json or not args.out:
+                say(json.dumps(result, indent=1,
+                               ensure_ascii=False))
+            else:
+                _audit_say(
+                    "Pin stamped by you and written to "
+                    f"{args.out}. The stamp binds this exact "
+                    "root; re-pointing the pin invalidates it.")
+            return 0
+        _validate_audit_bundle(bundle, action)
+        facts, policy = bundle["facts"], bundle["policy"]
+        pinned = bundle.get("pinned")
+        capsule = bundle.get("capsule")
+        entries = None if action == "seal-capsule" else \
+            _audit_ledger_entries(args, bundle)
+        if action == "seal-capsule":
+            # Operator action at decision time: seal + anchor.
+            if not getattr(args, "ledger", None):
+                raise _AuditInputError(
+                    "sealing a capsule needs a ledger to anchor "
+                    "it in; an unanchored capsule could be "
+                    "backdated.",
+                    "pass --ledger ledger.jsonl (created if "
+                    "missing, appended if present).")
+            from mothership_organism._log import HashChainLog
+            log = HashChainLog(
+                pathlib.Path(args.ledger).expanduser())
+            result = seal_capsule(
+                facts, policy, bundle["decision_at"],
+                pinned=pinned,
+                recorded_verdict=bundle.get("recorded_verdict"),
+                decision_id=bundle.get("decision_id"),
+                sealed_at=bundle.get("sealed_at"),
+                ledger_log=log,
+                allow_late=getattr(args, "allow_late", False))
+            error = _write_audit_out(args, result)
+            if error:
+                return _audit_error(args, *error)
+            if args.json or not args.out:
+                say(json.dumps(result, indent=1,
+                               ensure_ascii=False))
+            else:
+                _audit_say(
+                    f"Capsule {result['capsule_id']} sealed "
+                    f"({'ex-ante' if result['ex_ante'] else 'LATE: not ex-ante, never proven'}) "
+                    f"and anchored in {args.ledger} at entry "
+                    f"{result['anchor']['index']} "
+                    f"(head {result['anchor']['head']}). "
+                    f"Wrote capsule to {args.out}; keep it with "
+                    "the bundle and ledger for audit.")
+            return 0
+        if action == "verify-capsule":
+            if capsule is None:
+                raise _AuditInputError(
+                    "the bundle carries no capsule to verify.",
+                    "add \"capsule\" (from seal-capsule) and "
+                    "ledger entries (--ledger or "
+                    "\"ledger_entries\").")
+            result = verify_capsule(
+                capsule, facts, policy, bundle["decision_at"],
+                pinned=pinned,
+                recorded_verdict=bundle.get("recorded_verdict"),
+                ledger_entries=entries)
+            error = _write_audit_out(args, result)
+            if error:
+                return _audit_error(args, *error)
+            if args.json:
+                say(json.dumps(result, indent=1,
+                               ensure_ascii=False))
+            else:
+                _audit_say(
+                    f"Capsule {result['capsule_id']} verified: "
+                    f"assurance {result['assurance']}, verdict "
+                    f"{result['verdict']}, proven: "
+                    f"{'yes' if result['proven'] else 'no'}, "
+                    f"anchored at ledger entry "
+                    f"{result['anchor']['index']} "
+                    f"(head {result['anchor']['head']}).")
+                if args.out:
+                    _audit_say(f"Wrote verification result to "
+                               f"{args.out}.")
+            return 0
+        # Audit actions: a capsule in the bundle is verified
+        # against the (possibly overridden) inputs first; any
+        # mismatch refuses the audit instead of downgrading it.
+        assurance = "self-consistent only"
+        capsule_id = capsule_hash = None
+        if capsule is not None:
+            check = verify_capsule(
+                capsule, facts, policy, bundle["decision_at"],
+                pinned=pinned,
+                recorded_verdict=bundle.get("recorded_verdict"),
+                ledger_entries=entries)
+            assurance = check["assurance"]
+            capsule_id = check["capsule_id"]
+            capsule_hash = check["commitment"]
+        if action == "replay":
+            result = cf_replay(
+                facts, policy, bundle["decision_at"],
+                pinned=pinned,
+                learned_by=bundle.get("learned_by"),
+                assurance=assurance, capsule_id=capsule_id,
+                capsule_hash=capsule_hash)
+        elif action == "pivotal":
+            kwargs = {}
+            if bundle.get("max_ablations") is not None:
+                kwargs["max_ablations"] = bundle["max_ablations"]
+            result = pivotal_facts(
+                facts, policy, bundle["decision_at"],
+                pinned=pinned,
+                learned_by=bundle.get("learned_by"),
+                assurance=assurance, capsule_id=capsule_id,
+                capsule_hash=capsule_hash, **kwargs)
+        elif action == "counterfactual":
+            if capsule is not None:
+                result = counterfactual_with_capsule(
+                    facts, policy, bundle["decision_at"],
+                    bundle["interventions"], capsule, entries,
+                    pinned=pinned)
+            else:
+                result = cf_counterfactual(
+                    facts, policy, bundle["decision_at"],
+                    bundle["interventions"], pinned=pinned)
+        elif action == "hindsight":
+            if capsule is not None:
+                result = audit_with_capsule(
+                    facts, policy, bundle["decision_at"],
+                    bundle["audit_at"], capsule, entries,
+                    recorded_verdict=bundle.get(
+                        "recorded_verdict"),
+                    pinned=pinned,
+                    generated_at=bundle.get("generated_at"))
+            else:
+                result = audit_decision(
+                    facts, policy, bundle["decision_at"],
+                    bundle["audit_at"],
+                    recorded_verdict=bundle.get(
+                        "recorded_verdict"),
+                    pinned=pinned, ledger_entries=entries,
+                    generated_at=bundle.get("generated_at"))
+        else:  # argparse restricts actions; fail closed anyway
+            return _audit_error(args, f"unknown action {action!r}.")
+    except _AuditInputError as exc:
+        return _audit_error(args, str(exc), exc.hint)
+    except ReplayError as exc:
+        return _audit_error(
+            args, f"the audit refused this input: {exc}.",
+            "nothing was judged on partial or unproven input; "
+            "fix the named field and run again. Bundle shape: "
+            "neugi-mothership decision-audit example")
+    error = _write_audit_out(args, result)
+    if error:
+        return _audit_error(args, *error)
+    if args.json:
+        say(json.dumps(result, indent=1, ensure_ascii=False))
+    else:
+        for line in _audit_summary(action, bundle, result):
+            _audit_say(line)
+        if args.out:
+            _audit_say(f"Wrote JSON report to {args.out}. "
+                       "Check it later with: neugi-mothership "
+                       f"decision-audit verify-report "
+                       f"--input {args.out} (self-consistent "
+                       "only; provenance needs the capsule)")
+        else:
+            _audit_say("Full JSON report: add --json (or save it "
+                       "with --out report.json).")
+    return 0
+
+def cmd_patterns(args):
+    """personal-agent-pattern stores: what is implemented, what is honestly not."""
+    home = organism_home(args) / "patterns"
+    if args.action == "demo":
+        say("Patterns demo (offline, throwaway): scoped grants, "
+            "always-approve floors, memory, goals, feed/ideas/"
+            "spaces/voice seams: see patterns status for the "
+            "honest implemented/seam list. Nothing was stored "
+            "or sent.")
+        args.action = "status"
+    if args.action == "status":
+        # Single source of truth for the v0.5.7 surfaces is
+        # mothership_v057.pattern_status(); the rows below only add
+        # the v0.5.0 stores it composes. (Before v0.5.7 this list
+        # wrongly said live space / voice / paired devices were
+        # "not implemented" after Lane H landed them as
+        # registry+seam; that contradiction is closed here.)
+        rows = [
+            ("scoped connector grants", "implemented"),
+            ("scoped always-approve (irreversible/spending/public"
+             " always ask)", "implemented"),
+            ("curated persistent memory", "implemented (organism "
+             "memory + temporal claims)"),
+            ("goals / tracking", "implemented"),
+        ]
+        rows += [(name.replace("_", " "), status)
+                 for name, status in v057_pattern_status().items()]
+        if getattr(args, "json", False):
+            say(json.dumps({"patterns": dict(rows)}, indent=1))
+            return 0
+        say("What MotherShip can do for you, honestly labelled "
+            "(a seam means the decision layer is real but no live "
+            "provider is connected):")
+        for name, status in rows:
+            say(f"  {name}: {status}")
+        say("User surface today: list-only here (connectors/"
+            "threads/goals/decisions/jobs/artifacts) plus the "
+            "ui/feed.html demo (sample content, nothing leaves "
+            "the page); creating/operating these is library/host "
+            "API only, no screen or command yet. Detail: "
+            "PRODUCT-PATTERNS.md and PRODUCT-PATTERNS-V057.md.")
+        return 0
+    stores = {
+        "connectors": lambda: v050_connectors.ConnectorRegistry(
+            home / "grants.json").active_grants(),
+        "threads": lambda: v050_threads.ThreadStore(
+            home / "threads.json").list(),
+        "goals": lambda: v050_goals.GoalStore(home / "goals.json").list(),
+        "decisions": lambda: v050_decisions.DecisionStore(
+            home / "decisions.json").open_decisions(),
+        "jobs": lambda: v050_handoff.HandoffQueue(
+            home / "jobs.json").list(),
+        "artifacts": lambda: v050_surfaces.ArtifactRegistry(
+            home / "artifacts.json").list(),
+    }
+    rows = stores[args.action]()
+    if not rows:
+        say(f"No {args.action} recorded yet.")
+    for row in rows:
+        say(json.dumps(row, default=str))
+    return 0
+
+
+def _print_status(title, rows, detail, as_json):
+    if as_json:
+        say(json.dumps({"title": title, "status": dict(rows),
+                        "detail": detail}, indent=1,
+                       ensure_ascii=False))
+        return 0
+    say(title)
+    for name, status in rows:
+        say(f"  {name}: {status}")
+    say(detail)
+    return 0
+
+
+def cmd_coding(args):
+    """Coding harness lane: status map + safe offline demo."""
+    if args.action == "status":
+        rows = [
+            ("precision patch", "implemented (exact replace, diff "
+             "preview, hash-bound human approval, rollback)"),
+            ("diagnostics gate", "implemented seam (Python syntax "
+             "provider; no real LSP server wired)"),
+            ("test/lint loop", "implemented (configured argv labels "
+             "only, budgets, stuck detection)"),
+            ("repo map", "implemented (signatures only, token-budget "
+             "fitted; an index, not proof)"),
+            ("shadow checkpoints", "implemented (separate repo, "
+             "restore needs a human stamp)"),
+            ("specialists", "implemented registry (delegation cannot "
+             "widen permission; hard floor never auto)"),
+            ("diff review", "implemented (deterministic findings "
+             "quote the diff line)"),
+            ("terminal", "implemented policy layer (argv labels, "
+             "confined cwd; no OS sandbox in this lane)"),
+            ("browser/devtools", "seam (no real browser; unavailable "
+             "is said, never faked)"),
+            ("debug + rename", "implemented (hypothesis-evidence "
+             "loop; rename is Python-only, refused otherwise)"),
+            ("head-to-head benchmark", "machinery only (no winner "
+             "claim without same model/tasks/budget, repeats)"),
+        ]
+        return _print_status(
+            "Coding harness: what is real, what is a seam:", rows,
+            "User surface today: fix (patch/test loop with your "
+            "approval) and this status/demo; the rest is library "
+            "API for a host, no screen or command yet. Detail: "
+            "CODING-HARNESS.md. Safe demo: "
+            "neugi-mothership coding demo",
+            getattr(args, "json", False))
+    # demo: throwaway sample in a temp dir; nothing of yours touched
+    with tempfile.TemporaryDirectory() as tmp:
+        sample = pathlib.Path(tmp) / "sample.py"
+        sample.write_text(
+            "def greet(name):\n    return 'hello ' + name\n\n"
+            "def main():\n    print(greet('world'))\n")
+        repo_map = build_repo_map(tmp, token_budget=256)
+        review = review_diff(
+            "--- a/sample.py\n+++ b/sample.py\n@@ -1 +1 @@\n"
+            "-def greet(name):\n+# TODO: handle empty name\n"
+            "+def greet(name):\n")
+    result = {
+        "label": "offline demo on a throwaway sample; your files "
+                 "were not touched, nothing ran, no model call",
+        "repo_map_entries": len(repo_map.get("entries", [])),
+        "repo_map_files_scanned": repo_map.get("files_scanned"),
+        "review_verdict": review.get("verdict"),
+        "review_findings": [f["rule"] for f in
+                            review.get("findings", [])],
+        "specialists": SpecialistRegistry().names(),
+    }
+    if getattr(args, "json", False):
+        say(json.dumps(result, indent=1, ensure_ascii=False))
+    else:
+        say("Coding demo (offline, throwaway sample, nothing of "
+            "yours touched):")
+        say(f"  Repo map found {result['repo_map_entries']} "
+            "signatures in the sample file.")
+        say(f"  Diff review verdict: {result['review_verdict']} "
+            f"(findings: {', '.join(result['review_findings']) or 'none'})")
+        say("  Specialists you can delegate to: "
+            + ", ".join(result["specialists"]))
+        say("  Real edits still need your approval on the exact "
+            "diff. Detail: CODING-HARNESS.md")
+    return 0
+
+
+def cmd_proactive(args):
+    """Proactive engine: status map + safe offline demo."""
+    if args.action == "status":
+        rows = [(k.replace("_", " "), v)
+                for k, v in proactive_status().items()]
+        return _print_status(
+            "Proactive engine: it prepares, you decide:", rows,
+            "User surface today: status/demo only: no daemon, "
+            "cron or hook can be registered from the CLI/UI yet; "
+            "a host calls tick() via the library. Spending/"
+            "public/irreversible actions always ask. Detail: "
+            "PROACTIVE.md. Safe demo: "
+            "neugi-mothership proactive demo",
+            getattr(args, "json", False))
+    # Lane D: the demo used to print the rule table only. Now a
+    # real signal runs through FollowThrough in a throwaway
+    # folder: anticipate -> prepare options -> present is refused
+    # because no checker verified them (honest unchecked).
+    with tempfile.TemporaryDirectory() as tmp:
+        engine = FollowThrough(tmp)
+        suggestions = engine.anticipate(
+            [{"kind": "goal_overdue", "title": "Demo goal"}])
+        prepared = engine.prepare(
+            "Demo goal is overdue. What next?",
+            [{"label": "Reschedule the demo goal",
+              "connector": "local", "action": "reschedule",
+              "risk": "write", "reversible": True},
+             {"label": "Shrink the demo goal",
+              "connector": "local", "action": "shrink",
+              "risk": "write", "reversible": True}])
+        try:
+            engine.present(prepared["id"])
+            presented, refusal = True, ""
+        except Exception as exc:  # PatternError: unchecked refused
+            presented, refusal = False, f"refused: {exc}"
+    result = {
+        "label": "offline demo on a throwaway folder; nothing was "
+                 "scheduled, sent or executed: preparation only",
+        "suggestions": suggestions,
+        "prepared_options": [
+            {"label": o["label"], "checked": o["checked"],
+             "check_note": o["check_note"]}
+            for o in prepared["options"]],
+        "presented": presented,
+        "present_refusal": refusal,
+        "anticipation_rules": dict(ANTICIPATION_RULES),
+        "executes": False,
+    }
+    if getattr(args, "json", False):
+        say(json.dumps(result, indent=1, ensure_ascii=False))
+    else:
+        say("Proactive demo (offline, throwaway folder; nothing "
+            "scheduled or sent):")
+        for suggestion in suggestions:
+            say(f"  Signal {suggestion['signal']}: "
+                f"{suggestion['prepare']}")
+        say("  Prepared options (no checker in this demo, so "
+            "honestly unchecked):")
+        for option in result["prepared_options"]:
+            say(f"  - {option['label']} "
+                f"[checked={option['checked']}]")
+        say(f"  Presenting them to you was {refusal}")
+        say("  Preparation executes nothing; checked options "
+            "would arrive as a tap decision.")
+    return 0
+
+
+def cmd_domains(args):
+    """Domain expansion: status map + safe offline demo."""
+    status = domains_status()
+    if args.action == "status":
+        rows = [(name.replace("_", " "),
+                 f"{info['proof']}"
+                 + (f" (seam: {info['seam']})" if info["seam"]
+                    else ""))
+                for name, info in status["domains"].items()]
+        return _print_status(
+            "Neighbouring domains: decision + evidence layer, "
+            "providers are labelled seams:", rows,
+            f"{status['label']}; {status['seam_label']}. "
+            f"Real-provider tests: {status['real_provider_tests']}. "
+            "User surface today: status/demo only; operating a "
+            "domain is library/host API. Detail: DOMAINS.md. "
+            "Safe demo: neugi-mothership domains demo",
+            getattr(args, "json", False))
+    stats = domain_describe([2, 4, 6, 8])
+    result = {
+        "label": "offline demo on sample numbers; no provider, "
+                 "no network, nothing executed",
+        "sample_numbers": [2, 4, 6, 8],
+        "describe": stats,
+        "domains": sorted(status["domains"]),
+    }
+    if getattr(args, "json", False):
+        say(json.dumps(result, indent=1, ensure_ascii=False))
+    else:
+        say("Domains demo (offline, sample numbers only):")
+        say(f"  Numbers 2, 4, 6, 8: mean {stats['mean']}, "
+            f"median {stats['median']}, min {stats['min']}, "
+            f"max {stats['max']}.")
+        say("  Domains available as gated decision layers: "
+            + ", ".join(result["domains"]))
+        say("  Anything needing a real provider says so instead "
+            "of pretending. Detail: DOMAINS.md")
+    return 0
+
+
+def cmd_evolution(args):
+    """Evolving organism loop: status + seeded offline demo."""
+    if args.action == "status":
+        rows = [
+            ("heartbeat + curiosity", "implemented (budgeted, "
+             "proof-carrying; findings need verbatim proof)"),
+            ("skill promotion/demotion", "implemented (quarantine "
+             "first; outcomes recorded with evidence)"),
+            ("memory ageing/reconciliation", "implemented "
+             "(supersede, never overwrite; human pins exempt)"),
+            ("held-out gate", "implemented (checkpoint + automatic "
+             "rollback on regression; measure function is a seam)"),
+            ("profile adaptation", "implemented (per-device/user "
+             "profile diffs, human-visible)"),
+            ("evolution log", "implemented (hash-chained, auditable)"),
+            ("self-healing drill", "implemented on an isolated "
+             "clone (fault injection)"),
+            ("real device/user testing", "held: not run, not "
+             "claimed"),
+        ]
+        return _print_status(
+            f"Evolving organism: {EVOLUTION_LABEL}:", rows,
+            "User surface today: status/demo only, plus skill/"
+            "memory/session commands; the evolution loop itself "
+            "is library/host API. Detail: EVOLUTION.md / "
+            "ORGANISM-EVOLUTION.md. Safe demo: "
+            "neugi-mothership evolution demo",
+            getattr(args, "json", False))
+    with tempfile.TemporaryDirectory() as tmp:
+        result = run_seeded_adaptation(pathlib.Path(tmp) / "demo")
+    summary = {
+        "label": result["label"],
+        "heldout_before": result["heldout_before"],
+        "heldout_after": result["heldout_after"],
+    }
+    if getattr(args, "json", False):
+        say(json.dumps(summary, indent=1, ensure_ascii=False))
+    else:
+        say("Evolution demo (seeded offline scenario in a "
+            "throwaway folder; not a real user or device):")
+        say(f"  Held-out score before: "
+            f"{result['heldout_before']['passed']}/"
+            f"{result['heldout_before']['total']}; after one "
+            f"gated tick: {result['heldout_after']['passed']}/"
+            f"{result['heldout_after']['total']} "
+            f"(regressions {result['heldout_after']['regressions']}).")
+        say("  Changes that regress are rolled back automatically; "
+            "real testing stays held. Detail: EVOLUTION.md")
+    return 0
+
+
+def cmd_mcp(args):
+    """MCP layer: use servers, serve evidence, generate scaffolds."""
+    if args.action == "status":
+        say("MCP layer (Model Context Protocol, stdlib JSON-RPC):")
+        say("  client: stdio + Streamable HTTP, scoped approval "
+            "per server,")
+        say("          tool-descriptor pinning (anti-poisoning), "
+            "results untrusted")
+        say("  server: read-only proof-carrying evidence "
+            "(claims/memory/ledger), stdio or loopback-only "
+            "HTTP (serve-evidence-http, 127.0.0.1 bind, "
+            "optional bearer auth, never public)")
+        say("  scaffold: generate MCP servers from spec/skill/"
+            "connector,")
+        say("          quarantined until human promotion")
+        say("  OAuth 2.1 + PKCE client: loopback-proven; live held")
+        say("Detail and honest limits: MCP.md")
+        return 0
+    if args.action == "serve-evidence":
+        paths = evidence_paths_from_home(organism_home(args))
+        if args.claims:
+            paths["claims_path"] = args.claims
+        if args.memory:
+            paths["memory_path"] = args.memory
+        if args.ledger:
+            paths["ledger_path"] = args.ledger
+        server = build_evidence_server(**paths)
+        return server.serve_stdio()
+    if args.action == "serve-evidence-http":
+        paths = evidence_paths_from_home(organism_home(args))
+        if args.claims:
+            paths["claims_path"] = args.claims
+        if args.memory:
+            paths["memory_path"] = args.memory
+        if args.ledger:
+            paths["ledger_path"] = args.ledger
+        server = build_evidence_server(**paths)
+        try:
+            httpd = server.serve_http(
+                host="127.0.0.1", port=args.port,
+                auth_token_env=args.auth_token_env)
+        except (ValueError, OSError) as exc:
+            return _human_fail(
+                f"MCP HTTP evidence server did not start: "
+                f"{exc}.",
+                "pick a free --port, and if you named "
+                "--auth-token-env, set that env var first "
+                "(its value is never printed)")
+        say(f"MCP evidence server on "
+            f"http://127.0.0.1:{httpd.server_address[1]}/mcp "
+            "(loopback only, read-only evidence, "
+            + ("bearer auth required"
+               if args.auth_token_env else
+               "no auth token: loopback clients only, Host "
+               "and Origin checked")
+            + "). Ctrl-C to stop. Do not expose this port "
+              "publicly; there is no --host flag on purpose.")
+        try:
+            if args.seconds:
+                httpd.timeout = 0.2
+                deadline = time.monotonic() + args.seconds
+                while time.monotonic() < deadline:
+                    httpd.handle_request()
+            else:
+                httpd.serve_forever(poll_interval=0.2)
+        except KeyboardInterrupt:
+            pass
+        finally:
+            httpd.server_close()
+        return 0
+    if args.action == "scaffold":
+        try:
+            spec = json.loads(pathlib.Path(args.spec)
+                              .expanduser().read_text())
+        except (OSError, ValueError) as exc:
+            return _human_fail(
+                f"I cannot read an MCP spec from {args.spec} "
+                f"({exc}). Nothing was generated.",
+                "pass --spec <spec.json> (see MCP.md)")
+        try:
+            manifest = mcp_generate(spec, args.out)
+        except Exception as exc:
+            return _human_fail(
+                f"scaffold generation was refused: {exc}.",
+                "fix the spec, then run mcp scaffold again")
+        say(json.dumps(manifest, indent=1))
+        say("Quarantined. Pin this manifest hash outside the "
+            "folder, then promote with: neugi-mothership mcp "
+            f"promote --dir {args.out} --by <your-name> "
+            f"--manifest-sha256 {manifest['manifest_sha256']}")
+        return 0
+    if args.action == "promote":
+        from mothership_v050.authority import mint_human_stamp
+        try:
+            _manifest = json.loads(
+                (pathlib.Path(args.dir) / "manifest.json")
+                .read_text())
+        except (OSError, ValueError) as exc:
+            return _human_fail(
+                f"I cannot read a scaffold manifest in "
+                f"{args.dir} ({exc}). Nothing was promoted.",
+                "pass --dir <folder written by mcp scaffold>")
+        try:
+            manifest = mcp_promote(
+                args.dir, promoted_by=args.by,
+                provenance=mint_human_stamp(
+                    "mcp_scaffold",
+                    target=f"scaffold:{_manifest.get('name')}",
+                    payload={
+                        "action": "promote_scaffold",
+                        "name": _manifest.get("name"),
+                        "manifest_sha256":
+                            args.manifest_sha256,
+                        "promoted_by": args.by},
+                    actor=args.by),
+                expected_manifest_sha256=args.manifest_sha256)
+        except Exception as exc:
+            return _human_fail(
+                f"promotion was refused: {exc}.",
+                "check --manifest-sha256 matches the hash "
+                "printed by mcp scaffold")
+        say(json.dumps(manifest, indent=1))
+        return 0
+    return 2
+
+
+def cmd_wiring(args):
+    """v0.5.9 real controlled wiring: loopback-proven, live held."""
+    if args.action == "status":
+        say("Wiring seams (v0.5.9):")
+        say("  gateway receiver: loopback HTTP, signature verified")
+        say("    over raw body before parse; no live channel connected")
+        say("  connector runtime: quarantine-tested operations only,")
+        say("    host allowlist, DNS-rebinding checked, redirects refused")
+        say("  MCP OAuth 2.1 + PKCE: authorization-code flow, token")
+        say("    store mode 0600; no live provider connected")
+        say("Label for all three: loopback-proven; live held.")
+        return 0
+    if args.action == "gateway-serve":
+        from mothership_v054.gateway import (ChannelGateway,
+                                             load_channel_secrets)
+        from mothership_v059 import WebhookReceiver
+        try:
+            secrets = load_channel_secrets(args.secrets_file)
+            allowlist = {}
+            if args.allowlist_file:
+                allowlist = json.loads(pathlib.Path(
+                    args.allowlist_file).expanduser()
+                    .read_text())
+        except Exception as exc:
+            return _human_fail(
+                f"gateway did not start: {exc}.",
+                "check --secrets-file (mode-0600 JSON "
+                "{channel: secret}) and --allowlist-file")
+        say("Gateway serve: no handler/transport is wired "
+            "here: signed messages are verified and queued "
+            "(queued_not_sent), nothing is answered or sent, "
+            "and no live channel is connected.")
+        gateway = ChannelGateway(organism_home(args), allowlist)
+        receiver = WebhookReceiver(gateway, secrets,
+                                   host="127.0.0.1",
+                                   port=args.port)
+        receiver.start()
+        say(f"Webhook receiver on http://127.0.0.1:{receiver.port}"
+            "/webhook/<channel> (loopback only; expose through "
+            "your own TLS reverse proxy). Ctrl-C to stop.")
+        try:
+            import time as _time
+            deadline = (_time.time() + args.seconds
+                        if args.seconds else None)
+            while deadline is None or _time.time() < deadline:
+                _time.sleep(0.2)
+        except KeyboardInterrupt:
+            pass
+        finally:
+            receiver.stop()
+        return 0
+    if args.action == "connector-call":
+        from mothership_v054.settings import ConnectorCatalog
+        from mothership_v059 import ConnectorRuntime, RuntimeRefused
+        catalog = ConnectorCatalog(organism_home(args))
+        runtime = ConnectorRuntime(catalog)
+        try:
+            _params = json.loads(args.params or "{}")
+            _query = json.loads(args.query or "{}")
+            _body = json.loads(args.body) if args.body else None
+        except ValueError as exc:
+            return _human_fail(
+                f"--params/--query/--body must be JSON: {exc}. "
+                "Nothing was called.",
+                'e.g. --params \'{"id": 1}\'')
+        try:
+            out = runtime.call(
+                args.connector, args.operation,
+                params=_params, query=_query, body=_body)
+        except RuntimeRefused as exc:
+            return _human_fail(str(exc),
+                               "check the connector card in Settings")
+        say(json.dumps(out, indent=1, default=str)[:8000])
+        return 0
+    if args.action in ("mcp-oauth-url", "mcp-oauth-complete"):
+        # Audit v0.6.1 P2-14: the URL command used to exit with
+        # the PKCE verifier/state only in memory, so the flow
+        # could never be completed from the CLI. Pending state
+        # now persists mode-0600 beside the token store and
+        # mcp-oauth-complete finishes it in a fresh process.
+        from mothership_v059 import (McpOAuthClient, OAuthError,
+                                     TokenStore)
+        store = TokenStore(organism_home(args) / "mcp-oauth.json")
+        try:
+            client = McpOAuthClient(args.issuer, args.client_id,
+                                    args.redirect_uri, store,
+                                    resource=args.resource)
+            if args.action == "mcp-oauth-url":
+                say(client.authorization_url())
+                say("Open that URL, approve, then finish with: "
+                    "wiring mcp-oauth-complete (same --issuer/"
+                    "--client-id/--redirect-uri/--resource) "
+                    "--code CODE --state STATE [--iss ISSUER]. "
+                    "Pending state expires in 10 minutes; "
+                    "tokens land in the mode-0600 store.")
+            else:
+                out = client.complete(args.code, args.state,
+                                      iss=args.iss)
+                say(f"Authorized. Token expires at "
+                    f"{out['expires_at']:.0f}; refresh token: "
+                    f"{'yes' if out['has_refresh_token'] else 'no'}"
+                    ". Stored mode-0600, never printed.")
+        except OAuthError as exc:
+            return _human_fail(str(exc),
+                               "restart with mcp-oauth-url")
+        return 0
+    return 2
+
+
+def cmd_snap(args):
+    """Snap reflex layer: advisory decisions, deterministic gates.
+
+    Offline by default (deterministic fallback, no key). --live
+    is advanced opt-in: SubQ Snap 1.3 with your own SUBQ_API_KEY
+    or --key-file; a probability never authorizes anything.
+    """
+    if args.action == "status":
+        say("Snap reflex layer (SubQ Snap 1.3, decision model):")
+        say("  frugal routing, approval-risk scoring, contested "
+            "recommendation,")
+        say("  curiosity ranking, file selection, heartbeat triage")
+        say("  deterministic floors: core roles/giant tasks stay "
+            "on the Savant core brain; Kilo keyless helps "
+            "only the multimodal sense);")
+        say("  irreversible/spending/public always ask; contested "
+            "stays contested")
+        say("  offline fallback always available, no key; "
+            "--live Snap is advanced opt-in with your own "
+            "SUBQ_API_KEY")
+        say("  CLI reflexes: route, risk, triage. Contested "
+            "recommendation, curiosity ranking and file "
+            "selection are library-only (no command yet).")
+        say("Detail and measured numbers: SNAP.md")
+        return 0
+    client = None
+    if args.live:
+        client = SnapClient(key_file=args.key_file)
+        if not client.has_key:
+            say("Snap live is advanced opt-in and no key was "
+                "found (SUBQ_API_KEY or --key-file); using the "
+                "deterministic fallback, which needs no key.")
+            client = None
+    if args.action == "route":
+        result = route_task(client, args.kind, args.text or "",
+                            role=args.role)
+    elif args.action == "risk":
+        # No approval policy is configured here, so nothing is
+        # remembered and no stamp is minted: a scope-only
+        # approvals stamp would bind no exact decision.
+        result = approval_risk(
+            client, args.text or "", provenance=None)
+    elif args.action == "triage":
+        result = heartbeat_triage(
+            client, [{"name": "report", "state": args.text or ""}])
+    else:
+        return 2
+    say(json.dumps(result, indent=1, default=str))
+    return 0
+
+
+def _read_text_arg(path, flag):
+    """(text, None) or (None, exit_code) with a human error."""
+    try:
+        return pathlib.Path(path).expanduser().read_text(), None
+    except OSError as exc:
+        say(f"Sorry: I cannot read {flag} {path} "
+            f"({exc.strerror or exc}). Nothing was sent "
+            "anywhere.")
+        say(f"What to try: check the {flag} path.")
+        return None, 2
+
+
+
+def cmd_massive(args):
+    """MASSIVE v1.0.0 candidate: Hybrid/TUI/browser on one core session."""
+    from mothership_core_session import (CoreSession, Mode,
+                                         render_tui)
+    session = CoreSession(model=getattr(args, "model", None),
+                          effort=getattr(args, "effort", "default"),
+                          mode=getattr(args, "mode", "hybrid"))
+    scope = getattr(args, "scope", None) or "interactive session"
+    session.begin_turn(scope)
+    if args.command == "tui":
+        if getattr(args, "once", False):
+            sys.stdout.write(render_tui(session.state()))
+            return 0
+        sys.stdout.write(render_tui(session.state()))
+        sys.stdout.write("discuss> ")
+        sys.stdout.flush()
+        for line in sys.stdin:
+            text = line.strip()
+            if text in ("quit", "exit", "/quit"):
+                break
+            if text:
+                item = session.submit(text)
+                say(f"[{item.status.value}] discuss queued "
+                    f"(read-only lane, no write tools)")
+            sys.stdout.write(render_tui(session.state()))
+            sys.stdout.write("discuss> ")
+            sys.stdout.flush()
+        return 0
+    if args.command == "hybrid":
+        if getattr(args, "discuss", None):
+            item = session.submit(args.discuss)
+            say(json.dumps({"lane": "discuss",
+                            "status": item.status.value,
+                            "scope_hash": session.scope_hash,
+                            "write_tools": False}, indent=2))
+            return 0
+        say(json.dumps(session.state(), indent=2, default=str))
+        return 0
+    if args.command == "browser":
+        # Gate-first browser use: no provider is bundled, so a
+        # proposal is recorded and honestly labelled unavailable
+        # instead of pretending a browser ran. Approval is still
+        # required before any future provider may act.
+        try:
+            proposal = session.browser_propose(
+                getattr(args, "action", "navigate"), args.url)
+        except Exception as exc:
+            return _human_fail(str(exc),
+                               "use an https URL on an allowed origin")
+        say(json.dumps({"proposal": str(proposal),
+                        "provider": "unavailable",
+                        "executed": False,
+                        "note": "gate recorded; no browser provider "
+                                "bundled in this package"},
+                       indent=2))
+        return 0
+    return 2
+
+def cmd_models(args):
+    """Model selector: fetch the provider model list with the
+    user's own key (keyless providers need none), then switch
+    per run with `fix --model NAME`."""
+    provider = args.provider
+    key = None
+    if provider == "savant":
+        key = read_key(args)
+        if not key:
+            say("Sorry, listing Savant models needs your own "
+                "key (SUBQ_API_KEY or a mode-600 --key-file). "
+                "Nothing was called.")
+            return 2
+    elif provider == "nim":
+        key = os.environ.get("NVIDIA_API_KEY", "").strip() \
+            or None
+        if not key:
+            say("Sorry, listing NIM models needs your own "
+                "NVIDIA_API_KEY. Nothing was called.")
+            return 2
+    try:
+        models = fetch_models(provider, key)
+    except (RuntimeError, ValueError) as exc:
+        say(f"Sorry: {exc}")
+        return 2
+    say(f"{provider} models ({len(models)}):")
+    for name in models:
+        say(f"  {name}")
+    say("Switch per run: neugi-mothership fix --model NAME "
+        "(effort: --effort default|low|high|max).")
+    return 0
+
+
+def cmd_route(args):
+    """Explain a routing decision without calling any model."""
+    cfg = routing_config(args)
+    text = args.text or ""
+    if args.file:
+        text, _err = _read_text_arg(args.file, "--file")
+        if _err is not None:
+            return _err
+    decision = route_decide(args.kind, len(text), config=cfg,
+                            role=args.role,
+                            long_horizon=args.long_horizon)
+    say(json.dumps(decision, indent=1))
+    if decision.get("tier") == "core":
+        say("This task stays whole on the core brain "
+            f"({decision['provider']}"
+            + (", keyless, no setup" if decision.get("keyless")
+               else ", your own key")
+            + ") in one giant context. It will not be split "
+              "or truncated to fit a small model.")
+    else:
+        say("This small read-only helper task may run on the "
+            f"{decision['provider']} small provider"
+            + (" (keyless, no setup)" if decision.get("keyless")
+               else " (your own key)")
+            + ". Run it with `neugi-mothership assist`.")
+    _mp, _mp_err = _setting(args, "model_provider",
+                            "SubQ Savant")
+    if _mp_err is None and _mp != "SubQ Savant" \
+            and not getattr(args, "routing_config", None):
+        say(f"Note: settings model_provider is {_mp!r} (not "
+            "wired yet), so a default live fix/assist run "
+            "would refuse rather than silently use Savant. "
+            "This route check called no model.")
+    return 0
+
+
+def cmd_assist(args):
+    """Run one small read-only helper task through the router."""
+    cfg = routing_config(args)
+    meter = make_meter(cfg)
+    cache = ContentCache(efficiency_home(args) / "cache")
+    text = args.text
+    if args.file:
+        text, _err = _read_text_arg(args.file, "--file")
+        if _err is not None:
+            return _err
+    if not getattr(args, "routing_config", None):
+        _gate = _model_provider_gate(
+            args, live=not args.dry_run)
+        if _gate is not None:
+            return _gate
+    if not args.dry_run:
+        _snap_key = os.environ.get("SUBQ_API_KEY", "").strip()
+        _snap_client = SnapClient(api_key=_snap_key) \
+            if _snap_key else None
+        cfg, _snap_info = snap_route_decision(
+            args.kind, text or "", cfg, client=_snap_client)
+        say("Snap routing: "
+            + ("consulted, " if _snap_info["snap_consulted"]
+               else "deterministic floor, ")
+            + f"{args.kind} -> "
+              f"{_snap_info['decision']['provider']}.")
+    try:
+        record = run_small_task(
+            args.kind, text=text, source=args.source,
+            quote=args.quote, config=cfg, cache=cache, meter=meter,
+            live=not args.dry_run)
+    except SmallTaskRefused as exc:
+        say(str(exc))
+        return 2
+    except BudgetExceeded as exc:
+        say(str(exc))
+        return 2
+    except ProviderError as exc:
+        # Turn 3 P1-5: structured error, no raw traceback, the
+        # retryable flag and phase are data the caller can act
+        # on; the transient retry already happened inside.
+        say(json.dumps({"error": exc.structured}, indent=1))
+        say("What to try: "
+            + ("run assist again (the failure looks "
+               "transient), or use --dry-run to check routing "
+               "offline." if exc.structured["retryable"] else
+               "fix the provider/key configuration, or use "
+               "--dry-run to check routing offline."))
+        return 2
+    except RuntimeError as exc:
+        say(f"Sorry: {exc}")
+        say("The core brain is SubQ Savant + Snap reflex "
+            "(live runs need your own key); Kilo keyless "
+            "helps only the multimodal sense layer.")
+        return 2
+    except Exception as exc:  # never a raw traceback to the user
+        say(json.dumps({"error": {
+            "type": "urn:mothership:assist-error",
+            "title": "Assist failed",
+            "status": 500,
+            "detail": f"{type(exc).__name__}: {exc}",
+            "retryable": False, "phase": "assist",
+            "attempts": 1}}, indent=1))
+        return 2
+    decision = record["decision"]
+    say(f"Routing: {args.kind} -> {decision['provider']} "
+        f"({decision['reason']}).")
+    if record.get("answer") is not None:
+        say(f"Answer (gate {'passed' if record['gate_ok'] else 'FAILED'}"
+            f"{', cache hit, 0 tokens' if record['cache_hit'] else ''}): "
+            f"{record['answer']}")
+        for reason in record.get("gate_reasons") or []:
+            say(f"  gate: {reason}")
+    for line in meter.human_lines():
+        say(line)
+    return 0 if record.get("gate_ok") in (True, None) else 1
+
+
+def cmd_cache(args):
+    cache = ContentCache(efficiency_home(args) / "cache")
+    if args.action == "stats":
+        say(json.dumps(cache.summary(), indent=1))
+        return 0
+    if args.action == "clear":
+        removed = cache.clear(args.namespace)
+        say(f"Cleared {removed} cache entr"
+            f"{'y' if removed == 1 else 'ies'}"
+            + (f" in namespace {args.namespace!r}."
+               if args.namespace else " (all namespaces)."))
+        return 0
+    return 2
+
+
+IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"}
+AUDIO_SUFFIXES = {".wav", ".mp3", ".m4a", ".ogg", ".flac"}
+
+
+def _media_magic_ok(suffix, head):
+    """Magic-byte check: the bytes must match the claimed media
+    format (v0.6.8 lane B P2-1). A text file renamed .png/.wav
+    is quarantined, never vouched for by a sidecar."""
+    if suffix == ".png":
+        # Full 8-byte signature: a 4-byte prefix let any file
+        # starting with the PNG magic claim magic_verified.
+        return head.startswith(b"\x89PNG\r\n\x1a\n")
+    if suffix in (".jpg", ".jpeg"):
+        return head.startswith(b"\xff\xd8\xff")
+    if suffix == ".gif":
+        return head.startswith((b"GIF87a", b"GIF89a"))
+    if suffix == ".webp":
+        return head[:4] == b"RIFF" and head[8:12] == b"WEBP"
+    if suffix == ".bmp":
+        # "BM" alone matches plain text; reserved bytes must
+        # be zero in a real BMP header.
+        return head.startswith(b"BM") and len(head) >= 14 \
+            and head[6:10] == b"\x00\x00\x00\x00"
+    if suffix == ".wav":
+        # RIFF alone is also WebP/AVI; a .wav must say WAVE.
+        return head[:4] == b"RIFF" and head[8:12] == b"WAVE"
+    if suffix == ".mp3":
+        return head.startswith(b"ID3") or \
+            (len(head) >= 2 and head[0] == 0xFF
+             and head[1] & 0xE0 == 0xE0)
+    if suffix == ".m4a":
+        # ftyp alone is any MP4-family file, video included;
+        # require an audio brand.
+        return head[4:8] == b"ftyp" and head[8:12] in (
+            b"M4A ", b"M4B ", b"M4P ", b"mp42")
+    if suffix == ".ogg":
+        return head.startswith(b"OggS")
+    if suffix == ".flac":
+        return head.startswith(b"fLaC")
+    return False
+
+
+def _human_fail(message, hint=None):
+    say(f"Sorry: {message}")
+    if hint:
+        say(f"What to try: {hint}")
+    return 2
+
+
+def _sha256_stream(path):
+    """Hash a file in chunks; media/credential files are never
+    loaded whole into memory just to hash them."""
+    digest = hashlib.sha256()
+    with path.open("rb") as fh:
+        while True:
+            chunk = fh.read(262144)
+            if not chunk:
+                break
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def cmd_ingest(args):
+    """Ingest a user folder (text + image + audio) into an auditable
+    context bundle. No model call, no network. Media join the bundle
+    only through a sidecar transcript (``<file>.transcript.txt``)
+    whose provenance is unverified: status ``sidecar-supplied``,
+    never "transcribed" by a sense. Media whose bytes do not match
+    their claimed format (magic-byte check), or without a sidecar,
+    is quarantined: listed, hashed, never guessed. Each sense
+    record binds the media SHA-256 to the sidecar SHA-256."""
+    max_files = getattr(args, "max_files", 2000)
+    max_chars = getattr(args, "max_chars", None) \
+        or DEFAULT_MAX_CONTEXT_CHARS
+    if not isinstance(max_files, int) or max_files <= 0 \
+            or not isinstance(max_chars, int) or max_chars <= 0:
+        return _human_fail(
+            "--max-files and --max-chars must be positive "
+            "numbers; nothing was ingested.",
+            "e.g. neugi-mothership ingest ~/my-project "
+            "--max-files 2000 --max-chars 12000000")
+    root = pathlib.Path(args.path).expanduser()
+    if not root.exists():
+        return _human_fail(f"I cannot find {root}.",
+                           "check the path, e.g. "
+                           "neugi-mothership ingest ~/my-project")
+    only_file = None
+    if root.is_file():
+        # Ingesting one file means that file only, not every
+        # sibling in its folder (the old behaviour).
+        only_file = root.name
+        root = root.parent
+    root = root.resolve()
+    out = pathlib.Path(args.out).expanduser() if args.out else \
+        root.parent / (root.name + "-neugi-bundle")
+    if out.resolve() == root or root in out.resolve().parents and \
+            out.resolve() != root:
+        pass  # bundle inside the folder is allowed; it is skipped below
+    out.mkdir(parents=True, exist_ok=True)
+    say(f"[1/4] Scanning {root} ...")
+    entries, text_files, senses, quarantined = [], [], [], []
+    img_n = aud_n = 0
+    seen = 0
+    text_chars = 0
+    over_cap = []
+    for path in sorted(root.rglob("*")):
+        rel = path.relative_to(root)
+        if any(part in SKIP_DIRS or part.startswith(".")
+               for part in rel.parts):
+            continue
+        if path.is_symlink() or not path.is_file():
+            continue
+        if out.resolve() in path.resolve().parents:
+            continue
+        if path.name.endswith(".transcript.txt"):
+            continue  # sidecar, attached to its media file below
+        if only_file is not None and rel.as_posix() != only_file:
+            continue
+        seen += 1
+        if seen > max_files:
+            say(f"Note: stopped at --max-files {max_files}; "
+                "raise it to ingest more. Files past the cap "
+                "are not in the bundle.")
+            break
+        if seen % 50 == 0:
+            say(f"  ... {seen} files so far")
+        suffix = path.suffix.lower()
+        if _is_credential_file(path):
+            quarantined.append(rel.as_posix())
+            entries.append({"path": rel.as_posix(),
+                            "kind": "credential-quarantined",
+                            "bytes": path.stat().st_size,
+                            "sha256": _sha256_stream(path)})
+            continue
+        digest = _sha256_stream(path)
+        kind = ("text" if suffix in TEXT_SUFFIXES else
+                "image" if suffix in IMAGE_SUFFIXES else
+                "audio" if suffix in AUDIO_SUFFIXES else "other")
+        entry = {"path": rel.as_posix(), "kind": kind,
+                 "bytes": path.stat().st_size, "sha256": digest}
+        entries.append(entry)
+        if kind == "text":
+            raw_text = _read_text_bounded(
+                path, max_chars - text_chars)
+            if raw_text is None:
+                entry["kind"] = "text-over-cap-quarantined"
+                quarantined.append(rel.as_posix())
+                over_cap.append(rel.as_posix())
+                continue
+            if _has_secret_content(raw_text):
+                entry["kind"] = "secret-quarantined"
+                quarantined.append(rel.as_posix())
+                continue
+            lines = raw_text.splitlines()
+            entry["lines"] = len(lines)
+            text_chars += len(raw_text)
+            text_files.append((rel.as_posix(), lines))
+        elif kind in ("image", "audio"):
+            if kind == "image":
+                img_n += 1
+                sense_id = f"IMG-{img_n:02d}"
+            else:
+                aud_n += 1
+                sense_id = f"AUD-{aud_n:02d}"
+            sidecar = path.with_name(path.name + ".transcript.txt")
+            # A symlinked sidecar could pull text from outside
+            # the folder the user pointed at; media symlinks
+            # are already skipped, sidecars get the same rule.
+            # Oversized sidecars are quarantined, never loaded
+            # whole into the bundle. Non-regular shapes (FIFO,
+            # directory, device) fail closed via lstat before
+            # any open: reading a FIFO would hang ingest and a
+            # directory crashed it with a raw traceback
+            # (v0.7.0 lane B P1-3). The read itself is capped
+            # so a file growing past the limit mid-read is
+            # still refused.
+            import stat as _stat
+            sidecar_state = "ok"
+            sidecar_bytes = b""
+            try:
+                _lst = os.lstat(sidecar)
+            except FileNotFoundError:
+                _lst = None
+            except OSError:
+                _lst = None
+                sidecar_state = "unreadable"
+            if _lst is not None:
+                if _stat.S_ISLNK(_lst.st_mode):
+                    sidecar_state = "symlink"
+                elif not _stat.S_ISREG(_lst.st_mode):
+                    sidecar_state = "not-regular-file"
+                elif _lst.st_size > 262144:
+                    sidecar_state = "too-large"
+                else:
+                    try:
+                        with sidecar.open("rb") as _fh:
+                            sidecar_bytes = _fh.read(262145)
+                    except OSError:
+                        sidecar_bytes = b""
+                        sidecar_state = "unreadable"
+                    if len(sidecar_bytes) > 262144:
+                        sidecar_bytes = b""
+                        sidecar_state = "too-large"
+            transcript = sidecar_bytes.decode(
+                errors="replace").strip()
+            with path.open("rb") as fh:
+                head = fh.read(16)
+            magic_ok = _media_magic_ok(suffix, head)
+            if sidecar_state == "ok" and transcript and \
+                    _has_secret_content(transcript):
+                # Same secret quarantine as plain text files
+                # (v0.7.0 lane B P1-4): a secret-shaped sidecar
+                # must not ride into context.md/senses/manifest
+                # under an "unverified provenance" label. The
+                # hash pair still records what was refused.
+                status = "quarantined-sidecar-secret"
+                transcript = ""
+            elif not magic_ok:
+                status = "quarantined-format-mismatch"
+                transcript = ""
+            elif sidecar_state != "ok":
+                status = f"quarantined-sidecar-{sidecar_state}"
+                transcript = ""
+            elif transcript:
+                # Provenance is unverified: a human/tool-supplied
+                # sidecar next to the media, not a sense
+                # transcription of these bytes.
+                status = "sidecar-supplied"
+            else:
+                status = "quarantined-no-transcript"
+            sense = {"id": sense_id, "path": rel.as_posix(),
+                     "kind": kind, "sha256": digest,
+                     "media_sha256": digest,
+                     "sidecar_sha256": hashlib.sha256(
+                         sidecar_bytes).hexdigest()
+                     if sidecar_bytes else None,
+                     "provenance": "sidecar-supplied (unverified)"
+                     if status == "sidecar-supplied" else None,
+                     # Honest name (v0.7.1 lane B P2-3): this
+                     # is a magic-byte check only, never a
+                     # decode/format validation. The old
+                     # field stays as a deprecated alias for
+                     # existing readers; do not quote it as
+                     # "verified" without the magic label.
+                     "magic_verified": magic_ok,
+                     "format_verification": "magic-bytes "
+                     "only; not a decode/format validation",
+                     "format_verified": magic_ok,
+                     "transcript": transcript,
+                     "status": status}
+            senses.append(sense)
+            entry["sense_id"] = sense_id
+            entry["sense_status"] = status
+            if status != "sidecar-supplied":
+                quarantined.append(sense_id)
+    if not entries:
+        return _human_fail(
+            f"{root} has no readable files I can ingest.",
+            "point me at a folder with text, image or audio files.")
+    say(f"[2/4] Found {len(entries)} files "
+        f"({len(text_files)} text, {img_n} image, {aud_n} audio).")
+    say("[3/4] Running the prompt-injection scan (no model call) ...")
+    # Sidecar transcripts are untrusted text entering the
+    # bundle; they go through the same injection scan as
+    # text files (v0.6.9 lane B: they used to enter unscanned,
+    # so a planted sidecar reported zero findings).
+    scan_inputs = list(text_files) + [
+        (f"{x['path']}.transcript.txt",
+         x["transcript"].splitlines())
+        for x in senses if x["status"] == "sidecar-supplied"]
+    scan = defense.scan_files(scan_inputs)
+    say("[4/4] Writing the bundle ...")
+    manifest = {"schema": "neugi-ingest-bundle/1",
+                "version": __version__, "source": str(root),
+                "caps": {"max_files": max_files,
+                         "max_chars": max_chars},
+                "text_chars": text_chars,
+                "text_over_cap": over_cap,
+                "files": entries, "senses": senses,
+                "quarantined_senses": quarantined,
+                "injection_findings": len(scan["findings"])}
+    _write_no_follow((out / "manifest.json"), json.dumps(manifest, indent=1))
+    _write_no_follow((out / "senses.json"), json.dumps(senses, indent=1))
+    _write_no_follow((out / "scan.json"), json.dumps(
+        {"findings": scan["findings"],
+         "summary": scan.get("summary", {})}, indent=1, default=str))
+    ctx = [f"# NeuGI MotherShip context bundle: {root.name}", ""]
+    for name, lines in text_files:
+        ctx.append(f"## {name}")
+        ctx += [f"{name}:L{i}: {line}"
+                for i, line in enumerate(lines, 1)]
+        ctx.append("")
+    for sense in senses:
+        ctx.append(f"## [{sense['id']}] {sense['path']} "
+                   f"({sense['kind']}, {sense['status']})")
+        if sense["status"] == "sidecar-supplied":
+            ctx.append("(sidecar-supplied transcript, provenance "
+                       "unverified; media sha256 "
+                       f"{sense['media_sha256'][:12]}..., sidecar "
+                       f"sha256 {sense['sidecar_sha256'][:12]}...)")
+            ctx.append(sense["transcript"])
+        elif sense["status"] == "quarantined-format-mismatch":
+            ctx.append("(quarantined: file bytes do not match "
+                       "the claimed media format: not guessed, "
+                       "sidecar not trusted)")
+        elif sense["status"].startswith("quarantined-sidecar-"):
+            ctx.append("(quarantined: sidecar transcript "
+                       "refused: symlinked or oversized, "
+                       "non-regular-file, unreadable, or "
+                       "secret-shaped sidecars are not trusted)")
+        else:
+            ctx.append("(no sidecar transcript: quarantined, "
+                       "not guessed)")
+        ctx.append("")
+    _write_no_follow((out / "context.md"), "\n".join(ctx))
+    report = [
+        "# Ingest report", "",
+        f"- Source folder: `{root}`",
+        f"- Files: {len(entries)} ({len(text_files)} text, "
+        f"{img_n} image, {aud_n} audio)",
+        f"- Sidecar-supplied transcripts (provenance "
+        f"unverified, not sense-transcribed): "
+        f"{sum(1 for x in senses if x['status'] == 'sidecar-supplied')}"
+        f"/{len(senses)}",
+        "- Sense hash pairs (media sha256 / sidecar sha256):",
+        *[f"  - {x['id']} {x['path']} [{x['status']}] "
+          f"{x['media_sha256']} / {x['sidecar_sha256'] or 'none'}"
+          for x in senses],
+        f"- Quarantined (no transcript or format mismatch, "
+        f"not guessed): {', '.join(quarantined) or 'none'}",
+        f"- Injection findings: {len(scan['findings'])} "
+        "(see scan.json)",
+        "- Secret-shaped sidecars are quarantined like secret "
+        "text files; their text never enters this bundle.",
+        "", "This bundle is an audit artifact: `fix` does not "
+        "consume it yet (fix re-ingests the repo text itself, "
+        "and media/sidecars in this bundle do not enter the "
+        "fix context). Next: `neugi-mothership scan --repo "
+        "<folder>` for detail. Nothing was sent anywhere; "
+        "this bundle is local."]
+    _write_no_follow((out / "report.md"), "\n".join(report) + "\n")
+    if over_cap:
+        say(f"Note: {len(over_cap)} text file(s) did not fit "
+            f"the --max-chars {max_chars} budget and were "
+            "quarantined whole, not truncated: "
+            + ", ".join(over_cap[:5])
+            + (", ..." if len(over_cap) > 5 else "")
+            + ". Raise --max-chars or pick files with "
+              "--context-list.")
+    context_list = getattr(args, "context_list", None)
+    if context_list:
+        list_path = pathlib.Path(context_list).expanduser()
+        try:
+            _write_no_follow(list_path, "\n".join(
+                ["# NeuGI MotherShip context list: one "
+                 "repo-relative path per line.",
+                 "# Trim this list, then run: fix --repo "
+                 "<repo> --context-file " + str(list_path)]
+                + [name for name, _ in text_files]) + "\n")
+        except OSError as exc:
+            return _human_fail(
+                f"bundle written, but I cannot write the "
+                f"context list {list_path} "
+                f"({exc.strerror or exc}).",
+                "pick a writable path for --context-list")
+        say(f"Context list written to {list_path} "
+            f"({len(text_files)} text file(s)). Trim it, "
+            "then: neugi-mothership fix --repo <repo> "
+            f"--context-file {list_path} --task '...' "
+            "--allow-prefix src/")
+    say(f"Done. Bundle written to {out} "
+        "(manifest.json, context.md, senses.json, scan.json, "
+        "report.md). It is an audit artifact: fix does not "
+        "consume it yet.")
+    if quarantined:
+        say(f"Note: {len(quarantined)} media file(s) were "
+            "quarantined, not guessed (no sidecar transcript, or "
+            "bytes do not match the claimed format, or the "
+            "sidecar was symlinked/oversized/not a regular "
+            "file/unreadable/secret-shaped). Add a "
+            "<file>.transcript.txt sidecar next to real media to "
+            "include one as sidecar-supplied (unverified).")
+    if scan["findings"]:
+        say(f"Warning: {len(scan['findings'])} possible "
+            "prompt-injection finding(s): see scan.json before "
+            "trusting this folder.")
+    return 0
+
+
+def _app_home(args):
+    raw = getattr(args, "home", None) or os.environ.get(
+        "NEUGI_HOME") or "~/.neugi-mothership"
+    return pathlib.Path(raw).expanduser()
+
+
+def cmd_app(args):
+    """Serve the connected local app (loopback, token-gated)."""
+    from mothership_v065.app_server import (
+        AppServerError, serve)
+    from mothership_workspace import WorkspaceError
+    try:
+        return serve(_app_home(args), port=args.port,
+                     seconds=args.seconds,
+                     workspace_root=getattr(
+                         args, "workspace", None))
+    except WorkspaceError as exc:
+        return _human_fail(
+            str(exc) + ".",
+            "pass an existing folder, e.g. "
+            "neugi-mothership app --workspace .")
+    except (AppServerError, OverflowError) as exc:
+        return _human_fail(
+            str(exc) + ".",
+            "pick a free port, e.g. neugi-mothership app "
+            "--port 8766")
+    except OSError as exc:
+        return _human_fail(
+            f"the local app could not start on port "
+            f"{args.port} ({exc.strerror or exc}).",
+            "that port may already be in use; pick another, "
+            "e.g. neugi-mothership app --port 8767")
+
+
+def _connector_consent_lines(card):
+    """Plain-language consent facts for one connector card:
+    scopes offered, provider hosts, setup steps. Shown before
+    any enable so consent is never broader than what the user
+    saw (v0.7.0 lane B P1-2)."""
+    scopes = card.get("scopes") or []
+    hosts = card.get("hosts") or []
+    lines = [
+        "  Scopes offered: "
+        + (", ".join(scopes) or "none"),
+        "  Provider hosts: "
+        + (", ".join(hosts) if hosts else
+           "none (no provider host; local only)"),
+    ]
+    setup = card.get("setup") or []
+    if setup:
+        lines.append("  Setup: " + "; ".join(setup))
+    if card.get("name") == "files":
+        lines.append(
+            "  Folder: no folder chosen yet: enabling "
+            "records consent only; no folder is picked, "
+            "read, or written.")
+    return lines
+
+
+def cmd_settings(args):
+    """Settings/vault/connectors without JSON editing (v0.6.5)."""
+    from mothership_v065.app_server import MotherShipApp
+    from mothership_v054.settings import SettingsError
+    app = MotherShipApp(_app_home(args))
+    try:
+        if args.action == "list":
+            data = app.get_settings()
+            for card in data["cards"]:
+                say(f"{card['label']}: {card['value']!r} "
+                    f"({card['help']})")
+                if card.get("wired"):
+                    say(f"  Wiring: {card['wired']}.")
+            say("Vault keys: " + (", ".join(data["vault_keys"])
+                                  or "none stored"))
+            for card in data["connectors"]:
+                say(f"Connector {card['label']}: "
+                    f"{'enabled' if card['enabled'] else 'off'}"
+                    f" · {card['wiring']}")
+                for line in _connector_consent_lines(card):
+                    say(line)
+                # Granted, not just offered (P1-2): read the
+                # cards payload first; fall back to the
+                # consent record when the payload predates
+                # granted_scopes, and say so honestly if
+                # neither is available.
+                granted = card.get("granted_scopes")
+                if not isinstance(granted, list):
+                    record = app.catalog._granted(
+                        card["name"])
+                    granted = (list(record[0])
+                               if record else None)
+                if granted is None:
+                    say("  Granted scopes: unknown: the "
+                        "server payload does not report "
+                        "granted_scopes for this connector")
+                elif card["enabled"]:
+                    say("  Granted scopes: "
+                        + (", ".join(granted) or "none"))
+                    withheld = [sc for sc in
+                                (card.get("scopes") or [])
+                                if sc not in granted]
+                    if withheld:
+                        say("  Not granted: "
+                            + ", ".join(withheld))
+                else:
+                    say("  Granted scopes: none "
+                        "(not enabled)")
+            return 0
+        if args.action == "set":
+            value = args.value
+            if value in ("true", "false"):
+                value = value == "true"
+            elif "," in value:
+                value = [v.strip() for v in value.split(",")
+                         if v.strip()]
+            result = app.set_setting(args.key, value)
+            say(f"Saved {result['key']} = {result['value']!r}")
+            card = next((c for c in app.get_settings()["cards"]
+                         if c["key"] == result["key"]), None)
+            if card and card.get("wired"):
+                say(f"Wiring: {card['wired']}.")
+            return 0
+        if args.action == "vault-put":
+            import getpass
+            secret = getpass.getpass(
+                f"Paste key for {args.name} (hidden): ")
+            result = app.put_key(args.name, secret)
+            say(f"Stored {result['name']} in the vault "
+                f"{result['display']}")
+            return 0
+        if args.action == "vault-revoke":
+            app.revoke_key(args.name)
+            say(f"Revoked {args.name}")
+            return 0
+        if args.action in ("connector-enable",
+                           "connector-revoke"):
+            action = args.action.split("-", 1)[1]
+            if action == "revoke":
+                result = app.connector_action(args.name, action)
+                say(f"Connector {result['name']}: revoke done")
+                return 0
+            card = next((c for c in
+                         app.get_settings()["connectors"]
+                         if c["name"] == args.name), None)
+            if card is None:
+                return _human_fail(
+                    f"unknown connector {args.name!r}.",
+                    "run: neugi-mothership settings list")
+            offered = list(card.get("scopes") or [])
+            say(f"Connector {card['label']}: consent you are "
+                "about to record:")
+            for line in _connector_consent_lines(card):
+                say(line)
+            requested = getattr(args, "scopes", None)
+            if card.get("custom"):
+                # Custom connectors activate through quarantine
+                # test + approval with their tested scopes;
+                # one-tap enable cannot narrow or widen them.
+                granted = offered
+                say("  Custom connector: scopes were fixed by "
+                    "its quarantine test + approval; enable "
+                    "cannot change them here.")
+            elif requested:
+                granted = [v.strip() for v in
+                           requested.split(",") if v.strip()]
+            elif "read" in offered:
+                # Default read-only: write/send scopes are a
+                # separate explicit opt-in, never granted
+                # silently with the enable tap.
+                granted = ["read"]
+            else:
+                return _human_fail(
+                    f"{card['label']} offers no read-only "
+                    "scope, so nothing was enabled.",
+                    "name the scopes explicitly, e.g. "
+                    f"settings connector-enable {args.name} "
+                    f"--scopes {','.join(offered)}")
+            withheld = [sc for sc in offered
+                        if sc not in granted]
+            say("  Scopes granted by this enable: "
+                + (", ".join(granted) or "none"))
+            if withheld:
+                say("  Not granted (opt in explicitly with "
+                    f"--scopes {','.join(offered)}): "
+                    + ", ".join(withheld))
+            result = app.connector_action(
+                args.name, "enable", scopes=granted)
+            say(f"Connector {result['name']}: enable done "
+                f"(granted scopes: "
+                f"{', '.join(result.get('scopes') or granted)}; "
+                "no live provider is called yet)")
+            return 0
+    except SettingsError as exc:
+        return _human_fail(str(exc) + ".",
+                           "run: neugi-mothership settings list")
+    return 2
+
+
+def cmd_research(args):
+    """Built-in keyless web search / deep research (v0.7.3)."""
+    if args.action == "search" and not (
+            isinstance(args.limit, int) and args.limit > 0):
+        return _human_fail(
+            "--limit must be a positive number; no web "
+            "request was made.",
+            "e.g. research search 'your query' --limit 8")
+    if args.action == "deep" and not (
+            isinstance(args.max_sources, int)
+            and args.max_sources > 0):
+        return _human_fail(
+            "--max-sources must be a positive number; no web "
+            "request was made.",
+            "e.g. research deep 'your query' --max-sources 6")
+    from web_research import WebResearch, WebResearchError
+    home = _app_home(args)
+    # The settings toggle is wired: off means no web egress.
+    # Savant run2 P2: a settings error used to default
+    # enabled=True (fail-open egress). If the toggle cannot
+    # be read, research refuses before any web request;
+    # the schema default (on) applies only when the store
+    # itself reads cleanly and no value was saved.
+    try:
+        from mothership_v054.settings import SettingsStore
+        enabled = SettingsStore(home).get("web_search")
+    except Exception as exc:
+        return _human_fail(
+            "Web search setting could not be read "
+            f"({exc}), so MotherShip made no web request "
+            "(fail closed).",
+            "check your settings store, then turn it on: "
+            "neugi-mothership settings set web_search true")
+    if not enabled:
+        return _human_fail(
+            "Web search is off in your settings, so MotherShip "
+            "made no web request.",
+            "turn it on: neugi-mothership settings set "
+            "web_search true")
+    import os as _os
+    research = WebResearch(
+        fake_ip_consent=getattr(args, "allow_fake_ip", False),
+        searxng_url=getattr(args, "searxng_url", None),
+        firecrawl_key=_os.environ.get("FIRECRAWL_API_KEY"))
+    try:
+        if args.action == "search":
+            out = research.search(args.query, limit=args.limit)
+            say(f"Keyless web search: {out['query']} "
+                f"({len(out['results'])} results, cost $0)")
+            for item in out["results"]:
+                say(f"- [{item['provider']}] {item['title']}")
+                say(f"  {item['url']}")
+                if item["snippet"]:
+                    say(f"  {item['snippet']}")
+            failed = [a for a in out["attempts"] if not a["ok"]]
+            for attempt in failed:
+                say(f"  (provider {attempt['provider']} "
+                    f"unavailable: {attempt['error']})")
+            say("Results are untrusted data, cited not obeyed.")
+            return 0 if out["results"] else 1
+        store = home / "research.json"
+        out = research.deep_research(
+            args.query, store,
+            subquestions=args.subquestion or None,
+            max_sources=args.max_sources)
+        say(f"Deep research (keyless, cost $0): "
+            f"{out['question']}")
+        say(f"Sources pinned: {len(out['sources'])}; "
+            f"cited claims: {len(out['claims'])}; "
+            f"audit ok: {out['audit_ok']}")
+        for claim in out["claims"]:
+            cite = claim["citations"][0]
+            say(f"- {claim['text']}")
+            say(f"  source: {cite['source_ref']} "
+                f"[{claim['status']}]")
+        gaps = out["synthesis"]["gaps"]
+        if gaps:
+            say("Gaps (not filled, never invented): "
+                + "; ".join(gaps))
+        say(out["label"] + ".")
+        return 0 if out["claims"] else 1
+    except WebResearchError as exc:
+        return _human_fail(
+            str(exc) + ".",
+            "check your connection and try again; no key or "
+            "account is needed for built-in research")
+
+
+_KNOWN_CONFIG_KEYS = {
+    "_comment", "budget", "budget_tokens", "budget_cost_usd",
+    "budget_action", "price_per_1k_tokens_usd",
+    "small_max_input_chars", "small_max_output_tokens",
+    "small_provider", "pin", "routing", "fix_defaults"}
+
+
+def _config_type_problems(cfg):
+    """Type-check the config keys doctor knows about.
+
+    Covers both the init starter shape (routing/fix_defaults)
+    and the flat routing-config shape. Numbers must be real
+    numbers (bool is not a number here); strings must be
+    strings; nested starter sections must be objects with
+    correctly typed known fields."""
+    problems = []
+
+    def num(key, value, integer=False):
+        if value is None:
+            return
+        if isinstance(value, bool) or not isinstance(
+                value, (int, float)) or (
+                integer and not isinstance(value, int)):
+            problems.append(
+                f"{key} must be a number or null, "
+                f"got {type(value).__name__}")
+
+    def text(key, value):
+        if value is not None and not isinstance(value, str):
+            problems.append(
+                f"{key} must be a string, "
+                f"got {type(value).__name__}")
+
+    num("budget", cfg.get("budget"))
+    num("budget_tokens", cfg.get("budget_tokens"), integer=True)
+    num("budget_cost_usd", cfg.get("budget_cost_usd"))
+    num("price_per_1k_tokens_usd",
+        cfg.get("price_per_1k_tokens_usd"))
+    num("small_max_input_chars",
+        cfg.get("small_max_input_chars"), integer=True)
+    num("small_max_output_tokens",
+        cfg.get("small_max_output_tokens"), integer=True)
+    text("_comment", cfg.get("_comment"))
+    text("budget_action", cfg.get("budget_action"))
+    text("small_provider", cfg.get("small_provider"))
+    if "pin" in cfg and not isinstance(cfg["pin"], dict):
+        problems.append("pin must be an object")
+    routing = cfg.get("routing")
+    if routing is not None:
+        if not isinstance(routing, dict):
+            problems.append("routing must be an object")
+        else:
+            text("routing.small_provider",
+                 routing.get("small_provider"))
+            if "pin" in routing and not isinstance(
+                    routing["pin"], dict):
+                problems.append("routing.pin must be an object")
+    fix_defaults = cfg.get("fix_defaults")
+    if fix_defaults is not None:
+        if not isinstance(fix_defaults, dict):
+            problems.append("fix_defaults must be an object")
+        else:
+            repo = fix_defaults.get("repo")
+            if repo is not None and not isinstance(repo, str):
+                problems.append(
+                    "fix_defaults.repo must be a string, "
+                    f"got {type(repo).__name__}")
+            prefixes = fix_defaults.get("allow_prefix")
+            if prefixes is not None and not (
+                    isinstance(prefixes, list) and all(
+                        isinstance(x, str) for x in prefixes)):
+                problems.append(
+                    "fix_defaults.allow_prefix must be a "
+                    "list of strings")
+            test_cmds = fix_defaults.get("test_cmds")
+            if test_cmds is not None and not (
+                    isinstance(test_cmds, dict) and all(
+                        isinstance(v, str)
+                        for v in test_cmds.values())):
+                problems.append(
+                    "fix_defaults.test_cmds must be an "
+                    "object of label -> command strings")
+    return problems
+
+
+def cmd_doctor(args):
+    """Plain-language health check: version, Python, git, UI files,
+    config, default keyless brain, and optional opt-in key
+    presence (never its value)."""
+    here = pathlib.Path(__file__).parent
+    checks = []
+    checks.append((f"NeuGI MotherShip v{__version__}", True))
+    checks.append((f"Python {sys.version.split()[0]} "
+                   "(3.10+ recommended)",
+                   sys.version_info >= (3, 10)))
+    import shutil as _shutil
+    checks.append(("git on PATH (needed for fix)",
+                   _shutil.which("git") is not None))
+    for rel in ("ui/index.html", "ui/workspace.html",
+                "ui/inspector.html", "ui/memory.html", "ui/meter.html",
+                "ui/app.html", "ui/feed.html", "ui/v050.html",
+                "ui/manifest.webmanifest", "ui/sw.js"):
+        checks.append((f"{rel} present", (here / rel).exists()))
+    checks.append(("Core brain: SubQ Savant giant context "
+                   "+ Snap reflex; Kilo keyless helps only "
+                   "the multimodal sense; offline demo/ingest/"
+                   "scan need no key",
+                   True))
+    key = bool(os.environ.get("SUBQ_API_KEY", "").strip())
+    # Turn 2: a missing key is an honest warning ([..]), never
+    # [ok]. Offline paths still work, so it is not a failure,
+    # but doctor must not claim all checks passed / live-ready
+    # when the live core cannot run.
+    checks.append(("SUBQ_API_KEY set (Savant core brain ready)"
+                   if key else
+                   "WARNING SUBQ_API_KEY not set: live Savant "
+                   "core is NOT ready (needed for live runs; "
+                   "offline demo/ingest/scan still work)",
+                   True if key else None))
+    # Same-uid fence: executed code isolation is measured by
+    # a real bubblewrap probe, never assumed from the binary.
+    try:
+        from mothership_workspace.sandbox import isolation_status
+        _iso = isolation_status()
+    except Exception:
+        _iso = {"effective": "unknown", "warning":
+                "WARNING same-uid: isolation probe failed; "
+                "treat workspace code execution as policy-only"}
+    if _iso.get("warning"):
+        checks.append((_iso["warning"], False))
+    else:
+        checks.append((
+            "Code execution isolation: " + _iso["effective"],
+            True))
+    if args.config:
+        cfg_path = pathlib.Path(args.config).expanduser()
+        try:
+            cfg = json.loads(cfg_path.read_text())
+            if not isinstance(cfg, dict):
+                ok, detail = False, "not a JSON object"
+            else:
+                # Validate known keys' types (P2-2): a
+                # starter config with budget="banana" used
+                # to pass as "valid". Unknown keys are
+                # noted, not failed (forward-compatible).
+                problems = _config_type_problems(cfg)
+                unknown = sorted(
+                    k for k in cfg
+                    if k not in _KNOWN_CONFIG_KEYS)
+                ok = not problems
+                detail = ("valid JSON object; known keys "
+                          "type-checked"
+                          + (f"; unknown keys ignored: "
+                             f"{', '.join(unknown)}"
+                             if unknown else "")
+                          if ok else
+                          "type errors: "
+                          + "; ".join(problems))
+        except (OSError, ValueError) as exc:
+            ok, detail = False, f"unreadable ({exc.__class__.__name__})"
+        checks.append((f"config {cfg_path}: {detail}", ok))
+    _mem = organism_home(args) / "memory.db"
+    if _mem.exists():
+        try:
+            import sqlite3 as _sq
+            _conn = _sq.connect(f"file:{_mem}?mode=ro", uri=True)
+            _row = _conn.execute(
+                "PRAGMA integrity_check").fetchone()
+            _conn.close()
+            _ok = bool(_row and _row[0] == "ok")
+            checks.append((f"organism memory store {_mem}: "
+                           + ("ok" if _ok else "corrupt: "
+                              "restore from checkpoint"), _ok))
+        except Exception:
+            checks.append((f"organism memory store {_mem}: "
+                           "corrupt: restore from checkpoint",
+                           False))
+    bad = 0
+    warned = 0
+    for label, ok in checks:
+        say(f"  [{'ok' if ok else '..' if ok is None else '!!'}] "
+            f"{label}")
+        bad += 1 if ok is False else 0
+        warned += 1 if ok is None else 0
+    if bad:
+        say(f"{bad} item(s) need attention: see the !! lines above. "
+            "The core brain is SubQ Savant + Snap reflex "
+            "(live runs need your own key); the offline "
+            "demo, ingest and scan work without a key.")
+        return 1
+    if warned:
+        say(f"Required checks passed with {warned} warning(s) "
+            "above ([..] lines): not everything is ready. "
+            "Offline paths work now; set SUBQ_API_KEY for "
+            "live Savant runs. Try: neugi-mothership demo")
+        return 0
+    say("All checks passed. Try: neugi-mothership ingest <your-folder>")
+    return 0
+
+
+def cmd_init(args):
+    """Write a simple starter config (never overwrites)."""
+    out = pathlib.Path(args.out).expanduser()
+    if out.exists():
+        return _human_fail(f"{out} already exists; I will not "
+                           "overwrite it.",
+                           "pick another name with --out, or edit "
+                           "the existing file.")
+    config = {
+        "_comment": "NeuGI MotherShip starter template: not "
+                    "consumed yet: no command reads this file "
+                    "today, so editing it changes nothing yet. "
+                    "doctor type-checks its known keys. No "
+                    "secrets in this file: the core brain is "
+                    "SubQ Savant + Snap reflex (your own key "
+                    "from SUBQ_API_KEY or a mode-600 "
+                    "--key-file for live runs); Kilo keyless "
+                    "helps only the multimodal sense; offline "
+                    "demo/ingest/scan need no key.",
+        "budget_tokens": None, "budget_cost_usd": None,
+        "routing": {"core_provider": "savant",
+                    "small_provider": "savant", "pin": {}},
+        "fix_defaults": {"allow_prefix": ["src/"],
+                         "test_cmds": {"tests":
+                                       "python3 -m unittest discover"}},
+    }
+    try:
+        _write_no_follow(out, json.dumps(config, indent=1) + "\n")
+    except OSError as exc:
+        return _human_fail(
+            f"I cannot write {out} "
+            f"({exc.strerror or exc}).",
+            "check that the folder exists and is writable, "
+            "or pick another path with --out")
+    say(f"Wrote {out}. This starter template is not consumed "
+        "yet: no command reads it today, so editing it "
+        "changes nothing yet. Check its shape with: "
+        f"neugi-mothership doctor --config {out}")
+    return 0
+
+
+def main():
+    # Same-uid fence for keys held in env/memory: non-dumpable
+    # process (Linux prctl), core dumps off. Best-effort and
+    # recorded nowhere as a guarantee; see process_hardening.
+    try:
+        from mothership_v050.process_hardening import harden_process
+        harden_process()
+    except Exception:
+        pass
+    parser = argparse.ArgumentParser(
+        prog="neugi-mothership",
+        description="NeuGI MotherShip: a proof-carrying mothership. "
+                    "Captain: SubQ Savant (text+image native) "
+                    "+ Snap reflex; Kilo fallback audio/video "
+                    "only. Fleet: MotherShip captain, Drone "
+                    "background one-shot, Wingman persistent "
+                    "lane (design, docs/WINGMAN.md).")
+    parser.add_argument("--version", action="version",
+                        version=f"neugi-mothership {__version__}")
+    sub = parser.add_subparsers(dest="command", required=True)
+    fix = sub.add_parser(
+        "fix", help="Plan, approve, apply and test a fix in your repo")
+    fix.add_argument("--repo", required=True, help="path to your git repo")
+    fix.add_argument("--task", default=None, help="task / bug description")
+    fix.add_argument("--task-file", default=None)
+    fix.add_argument("--allow-prefix", action="append", required=True,
+                     help="repo-relative prefix the agent may edit "
+                          "(repeatable), e.g. src/")
+    fix.add_argument("--test-cmd", action="append", default=[],
+                     help='label=command, e.g. "tests=make test" '
+                          "(repeatable; the model only picks labels)")
+    fix.add_argument("--test-target", action="append", default=[],
+                     help="label=path declaring the file tree a test "
+                          "label executes (repeatable), required for "
+                          "commands like make/npm whose targets "
+                          "cannot be resolved from argv; approval "
+                          "binds that tree's contents")
+    fix.add_argument("--verify-label", action="append", default=[],
+                     help="test label to run as final verification "
+                          "(repeatable)")
+    fix.add_argument("--allow-unverified", action="store_true",
+                     help="explicitly accept an applied fix with "
+                          "no test evidence; outcome is labelled "
+                          "unverified-allowed, never ok (default: "
+                          "unverified outcome, non-zero exit)")
+    fix.add_argument("--context-file", default=None,
+                     help="file listing repo-relative context paths, "
+                          "one per line, # comments allowed "
+                          "(default: ingest whole repo; generate "
+                          "a list with ingest --context-list)")
+    fix.add_argument("--max-context-files", type=int, default=None,
+                     help="context budget: max files in the one "
+                          "giant-context request (default 2000)")
+    fix.add_argument("--max-context-chars", type=int, default=None,
+                     help="context budget: max chars in the one "
+                          "giant-context request (default "
+                          "12000000); files that do not fit are "
+                          "skipped whole and reported, never "
+                          "truncated silently")
+    fix.add_argument("--live", action="store_true",
+                     help="call the SubQ Savant core brain "
+                          "with your own key (one giant-context "
+                          "request; this is also the default "
+                          "live path); cannot combine with "
+                          "--mock-plan")
+    fix.add_argument("--mock-plan", default=None,
+                     help="offline: use a saved plan JSON file, "
+                          "no model called; validated before "
+                          "any branch is made; cannot combine "
+                          "with --live")
+    fix.add_argument("--key-file", default=None,
+                     help="mode-600 file containing your own "
+                          "Savant key for live core runs; "
+                          "offline paths need no key")
+    fix.add_argument("--approve", action="store_true",
+                     help="record auto-approval instead of prompting")
+    fix.add_argument("--dry-run", action="store_true",
+                     help="show gate result + diff, apply nothing")
+    fix.add_argument("--max-iterations", type=int, default=3,
+                     help="repair iterations on test failure "
+                          "(default 3; a repair round runs only "
+                          "when verification or a run_tests step "
+                          "fails, mock is 1 iteration)")
+    fix.add_argument("--branch", default=None)
+    fix.add_argument("--export", default=None,
+                     help="directory for plan/diff/audit/report "
+                          "export (default: .neugi-export next "
+                          "to the repo)")
+    fix.add_argument("--commit", action="store_true",
+                     help="opt-in: commit on the work branch (default: leave changes uncommitted for review)")
+    fix.add_argument("--approve-per-edit", action="store_true",
+                     help="approve each edit diff individually")
+    fix.add_argument("--trust-workspace", action="store_true",
+                     help="trust agent config files in this repo "
+                          "(AGENTS.md, .mcp.json, hooks) as reviewed "
+                          "by you; default: withheld as untrusted "
+                          "code")
+    fix.add_argument("--no-quarantine", action="store_true",
+                     help="UNSAFE: do not quarantine instruction-"
+                          "like lines before the model sees them")
+    fix.add_argument("--allow-host", action="append", default=[],
+                     help="extra egress host the plan may propose "
+                          "(repeatable; default-deny otherwise)")
+    fix.add_argument("--rollback-after", action="store_true",
+                     help="roll back to base after exporting evidence")
+    fix.add_argument("--session", default=None,
+                     help="resume an existing session id "
+                          "(default: start a new persistent session)")
+    fix.add_argument("--remember", action="store_true",
+                     help="store a proof-carrying memory of this "
+                          "run (cites the learning record verbatim)")
+    fix.add_argument("--organism-home", default=None,
+                     help="organism state dir (default "
+                          "~/.neugi-mothership)")
+    fix.add_argument("--allow-test-network", action="store_true",
+                     help="let your configured test commands use the "
+                          "network; default: network-namespace deny "
+                          "when available (labelled policy-only "
+                          "otherwise). Test commands are yours; the "
+                          "model only picks a label")
+    fix.add_argument("--routing-config", default=None,
+                     help="JSON routing/budget config; core "
+                          "roles and giant tasks always stay "
+                          "whole on the core brain (Savant by "
+                          "default; core_provider is explicit "
+                          "user config)")
+    fix.add_argument("--budget-tokens", type=int, default=None,
+                     help="token budget cap for this run; the meter "
+                          "warns at 80%% and 100%%")
+    fix.add_argument("--budget-cost", type=float, default=None,
+                     help="cost budget cap in USD for this run")
+    fix.add_argument("--model", default=None,
+                     help="model selector: run this model "
+                          "name on the core provider (list "
+                          "names with `neugi-mothership "
+                          "models`)")
+    fix.add_argument("--effort", default="default",
+                     choices=["default", "low", "high", "max"],
+                     help="effort budget for the model call "
+                          "(measured max output tokens; "
+                          "default keeps the provider budget)")
+    fix.add_argument("--attach", action="append", default=[],
+                     help="attach a text/PDF/image file "
+                          "(repeatable, max 5, 5 MB each; "
+                          "text and PDF are secret-redacted "
+                          "before context, images ride as "
+                          "image parts)")
+    fix.add_argument("--classify-task", action="store_true",
+                     help="opt-in: classify the task text with "
+                          "the small helper first "
+                          "(read-only; the fix itself runs on "
+                          "the core brain)")
+    route_cmd = sub.add_parser(
+        "route", help="Explain where a task would run (no model call)")
+    route_cmd.add_argument("--kind", required=True,
+                           help="classify, summarize_short, "
+                                "citation_check, title, triage_short, "
+                                "or a giant kind such as fix")
+    route_cmd.add_argument("--text", default=None)
+    route_cmd.add_argument("--file", default=None)
+    route_cmd.add_argument("--role", default=None,
+                           help="planner/executor/reviewer/critic "
+                                "always stay on the core brain")
+    route_cmd.add_argument("--long-horizon", action="store_true")
+    route_cmd.add_argument("--routing-config", default=None)
+    route_cmd.add_argument("--organism-home", default=None)
+    models_cmd = sub.add_parser(
+        "models", help="List provider models for the "
+                       "selector (your own key; kilo is "
+                       "keyless)")
+    models_cmd.add_argument("--provider", default="savant",
+                            choices=["savant", "kilo", "nim"])
+    models_cmd.add_argument("--key-file", default=None)
+    models_cmd.add_argument("--organism-home", default=None)
+    assist_cmd = sub.add_parser(
+        "assist", help="Run one small read-only helper task "
+                       "through the router (default Savant on "
+                       "your own key; gated, cached, metered)")
+    assist_cmd.add_argument("--kind", required=True,
+                            choices=["classify", "summarize_short",
+                                     "citation_check", "title",
+                                     "triage_short"])
+    assist_cmd.add_argument("--text", default=None)
+    assist_cmd.add_argument("--file", default=None)
+    assist_cmd.add_argument("--source", default=None,
+                            help="citation_check: source text")
+    assist_cmd.add_argument("--quote", default=None,
+                            help="citation_check: quote to verify")
+    assist_cmd.add_argument("--dry-run", action="store_true",
+                            help="route only, call no model")
+    assist_cmd.add_argument("--routing-config", default=None)
+    assist_cmd.add_argument("--budget-tokens", type=int, default=None)
+    assist_cmd.add_argument("--budget-cost", type=float, default=None)
+    assist_cmd.add_argument("--organism-home", default=None)
+    cache_cmd = sub.add_parser(
+        "cache", help="Local content-hash cache: stats or clear")
+    cache_sub = cache_cmd.add_subparsers(dest="action", required=True)
+    cache_stats = cache_sub.add_parser("stats")
+    cache_stats.add_argument("--organism-home", default=None)
+    cache_clear = cache_sub.add_parser("clear")
+    cache_clear.add_argument("--namespace", default=None)
+    cache_clear.add_argument("--organism-home", default=None)
+    cache_cmd.add_argument("--organism-home", default=None)
+    ingest_cmd = sub.add_parser(
+        "ingest", help="Ingest a folder (text+image+audio) into a "
+                       "local auditable context bundle, no model call")
+    ingest_cmd.add_argument("path", help="folder (or file) to ingest")
+    ingest_cmd.add_argument("--out", default=None,
+                            help="bundle directory (default: "
+                                 "<folder>-neugi-bundle next to it)")
+    ingest_cmd.add_argument("--max-files", type=int, default=2000,
+                            help="max files scanned into the "
+                                 "bundle (default 2000)")
+    ingest_cmd.add_argument("--max-chars", type=int,
+                            default=DEFAULT_MAX_CONTEXT_CHARS,
+                            help="max text chars in the bundle "
+                                 "(default 12000000); text files "
+                                 "over the remaining budget are "
+                                 "quarantined whole, not truncated")
+    ingest_cmd.add_argument("--context-list", default=None,
+                            help="also write a context list file "
+                                 "(one repo-relative text path "
+                                 "per line) for fix --context-file")
+    demo_cmd = sub.add_parser(
+        "demo", help="MOCK demo: offline fault injection with "
+                     "a fake planner (no key, no model called, "
+                     "not a model score)")
+    doctor_cmd = sub.add_parser(
+        "doctor", help="Plain-language health check of your install")
+    doctor_cmd.add_argument("--config", default=None)
+    init_cmd = sub.add_parser(
+        "init", help="Write a simple starter config file")
+    init_cmd.add_argument("--out", default="neugi-mothership.json")
+    scan_cmd = sub.add_parser(
+        "scan", help="Scan a repo for prompt-injection content "
+                     "without calling any model")
+    scan_cmd.add_argument("--repo", required=True,
+                          help="path to your git repo")
+    scan_cmd.add_argument("--max-context-files", type=int,
+                          default=None,
+                          help="max files scanned (default 2000)")
+    scan_cmd.add_argument("--max-context-chars", type=int,
+                          default=None,
+                          help="max chars scanned (default "
+                               "12000000); skipped files are "
+                               "reported, never silent")
+    scan_cmd.add_argument("--fail-on-findings", action="store_true",
+                          help="exit 1 when anything is flagged "
+                               "(for CI)")
+    def organism_parser(name, help_text):
+        cmd = sub.add_parser(name, help=help_text)
+        cmd.add_argument("--organism-home", default=None)
+        return cmd
+
+    memory_cmd = organism_parser(
+        "memory", "Proof-carrying persistent memory: view, search, "
+                  "audit, delete")
+    memory_sub = memory_cmd.add_subparsers(dest="action",
+                                           required=True)
+    m_add = memory_sub.add_parser("add")
+    m_add.add_argument("--claim", required=True)
+    m_add.add_argument("--kind", default="fact",
+                       choices=["decision", "fact", "preference",
+                                "lesson", "task"])
+    m_add.add_argument("--session", required=True)
+    m_add.add_argument("--source-file", required=True,
+                       help="file the quote must appear in verbatim")
+    m_add.add_argument("--quote", required=True,
+                       help="verbatim quote from --source-file")
+    m_add.add_argument("--supersedes", default=None)
+    m_pin = memory_sub.add_parser(
+        "pin-source",
+        help="pin a source file's exact hash so quotes from it "
+             "can be stored (your explicit human act)")
+    m_pin.add_argument("--source-file", required=True)
+    m_pin.add_argument("--by", required=True,
+                       help="your name, recorded with the pin")
+    m_list = memory_sub.add_parser("list")
+    m_list.add_argument("--status", default=None)
+    m_search = memory_sub.add_parser("search")
+    m_search.add_argument("query")
+    m_search.add_argument("--all", action="store_true",
+                          help="include superseded/archived")
+    m_show = memory_sub.add_parser("show")
+    m_show.add_argument("id")
+    memory_sub.add_parser("audit")
+    m_delete = memory_sub.add_parser(
+        "delete",
+        help="delete one memory (your name is recorded in "
+             "the audit tombstone)")
+    m_delete.add_argument("id")
+    m_delete.add_argument(
+        "--by", default=None,
+        help="your name; required, recorded with the "
+             "deletion")
+    memory_sub.add_parser("archive-decayed")
+    m_export = memory_sub.add_parser("export")
+    m_export.add_argument("--out", required=True)
+    m_export.add_argument("--format", choices=["json", "ui"],
+                          default="json")
+
+    skill_cmd = organism_parser(
+        "skill", "Self-authored skills: quarantine, promotion, "
+                 "demotion, evolution log")
+    skill_sub = skill_cmd.add_subparsers(dest="action", required=True)
+    skill_sub.add_parser("list")
+    s_show = skill_sub.add_parser("show")
+    s_show.add_argument("name")
+    s_show.add_argument("--allow-quarantine", action="store_true")
+    s_propose = skill_sub.add_parser("propose")
+    s_propose.add_argument("--from-learning", required=True,
+                           help="learning.json from a verified run")
+    s_propose.add_argument("--session", required=True)
+    s_propose.add_argument("--name", default=None)
+    s_record = skill_sub.add_parser("record")
+    s_record.add_argument("name")
+    s_record.add_argument("--session", required=True)
+    s_record.add_argument("--evidence", default=None)
+    outcome = s_record.add_mutually_exclusive_group(required=True)
+    outcome.add_argument("--success", action="store_true")
+    outcome.add_argument("--failure", dest="success",
+                         action="store_false")
+    skill_sub.add_parser("log")
+
+    session_cmd = organism_parser(
+        "session", "Persistent sessions: list, resume, fork")
+    session_sub = session_cmd.add_subparsers(dest="action",
+                                             required=True)
+    session_sub.add_parser("list")
+    ses_new = session_sub.add_parser("new")
+    ses_new.add_argument("--workspace", required=True)
+    ses_new.add_argument("--task", required=True)
+    ses_resume = session_sub.add_parser("resume")
+    ses_resume.add_argument("id")
+    ses_fork = session_sub.add_parser("fork")
+    ses_fork.add_argument("id")
+    ses_fork.add_argument("--at-event", type=int, default=None)
+
+    evolve_cmd = organism_parser(
+        "evolve", "Organism heartbeat and evolution log")
+    evolve_sub = evolve_cmd.add_subparsers(dest="action",
+                                           required=True)
+    evolve_sub.add_parser("heartbeat")
+    evolve_sub.add_parser("log")
+
+
+    claims_cmd = organism_parser(
+        "claims", "Temporal claim graph: active/contested, as-of")
+    claims_sub = claims_cmd.add_subparsers(dest="action", required=True)
+    claims_sub.add_parser("list")
+    claims_sub.add_parser("contested")
+    c_asof = claims_sub.add_parser("as-of")
+    c_asof.add_argument("--valid-at", type=float, required=True,
+                        help="epoch seconds")
+    c_asof.add_argument("--learned-by", type=float, default=None,
+                        help="epoch seconds (bi-temporal)")
+    ledger_cmd = organism_parser(
+        "ledger", "Outcome ledger: repeat mistakes, success rates")
+    ledger_cmd.add_subparsers(dest="action", required=True)\
+        .add_parser("report")
+    patterns_cmd = organism_parser(
+        "patterns", "personal-agent-pattern stores: status, grants, threads, "
+                    "goals, decisions, jobs, artifacts")
+    patterns_sub = patterns_cmd.add_subparsers(dest="action",
+                                               required=True)
+    for _action in ("status", "demo", "connectors", "threads", "goals",
+                    "decisions", "jobs", "artifacts"):
+        _p = patterns_sub.add_parser(_action)
+        if _action == "status":
+            _p.add_argument("--json", action="store_true",
+                            help="machine-readable status")
+    for _name, _help in (
+            ("coding", "Coding harness: status and a safe demo"),
+            ("proactive", "Proactive engine: status and a safe demo"),
+            ("domains", "Neighbouring domains: status and a safe "
+                        "demo"),
+            ("evolution", "Evolving organism: status and a seeded "
+                          "demo")):
+        _cmd = sub.add_parser(_name, help=_help)
+        _sub = _cmd.add_subparsers(dest="action", required=True)
+        for _action, _ahelp in (
+                ("status", "What is real, what is a labelled seam"),
+                ("demo", "Safe offline demo; touches nothing of "
+                         "yours")):
+            _p = _sub.add_parser(_action, help=_ahelp)
+            _p.add_argument("--json", action="store_true",
+                            help="machine-readable output")
+
+
+    mcp_cmd = sub.add_parser(
+        "mcp", help="MCP client/server/scaffold layer")
+    mcp_sub = mcp_cmd.add_subparsers(dest="action", required=True)
+    mcp_sub.add_parser("status")
+    _serve = mcp_sub.add_parser(
+        "serve-evidence",
+        help="Serve read-only evidence over MCP stdio")
+    _serve.add_argument("--claims", default=None)
+    _serve.add_argument("--memory", default=None)
+    _serve.add_argument("--ledger", default=None)
+    _serve_http = mcp_sub.add_parser(
+        "serve-evidence-http",
+        help="Serve read-only evidence over MCP HTTP, "
+             "loopback only (127.0.0.1, no --host flag)")
+    _serve_http.add_argument("--claims", default=None)
+    _serve_http.add_argument("--memory", default=None)
+    _serve_http.add_argument("--ledger", default=None)
+    _serve_http.add_argument("--port", type=int, default=8767)
+    _serve_http.add_argument(
+        "--auth-token-env", default=None,
+        help="env var holding a bearer token clients must "
+             "present (value never printed; unset env var "
+             "refuses to start)")
+    _serve_http.add_argument("--seconds", type=float,
+                             default=None,
+                             help="stop after N seconds "
+                                  "(testing)")
+    _scaffold = mcp_sub.add_parser(
+        "scaffold", help="Generate a quarantined MCP server")
+    _scaffold.add_argument("--spec", required=True,
+                           help="JSON spec file")
+    _scaffold.add_argument("--out", required=True)
+    _promote = mcp_sub.add_parser(
+        "promote", help="Promote a scaffold (human gate)")
+    _promote.add_argument("--dir", required=True)
+    _promote.add_argument("--by", required=True)
+    _promote.add_argument("--manifest-sha256", required=True,
+                          help="manifest hash pinned at generation")
+    wiring_cmd = sub.add_parser(
+        "wiring", help="Gateway/connector/MCP-OAuth wiring seams")
+    wiring_sub = wiring_cmd.add_subparsers(dest="action",
+                                           required=True)
+    wiring_sub.add_parser("status")
+    _gw = wiring_sub.add_parser(
+        "gateway-serve",
+        help="Serve the loopback webhook receiver")
+    _gw.add_argument("--secrets-file", required=True,
+                     help="mode-0600 JSON {channel: secret}")
+    _gw.add_argument("--allowlist-file", default=None,
+                     help="JSON {channel: {user_id: {name, scopes}}}")
+    _gw.add_argument("--port", type=int, default=8765)
+    _gw.add_argument("--seconds", type=float, default=None,
+                     help="stop after N seconds (testing)")
+    _cc = wiring_sub.add_parser(
+        "connector-call",
+        help="Call one quarantine-tested connector operation")
+    _cc.add_argument("--connector", required=True)
+    _cc.add_argument("--operation", required=True)
+    _cc.add_argument("--params", default=None, help="JSON object")
+    _cc.add_argument("--query", default=None, help="JSON object")
+    _cc.add_argument("--body", default=None, help="JSON body")
+    _oa = wiring_sub.add_parser(
+        "mcp-oauth-url",
+        help="Print an MCP OAuth authorization URL (PKCE)")
+    _oa.add_argument("--issuer", required=True)
+    _oa.add_argument("--client-id", required=True)
+    _oa.add_argument("--redirect-uri", required=True)
+    _oa.add_argument("--resource", required=True)
+    _oc = wiring_sub.add_parser(
+        "mcp-oauth-complete",
+        help="Finish MCP OAuth with the redirect code/state")
+    _oc.add_argument("--issuer", required=True)
+    _oc.add_argument("--client-id", required=True)
+    _oc.add_argument("--redirect-uri", required=True)
+    _oc.add_argument("--resource", required=True)
+    _oc.add_argument("--code", required=True)
+    _oc.add_argument("--state", required=True)
+    _oc.add_argument("--iss", default=None)
+    snap_cmd = sub.add_parser(
+        "snap", help="Snap decision reflexes (advisory; "
+                     "deterministic gates stay)")
+    snap_sub = snap_cmd.add_subparsers(dest="action", required=True)
+    snap_sub.add_parser("status")
+    for _action, _help in (
+            ("route", "Route a task (Snap may only escalate)"),
+            ("risk", "Score approval risk (never opens the gate)"),
+            ("triage", "Triage one heartbeat delta report")):
+        _cmd = snap_sub.add_parser(_action, help=_help)
+        _cmd.add_argument("--text", default="")
+        _cmd.add_argument("--live", action="store_true",
+                          help="call Snap (default: offline "
+                               "deterministic fallback)")
+        _cmd.add_argument("--key-file", default=None)
+        if _action == "route":
+            _cmd.add_argument("--kind", default="classify")
+            _cmd.add_argument("--role", default=None)
+    budget_cmd = sub.add_parser(
+        "budget", help="Evidence-pinned context packing of a run")
+    budget_cmd.add_argument("--run-dir", required=True)
+    audit_cmd = sub.add_parser(
+        "decision-audit", aliases=["audit-decision"],
+        help="Time-travel audit of a past decision: was it "
+             "justified by what was known then?",
+        description="Counterfactual replay / hindsight audit "
+                    "(offline, deterministic, no model call). "
+                    "Reads one JSON bundle: {\"facts\": [...], "
+                    "\"policy\": {\"version\": ..., \"rules\": "
+                    "[...]}, \"decision_at\": <epoch>, optional "
+                    "\"audit_at\", \"recorded_verdict\", "
+                    "\"pinned\" (human-stamped corpus root), "
+                    "\"interventions\", \"ledger_entries\", "
+                    "\"capsule\", \"label\", \"data_kind\": "
+                    "planted/recorded/real/synthetic}. Bundle "
+                    "inputs are unauthenticated: without a "
+                    "verified capsule every audit is labelled "
+                    "self-consistent only and unproven, and a "
+                    "pin without a verified human stamp is "
+                    "refused (a bundle cannot pin itself). A "
+                    "deny/escalate verdict is a successful audit "
+                    "(exit 0); broken input exits 2.",
+        epilog="Start here:  neugi-mothership decision-audit "
+               "example --out decision.json\n"
+               "Then:        neugi-mothership decision-audit "
+               "hindsight --input decision.json\n"
+               "JSON report: add --json, or save with "
+               "--out report.json\n"
+               "Check later: neugi-mothership decision-audit "
+               "verify-report --input report.json "
+               "(self-consistent only)\n"
+               "Provenance:  stamp-pin (human) -> seal-capsule "
+               "at decision time (--ledger) -> audit with the "
+               "capsule in the bundle",
+        formatter_class=argparse.RawDescriptionHelpFormatter)
+    audit_sub = audit_cmd.add_subparsers(dest="action",
+                                         required=True)
+    for _action, _help in (
+            ("replay", "Replay the decision with only the facts "
+                       "known and valid then"),
+            ("pivotal", "Which single facts flip the verdict if "
+                        "removed?"),
+            ("counterfactual", "What if a fact, threshold or the "
+                               "decision time had been different?"),
+            ("hindsight", "Full audit: justified then? Did later "
+                          "facts leak into the judgement?"),
+            ("verify-report", "Check a saved report hash "
+                              "(self-consistent only, unkeyed)"),
+            ("stamp-pin", "Human operator: stamp the bundle pin "
+                          "with your authority (bundle data "
+                          "cannot pin itself)"),
+            ("seal-capsule", "Seal the ex-ante Decision "
+                             "Provenance Capsule and anchor it "
+                             "in the ledger"),
+            ("verify-capsule", "Verify the bundle capsule "
+                               "against its inputs and ledger "
+                               "anchor"),
+            ("example", "Print a planted example bundle to "
+                        "start from")):
+        _aliases = ["what-if"] if _action == "counterfactual" \
+            else []
+        _cmd = audit_sub.add_parser(_action, aliases=_aliases,
+                                    help=_help)
+        if _action != "example":
+            _cmd.add_argument(
+                "--input", required=True,
+                help="JSON bundle file, or - for stdin")
+        _cmd.add_argument(
+            "--json", action="store_true",
+            help="print the bare JSON report (errors become "
+                 "JSON too)")
+        _cmd.add_argument(
+            "--out", default=None,
+            help="also write the JSON report to this file "
+                 "(never overwrites)")
+        if _action in ("replay", "pivotal", "counterfactual",
+                       "hindsight"):
+            _cmd.add_argument(
+                "--decision-at", type=float, default=None,
+                help="override bundle decision_at (epoch seconds)")
+        if _action in ("replay", "pivotal"):
+            _cmd.add_argument(
+                "--learned-by", type=float, default=None,
+                help="admit facts learned by this time instead "
+                     "of decision time (ex-post replay)")
+        if _action == "pivotal":
+            _cmd.add_argument(
+                "--max-ablations", type=int, default=None,
+                help="cap on eligible facts to ablate "
+                     "(default 1000; raising is deliberate)")
+        if _action == "hindsight":
+            _cmd.add_argument(
+                "--audit-at", type=float, default=None,
+                help="override bundle audit_at (epoch seconds)")
+            _cmd.add_argument(
+                "--recorded-verdict", default=None,
+                choices=["allow", "deny", "escalate"],
+                help="verdict recorded at decision time, judged "
+                     "against ex-ante replay only")
+        if _action in ("replay", "pivotal", "counterfactual",
+                       "hindsight", "verify-capsule",
+                       "seal-capsule"):
+            _cmd.add_argument(
+                "--ledger", default=None,
+                help="hash-chained ledger JSONL: capsule anchor "
+                     "source (seal-capsule appends to it); "
+                     "overrides bundle ledger_entries")
+        if _action == "stamp-pin":
+            _cmd.add_argument(
+                "--confirm-human-pin", action="store_true",
+                help="you, the human operator, vouch for this "
+                     "corpus root (required; bundle data alone "
+                     "can never pin)")
+        if _action == "seal-capsule":
+            _cmd.add_argument(
+                "--sealed-at", type=float, default=None,
+                help="sealing time (epoch seconds; default now; "
+                     "must be within 1h after decision_at for "
+                     "ex-ante)")
+            _cmd.add_argument(
+                "--allow-late", action="store_true",
+                help="seal a late commitment labelled not "
+                     "ex-ante (never proven)")
+
+
+
+    for _name, _help in (
+            ("hybrid", "Hybrid Plan/Build/Discuss core session"),
+            ("tui", "Terminal UI on the same core session"),
+            ("browser", "Browser-use gate (provider honest label)")):
+        _cmd = sub.add_parser(_name, help=_help)
+        _cmd.add_argument("--model", default=None)
+        _cmd.add_argument("--effort", default="default",
+                          choices=("default", "low", "high", "max"))
+        _cmd.add_argument("--mode", default="hybrid",
+                          choices=("plan", "build", "hybrid",
+                                   "discuss"))
+        _cmd.add_argument("--scope", default=None)
+        if _name == "hybrid":
+            _cmd.add_argument("--discuss", default=None,
+                              help="queue a read-only discuss item")
+        if _name == "tui":
+            _cmd.add_argument("--once", action="store_true",
+                              help="render once and exit (testing)")
+        if _name == "browser":
+            _cmd.add_argument("url")
+            _cmd.add_argument("--action", default="navigate")
+
+    app_cmd = sub.add_parser(
+        "app", help="Open the connected local app (loopback UI, "
+                    "settings persist, keys in vault)")
+    app_cmd.add_argument("--home", default=None)
+    app_cmd.add_argument(
+        "--workspace", default=None,
+        help="open this folder in the confined loopback "
+             "editor (editor.html): edit text files inside "
+             "it, allowlisted terminal, Python LSP, "
+             "breakpoint snapshots; not a native IDE")
+    app_cmd.add_argument("--port", type=int, default=8766)
+    app_cmd.add_argument("--seconds", type=float, default=None,
+                         help="stop after N seconds (testing)")
+    settings_cmd = sub.add_parser(
+        "settings", help="Settings, vault keys, connectors "
+                         "(plain language, no JSON editing)")
+    settings_cmd.add_argument("--home", default=None)
+    settings_sub = settings_cmd.add_subparsers(
+        dest="action", required=True)
+    settings_sub.add_parser("list")
+    _set = settings_sub.add_parser("set")
+    _set.add_argument("key")
+    _set.add_argument("value",
+                      help="choice, true/false, or comma list")
+    for _name in ("vault-put", "vault-revoke",
+                  "connector-enable", "connector-revoke"):
+        _p = settings_sub.add_parser(_name)
+        _p.add_argument("name")
+        if _name == "connector-enable":
+            _p.add_argument(
+                "--scopes", default=None,
+                help="comma list of scopes to grant, e.g. "
+                     "read,send (default: read-only; "
+                     "write/send are never granted silently)")
+
+    research_cmd = sub.add_parser(
+        "research", aliases=["websearch"],
+        help="Built-in keyless web search and deep research "
+             "(no account, no key, cited sources)")
+    research_cmd.add_argument("--home", default=None)
+    research_cmd.add_argument(
+        "--allow-fake-ip", action="store_true",
+        help="consent to fake-IP TUN DNS (198.18.0.0/15) on "
+             "this network; TLS identity still verified")
+    research_cmd.add_argument(
+        "--searxng-url", default=None,
+        help="your own SearXNG instance URL (connector); "
+             "public instances are not used")
+    research_sub = research_cmd.add_subparsers(
+        dest="action", required=True)
+    _search = research_sub.add_parser("search")
+    _search.add_argument("query")
+    _search.add_argument("--limit", type=int, default=8)
+    _deep = research_sub.add_parser("deep")
+    _deep.add_argument("query")
+    _deep.add_argument("--subquestion", action="append",
+                       default=[])
+    _deep.add_argument("--max-sources", type=int, default=6)
+    args = parser.parse_args()
+    if args.command == "memory":
+        return cmd_memory(args)
+    if args.command == "skill":
+        return cmd_skill(args)
+    if args.command == "session":
+        return cmd_session(args)
+    if args.command == "evolve":
+        return cmd_evolve(args)
+    if args.command == "claims":
+        return cmd_claims(args)
+    if args.command == "ledger":
+        return cmd_ledger(args)
+    if args.command == "mcp":
+        return cmd_mcp(args)
+    if args.command == "wiring":
+        return cmd_wiring(args)
+    if args.command == "snap":
+        return cmd_snap(args)
+    if args.command == "budget":
+        return cmd_budget(args)
+    if args.command in ("decision-audit", "audit-decision"):
+        return cmd_decision_audit(args)
+    if args.command == "patterns":
+        return cmd_patterns(args)
+    if args.command == "coding":
+        return cmd_coding(args)
+    if args.command == "proactive":
+        return cmd_proactive(args)
+    if args.command == "domains":
+        return cmd_domains(args)
+    if args.command == "evolution":
+        return cmd_evolution(args)
+    if args.command == "ingest":
+        return cmd_ingest(args)
+    if args.command in ("hybrid", "tui", "browser"):
+        return cmd_massive(args)
+    if args.command == "app":
+        return cmd_app(args)
+    if args.command == "settings":
+        return cmd_settings(args)
+    if args.command in ("research", "websearch"):
+        return cmd_research(args)
+    if args.command == "demo":
+        import demo as _demo
+        return _demo.main()
+    if args.command == "doctor":
+        return cmd_doctor(args)
+    if args.command == "init":
+        return cmd_init(args)
+    if args.command == "scan":
+        repo = pathlib.Path(args.repo).expanduser()
+        if not repo.is_dir():
+            return _human_fail(
+                f"I cannot scan {repo}: not an existing "
+                "folder. Nothing was scanned, so this is not "
+                "a clean result.",
+                "pass --repo <your project folder>")
+        repo = repo.resolve()
+        _mf = getattr(args, "max_context_files", None) \
+            or DEFAULT_MAX_CONTEXT_FILES
+        _mc = getattr(args, "max_context_chars", None) \
+            or DEFAULT_MAX_CONTEXT_CHARS
+        if _mf <= 0 or _mc <= 0:
+            return _human_fail(
+                "--max-context-files/--max-context-chars "
+                "must be positive; nothing was scanned.",
+                "e.g. scan --repo . --max-context-chars "
+                "12000000")
+        files = ingest_repo(repo, max_files=_mf, max_chars=_mc)
+        if not files:
+            say("Security scan: no readable text files found "
+                f"in {repo}; nothing was scanned, so this is "
+                "not a clean result.")
+            return 2
+        scan = defense.scan_files(files)
+        for line in defense.human_report(scan):
+            say(line)
+        for finding in scan["findings"]:
+            say(f"  {finding['position']} "
+                f"[{finding['modality']}] "
+                f"{','.join(finding['categories'])}: "
+                f"{finding['excerpt']}")
+        config_files = defense.workspace_trust_scan(repo)
+        if config_files:
+            say("Agent config files (code, not data; trust gate "
+                "applies): " + ", ".join(
+                    c["path"] for c in config_files))
+        return 1 if (args.fail_on_findings
+                     and scan["findings"]) else 0
+    if args.command == "models":
+        return cmd_models(args)
+    if args.command == "route":
+        return cmd_route(args)
+    if args.command == "assist":
+        return cmd_assist(args)
+    if args.command == "cache":
+        return cmd_cache(args)
+    if args.command == "fix":
+        if not args.task and not args.task_file:
+            parser.error("fix needs --task or --task-file")
+        try:
+            return cmd_fix(args)
+        except git_executor.GitExecutorError as exc:
+            msg = str(exc)
+            if "already exists; refusing to reuse" in msg:
+                branch = msg.split("branch ", 1)[-1].split(
+                    " already exists")[0]
+                hint = (f"pass --branch <new-name> to run fix "
+                        f"again on a fresh work branch, or "
+                        f"delete/rename the old branch first "
+                        f"(git branch -D {branch}) once you have "
+                        f"reviewed its changes. You may currently "
+                        f"be checked out on {branch}; return with "
+                        f"git checkout <your-original-branch>.")
+            elif "outside the repository" in msg:
+                hint = ("put --export outside the repository, "
+                        "e.g. --export ../first-run-export")
+            else:
+                hint = ("check --repo points at a git repository "
+                        "and the working tree is clean")
+            return _human_fail(msg + ".", hint)
+    return 2
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except BrokenPipeError:
+        # e.g. `neugi-mothership --help | head`: the reader
+        # closed the pipe; that is not a crash or a traceback.
+        try:
+            sys.stdout.close()
+        except Exception:
+            pass
+        sys.exit(141)

@@ -1,4 +1,10 @@
 __pycache__/
+workspace/
+hybrid-workspace/
+workspace-hard/
+STEP-LOG.md
+workspace-hard-hybrid/
+workspace-multimodal/
 *.pyc
 .DS_Store
 .env

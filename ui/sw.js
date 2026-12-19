@@ -1,0 +1,129 @@
+/* NeuGI MotherShip PWA shell cache (offline app shell only).
+ *
+ * Allowlist only (C-09): the fetch handler intercepts exactly the
+ * shell paths below, same-origin GET, no Authorization header.
+ * Everything else — /api/, gateway, any future live endpoint —
+ * goes straight to the network and is never cached. Responses
+ * with Cache-Control: no-store/private are never stored either.
+ *
+ * Shell files (HTML, JS data, CSS, manifest) are network-first so
+ * a page and its data.js can never skew versions within one load;
+ * the cache is only the offline fallback. Images/icons are
+ * stale-while-revalidate. Install caches each shell file
+ * individually, so one missing file cannot fail the whole install.
+ */
+const CACHE = "neugi-mothership-shell-16";
+const SHELL = [
+  "./app.html", "./index.html", "./feed.html", "./workspace.html",
+  "./inspector.html", "./v050.html", "./memory.html",
+  "./meter.html", "./styles.css", "./app.js", "./data.js",
+  "./inspector-data.js", "./v050-data.js", "./memory-data.js",
+  "./meter-data.js", "./manifest.webmanifest",
+  "./assets/mothership-header-64.png",
+  "./assets/mothership-header-96.png",
+  "./assets/mothership-header-dot-pixel.webm",
+  "./neugi-mothership-icon-192.png",
+  "./neugi-mothership-icon-512.png",
+  "./favicon.ico",
+  "./neugi-mothership-icon-16.png",
+  "./neugi-mothership-icon-32.png",
+  "./neugi-mothership-icon-180.png",
+  "./images/IMG-01.png", "./images/IMG-02.png",
+  "./images/IMG-03.png", "./images/IMG-04.png",
+  "./images/IMG-05.png", "./images/IMG-06.png",
+  "./images/IMG-07.png", "./images/IMG-08.png",
+];
+const SHELL_PATHS = new Set(SHELL.map(
+  (p) => new URL(p, self.location.href).pathname));
+const OFFLINE_FALLBACK = "./app.html";
+
+self.addEventListener("install", (event) => {
+  event.waitUntil(caches.open(CACHE).then((cache) =>
+    // cache:"reload" (v0.6.7 lane B): a plain cache.add may be
+    // satisfied from the HTTP cache, seeding the offline shell
+    // with a stale page/data pair at install time.
+    Promise.allSettled(SHELL.map((url) =>
+      cache.add(new Request(url, {cache: "reload"})))))
+    .then(() => self.skipWaiting()));
+});
+self.addEventListener("activate", (event) => {
+  event.waitUntil(caches.keys().then((keys) => Promise.all(
+    keys.filter((k) => k.startsWith("neugi-mothership-")
+      && k !== CACHE).map((k) => caches.delete(k))))
+    .then(() => self.clients.claim()));
+});
+
+function cacheable(response) {
+  if (!response || !response.ok) return false;
+  const control = (response.headers.get("Cache-Control") || "")
+    .toLowerCase();
+  // v0.6.4 lane B: a Set-Cookie (personalized) shell response
+  // or Vary:* must never be stored and replayed offline.
+  if (response.headers.get("Set-Cookie")) return false;
+  const vary = (response.headers.get("Vary") || "").trim();
+  if (vary === "*") return false;
+  return !control.includes("no-store")
+    && !control.includes("private");
+}
+
+// One cache entry per shell path: query variants (?x=1, ?x=2...)
+// must not mint unbounded cache entries (v0.6.4 lane B).
+function cacheKey(request) {
+  const url = new URL(request.url);
+  return url.origin + url.pathname;
+}
+
+function isImage(url) {
+  return /\.(png|webp|ico|jpg|jpeg|gif|svg)$/.test(url.pathname);
+}
+
+async function networkFirst(request) {
+  const cache = await caches.open(CACHE);
+  try {
+    const fresh = await fetch(request, {cache: "no-cache"});
+    if (cacheable(fresh)) {
+      await cache.put(cacheKey(request), fresh.clone());
+    }
+    return fresh;
+  } catch (error) {
+    const hit = await cache.match(cacheKey(request));
+    if (hit) return hit;
+    if (request.mode === "navigate") {
+      const fallback = await cache.match(OFFLINE_FALLBACK);
+      if (fallback) return fallback;
+    }
+    throw error;
+  }
+}
+
+async function staleWhileRevalidate(request, event) {
+  const cache = await caches.open(CACHE);
+  const hit = await cache.match(cacheKey(request));
+  const refresh = fetch(request, {cache: "no-cache"}).then(async (fresh) => {
+    if (cacheable(fresh)) {
+      await cache.put(cacheKey(request), fresh.clone());
+    }
+    return fresh;
+  }).catch(() => hit);
+  if (hit) {
+    event.waitUntil(refresh);
+    return hit;
+  }
+  return refresh;
+}
+
+self.addEventListener("fetch", (event) => {
+  const request = event.request;
+  if (request.method !== "GET") return;
+  if (request.headers.has("Authorization")) return;
+  const url = new URL(request.url);
+  if (url.origin !== self.location.origin) return;
+  // Allowlist: only exact shell paths are ever intercepted or
+  // cached. API/live/private same-origin traffic is untouched.
+  if (!SHELL_PATHS.has(url.pathname)) return;
+  if (isImage(url)) {
+    event.respondWith(staleWhileRevalidate(request, event));
+  } else {
+    event.respondWith(networkFirst(request));
+  }
+});

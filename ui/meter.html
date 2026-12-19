@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<link rel="icon" href="favicon.ico" sizes="any">
+<link rel="icon" type="image/png" sizes="32x32" href="neugi-mothership-icon-32.png">
+<link rel="icon" type="image/png" sizes="16x16" href="neugi-mothership-icon-16.png">
+<link rel="apple-touch-icon" sizes="180x180" href="neugi-mothership-icon-180.png">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#ff7a1a">
+
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-nrzxDnHz6xM/2/jMMLnxcq4Igpj1vRnLib7VRGQVECY='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NeuGI MotherShip, Routing &amp; Meter</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to main content</a>
+<header class="wrap page-head">
+  <div class="brand"><img class="header-logo" src="assets/mothership-header-64.png" srcset="assets/mothership-header-64.png 521w, assets/mothership-header-96.png 781w" sizes="(max-width:759px) 225px, 260px" alt="MotherShip" width="521" height="64" decoding="async"><div><h1 class="sr-only">NeuGI MotherShip</h1>
+  <p class="subtitle">a proof-carrying mothership powered by SubQ Savant + Snap reflex · v0.9.3</p></div></div>
+  <details class="intro"><summary>How metering works</summary>
+  <p>Every model call is metered per role and per provider: tokens,
+     cost (only when known, never invented), latency, prompt-cache
+     tokens when the provider reports them, and local cache hits.
+     Small read-only helper tasks may route to a free small model;
+     the four core roles and giant tasks always stay on Savant in one
+     giant context, never split or truncated. Data below is the
+     recorded Stage 5 routing benchmark
+     (<code>results/routing-bench-2026-12-13/</code>); your own runs
+     export the same shape to <code>meter.json</code>.</p></details>
+  <nav class="site-nav" aria-label="MotherShip surfaces"><a href="index.html">Overview</a><a href="app.html">App</a><a href="feed.html">Feed</a><a href="workspace.html">Workspace IDE</a><a href="inspector.html">Evidence inspector</a><a href="memory.html">Memory</a><a href="meter.html" aria-current="page">Meter</a><a href="v050.html">Measured leaps</a></nav>
+</header>
+<main class="wrap" id="main" tabindex="-1">
+  <h2>Routing &amp; meter</h2>
+  <p><span class="eyebrow-demo">Recorded benchmark data, not a live bill</span></p>
+  <section id="summary" aria-live="polite" aria-label="Meter summary"></section>
+  <section id="roles" aria-live="polite" aria-label="Per role and provider"></section>
+  <section id="calls" aria-live="polite" aria-label="Calls"></section>
+  <section id="cache" aria-live="polite" aria-label="Cache"></section>
+</main>
+<footer class="wrap site-footer">
+  <p>NeuGI MotherShip v0.9.3, the model proposes, deterministic code disposes.</p>
+</footer>
+<noscript><p class="wrap label-note">This meter needs JavaScript to show the recorded calls. Nothing is sent anywhere.</p></noscript>
+<script src="meter-data.js"></script>
+<script>
+(function () {
+  var data = window.NEUGI_METER || {totals: {}, calls: [], cache: {}};
+  function el(tag, text) {
+    var node = document.createElement(tag);
+    node.textContent = text;
+    return node;
+  }
+  function fmt(bucket) {
+    if (!bucket) return "no calls recorded";
+    var tokens = bucket.total_tokens != null
+      ? bucket.total_tokens.toLocaleString("en-US") + " tokens"
+      : "tokens unknown";
+    var cost = typeof bucket.cost_usd === "number"
+      ? "$" + bucket.cost_usd.toFixed(4) : "cost unknown (never invented)";
+    var latency = bucket.latency_s != null ? bucket.latency_s + "s" : "?s";
+    var cached = bucket.cached_prompt_tokens
+      ? ", " + bucket.cached_prompt_tokens.toLocaleString("en-US") +
+        " prompt-cached tokens" : "";
+    var hits = bucket.cache_hits
+      ? ", " + bucket.cache_hits + " local cache hit(s)" : "";
+    return bucket.calls + " call(s), " + tokens + ", " + cost + ", " +
+      latency + cached + hits;
+  }
+  var totals = data.totals || {};
+  var summary = document.getElementById("summary");
+  summary.appendChild(el("h2", "Run meter"));
+  summary.appendChild(el("p", "Overall: " + fmt(totals.overall)));
+  (data.warnings || []).forEach(function (warning) {
+    summary.appendChild(el("p", warning));
+  });
+  var roles = document.getElementById("roles");
+  roles.appendChild(el("h2", "By role / provider"));
+  Object.keys(totals.by_role || {}).forEach(function (role) {
+    roles.appendChild(el("p", "role " + role + ": " +
+      fmt(totals.by_role[role])));
+  });
+  Object.keys(totals.by_provider || {}).forEach(function (provider) {
+    roles.appendChild(el("p", "provider " + provider + ": " +
+      fmt(totals.by_provider[provider])));
+  });
+  var calls = document.getElementById("calls");
+  calls.appendChild(el("h2", "Calls"));
+  (data.calls || []).forEach(function (call) {
+    calls.appendChild(el("p",
+      call.role + " · " + (call.kind || "") + " · " + call.provider +
+      "/" + call.model + " · " +
+      (call.total_tokens != null ? call.total_tokens + " tokens"
+                                 : "tokens unknown") +
+      " · " + (call.latency_s != null ? call.latency_s + "s" : "?s") +
+      (call.cache_hit ? " · cache hit (0 tokens)" : "")));
+  });
+  if (!(data.calls || []).length) {
+    calls.appendChild(el("p", "No calls recorded yet."));
+  }
+  var cache = document.getElementById("cache");
+  cache.appendChild(el("h2", "Local content-hash cache"));
+  var c = data.cache || {};
+  cache.appendChild(el("p",
+    (c.hits || 0) + " hit(s), " + (c.misses || 0) + " miss(es)" +
+    (c.hit_rate != null
+      ? ", hit rate " + Math.round(c.hit_rate * 100) + "%" : "")));
+})();
+
+if("serviceWorker" in navigator&&location.protocol!=="file:")navigator.serviceWorker.register("sw.js").catch(function(){});
+</script>
+</body>
+</html>

@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<link rel="icon" href="favicon.ico" sizes="any">
+<link rel="icon" type="image/png" sizes="32x32" href="neugi-mothership-icon-32.png">
+<link rel="icon" type="image/png" sizes="16x16" href="neugi-mothership-icon-16.png">
+<link rel="apple-touch-icon" sizes="180x180" href="neugi-mothership-icon-180.png">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#ff7a1a">
+
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-PvI2mAKTOXLLDGuAmq98lQ/uMY13oKP4IBYPMfLpYEw='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NeuGI MotherShip v0.9.3, measured leaps</title>
+<meta name="description" content="Measured leaps, contested claims, minority reports and the outcome ledger from recorded MotherShip runs.">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to main content</a>
+<header class="wrap page-head">
+  <div class="brand"><img class="header-logo" src="assets/mothership-header-64.png" srcset="assets/mothership-header-64.png 521w, assets/mothership-header-96.png 781w" sizes="(max-width:759px) 225px, 260px" alt="MotherShip" width="521" height="64" decoding="async"><div><h1 class="sr-only">NeuGI MotherShip <span id="version"></span></h1>
+  <p class="subtitle">a proof-carrying mothership powered by SubQ Savant + Snap reflex · v0.9.3</p></div></div>
+  <nav class="site-nav" aria-label="MotherShip surfaces"><a href="index.html">Overview</a><a href="app.html">App</a><a href="feed.html">Feed</a><a href="workspace.html">Workspace IDE</a><a href="inspector.html">Evidence inspector</a><a href="memory.html">Memory</a><a href="meter.html">Meter</a><a href="v050.html" aria-current="page">Measured leaps</a></nav>
+</header>
+<main class="wrap" id="main" tabindex="-1">
+  <h2>Measured leaps</h2>
+  <p><span class="eyebrow-demo">Recorded run data, labels travel with every number</span></p>
+  <p id="kind"></p>
+  <section id="gates" aria-label="Measured gates"></section>
+  <section id="surfaces" aria-label="Contested, minority and ledger surfaces">
+    <h2>Contested claims <span id="contested-meta"></span></h2>
+    <div id="contested">Loading contested status…</div>
+    <h2>Minority reports (never collapsed)</h2>
+    <div id="minority">Loading minority reports…</div>
+    <h2>Outcome ledger <span id="ledger-meta"></span></h2>
+    <div id="ledger">Loading outcome ledger…</div>
+    <p>Surfaces from the UI handoff, filled from the
+    recorded core run by <code>build_v050_ui.py</code>. Missing fields
+    render as unknown, nothing is inferred, demo rows never leak
+    into recorded data. The ledger check verifies sequence ordering
+    only; it does not prove who wrote an entry.</p>
+  </section>
+  <section id="patterns" aria-label="personal-agent product patterns">
+    <h2>personal-agent product patterns</h2>
+    <p>Patterns adopted, implementations original, permission gate +
+    proof-carrying core. Implemented: scoped connector grants
+    (default-deny), curated persistent memory, scheduled delta-only
+    heartbeat, per-topic threads, artifact registry, goals/tracking,
+    tap-to-decide options, background handoff queue, personal feed,
+    ideas, spaces registry, voice-note transcripts, paired-device
+    registry, and the always-ask wallet gate. Still seams, honestly:
+    live space runtime, voice provider/call transport, device
+    transport, and payment execution, registries and gates are
+    implemented, no live provider is connected.
+    Detail: PRODUCT-PATTERNS.md; CLI: <code>neugi-mothership patterns
+    status</code>.</p>
+  </section>
+</main>
+<footer class="wrap site-footer">
+  <p>NeuGI MotherShip v0.9.3, the model proposes, deterministic code disposes.</p>
+</footer>
+<noscript><p class="wrap label-note">This page needs JavaScript to show the recorded gates. Nothing is sent anywhere.</p></noscript>
+<script src="v050-data.js"></script>
+<script>
+(function () {
+  var data = window.V050_DATA || {gates: {}};
+  if (!data.gates || typeof data.gates !== "object") data.gates = {};
+  document.getElementById("version").textContent =
+    "v" + (data.version || "?");
+  document.getElementById("kind").textContent = data.kind || "";
+  var host = document.getElementById("gates");
+  Object.keys(data.gates).forEach(function (name) {
+    var gate = data.gates[name];
+    var card = document.createElement("article");
+    var title = document.createElement("h3");
+    title.textContent = name.replace(/_/g, " ");
+    card.appendChild(title);
+    var scenario = document.createElement("p");
+    scenario.textContent = gate.scenario || "";
+    card.appendChild(scenario);
+    var list = document.createElement("ul");
+    Object.keys(gate).forEach(function (key) {
+      if (key === "scenario" || key === "runs" ||
+          key === "top_repeat") return;
+      var item = document.createElement("li");
+      item.textContent = key.replace(/_/g, " ") + ": " + gate[key];
+      list.appendChild(item);
+    });
+    card.appendChild(list);
+    host.appendChild(card);
+  });
+
+  // Contested / minority / outcome-ledger surfaces (UI contract,
+  // textContent rendering: artifact text cannot inject markup).
+  var hive = window.MOTHERSHIP_DATA || null;
+  function rows(field) {
+    if (!hive) return null;
+    return Array.isArray(hive[field]) ? hive[field] : null;
+  }
+  function line(host, text) {
+    var div = document.createElement("div");
+    div.textContent = text;
+    host.appendChild(div);
+  }
+  function unknown(host, what) {
+    host.textContent = "";
+    line(host, "unknown, " + what +
+         " not provided in this run. Nothing is inferred.");
+  }
+  var label = hive ? (hive.run_label || "") + " · " +
+                     (hive.data_label || "") : "";
+  var contested = rows("contested"), cHost = document.getElementById("contested");
+  document.getElementById("contested-meta").textContent =
+    contested ? contested.length + " · " + label : "unknown";
+  if (!contested) unknown(cHost, "Contested status");
+  else {
+    cHost.textContent = "";
+    if (!contested.length) line(cHost, "No contested claims in this run.");
+    contested.forEach(function (x) {
+      line(cHost, "contested " + (x.id || "") + ", " + (x.text || ""));
+      (x.positions || []).forEach(function (pos) {
+        line(cHost, "  " + (pos.role || "role") + ": " +
+             (pos.stance || "") + (pos.span ? " “" + pos.span + "”" : ""));
+      });
+    });
+  }
+  var minority = rows("minority_reports"),
+      mHost = document.getElementById("minority");
+  if (!minority) unknown(mHost, "Minority report");
+  else {
+    mHost.textContent = "";
+    if (!minority.length) line(mHost, "No minority report filed in this run.");
+    minority.forEach(function (x) {
+      line(mHost, (x.role || "Minority") + " on " + (x.claim_id || "") +
+           ", " + (x.text || "") +
+           (x.span ? " “" + x.span + "”" : "") +
+           " · preserved verbatim, not merged into consensus");
+    });
+  }
+  var ledger = rows("outcome_ledger"), lHost = document.getElementById("ledger");
+  if (!ledger) {
+    document.getElementById("ledger-meta").textContent = "unknown";
+    unknown(lHost, "Outcome ledger");
+  } else {
+    var ok = true, prev = null;
+    ledger.forEach(function (e) {
+      var n = Number(e && e.seq);
+      if (!isFinite(n) || (prev !== null && n <= prev)) ok = false;
+      prev = n;
+    });
+    document.getElementById("ledger-meta").textContent =
+      ledger.length + " events · seq " +
+      (ledger.length ? (ok ? "monotonic" : "NOT monotonic") : "empty");
+    lHost.textContent = "";
+    if (!ledger.length) line(lHost, "Ledger is empty in this run.");
+    ledger.forEach(function (e) {
+      line(lHost, "#" + (e.seq == null ? "?" : e.seq) + " " +
+           (e.event || "") + " · " + (e.outcome || "unknown") + " · " +
+           (e.claim_id || "") + " · " + (e.at || "") + " · " +
+           (e.label || ""));
+    });
+    line(lHost, "Append-only check (sequence strictly increasing): " +
+         (ledger.length ? (ok ? "pass" :
+           "FAIL, treat this ledger as unverified")
+          : "unknown, no events") +
+         ". Ordering only; not proof of authorship.");
+  }
+})();
+
+if("serviceWorker" in navigator&&location.protocol!=="file:")navigator.serviceWorker.register("sw.js").catch(function(){});
+</script>
+</body>
+</html>

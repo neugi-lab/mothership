@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<link rel="icon" href="favicon.ico" sizes="any">
+<link rel="icon" type="image/png" sizes="32x32" href="neugi-mothership-icon-32.png">
+<link rel="icon" type="image/png" sizes="16x16" href="neugi-mothership-icon-16.png">
+<link rel="apple-touch-icon" sizes="180x180" href="neugi-mothership-icon-180.png">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#ff7a1a">
+
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-jJ4RSePuqyM1iettVfUOm7qhT+aTEQj7MBkMBvRqAwU='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NeuGI MotherShip, a proof-carrying mothership powered by SubQ Savant + Snap reflex</title>
+<meta name="description" content="NeuGI MotherShip demo: four specialist roles share one giant context; shared memory accepts only verbatim-verified evidence. Recorded live run data, no API key needed.">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to main content</a>
+<header class="site-header">
+  <div class="wrap">
+    <p class="eyebrow">Recorded live run · demo data · no API key needed</p>
+    <div class="brand"><img class="header-logo" src="assets/mothership-header-64.png" srcset="assets/mothership-header-64.png 521w, assets/mothership-header-96.png 781w" sizes="(max-width:759px) 225px, 260px" alt="MotherShip" width="521" height="64" decoding="async"><div><h1 class="sr-only">NeuGI MotherShip</h1>
+    <p class="subtitle">a proof-carrying mothership powered by SubQ Savant + Snap reflex · v0.9.3</p></div></div>
+    <p class="lede">Three model roles read the exact same giant
+    context. Shared memory accepts only evidence that deterministic code
+    verifies verbatim. Click any blackboard entry to see its proof.</p>
+    <nav class="main-nav" aria-label="Demo sections">
+      <button type="button" data-view="overview" aria-pressed="true">At a glance</button>
+      <button type="button" data-view="blackboard" aria-pressed="false">Blackboard</button>
+      <button type="button" data-view="consensus" aria-pressed="false">Consensus</button>
+      <button type="button" data-view="executor" aria-pressed="false">Executor diff</button>
+    </nav>
+<nav class="site-nav" aria-label="MotherShip surfaces"><a href="index.html" aria-current="page">Overview</a><a href="app.html">App</a><a href="feed.html">Feed</a><a href="workspace.html">Workspace IDE</a><a href="editor.html">Editor (local files)</a><a href="inspector.html">Evidence inspector</a><a href="memory.html">Memory</a><a href="meter.html">Meter</a><a href="v050.html">Measured leaps</a></nav>
+  </div>
+</header>
+
+<main class="wrap" id="main" tabindex="-1">
+  <section id="view-overview" class="view" aria-labelledby="overview-title">
+    <h2 id="overview-title">The mothership at a glance</h2>
+    <div id="summary-cards" class="cards"></div>
+    <h3>Roles</h3>
+    <p class="hint">Select a role to filter the blackboard to its entries.</p>
+    <div id="role-cards" class="cards roles"></div>
+    <p id="data-label" class="label-note"></p>
+  </section>
+
+  <section id="view-blackboard" class="view" hidden aria-labelledby="blackboard-title">
+    <h2 id="blackboard-title">Proof-carrying blackboard</h2>
+    <p class="hint">Every entry below passed the deterministic verification
+    gate. Select an entry to inspect its exact source citation.</p>
+    <div class="toolbar" role="group" aria-label="Blackboard filters">
+      <button type="button" data-role-filter="all" aria-pressed="true">All roles</button>
+      <button type="button" data-role-filter="planner" aria-pressed="false">Planner</button>
+      <button type="button" data-role-filter="reviewer" aria-pressed="false">Reviewer</button>
+      <button type="button" data-role-filter="critic" aria-pressed="false">Critic</button>
+      <label class="search-label">Search
+        <input id="entry-search" type="search" placeholder="key, value, region…"
+               aria-label="Search blackboard entries">
+      </label>
+    </div>
+    <div class="split">
+      <ul id="entry-list" class="entry-list" aria-label="Blackboard entries"></ul>
+      <article id="entry-detail" class="detail" aria-live="polite"
+               aria-label="Selected entry proof">
+        <p class="hint">Select an entry to see its proof.</p>
+      </article>
+    </div>
+  </section>
+
+  <section id="view-consensus" class="view" hidden aria-labelledby="consensus-title">
+    <h2 id="consensus-title">Consensus state</h2>
+    <p class="hint">A step is final only when planner evidence verifies and
+    the reviewer confirms with verified evidence.</p>
+    <div id="consensus-summary" class="cards"></div>
+    <div class="table-wrap">
+      <table id="consensus-table">
+        <caption>Workflow steps and consensus state</caption>
+        <thead><tr>
+          <th scope="col">#</th><th scope="col">Key</th>
+          <th scope="col">Action</th><th scope="col">Tier</th>
+          <th scope="col">Reviewer</th><th scope="col">Consensus</th>
+          <th scope="col">Applied</th>
+        </tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section id="view-executor" class="view" hidden aria-labelledby="executor-title">
+    <h2 id="executor-title">Executor sandbox diff</h2>
+    <p class="hint">Consensus-approved steps materialised as real files in a
+    bounded sandbox with a hash-chained audit log. Before: empty state.
+    After: applied values below.</p>
+    <div class="table-wrap">
+      <table id="diff-table">
+        <caption>Sandbox state before and after execution</caption>
+        <thead><tr>
+          <th scope="col">Key</th><th scope="col">Before</th>
+          <th scope="col">After</th>
+        </tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </section>
+</main>
+
+<footer class="wrap site-footer">
+  <p>NeuGI MotherShip v0.9.3, the model proposes, deterministic code disposes.
+  Demo data is a recorded live run with honest labels; numbers are read
+  from run artifacts, never typed into this page.</p>
+</footer>
+
+<noscript><p class="label-note">This recorded demo needs JavaScript to show its proof data. No data is sent anywhere; enable JavaScript or read the run artifacts in the repository.</p></noscript>
+<p id="data-error" class="label-note" role="alert" hidden></p>
+<script src="data.js"></script>
+<script src="app.js"></script>
+<script>
+if("serviceWorker" in navigator&&location.protocol!=="file:")navigator.serviceWorker.register("sw.js").catch(function(){});
+</script>
+</body>
+</html>

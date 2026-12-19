@@ -1,0 +1,671 @@
+"""Gated self-evolution loop and organism heartbeat.
+
+Loop rule (build -> measure -> adversarial critique -> fix ->
+re-measure), mechanised: every self-change — code, memory
+consolidation, skill promotion — runs through ``EvolutionGate``.
+The gate checkpoints the target files first (manifest + SHA-256),
+measures a held-out score before and after the change, keeps the
+change only if the score holds or improves with zero regressions,
+and otherwise rolls back automatically to the checkpoint. Every
+cycle, kept or rolled back, is written to a hash-chained evolution
+log the user can audit. Scheduling is deliberately external (cron /
+systemd timer examples in ORGANISM.md): the organism never installs
+its own schedule, and publish/post/submit stay human-gated.
+"""
+import hashlib
+import json
+import math
+import pathlib
+import re
+import shutil
+import time
+
+from ._log import HashChainLog
+
+
+def _sha256(path):
+    return hashlib.sha256(pathlib.Path(path).read_bytes()).hexdigest()
+
+
+_SLUG = re.compile(r"[^a-z0-9]+")
+
+
+def _slug(name):
+    """Cycle names become path components; slugify or refuse
+    (P2-5: '../../escape' used to crash after the change kept)."""
+    slug = _SLUG.sub("-", str(name or "").lower()).strip("-")
+    if not slug:
+        raise ValueError("evolution cycle name needs letters/digits")
+    return slug[:64]
+
+
+def _target_key(path):
+    """Checkpoint slot for a target: hash of its absolute path,
+    never its basename (P0-2: a/x.txt and b/x.txt collided)."""
+    import os
+    absolute = os.path.normpath(os.path.abspath(str(path)))
+    return hashlib.sha256(absolute.encode()).hexdigest()[:16]
+
+
+def _is_symlink_component(path):
+    path = pathlib.Path(path)
+    cur = pathlib.Path(path.anchor) if path.is_absolute() \
+        else pathlib.Path(".")
+    for part in path.parts:
+        if part in (path.anchor, "/", ""):
+            continue
+        cur = cur / part
+        if cur.is_symlink():
+            return True
+    return path.is_symlink()
+
+
+_SECRET_FILE = re.compile(
+    r"(?i)(\.hmac\.key$|\.key$|\.pem$|(^|[._-])secret([._-]|$)"
+    r"|(^|/)\.env($|[._-])|credential"
+    # v0.6.3: ssh keys + token/auth json were checkpointed.
+    r"|(^|[._-])id_(rsa|ed25519|ecdsa|dsa)($|[._-])"
+    r"|(^|[._-])(token|auth|passwd|password)([._-]|$)"
+    # v0.6.4 lane B: api-key files + credential dotfiles were
+    # copied into checkpoints.
+    r"|(^|[._-])api[-_]?key([._-]|$)"
+    r"|(^|/)\.(npmrc|pypirc|netrc|envrc)$"
+    r"|(^|/)kubeconfig$)")
+
+
+def _is_secret_file(path):
+    """Key/secret files are never copied into a checkpoint
+    (C-29: every gate checkpoint duplicated the skill-store HMAC
+    key). They are recorded as excluded and rollback preserves
+    the live file instead of deleting it."""
+    return bool(_SECRET_FILE.search(pathlib.Path(path).name))
+
+
+def checkpoint_tree(paths, dest, label=""):
+    """Copy ``paths`` (files or dirs) into ``dest`` with a manifest
+    and SHA256SUMS. Returns the manifest dict.
+
+    Layout: ``dest/<sha256(abs path)[:16]>/<relpath>`` per target,
+    so same-basename targets never collide. Symlink targets and
+    symlinks inside target dirs are recorded, never followed.
+    """
+    dest = pathlib.Path(dest)
+    # v0.6.3 P1: a checkpoint inside its own target tree copies
+    # itself, and rollback then deletes the checkpoint it is
+    # restoring from. Refuse overlapping dest/target.
+    dest_abs = pathlib.Path(dest).absolute()
+    for raw in paths:
+        src_abs = pathlib.Path(raw).absolute()
+        if dest_abs == src_abs or src_abs in dest_abs.parents:
+            raise ValueError(
+                f"checkpoint dest {dest} is inside target {raw}; "
+                "refusing self-copying checkpoint")
+    dest.mkdir(parents=True, exist_ok=True)
+    copied, targets = [], []
+    for raw in paths:
+        src = pathlib.Path(raw)
+        key = _target_key(src)
+        slot = dest / key
+        entry = {"path": str(src.absolute()), "key": key,
+                 "kind": "missing", "files": [], "symlinks": {},
+                 "excluded": [], "excluded_hashes": {}}
+        if src.is_symlink():
+            entry["kind"] = "symlink"
+            entry["link_target"] = os_readlink(src)
+        elif src.is_dir():
+            entry["kind"] = "dir"
+            for file in sorted(src.rglob("*")):
+                if "__pycache__" in file.parts:
+                    continue
+                rel = file.relative_to(src).as_posix()
+                if file.is_file() and not file.is_symlink() \
+                        and _is_secret_file(file):
+                    entry["excluded"].append(rel)
+                    # D-08: hash-only pin (never a copy) so a
+                    # secret mutated by apply is detected, not
+                    # silently preserved by rollback.
+                    entry["excluded_hashes"][rel] = _sha256(file)
+                elif file.is_symlink():
+                    entry["symlinks"][rel] = os_readlink(file)
+                elif file.is_file():
+                    target = slot / rel
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(file, target)
+                    entry["files"].append(rel)
+                    copied.append(f"{key}/{rel}")
+        elif src.is_file():
+            entry["kind"] = "file"
+            if _is_secret_file(src):
+                entry["excluded"].append(src.name)
+                entry["excluded_hashes"][src.name] = _sha256(src)
+            else:
+                slot.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src, slot / src.name)
+                entry["files"].append(src.name)
+                copied.append(f"{key}/{src.name}")
+        targets.append(entry)
+    sums = {rel: _sha256(dest / rel) for rel in copied}
+    (dest / "SHA256SUMS").write_text(
+        "".join(f"{digest}  {rel}\n" for rel, digest in
+                sorted(sums.items())))
+    manifest = {"label": label, "created_at": time.time(),
+                "files": copied, "sha256": sums,
+                "targets": targets}
+    (dest / "MANIFEST.json").write_text(json.dumps(manifest, indent=1))
+    return manifest
+
+
+def os_readlink(path):
+    import os
+    return os.readlink(path)
+
+
+class EvolutionGate:
+    """One gated self-change: checkpoint, measure, keep or roll back.
+
+    ``measure_fn`` returns {"score": float in [0,1],
+    "total": int > 0, "passed": int, "regressions": int} from a
+    held-out set the change was not tuned on. A measure without a
+    positive ``total`` is no evidence and can never keep a change
+    (C-10); malformed counts raise and roll back.
+    ``target_paths`` are the files/dirs the change may touch; rollback
+    restores them byte-for-byte and removes files the change added
+    inside target directories.
+
+    P0-2: any exception in baseline/apply/measure rolls back from
+    the checkpoint, logs verdict ``error`` and re-raises — a
+    half-applied change never lingers unlogged. Rollback refuses
+    to write through a symlink component in the target.
+    """
+
+    def __init__(self, workdir, max_checkpoints=20):
+        self.workdir = pathlib.Path(workdir)
+        self.workdir.mkdir(parents=True, exist_ok=True)
+        if isinstance(max_checkpoints, bool) \
+                or not isinstance(max_checkpoints, int) \
+                or max_checkpoints < 1:
+            raise ValueError("max_checkpoints must be an int >= 1")
+        self.max_checkpoints = max_checkpoints
+        self.log = HashChainLog(self.workdir / "evolution-log.jsonl")
+
+    def _prune_checkpoints(self, keep_dir):
+        """Bounded retention (C-29): oldest checkpoint dirs go,
+        the just-written one never does."""
+        root = self.workdir / "checkpoints"
+        if not root.is_dir():
+            return
+        dirs = sorted((d for d in root.iterdir()
+                       if d.is_dir() and not d.is_symlink()),
+                      key=lambda d: d.stat().st_mtime)
+        excess = len(dirs) - self.max_checkpoints
+        for old in dirs:
+            if excess <= 0:
+                break
+            if old == keep_dir:
+                continue
+            shutil.rmtree(old, ignore_errors=True)
+            excess -= 1
+
+    @staticmethod
+    def _check_measure(measure, label):
+        if not isinstance(measure, dict):
+            raise ValueError(f"{label} measure must be a dict")
+        score = measure.get("score")
+        if isinstance(score, bool) \
+                or not isinstance(score, (int, float)) \
+                or not math.isfinite(score) \
+                or not 0.0 <= score <= 1.0:
+            raise ValueError(
+                f"{label} score must be a finite number in "
+                f"[0, 1], got {score!r}")
+        total = measure.get("total")
+        if total is not None and (isinstance(total, bool)
+                                  or not isinstance(total, int)
+                                  or total < 0):
+            raise ValueError(
+                f"{label} total must be an int >= 0, got {total!r}")
+        passed = measure.get("passed")
+        if passed is not None:
+            if isinstance(passed, bool) \
+                    or not isinstance(passed, int) or passed < 0 \
+                    or not isinstance(total, int) \
+                    or passed > total:
+                raise ValueError(
+                    f"{label} passed must be an int in "
+                    f"[0, total], got {passed!r}/{total!r}")
+            if total and abs(score - passed / total) > 0.01:
+                raise ValueError(
+                    f"{label} score {score!r} disagrees with "
+                    f"passed/total {passed}/{total}")
+        # v0.6.2 P2: regressions/passed are required evidence,
+        # not defaults. A missing field used to read as zero
+        # regressions / uncounted passes and keep the change.
+        if isinstance(total, int) and total > 0 \
+                and "regressions" not in measure:
+            raise ValueError(
+                f"{label} regressions is required evidence")
+        regressions = measure.get("regressions", 0)
+        if isinstance(regressions, bool) \
+                or not isinstance(regressions, int) \
+                or regressions < 0:
+            raise ValueError(
+                f"{label} regressions must be an int >= 0")
+        if isinstance(total, int) and total > 0 \
+                and passed is None:
+            raise ValueError(
+                f"{label} passed is required when total > 0")
+        # D-08: when the measure carries per-task detail and/or a
+        # held-out set hash, bind the counts to them -- passed
+        # must recompute from detail rows, detail must cover the
+        # total, and the hash must be a real digest. (Counts
+        # without detail remain caller-asserted and are labelled
+        # as such in the cycle report.)
+        detail = measure.get("detail")
+        if detail is not None:
+            if not isinstance(detail, list) \
+                    or len(detail) != total:
+                raise ValueError(
+                    f"{label} detail must list one row per "
+                    "held-out task (len == total)")
+            recomputed = 0
+            seen_tasks = set()
+            for row in detail:
+                if not isinstance(row, dict) \
+                        or not isinstance(row.get("passed"), bool):
+                    raise ValueError(
+                        f"{label} detail rows need bool passed")
+                # v0.6.9 lane D: the same task row repeated
+                # padded passed/total (one easy task counted
+                # twice). Rows carrying a task/id must be
+                # distinct tasks.
+                task_id = row.get("task", row.get("id"))
+                if task_id is not None:
+                    if str(task_id) in seen_tasks:
+                        raise ValueError(
+                            f"{label} detail repeats task "
+                            f"{task_id!r}; one task counted twice "
+                            "is not held-out evidence")
+                    seen_tasks.add(str(task_id))
+                recomputed += bool(row["passed"])
+            if recomputed != passed:
+                raise ValueError(
+                    f"{label} passed {passed} does not recompute "
+                    f"from detail ({recomputed})")
+        heldout = measure.get("heldout_sha256")
+        if heldout is not None and not re.fullmatch(
+                r"[0-9a-f]{64}", str(heldout)):
+            raise ValueError(
+                f"{label} heldout_sha256 must be a sha256 digest")
+
+    def run_cycle(self, name, apply_fn, measure_fn, target_paths,
+                  containment_root=None):
+        slug = _slug(name)
+        cycle_id = time.strftime("%Y%m%dT%H%M%S", time.gmtime()) \
+            + "-" + slug
+        suffix = 0
+        while (self.workdir / "checkpoints" / cycle_id).exists():
+            suffix += 1
+            cycle_id = (time.strftime("%Y%m%dT%H%M%S",
+                                      time.gmtime())
+                        + f"-{slug}-{suffix}")
+        targets = [pathlib.Path(p) for p in target_paths]
+        # D-08: an empty target list checkpoints nothing and
+        # contains nothing; apply would mutate freely and the
+        # cycle could still be "kept". Refuse.
+        if not targets:
+            raise ValueError(
+                "evolution cycle needs at least one target path; "
+                "empty targets contain nothing")
+        # v0.6.5 P1: a symlink target's rollback rewrote the
+        # link and left the outside file mutated; an explicit
+        # secret-file target is excluded from checkpoint, so
+        # rollback could not restore it. Both refused up front.
+        for target in targets:
+            if target.is_symlink():
+                raise ValueError(
+                    f"evolution target {target} is a symlink; "
+                    "refusing (rollback cannot contain it)")
+            if target.is_file() and _is_secret_file(target):
+                raise ValueError(
+                    f"evolution target {target} is a secret "
+                    "file; refusing (never checkpointed, so "
+                    "rollback could not restore it)")
+        checkpoint_dir = self.workdir / "checkpoints" / cycle_id
+        manifest = checkpoint_tree(targets, checkpoint_dir,
+                                   label=name)
+        containment_before = self._containment_digest(
+            containment_root, targets) \
+            if containment_root else None
+        baseline = after = None
+        # v0.6.9 lane D: rollback covers the baseline phase
+        # too -- a measure_fn that mutated targets and then
+        # raised used to leave the mutation in place, logged
+        # as rollback "not_needed". Measure is read-only by
+        # contract; anything it wrote is restored.
+        applied = True
+        try:
+            baseline = measure_fn()
+            self._check_measure(baseline, "baseline")
+            apply_fn()
+            _swapped = [t for t in targets if t.is_symlink()]
+            if _swapped:
+                # Roll back and report, do not raise: the gate
+                # contained the change (v0.6.5).
+                self._rollback(targets, checkpoint_dir, manifest)
+                report = {
+                    "cycle": cycle_id, "name": name,
+                    "verdict": "rolled_back",
+                    "reason": "symlink_swap",
+                    "baseline": baseline, "after": None,
+                    "checkpoint": f"checkpoints/{cycle_id}",
+                    "checkpoint_files": len(manifest["files"])}
+                self.log.append("evolution_cycle", {
+                    "cycle": cycle_id, "verdict": "rolled_back",
+                    "reason": "symlink_swap",
+                    "baseline_score": baseline["score"],
+                    "after_score": None, "regressions": 1})
+                (self.workdir / f"cycle-{cycle_id}.json"
+                 ).write_text(json.dumps(report, indent=1,
+                                         default=str))
+                self._prune_checkpoints(checkpoint_dir)
+                return report
+            after = measure_fn()
+            self._check_measure(after, "after")
+        except BaseException as exc:
+            rollback_error = None
+            if applied:
+                try:
+                    self._rollback(targets, checkpoint_dir, manifest)
+                except Exception as rb_exc:  # recorded, not hidden
+                    rollback_error = (f"{type(rb_exc).__name__}: "
+                                      f"{rb_exc}")[:300]
+            report = {
+                "cycle": cycle_id, "name": name, "verdict": "error",
+                "error": f"{type(exc).__name__}: {exc}"[:300],
+                "baseline": baseline, "after": after,
+                "checkpoint": f"checkpoints/{cycle_id}",
+                "checkpoint_files": len(manifest["files"]),
+                "rollback": ("failed: " + rollback_error
+                             if rollback_error else
+                             "done" if applied else "not_needed"),
+            }
+            self.log.append("evolution_cycle", {
+                "cycle": cycle_id, "verdict": "error",
+                "error": report["error"],
+                "rollback": report["rollback"],
+                "baseline_score": (baseline or {}).get("score"),
+                "after_score": (after or {}).get("score")})
+            (self.workdir / f"cycle-{cycle_id}.json").write_text(
+                json.dumps(report, indent=1, default=str))
+            raise
+        # D-08 containment + secret mutation: anything changed
+        # outside the declared targets (within the declared
+        # containment root) or a secret file inside a target dir
+        # changed hash -> roll back targets, never keep. Outside
+        # changes themselves cannot be restored by this gate and
+        # are named in the report, not hidden.
+        outside_changes = []
+        if containment_root:
+            outside_changes = self._containment_diff(
+                containment_before,
+                self._containment_digest(containment_root, targets))
+        secret_mutated = self._secret_mutations(targets, manifest)
+        if outside_changes or secret_mutated:
+            self._rollback(targets, checkpoint_dir, manifest)
+            report = {
+                "cycle": cycle_id, "name": name,
+                "verdict": "rolled_back",
+                "reason": ("outside_target_mutation"
+                           if outside_changes
+                           else "secret_file_mutated"),
+                "outside_changes": outside_changes[:50],
+                "secret_mutated": secret_mutated,
+                "baseline": baseline, "after": after,
+                "checkpoint": f"checkpoints/{cycle_id}",
+                "checkpoint_files": len(manifest["files"])}
+            self.log.append("evolution_cycle", {
+                "cycle": cycle_id, "verdict": "rolled_back",
+                "reason": report["reason"],
+                "outside_changes": outside_changes[:50],
+                "secret_mutated": secret_mutated,
+                "baseline_score": baseline["score"],
+                "after_score": after["score"], "regressions": 1})
+            (self.workdir / f"cycle-{cycle_id}.json").write_text(
+                json.dumps(report, indent=1, default=str))
+            self._prune_checkpoints(checkpoint_dir)
+            return report
+        # Empty or uncounted held-out can never keep a change
+        # (P1-2/C-10): total missing or 0 is a vacuous score,
+        # not evidence, however good it looks.
+        empty_heldout = not baseline.get("total") \
+            or not after.get("total")
+        # v0.6.2 P2: the held-out set must be the same size
+        # before and after (a shrinking total faked 1.0), and
+        # the keep decision uses recomputed passed/total, not
+        # the caller-written score (inflation inside the old
+        # 0.01 tolerance kept a real regression).
+        heldout_changed = not empty_heldout and (
+            baseline["total"] != after["total"]
+            # v0.6.9 lane D: a held-out hash on only one side
+            # proves nothing about sameness -- both or neither.
+            or bool(baseline.get("heldout_sha256"))
+            != bool(after.get("heldout_sha256"))
+            or (baseline.get("heldout_sha256")
+                and after.get("heldout_sha256")
+                and baseline["heldout_sha256"]
+                != after["heldout_sha256"]))
+        keep = not empty_heldout and not heldout_changed \
+            and after["passed"] / after["total"] \
+            >= baseline["passed"] / baseline["total"] \
+            and after["regressions"] == 0
+        if not keep:
+            self._rollback(targets, checkpoint_dir, manifest)
+        report = {
+            "cycle": cycle_id, "name": name,
+            "verdict": "kept" if keep else "rolled_back",
+            "baseline": baseline, "after": after,
+            "checkpoint": f"checkpoints/{cycle_id}",
+            "checkpoint_files": len(manifest["files"]),
+            "measure_binding": (
+                "held-out detail/hash bound"
+                if after.get("detail") is not None
+                or after.get("heldout_sha256")
+                else "caller-asserted counts (no held-out "
+                     "detail/hash supplied)"),
+            "containment": (
+                f"digest over {containment_root}"
+                if containment_root else
+                "declared targets only (no containment root)"),
+        }
+        if empty_heldout:
+            report["reason"] = "no_heldout"
+        elif heldout_changed:
+            report["reason"] = "heldout_changed"
+        self.log.append("evolution_cycle", {
+            "cycle": cycle_id, "verdict": report["verdict"],
+            "baseline_score": baseline["score"],
+            "after_score": after["score"],
+            "regressions": after.get("regressions", 0)})
+        (self.workdir / f"cycle-{cycle_id}.json").write_text(
+            json.dumps(report, indent=1, default=str))
+        self._prune_checkpoints(checkpoint_dir)
+        return report
+
+    @staticmethod
+    def _file_set(path):
+        if path.is_dir() and not path.is_symlink():
+            return {str(f.relative_to(path)) for f in path.rglob("*")
+                    if f.is_file() and "__pycache__" not in f.parts}
+        return {path.name} if path.exists() else set()
+
+    @staticmethod
+    def _secret_mutations(targets, manifest):
+        mutated = []
+        by_key = {t["key"]: t for t in manifest.get("targets", [])}
+        for target in targets:
+            entry = by_key.get(_target_key(target)) or {}
+            for rel, digest in (entry.get("excluded_hashes")
+                                or {}).items():
+                path = target / rel if entry.get("kind") == "dir" \
+                    else target
+                try:
+                    current = _sha256(path)
+                except OSError:
+                    current = None
+                if current != digest:
+                    mutated.append(str(path))
+        return mutated
+
+    def _containment_digest(self, root, targets):
+        root = pathlib.Path(root)
+        target_abs = [t.absolute() for t in targets]
+        digest = {}
+        if not root.is_dir():
+            return digest
+        for file in sorted(root.rglob("*")):
+            if "__pycache__" in file.parts or file.is_symlink() \
+                    or not file.is_file():
+                continue
+            absolute = file.absolute()
+            if any(absolute == t or t in absolute.parents
+                   for t in target_abs):
+                continue
+            if self.workdir.absolute() in absolute.parents:
+                continue
+            try:
+                digest[str(file.relative_to(root))] = _sha256(file)
+            except OSError:
+                digest[str(file.relative_to(root))] = None
+        return digest
+
+    @staticmethod
+    def _containment_diff(before, after):
+        keys = set(before) | set(after)
+        return sorted(k for k in keys
+                      if before.get(k) != after.get(k))
+
+    def _rollback(self, targets, checkpoint_dir, manifest=None):
+        if not isinstance(manifest, dict) \
+                or "targets" not in manifest:
+            # self_heal passes its before_files dict here; the
+            # manifest on disk is the authority either way.
+            manifest = json.loads(
+                (pathlib.Path(checkpoint_dir)
+                 / "MANIFEST.json").read_text())
+        by_key = {t["key"]: t for t in manifest.get("targets", [])}
+        for target in targets:
+            entry = by_key.get(_target_key(target))
+            if entry is None:
+                continue
+            slot = pathlib.Path(checkpoint_dir) / entry["key"]
+            # Never write through a symlink (P0-2): if the target
+            # or any component became a symlink during apply,
+            # remove the link itself and restore in place.
+            if _is_symlink_component(target) \
+                    and entry["kind"] != "symlink":
+                if target.is_symlink():
+                    target.unlink()
+                elif _is_symlink_component(target.parent):
+                    raise ValueError(
+                        f"rollback refused: symlink component in "
+                        f"parent of {target}")
+            if entry["kind"] == "symlink":
+                if target.is_symlink() or target.exists():
+                    if target.is_dir() and not target.is_symlink():
+                        shutil.rmtree(target)
+                    else:
+                        target.unlink()
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.symlink_to(entry["link_target"])
+            elif entry["kind"] == "dir":
+                if target.is_symlink():
+                    target.unlink()
+                target.mkdir(parents=True, exist_ok=True)
+                keep = set(entry["files"]) | set(entry["symlinks"]) \
+                    | set(entry.get("excluded") or [])
+                for file in sorted(target.rglob("*"), reverse=True):
+                    if "__pycache__" in file.parts:
+                        continue
+                    rel = file.relative_to(target).as_posix()
+                    if file.is_symlink() or file.is_file():
+                        if rel not in keep:
+                            file.unlink()
+                    elif file.is_dir() and rel not in {
+                            str(pathlib.PurePosixPath(k).parent)
+                            for k in keep}:
+                        try:
+                            file.rmdir()
+                        except OSError:
+                            pass
+                for rel in entry["files"]:
+                    dest = target / rel
+                    if dest.is_symlink():
+                        dest.unlink()
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    if _is_symlink_component(dest.parent):
+                        raise ValueError(
+                            f"rollback refused: symlink component "
+                            f"in {dest.parent}")
+                    shutil.copy2(slot / rel, dest)
+                for rel, link in entry["symlinks"].items():
+                    dest = target / rel
+                    if dest.is_symlink() or dest.exists():
+                        dest.unlink()
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    dest.symlink_to(link)
+            elif entry["kind"] == "file":
+                if entry.get("excluded"):
+                    continue  # secret file: preserve live copy
+                if target.is_symlink():
+                    target.unlink()
+                if target.is_dir():
+                    shutil.rmtree(target)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                if _is_symlink_component(target.parent):
+                    raise ValueError(
+                        f"rollback refused: symlink component in "
+                        f"{target.parent}")
+                shutil.copy2(slot / target.name, target)
+            else:  # missing before: remove whatever apply created
+                if target.is_symlink() or target.is_file():
+                    target.unlink()
+                elif target.is_dir():
+                    shutil.rmtree(target)
+
+
+def heartbeat(memory_store=None, skill_store=None, session_store=None,
+              evolution_gate=None, version=""):
+    """Organism health in one dict: store audits, counts, last cycle.
+    Degraded means an audit chain or proof check failed — never a
+    silent green."""
+    status = {"version": version, "ts": time.time(), "health": "ok"}
+    if memory_store is not None:
+        status["memory"] = memory_store.audit()
+        if not status["memory"]["ok"]:
+            status["health"] = "degraded"
+    if skill_store is not None:
+        status["skills"] = skill_store.audit()
+        if not status["skills"]["ok"]:
+            status["health"] = "degraded"
+    if session_store is not None:
+        sessions = session_store.list()
+        # v0.6.3 P1: count-only session health read "ok" over a
+        # tampered event chain. Verify every chain.
+        chain_ok = all(
+            session_store.resume(s["id"])["chain_verified"]
+            for s in sessions)
+        status["sessions"] = {"count": len(sessions),
+                              "latest": sessions[-1]["id"]
+                              if sessions else None,
+                              "chain_verified": chain_ok}
+        if not chain_ok:
+            status["health"] = "degraded"
+    if evolution_gate is not None:
+        entries = evolution_gate.log.entries()
+        status["evolution"] = {
+            "cycles": len(entries),
+            "log_verified": evolution_gate.log.verify(),
+            "last": entries[-1]["detail"] if entries else None}
+        if not status["evolution"]["log_verified"]:
+            status["health"] = "degraded"
+    return status

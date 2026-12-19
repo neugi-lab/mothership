@@ -1,0 +1,12 @@
+{"steps": [
+ {"order": 1, "op": "run_tests", "test_label": "unit",
+  "claim": "self.assertEqual(add(2, 3), 5)",
+  "position": "tests/test_calc.py:L6", "rationale": "confirm red"},
+ {"order": 2, "op": "replace_exact", "path": "src/calc.py",
+  "old": "    return a - b  # bug\n", "new": "    return a + b\n",
+  "claim": "return a - b  # bug", "position": "src/calc.py:L2",
+  "rationale": "fix operator"},
+ {"order": 3, "op": "run_tests", "test_label": "unit",
+  "claim": "self.assertEqual(add(2, 3), 5)",
+  "position": "tests/test_calc.py:L6", "rationale": "confirm green"}
+]}
