@@ -1,0 +1,153 @@
+<p align="center">
+  <img src="assets/neugi-mothership-logo.webp" alt="NeuGI MotherShip" width="520">
+</p>
+
+<h1 align="center">NeuGI MotherShip</h1>
+
+<p align="center">
+  <strong>One captain. A whole fleet behind it.</strong><br>
+  The local-first AI harness that points a million-token brain at your
+  entire codebase, and only lets verified evidence into memory.
+</p>
+
+<p align="center">
+  <a href="https://github.com/neugi-lab/mothership/releases/tag/v0.9.3"><img alt="Release v0.9.3" src="https://img.shields.io/badge/release-v0.9.3-orange"></a>
+  <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-blue"></a>
+  <img alt="Linux, macOS, Windows" src="https://img.shields.io/badge/platform-Linux%20%7C%20macOS%20%7C%20Windows-lightgrey">
+  <img alt="Python 3.10+" src="https://img.shields.io/badge/python-3.10%2B-yellow">
+</p>
+
+## Install in one line
+
+Linux and macOS:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/neugi-lab/mothership/main/get.sh | sh
+```
+
+Windows (PowerShell):
+
+```powershell
+irm https://raw.githubusercontent.com/neugi-lab/mothership/main/get.ps1 | iex
+```
+
+No administrator rights. The installer downloads the pinned v0.9.3
+release archive, verifies its SHA-256 checksum, installs per-user,
+runs a health check, and finishes with an offline smoke test.
+Re-running is safe: installs are idempotent, your data folder is
+never touched, and uninstall keeps your data unless you purge it.
+
+Prefer to inspect first? Download the archive and its `.sha256`
+sidecar from the [v0.9.3 release](https://github.com/neugi-lab/mothership/releases/tag/v0.9.3)
+and run the bundled installer yourself. Full details in
+[docs/INSTALL.md](docs/INSTALL.md).
+
+## Watch it work
+
+**[105-second demo](https://github.com/neugi-lab/mothership/releases/download/v0.9.3/mothership-demo-105s.mp4)**
+— MotherShip audits its own codebase in a single request.
+
+## Why MotherShip
+
+Most agent harnesses chunk your code, embed it, and hope retrieval
+finds the right pieces. MotherShip takes the opposite bet: when the
+model can hold the whole thing, give it the whole thing.
+
+- **Whole-codebase context.** MotherShip assembles your project into
+  one request to [SubQ Savant](https://subq.ai), a long-context model
+  built for exactly this. No chunking, no RAG, no retrieval lottery.
+- **Evidence-gated memory.** Nothing enters long-term memory unless
+  it can be verified verbatim against the source. Hallucinated
+  "facts" about your code are rejected at the gate, not stored.
+- **Approval where it matters.** Reads and analysis run freely.
+  Writes, shell commands, and anything irreversible wait for a
+  one-tap approval bound to the exact change by hash.
+- **Local-first by design.** Your workspace, memory, and keys stay on
+  your machine. Secrets are redacted before anything leaves it.
+- **Bring your own key.** Savant is the default brain. Other model
+  providers plug in through settings, per lane, with keys held in a
+  local vault.
+
+## Measured, not promised
+
+Pointed at its own codebase, in one Savant request:
+
+| Metric | Result |
+| --- | --- |
+| Prompt size | **1,071,526 tokens**, single request |
+| Chunking / RAG | None |
+| Findings produced | 4, each checked against source |
+| Fix flow | Hash-bound approval, then applied |
+| Test suite | RED 0/6 to **GREEN 6/6** after the fix |
+
+The demo video above shows the full run, time-lapsed.
+
+## One captain, two kinds of crew
+
+You talk to one face: **MotherShip**. Behind it, work fans out.
+
+- **Drones** are one-shot background tasks. You say "go", they run,
+  and the result comes back as a card with activity, progress, and a
+  kill switch. No babysitting, no tab-hopping.
+- **Wingmen** are persistent lanes you create when you want a team:
+  each with its own memory, its own model, and its own key from the
+  vault. A reviewer on one model, a builder on another, MotherShip
+  orchestrating both.
+- **Snap** is the reflex layer: fast routing, redaction, and approval
+  decisions that never need the big brain. **Savant** is the mind:
+  discussion, planning, and the million-token reads.
+
+The interface follows the same idea: a pro-grade workspace on the
+outside, a companion you can brainstorm with on the inside. Activity,
+approvals, browser, and background progress live in a floating
+drawer, so the main view stays clean on desktop and mobile alike.
+
+## What's inside
+
+- Chat with streaming, memory recall with provenance, and one-tap
+  options when a decision is yours to make
+- Workspace files, terminal, and browser control behind the approval
+  gate, with race-safe writes and idempotent dispatch
+- Voice in and out, with local speech models and barge-in
+- Per-lane model and key selection (BYOK), keys in a local vault
+- Secret redaction on everything that leaves the machine
+- Doctor, clean install, rollback checkpoint, and uninstall that
+  keeps your data
+
+## How it uses SubQ Savant
+
+MotherShip is built around Savant's long context:
+
+1. The workspace is assembled locally, with secrets redacted first.
+2. One request carries the whole codebase to Savant. Savant also
+   accepts image input, so screenshots and diagrams join the same
+   conversation.
+3. Findings come back with citations. Memory accepts only evidence
+   that verifies verbatim against the source files.
+4. Any fix is presented for approval, bound by hash to the exact
+   change, then applied and re-tested.
+
+Snap handles the fast path locally so Savant is spent where depth
+matters: whole-project reasoning in a single pass.
+
+## Source
+
+The full source ships in the release archive
+(`mothership-v0.9.3.tar.xz` for Linux/macOS,
+`mothership-v0.9.3-windows.zip` for Windows), checksum-pinned and
+verified by the installer file by file. This repository carries the
+installer, documentation, and release assets.
+
+## Security
+
+Found something? See [SECURITY.md](SECURITY.md). MotherShip never
+sends your keys anywhere except the provider you configured, and
+redacts secret-shaped content before any model request.
+
+## License
+
+[MIT](LICENSE) © 2026 NeuGI contributors.
+
+<p align="center">
+  Built by <a href="https://neugi.com">NeuGI</a> · Laboratorium Riset AI
+</p>
