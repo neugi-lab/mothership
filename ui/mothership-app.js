@@ -181,13 +181,9 @@ document.addEventListener("click", e=>{
   if(wiz){const n=Number(wiz.dataset.wizard);
     [1,2,3].forEach(i=>{$("#wizard-"+i).hidden = i!==n;
       $("#stepbar-"+i).classList.toggle("done", i<=n);});
-    const names=(I18N[state.settings.language]||I18N.English)
-      .wizard;
+    const dict=I18N[state.settings.language]||I18N.English;
     $("#wizard-progress").textContent=
-      (state.settings.language==="Bahasa Indonesia"
-        ?"Langkah ":"Step ")+n+
-      (state.settings.language==="Bahasa Indonesia"
-        ?" dari 3, ":" of 3, ")+names[n];
+      dict.wizardStep[0]+n+dict.wizardStep[1]+dict.wizard[n];
     const head=$("#wizard-"+n+" h2");
     if(head){head.setAttribute("tabindex","-1");
       head.focus({preventScroll:true});}}
@@ -544,6 +540,7 @@ const I18N={
   nav:{chat:"Obrolan",files:"Berkas",editor:"Editor",
    terminal:"Terminal",artifacts:"Artefak",roles:"Peran",
    settings:"Pengaturan"},
+  wizardStep:["Langkah "," dari 3, "],
   wizard:{1:"Selamat datang, sambungkan",
    2:"Persetujuan konektor, cakupan dan host",
    3:"Cakupan diberikan, tinjau dan selesai"},
@@ -552,15 +549,75 @@ const I18N={
    approval_mode:"Persetujuan",channels_enabled:"Kanal obrolan",
    web_search:"Pencarian web",voice_replies:"Balasan suara",
    voice_speaker:"Suara pembicara"},
-  help:{language:"Bahasa balasan dan menu aplikasi (preview)."}},
+  help:{language:"Bahasa balasan dan menu aplikasi (preview)."},
+  chips:{fillLabel:"Isi composer: ",
+   fillTip:"Isi composer, belum terkirim",
+   browserAsk:"Jelaskan halaman browser ini.",
+   browserTail:"Apa isi pentingnya, risikonya, dan langkah berikutnya?",
+   starter:[
+    {label:"Audit workspace saya",
+     fill:"Audit workspace saya: temukan risiko terbesar, "+
+      "tunjukkan bukti barisnya, lalu beri langkah perbaikan "+
+      "paling aman."},
+    {label:"Jelaskan halaman browser",
+     fill:"Jelaskan halaman yang sedang terbuka di browser "+
+      "drawer: isi pentingnya, risikonya, dan langkah "+
+      "berikutnya."},
+    {label:"Review bukti terakhir",
+     fill:"Review bukti terakhir di Proof: apa yang pending, "+
+      "apa yang sudah terbukti, dan apa yang masih kurang."},
+    {label:"Rencanakan tugas",
+     fill:"Bantu rencanakan tugas berikutnya: pecah jadi "+
+      "langkah kecil, urutkan prioritasnya, dan tandai yang "+
+      "butuh approval saya."}],
+   followup:[
+    {label:"Beri bukti barisnya",
+     fill:"Beri bukti barisnya untuk klaim utama di jawaban "+
+      "terakhir."},
+    {label:"Buat rencana langkahnya",
+     fill:"Buat rencana langkahnya dari jawaban terakhir, "+
+      "urut dan bisa dieksekusi."},
+    {label:"Jalankan sebagai Drone",
+     fill:"Jalankan sebagai Drone: kerjakan jawaban terakhir "+
+      "di background dan laporkan hasilnya ke chat ini."}]}},
  English:{
   nav:{chat:"Chat",files:"Files",editor:"Editor",
    terminal:"Terminal",artifacts:"Artifacts",roles:"Roles",
    settings:"Settings"},
+  wizardStep:["Step "," of 3, "],
   wizard:{1:"Welcome, connect",
    2:"Connector consent: scopes and hosts",
    3:"Granted scopes: review and finish"},
-  settingsTitle:"Settings",labels:{},help:{}}};
+  settingsTitle:"Settings",labels:{},help:{},
+  chips:{fillLabel:"Fill composer: ",
+   fillTip:"Fills the composer, not sent yet",
+   browserAsk:"Explain this browser page.",
+   browserTail:"What matters on it, what are the risks, "+
+    "and what is the next step?",
+   starter:[
+    {label:"Audit my workspace",
+     fill:"Audit my workspace: find the biggest risk, show "+
+      "the line evidence, then give the safest fix."},
+    {label:"Explain the browser page",
+     fill:"Explain the page open in the browser drawer: "+
+      "what matters, the risks, and the next step."},
+    {label:"Review the latest proof",
+     fill:"Review the latest Proof evidence: what is "+
+      "pending, what is proven, and what is still missing."},
+    {label:"Plan a task",
+     fill:"Help plan my next task: break it into small "+
+      "steps, order the priorities, and mark what needs "+
+      "my approval."}],
+   followup:[
+    {label:"Show the line evidence",
+     fill:"Show the line evidence for the main claim in "+
+      "your last answer."},
+    {label:"Turn it into a plan",
+     fill:"Turn your last answer into an ordered, "+
+      "executable step plan."},
+    {label:"Run it as a Drone",
+     fill:"Run it as a Drone: work on your last answer in "+
+      "the background and report back to this chat."}]}}};
 function applyLanguage(){
   // The language choice actually changes the UI (C-21): nav,
   // wizard steps, settings labels, and the document language.
@@ -576,6 +633,13 @@ function applyLanguage(){
     if(text)text.textContent=label;});
   const title=$("#settings-title");
   if(title)title.textContent=dict.settingsTitle;
+  /* Chips follow the language too; dataset mode is set by
+     renderChips, so early calls before chips exist skip. */
+  const chipHost=$("#chat-chips");
+  if(chipHost&&chipHost.dataset.chipsMode==="starter")
+    renderStarterChips();
+  else if(chipHost&&chipHost.dataset.chipsMode==="followup")
+    renderFollowupChips();
 }
 /* Settings wiring honesty, mirroring backend schema:
    wired (language menus, approval CLI fix, web search),
@@ -2637,32 +2701,10 @@ document.addEventListener("click",async e=>{
    exactly {enabled:boolean}; test/remove take {}).
    Server data is rendered with DOM nodes + textContent only,
    never innerHTML. */
-const STARTER_CHIPS=[
- {label:"Audit workspace saya",
-  fill:"Audit workspace saya: temukan risiko terbesar, "+
-   "tunjukkan bukti barisnya, lalu beri langkah perbaikan "+
-   "paling aman."},
- {label:"Jelaskan halaman browser",
-  fill:"Jelaskan halaman yang sedang terbuka di browser "+
-   "drawer: isi pentingnya, risikonya, dan langkah "+
-   "berikutnya."},
- {label:"Review bukti terakhir",
-  fill:"Review bukti terakhir di Proof: apa yang pending, "+
-   "apa yang sudah terbukti, dan apa yang masih kurang."},
- {label:"Rencanakan tugas",
-  fill:"Bantu rencanakan tugas berikutnya: pecah jadi "+
-   "langkah kecil, urutkan prioritasnya, dan tandai yang "+
-   "butuh approval saya."}];
-const FOLLOWUP_CHIPS=[
- {label:"Beri bukti barisnya",
-  fill:"Beri bukti barisnya untuk klaim utama di jawaban "+
-   "terakhir."},
- {label:"Buat rencana langkahnya",
-  fill:"Buat rencana langkahnya dari jawaban terakhir, "+
-   "urut dan bisa dieksekusi."},
- {label:"Jalankan sebagai Drone",
-  fill:"Jalankan sebagai Drone: kerjakan jawaban terakhir "+
-   "di background dan laporkan hasilnya ke chat ini."}];
+function chipText(){
+  return (I18N[state.settings.language]||I18N.English).chips;}
+function starterChips(){return chipText().starter;}
+function followupChips(){return chipText().followup;}
 function fillComposer(text){
   const box=$("#composer-text");if(!box)return;
   box.value=box.value.trim()
@@ -2671,15 +2713,16 @@ function fillComposer(text){
   box.focus({preventScroll:true});
   try{box.setSelectionRange(box.value.length,
     box.value.length);}catch(e){}}
-function renderChips(chips){
+function renderChips(chips,mode){
   const host=$("#chat-chips");if(!host)return;
+  host.dataset.chipsMode=mode||"";
   host.replaceChildren();
   for(const chip of chips){
     const btn=document.createElement("button");
     btn.type="button";btn.className="chat-chip";
     btn.textContent=chip.label;
-    setLabel(btn,"Isi composer: "+chip.label,
-      "Isi composer, belum terkirim");
+    setLabel(btn,chipText().fillLabel+chip.label,
+      chipText().fillTip);
     btn.addEventListener("click",()=>fillComposer(chip.fill));
     host.appendChild(btn);}}
 function clearChips(){renderChips([]);}
@@ -2688,8 +2731,9 @@ function renderStarterChips(){
   /* Starter chips only while the log is still the greeting:
      any user bubble means the conversation already started. */
   if(log&&log.querySelector(".msg.me")){clearChips();return;}
-  renderChips(STARTER_CHIPS);}
-function renderFollowupChips(){renderChips(FOLLOWUP_CHIPS);}
+  renderChips(starterChips(),"starter");}
+function renderFollowupChips(){
+  renderChips(followupChips(),"followup");}
 renderStarterChips();
 
 /* Proof badge: pending approvals from the same GET /api/review
@@ -2753,15 +2797,14 @@ function askAboutPage(){
         img=browserEl("#drawer-img");
   const shot=!!(view&&!view.hidden&&img&&
     img.getAttribute("src"));
-  const context="Jelaskan halaman browser ini.\n"+
+  const context=chipText().browserAsk+"\n"+
     "[Browser page]\n"+
     "Title: "+(browserState.title||"(untitled)")+"\n"+
     "URL: "+url+"\n"+
     "Screenshot: "+(shot
       ?"captured in the drawer (not attached)"
       :"not captured yet")+"\n"+
-    "[/Browser page]\n"+
-    "Apa isi pentingnya, risikonya, dan langkah berikutnya?";
+    "[/Browser page]\n"+chipText().browserTail;
   const close=browserEl("#drawer-close");
   if(close)close.click();
   show("chat");
@@ -3415,14 +3458,14 @@ function discussOptionHtml(o){
    <strong>${esc(o.label)}</strong>
    <div class="proof">option ${esc(o.kind)} · source ${esc(o.source)}${o.preference?" · preference recorded":""}${o.consumed?" · gassed":""}</div>
    <div class="row" style="margin-top:8px">
-    <button data-discuss-pref="${esc(o.option_id)}" ${o.consumed?"disabled":""}>Tap: prefer this</button>
-    <button class="primary" data-discuss-gas="${esc(o.option_id)}" ${o.consumed?"disabled":""}>Gas: run in background</button>
+    <button data-discuss-pref="${esc(o.option_id)}" ${o.consumed?"disabled":""}>Prefer this</button>
+    <button class="primary" data-discuss-gas="${esc(o.option_id)}" ${o.consumed?"disabled":""}>Run in background (Gas)</button>
    </div></div>`;}
 function renderDiscuss(data){
   discussScope=data.scope_hash;
   const box=$("#discuss-options");
   if(box)box.innerHTML=(data.options||[]).length
-    ? `<p class="hint">Tap an option, or Gas to execute in background:</p>`
+    ? `<p class="hint">Prefer this only records your choice. Run in background (Gas) starts that option; approval rules stay the same.</p>`
       +data.options.map(discussOptionHtml).join("") : "";
   const tasks=$("#discuss-tasks");
   if(tasks)tasks.innerHTML=(data.tasks||[]).map(t=>

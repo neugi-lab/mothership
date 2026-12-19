@@ -45,6 +45,7 @@ import json
 import os
 import mimetypes
 import pathlib
+import re
 import secrets
 import socket
 import sys
@@ -146,6 +147,36 @@ _EVENT_ROLE = {
     "mcp.server_reapproved": "Executor",
     "mcp.tool_scope_changed": "Executor",
 }
+# Full CSP for served pages: the page's own meta policy plus
+# frame-ancestors (meta cannot carry it). JSON/SSE responses
+# get the deny-all variant; neither breaks the app, whose
+# meta policy already matches _CSP_PAGE_FALLBACK exactly.
+_CSP_PAGE_FALLBACK = (
+    "default-src 'self'; script-src 'self'; "
+    "style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+    "media-src 'self' data: blob:; connect-src 'self'; "
+    "frame-src 'self'; worker-src 'self'; "
+    "manifest-src 'self'; base-uri 'none'; "
+    "form-action 'none'; frame-ancestors 'self'")
+_CSP_API = "default-src 'none'; frame-ancestors 'self'"
+_CSP_META_RE = re.compile(
+    r'Content-Security-Policy" content="([^"]+)"')
+
+
+def _page_csp(raw):
+    """Header CSP for one static HTML page: its meta policy
+    (hash-pinned inline scripts stay allowed on that page
+    only) plus frame-ancestors 'self'."""
+    match = _CSP_META_RE.search(raw[:8192].decode(
+        "utf-8", "replace"))
+    if not match:
+        return _CSP_PAGE_FALLBACK
+    policy = match.group(1).strip().rstrip(";")
+    if "frame-ancestors" not in policy:
+        policy += "; frame-ancestors 'self'"
+    return policy
+
+
 _STATIC_EXT = {".html", ".js", ".css", ".webp", ".png", ".ico",
                ".webmanifest", ".svg", ".woff2", ".webm"}
 _LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
@@ -2612,7 +2643,7 @@ def make_server(app, port=0):
                     self, *args)
 
         def _send(self, code, body, ctype="application/json",
-                  head_only=False):
+                  head_only=False, csp=_CSP_API):
             if isinstance(body, (dict, list)):
                 raw = json.dumps(body).encode()
             else:
@@ -2627,8 +2658,7 @@ def make_server(app, port=0):
                 self.send_header("X-Content-Type-Options", "nosniff")
                 self.send_header("Referrer-Policy", "no-referrer")
                 self.send_header("X-Frame-Options", "SAMEORIGIN")
-                self.send_header("Content-Security-Policy",
-                                 "frame-ancestors 'self'")
+                self.send_header("Content-Security-Policy", csp)
                 self.end_headers()
                 if not head_only:
                     self.wfile.write(raw)
@@ -2657,7 +2687,7 @@ def make_server(app, port=0):
                 self.send_header("Referrer-Policy", "no-referrer")
                 self.send_header("X-Frame-Options", "SAMEORIGIN")
                 self.send_header("Content-Security-Policy",
-                                 "frame-ancestors 'self'")
+                                 _CSP_API)
                 self.end_headers()
             except (BrokenPipeError, ConnectionResetError,
                     ConnectionAbortedError, OSError):
@@ -2828,7 +2858,11 @@ def make_server(app, port=0):
                 return self._send(404, {"error": "not found"})
             ctype = mimetypes.guess_type(target.name)[0] \
                 or "application/octet-stream"
-            return self._send(200, target.read_bytes(), ctype)
+            raw = target.read_bytes()
+            csp = _page_csp(raw) \
+                if target.suffix.lower() == ".html" \
+                else _CSP_API
+            return self._send(200, raw, ctype, csp=csp)
 
         def do_HEAD(self):
             # Same guard + static confinement as GET, headers
@@ -2848,8 +2882,10 @@ def make_server(app, port=0):
                                   head_only=True)
             ctype = mimetypes.guess_type(target.name)[0] \
                 or "application/octet-stream"
-            return self._send(200, target.read_bytes(), ctype,
-                              head_only=True)
+            raw = target.read_bytes()
+            csp = _page_csp(raw)                 if target.suffix.lower() == ".html"                 else _CSP_API
+            return self._send(200, raw, ctype, head_only=True,
+                              csp=csp)
 
         def do_POST(self):
             if not self._guard():

@@ -276,7 +276,14 @@ still runs as somebody. Honest per-OS state:
   `check_egress_host` is the fail-closed allowlist decision
   (private/loopback answers refused unless explicitly allowed
   and allowlisted) and the caller must pin the validated
-  address, since check-then-connect can rebind.
+  address, since check-then-connect can rebind. Fake-IP TUN
+  networks (198.18.0.0/15 synthesized answers) need the
+  separate explicit `allow_fake_ip` consent, mirroring web
+  research: it covers allowlisted hostnames only, a literal
+  fake-IP host stays refused, and loopback, metadata and
+  other private answers stay refused in both modes. Without
+  that consent the default is deny, so on a fake-IP network
+  egress fails closed until a human opts in.
 
 ## Privacy audit (what leaves the machine)
 

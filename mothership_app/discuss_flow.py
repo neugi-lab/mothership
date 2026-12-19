@@ -71,8 +71,8 @@ def template_options(topic, lang="en"):
         return [f"Gas: kerjakan sekarang: {topic}",
                 f"Riset dulu sebelum eksekusi: {topic}",
                 "Tunda, simpan sebagai catatan diskusi"]
-    return [f"Gas: do it now: {topic}",
-            f"Research first before executing: {topic}",
+    return [f"Do it now: {topic}",
+            f"Research first, then decide: {topic}",
             "Park it as a discussion note"]
 
 
@@ -183,10 +183,11 @@ class DiscussFlow:
                 "lane_readonly": lane_readonly,
                 "scope_hash": scope_hash,
                 "options": options, "options_source": source,
-                "label": "Discuss mode: brainstorming only, "
-                         "nothing was executed. Tap an option "
-                         "to record a preference, or Gas to run "
-                         "it in the background."}
+                "label": "Discussed only; nothing ran. "
+                         "Prefer this records your choice. "
+                         "Run in background (Gas) starts an "
+                         "option, with the same approval "
+                         "rules as chat."}
 
     # -- choose / gas --------------------------------------------------
     def choose(self, option_id, scope_hash, execute):
@@ -228,9 +229,9 @@ class DiscussFlow:
                            "Preference recorded: "
                            + record["label"][:120])
                 return {"choice": choice, "executed": False,
-                        "label": "Preference recorded in discuss "
-                                 "lane; nothing executed. Gas "
-                                 "runs it in the background."}
+                        "label": "Preference recorded; "
+                                 "nothing ran. Run in "
+                                 "background (Gas) starts it."}
             record["consumed"] = True
             task_id = "bg_" + uuid.uuid4().hex[:12]
             task = {"id": task_id, "option_id": option_id,
@@ -264,9 +265,9 @@ class DiscussFlow:
         thread.start()
         return {"choice": choice, "executed": True,
                 "task": self._task_view(task),
-                "label": "Gas accepted: running in the "
-                         "background. Status and the handoff "
-                         "report appear here and in chat."}
+                "label": "Running in the background (Gas). "
+                         "Progress and the final report "
+                         "appear here and in chat."}
 
     def _set_task(self, task_id, **fields):
         with self._lock:
@@ -369,9 +370,9 @@ class DiscussFlow:
                    + task["label"][:100])
         return {"suggestions": suggestions,
                 "options": options, "scope_hash": scope_hash,
-                "label": "Proactive follow-through: prepared "
-                         "next steps, nothing runs until you "
-                         "tap Gas."}
+                "label": "Suggested next steps; nothing "
+                         "runs until you choose Run in "
+                         "background (Gas)."}
 
     # -- state ---------------------------------------------------------
     def _task_view(self, task):
@@ -396,7 +397,7 @@ class DiscussFlow:
                 "options": options,
                 "choices": self._store["choices"][-20:],
                 "tasks": [self._task_view(t) for t in tasks],
-                "label": "Discuss brainstorms without "
-                         "executing; Gas runs one background "
-                         "task; the handoff report returns to "
-                         "chat with follow-through options."}
+                "label": "Discuss first; nothing runs "
+                         "until you choose Run in "
+                         "background (Gas). The report "
+                         "returns here and to chat."}

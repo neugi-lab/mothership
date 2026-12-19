@@ -274,7 +274,8 @@ def make_meter(cfg):
 
 TEXT_SUFFIXES = {".py", ".md", ".txt", ".rst", ".json", ".toml", ".yaml",
                  ".yml", ".js", ".ts", ".html", ".css", ".cfg", ".ini"}
-SKIP_DIRS = {".git", "__pycache__", "node_modules", ".venv", "venv"}
+SKIP_DIRS = {".git", "__pycache__", "node_modules", ".venv",
+             "venv", "vendor"}
 
 # Credential-shaped files never enter model context or an ingest
 # bundle (v0.5.9 P1-11): name denylist + content secret scan.
@@ -284,7 +285,6 @@ _CREDENTIAL_NAMES = {
     ".npmrc", ".pypirc", ".netrc", "id_rsa", "id_ed25519",
     "id_ecdsa", "keyfile", "api_key", "apikey"}
 _CREDENTIAL_SUFFIXES = (".pem", ".key", ".p12", ".pfx", ".keystore")
-_SECRET_CONTENT_RE = None
 
 
 def _is_credential_file(path):
@@ -300,41 +300,18 @@ def _is_credential_file(path):
 def _has_secret_content(text):
     """Secret-shaped content check for ingest (iteration-1 prompt).
 
-    Uses the full secret_scan pattern table (same 82 patterns
-    build_context redacts with), not a narrow hand regex: a secret
-    that build_context would redact must never enter via ingest
-    either. Fail closed: if the pattern table cannot load, treat
-    content as secret-shaped rather than waving it through.
+    Delegates to secret_scan.has_secret_content, the single
+    owner of the pattern table, anchor prefilter and windowed
+    haystack (v0.10.3: the old copy here ran all 82 patterns
+    over every file). Fail closed: if the scanner cannot load,
+    treat content as secret-shaped rather than waving it
+    through.
     """
-    global _SECRET_CONTENT_RE
-    if _SECRET_CONTENT_RE is None:
-        import re as _re
-        try:
-            import secret_scan
-            _SECRET_CONTENT_RE = (
-                [(name, _re.compile(pattern))
-                 for name, pattern
-                 in secret_scan.PATTERNS.items()]
-                + [("assigned-secret", _re.compile(
-                    r"(sk-[A-Za-z0-9_\-]{16,}|AKIA[0-9A-Z]{16}|"
-                    r"ghp_[A-Za-z0-9]{20,}|"
-                    r"-----BEGIN [A-Z ]*PRIVATE KEY|"
-                    r'"api_key"\s*:\s*"[^"]{8,}"|'
-                    r'"password"\s*:\s*"[^"]{4,}")'))],
-                secret_scan.placeholder_match)
-        except Exception:
-            _SECRET_CONTENT_RE = False
-    if _SECRET_CONTENT_RE is False:
+    try:
+        import secret_scan
+    except Exception:
         return True
-    body = text or ""
-    patterns, placeholder = _SECRET_CONTENT_RE
-    # Fixture placeholders (test-api-key-1234..., /home/<user>)
-    # do not skip the whole file; any non-placeholder match
-    # still does. Patterns unchanged, fail-closed on load.
-    return any(not placeholder(name, match.group(0))
-               for name, rx in patterns
-               for match in rx.finditer(body))
-
+    return secret_scan.has_secret_content(text)
 
 def _write_no_follow(path, text):
     """Write a predictable-name artifact without following a
@@ -361,6 +338,9 @@ def say(message):
 # with: neugi-mothership ingest <folder> --context-list list.txt).
 DEFAULT_MAX_CONTEXT_FILES = 2000
 DEFAULT_MAX_CONTEXT_CHARS = 12_000_000
+# One file bigger than this is skipped whole (labelled partial)
+# instead of eating the scan budget; raise via max_file_chars.
+DEFAULT_MAX_FILE_CHARS = 4_000_000
 
 
 def _read_text_bounded(path, max_chars):
@@ -381,7 +361,9 @@ def _read_text_bounded(path, max_chars):
 
 
 def ingest_repo(repo, max_files=DEFAULT_MAX_CONTEXT_FILES,
-                max_chars=DEFAULT_MAX_CONTEXT_CHARS):
+                max_chars=DEFAULT_MAX_CONTEXT_CHARS,
+                max_file_chars=DEFAULT_MAX_FILE_CHARS,
+                progress=None, stats=None):
     """Read the user's workspace (text files) deterministically.
 
     Returns [(relpath, [lines])]. Files that do not fit the
@@ -389,11 +371,18 @@ def ingest_repo(repo, max_files=DEFAULT_MAX_CONTEXT_FILES,
     scan continues so one huge generated file early in sort
     order no longer starves every later file (the old code
     broke out of the loop and dropped the rest silently).
+    Binary content (NUL bytes), .git/vendor/dependency trees
+    and credential files are skipped. ``progress(included,
+    relpath)`` is called per included file; ``stats``, when a
+    dict is passed, is filled with skip counts and ``partial``
+    (True when any limit skipped content, so callers must not
+    present the result as a complete scan).
     """
     if max_files <= 0 or max_chars <= 0:
         raise ValueError("context caps must be positive")
     repo = pathlib.Path(repo)
     files, total, skipped_big, skipped_cap = [], 0, [], 0
+    skipped_secret = skipped_binary = 0
     for path in sorted(repo.rglob("*")):
         rel = path.relative_to(repo)
         if any(part in SKIP_DIRS or part.startswith(".")
@@ -408,11 +397,16 @@ def ingest_repo(repo, max_files=DEFAULT_MAX_CONTEXT_FILES,
         if len(files) >= max_files:
             skipped_cap += 1
             continue
-        text = _read_text_bounded(path, max_chars - total)
+        text = _read_text_bounded(
+            path, min(max_file_chars, max_chars - total))
         if text is None:
             skipped_big.append(rel.as_posix())
             continue
+        if "\x00" in text:
+            skipped_binary += 1
+            continue
         if _has_secret_content(text):
+            skipped_secret += 1
             say(f"Note: skipped {rel} (secret-shaped content; "
                 "never sent to a model).")
             continue
@@ -420,6 +414,8 @@ def ingest_repo(repo, max_files=DEFAULT_MAX_CONTEXT_FILES,
             continue
         total += len(text)
         files.append((rel.as_posix(), text.splitlines()))
+        if progress is not None:
+            progress(len(files), rel.as_posix())
     if skipped_big or skipped_cap:
         say(f"Note: context budget reached: included "
             f"{len(files)} files / {total} chars "
@@ -436,6 +432,16 @@ def ingest_repo(repo, max_files=DEFAULT_MAX_CONTEXT_FILES,
               "`neugi-mothership ingest <folder> "
               "--context-list list.txt`, trim it, then pass "
               "`fix --context-file list.txt`.")
+    if stats is not None:
+        stats.update({
+            "included_files": len(files),
+            "included_chars": total,
+            "skipped_too_large": len(skipped_big),
+            "skipped_over_cap": skipped_cap,
+            "skipped_secret": skipped_secret,
+            "skipped_binary": skipped_binary,
+            "partial": bool(skipped_big or skipped_cap),
+        })
     return files
 
 
@@ -5533,13 +5539,32 @@ def main():
                 "must be positive; nothing was scanned.",
                 "e.g. scan --repo . --max-context-chars "
                 "12000000")
-        files = ingest_repo(repo, max_files=_mf, max_chars=_mc)
+        _stats = {}
+        def _scan_progress(done, rel):
+            if done % 50 == 0:
+                print(f"scan: ingested {done} files "
+                      f"(latest {rel})", file=sys.stderr,
+                      flush=True)
+        print(f"scan: ingesting {repo} ...", file=sys.stderr,
+              flush=True)
+        files = ingest_repo(repo, max_files=_mf, max_chars=_mc,
+                            progress=_scan_progress,
+                            stats=_stats)
+        print(f"scan: {len(files)} files ingested; scanning "
+              "for injection-like content ...",
+              file=sys.stderr, flush=True)
         if not files:
             say("Security scan: no readable text files found "
                 f"in {repo}; nothing was scanned, so this is "
                 "not a clean result.")
             return 2
         scan = defense.scan_files(files)
+        if _stats.get("partial"):
+            say("PARTIAL scan: ingest limits skipped "
+                f"{_stats['skipped_too_large']} oversized and "
+                f"{_stats['skipped_over_cap']} over-cap "
+                "file(s); this is not a complete scan of "
+                "the repo.")
         for line in defense.human_report(scan):
             say(line)
         for finding in scan["findings"]:

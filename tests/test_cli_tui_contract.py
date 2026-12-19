@@ -87,7 +87,7 @@ class KeyboardAndQueueHonesty(unittest.TestCase):
             proc = _run(["tui", "--mode", mode, "--once"])
             self.assertEqual(proc.returncode, 0, proc.stderr)
             self.assertNotIn("Ctrl+Enter", proc.stdout, mode)
-            self.assertIn("q: Quit", proc.stdout, mode)
+            self.assertIn("q+Enter: Quit", proc.stdout, mode)
 
     def test_q_quits_and_eof_exits_cleanly(self):
         for stdin in ("q\n", "quit\n", ""):
@@ -140,7 +140,7 @@ class AnsiAndHeader(unittest.TestCase):
         out = render_tui({"model": "m", "mode": "hybrid",
                           "items": items},
                          width=80, height=24, ansi=False)
-        self.assertIn("q: Quit", out)
+        self.assertIn("q+Enter: Quit", out)
         self.assertLessEqual(len(out.rstrip("\n").splitlines()), 24)
 
 

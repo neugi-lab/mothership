@@ -295,3 +295,20 @@ menu entry or `~/Applications/NeuGI MotherShip.app` by hand.
 See [INSTALL.md](INSTALL.md) for install details and
 [DESKTOP.md](DESKTOP.md) for the shortcut, auto-open, and the
 unsigned Tauri shell.
+
+
+## Fake-IP networks (TUN proxies)
+
+Some networks synthesize 198.18.0.0/15 answers for public
+hostnames (fake-IP TUN mode). MotherShip refuses those
+answers by default everywhere, including the sandboxed-code
+egress check (`check_egress_host(..., allow_fake_ip=False)`).
+Only explicit human consent changes that: `--allow-fake-ip`
+for web research, or `allow_fake_ip=True` for an allowlisted
+egress host. Consent covers allowlisted hostnames only; a
+literal 198.18.x.x address, loopback, cloud metadata
+(169.254.169.254) and other private answers stay refused
+either way. If egress or research fails on such a network,
+that refusal is the safe default, not a bug: opt in only on
+a network you trust, since the TUN proxy then sees the
+connection metadata.

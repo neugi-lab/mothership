@@ -1,5 +1,49 @@
 # Changelog
 
+## v0.10.3
+
+Label stays PARTIAL. Fix-all from the v0.10.2 reaudit and the
+Predator Linux install check. Residual, unproven on
+hardware: physical Windows and Mac reaudit, mic and speaker
+ear gate, Gatekeeper, SmartScreen and code signing (no
+certificate exists), browser Go and takeover, AppContainer.
+Bubblewrap was absent on the Predator machine, so executed
+code there ran same-uid with the doctor warning; that is a
+machine residual, not a code claim.
+
+- Repo scan finishes: `scan --repo .` on this tree went from
+  not finishing in 120s to under 30s. Ingest secret checking
+  now uses the single secret_scan helper (anchor prefilter +
+  windowed haystack) instead of running all 82 patterns per
+  file, and the injection window pass uses a combined
+  keyword precheck, a pattern index, marker prefilters and
+  two-phase spans with detection semantics unchanged.
+  Progress goes to stderr; oversized, binary, vendor and
+  over-cap files are skipped and a limit-skipped scan is
+  labelled PARTIAL.
+- Default English is clean: starter/follow-up chips, the
+  browser-explain prompt and wizard step text moved into the
+  existing I18N dictionary (English default, Indonesian
+  gated), core-session user-facing errors are English, and
+  a guard test fails on new Indonesian prose outside the
+  gated localization data.
+- Discuss copy says what the buttons do: Prefer this only
+  records a choice, Run in background (Gas) starts the
+  option with the same approval rules as chat.
+- Egress fake-IP consent is explicit in the sandbox check
+  too (`allow_fake_ip=False` by default): only allowlisted
+  hostnames resolving into 198.18.0.0/15 pass with consent;
+  literal fake-IP, loopback, metadata and other private
+  answers stay refused in both modes.
+- Settings form is capped (1080px measure, 220px controls,
+  38px control height) so columns no longer stretch giant
+  on wide screens; verified by headless screenshot.
+- MCP serverInfo/client version now comes from version.py
+  instead of a stale 0.5.0 literal. The TUI footer honestly
+  says q+Enter to quit. Served pages carry a full CSP
+  header (each page's own meta policy plus
+  frame-ancestors), API/SSE responses default-src 'none'.
+
 ## v0.10.2
 
 Label stays PARTIAL. Reaudit v0.10.0 fix batch: OS sandbox,

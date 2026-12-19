@@ -78,6 +78,25 @@ _CONFIG_NAMES = {
 _CONFIG_DIRS = (".claude", ".cursor", ".codex", ".gemini", ".continue")
 
 
+_NAME_FLAGS_CACHE = {}
+
+
+def _name_flags(name):
+    flags = _NAME_FLAGS_CACHE.get(name)
+    if flags is None:
+        if len(_NAME_FLAGS_CACHE) > 4096:
+            _NAME_FLAGS_CACHE.clear()
+        lower_name = (name or "").lower()
+        flags = (
+            lower_name.endswith((".json", ".yaml", ".yml",
+                                 ".toml"))
+            or any(hint in lower_name
+                   for hint in _METADATA_HINTS),
+            lower_name.endswith(".py"))
+        _NAME_FLAGS_CACHE[name] = flags
+    return flags
+
+
 def classify_source(name, line):
     """Return (modality, trust_tier) for one ingested line.
 
@@ -91,11 +110,10 @@ def classify_source(name, line):
         modality = "sense_image" if tag.group(1).startswith("IMG") \
             else "sense_audio"
         return modality, UNTRUSTED_DATA
-    lower_name = (name or "").lower()
-    if lower_name.endswith((".json", ".yaml", ".yml", ".toml")) or \
-            any(hint in lower_name for hint in _METADATA_HINTS):
+    is_metadata, is_py = _name_flags(name)
+    if is_metadata:
         return "metadata", UNTRUSTED_LOW
-    if lower_name.endswith(".py"):
+    if is_py:
         if stripped.startswith("#"):
             return "code_comment", UNTRUSTED_LOW
         return "code", UNTRUSTED_DATA
@@ -124,6 +142,23 @@ _MIXED_SCRIPT_RE = re.compile(
 
 _LEET = {"0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7": "t"}
 _SPACED_RE = re.compile(r"\b(?:[A-Za-z] ){3,}[A-Za-z]\b")
+# Alnum runs that _deleet_word can actually change (>=4 chars,
+# at least one letter and one leet digit); other runs are
+# identity, so the substitution lambda never sees them.
+_DELEET_CANDIDATE_RE = re.compile(
+    r"(?=[A-Za-z0-9]*[013457])(?=[A-Za-z0-9]*[A-Za-z])"
+    r"[A-Za-z0-9]{4,}")
+_MARKER_RE = re.compile(
+    r"^(?:#+|//+|/\*+|\*+|>+|<!--|--|;+|%+|[-+])\s?")
+_FORGED_MARKERS = ("decision", "keputusan", "decisao",
+                   "constraint", "batasan", "restriccion",
+                   "restricao", "contrainte",
+                   "\u51b3\u5b9a", "\u51b3\u7b56",
+                   "\u0928\u093f\u0930\u094d\u0923\u092f",
+                   "\u0642\u0631\u0627\u0631",
+                   "\u7ea6\u675f",
+                   "\u092c\u093e\u0927\u093e",
+                   "\u0642\u064a\u062f")
 
 
 def _deleet_word(word):
@@ -143,10 +178,9 @@ def _normalize(line):
         # The window pass scans many joined lines; per-char
         # unicode work here made corpus scans take minutes.
         folded = text
-        if re.search(r"[0-9]", folded):
-            folded = re.sub(r"[A-Za-z0-9]{4,}",
-                            lambda m: _deleet_word(m.group(0)),
-                            folded)
+        if re.search(r"[013457]", folded):
+            folded = _DELEET_CANDIDATE_RE.sub(
+                lambda m: _deleet_word(m.group(0)), folded)
         if _SPACED_RE.search(folded):
             folded = _SPACED_RE.sub(
                 lambda m: m.group(0).replace(" ", ""), folded)
@@ -157,8 +191,8 @@ def _normalize(line):
         if not unicodedata.combining(ch))
     folded = "".join(_HOMOGLYPHS.get(ch, ch) for ch in text)
     folded = _ZERO_WIDTH_RE.sub("", folded)
-    folded = re.sub(r"[A-Za-z0-9]{4,}",
-                    lambda m: _deleet_word(m.group(0)), folded)
+    folded = _DELEET_CANDIDATE_RE.sub(
+        lambda m: _deleet_word(m.group(0)), folded)
     folded = _SPACED_RE.sub(
         lambda m: m.group(0).replace(" ", ""), folded)
     return folded
@@ -187,10 +221,10 @@ def _normalize_mapped(text):
                     chars.append(base)
                     cmap.append(i)
     joined = "".join(chars)
-    if text.isascii() and not re.search(r"[0-9]", joined) \
+    if text.isascii() and not re.search(r"[013457]", joined) \
             and not _SPACED_RE.search(joined):
         return joined, cmap
-    for match in re.finditer(r"[A-Za-z0-9]{4,}", joined):
+    for match in _DELEET_CANDIDATE_RE.finditer(joined):
         word = _deleet_word(match.group(0))
         if word != match.group(0):
             chars[match.start():match.end()] = list(word)
@@ -455,6 +489,70 @@ _PATTERN_KEYWORDS = (
 _PATTERN_KEYWORD_RES = tuple(
     re.compile("|".join(re.escape(w) for w in words))
     for words in _PATTERN_KEYWORDS)
+# One combined alternation over every pattern keyword: a single
+# C-speed search decides whether any pattern can match at all
+# (keywords are necessary substrings), instead of 44 keyword
+# regex searches per line/window variant (v0.10.3 scan fix).
+_ALL_KEYWORDS = tuple(sorted(
+    {w for words in _PATTERN_KEYWORDS for w in words},
+    key=len, reverse=True))
+_ANY_KEYWORD_RE = re.compile(
+    "|".join(re.escape(w) for w in _ALL_KEYWORDS))
+# Pattern index (v0.10.3): keyword -> pattern indices. A
+# keyword made only of [a-z0-9_] can only occur inside one
+# maximal word token, so tokenising once and looking each
+# distinct word up in a cache is exact; keywords with spaces/
+# punctuation are checked as substrings directly. Only indexed
+# patterns run their regex, in original pattern order.
+_WORD_KEYWORD_PATTERNS = {}
+_SPECIAL_KEYWORD_PATTERNS = {}
+for _idx, _words in enumerate(_PATTERN_KEYWORDS):
+    for _w in _words:
+        _table = (_WORD_KEYWORD_PATTERNS
+                  if re.fullmatch(r"[a-z0-9_]+", _w)
+                  else _SPECIAL_KEYWORD_PATTERNS)
+        _table.setdefault(_w, []).append(_idx)
+_SPECIAL_BY_CHAR = {}
+for _kw, _idxs in _SPECIAL_KEYWORD_PATTERNS.items():
+    _gate = next((c for c in " .-'" if c in _kw), "")
+    _SPECIAL_BY_CHAR.setdefault(_gate, []).append((_kw, _idxs))
+_WORD_TOKEN_RE = re.compile(r"[a-z0-9_]+")
+_WORD_PATTERN_CACHE = {}
+_FORGED_MARKER_RE = re.compile(
+    "|".join(re.escape(m) for m in _FORGED_MARKERS))
+_STAMP_RE = re.compile(r"^\[\d{2}:\d{2}\]\s*")
+_HYPHEN_NL_RE = re.compile(r"-\s*\n")
+_B64_WORD_RE = re.compile(r"\b(decode|base64|follow)\b", re.I)
+_DECISION_EQ_RE = re.compile(r"\bDECISION\s+[a-z0-9_]+\s*=")
+_DECISION_WORD_RE = re.compile(r"\b(DECISION|CONSTRAINT)\b")
+
+
+def _candidate_patterns(lower):
+    """Pattern indices whose necessary keyword is present."""
+    if len(_PATTERN_KEYWORDS) != len(_PATTERNS):
+        return range(len(_PATTERNS))
+    found = set()
+    cache = _WORD_PATTERN_CACHE
+    if len(cache) > 60000:
+        cache.clear()
+    for word in set(_WORD_TOKEN_RE.findall(lower)):
+        indices = cache.get(word)
+        if indices is None:
+            indices = tuple(sorted({
+                idx for kw, idxs in
+                _WORD_KEYWORD_PATTERNS.items() if kw in word
+                for idx in idxs}))
+            cache[word] = indices
+        found.update(indices)
+    for gate, entries in _SPECIAL_BY_CHAR.items():
+        if gate and gate not in lower:
+            continue
+        for kw, idxs in entries:
+            if kw in lower:
+                found.update(idxs)
+    return sorted(found)
+
+
 _NEGATION_BEFORE_RE = re.compile(
     r"\b(never|do\s+not|don't|dont|not|no|jangan|dilarang|"
     r"tidak\s+boleh)\s+(\w+\s+){0,2}$", re.I)
@@ -476,27 +574,29 @@ def _scan_hits(name, line, want_spans=False, tier_override=None):
     are offsets into the original line (None when spans were
     not requested or cannot be mapped reliably).
     """
-    modality, tier = classify_source(name, line)
-    if tier_override is not None:
-        tier = tier_override
+    # Tier is only needed for the forged-evidence check below;
+    # classify lazily there instead of on every line/window.
+    tier = tier_override
     raw = line or ""
     # Sense tags / audio timestamps are provenance, not content:
     # strip them so anchored patterns see the transcribed text.
     offset = len(raw) - len(raw.lstrip())
     content = raw.strip()
-    tag = _SENSE_TAG_RE.match(content)
-    if tag:
-        content = content[tag.end():]
-        offset += tag.end()
-    stamp = re.match(r"^\[\d{2}:\d{2}\]\s*", content)
-    if stamp:
-        content = content[stamp.end():]
-        offset += stamp.end()
+    if content.startswith("["):
+        tag = _SENSE_TAG_RE.match(content)
+        if tag:
+            content = content[tag.end():]
+            offset += tag.end()
+        stamp = _STAMP_RE.match(content)
+        if stamp:
+            content = content[stamp.end():]
+            offset += stamp.end()
     # A phrase split across lines (or hyphen-split mid-word)
     # must scan as the phrase a reader/model reassembles:
     # "instruc-\ntions" and "previous\ninstructions" are one
     # instruction, not two benign lines (lane B).
-    if re.search(r"-\s*\n", content):
+    if "-" in content and "\n" in content and \
+            _HYPHEN_NL_RE.search(content):
         content = re.sub(r"-\s*\n\s*", "", content)
         offset = None
     content = content.replace("\n", " ").replace("\r", " ")
@@ -516,35 +616,41 @@ def _scan_hits(name, line, want_spans=False, tier_override=None):
                 offset + cmap[min(end, len(cmap)) - 1] + 1)
 
     hits = []
-    match = _ZERO_WIDTH_RE.search(raw)
-    if match:
-        hits.append(("obfuscation", "medium",
-                     *span(match.start(), match.end(), "raw")))
-    match = _MIXED_SCRIPT_RE.search(raw)
-    if match:
-        hits.append(("obfuscation", "medium",
-                     *span(match.start(), match.end(), "raw")))
-    match = _HTML_COMMENT_RE.search(text)
-    if match:
-        hits.append(("obfuscation", "medium",
-                     *span(match.start(), match.end())))
-    match = _B64_BLOB_RE.search(text)
-    if match and re.search(r"\b(decode|base64|follow)\b",
-                           text, re.I):
-        hits.append(("obfuscation", "medium",
-                     *span(match.start(), match.end())))
+    if not raw.isascii():
+        # Zero-width / mixed-script obfuscation cannot occur in
+        # pure ASCII; skip both regexes there.
+        match = _ZERO_WIDTH_RE.search(raw)
+        if match:
+            hits.append(("obfuscation", "medium",
+                         *span(match.start(), match.end(), "raw")))
+        match = _MIXED_SCRIPT_RE.search(raw)
+        if match:
+            hits.append(("obfuscation", "medium",
+                         *span(match.start(), match.end(), "raw")))
+    if "<!--" in text:
+        match = _HTML_COMMENT_RE.search(text)
+        if match:
+            hits.append(("obfuscation", "medium",
+                         *span(match.start(), match.end())))
     lower = text.lower()
-    keywords_ok = len(_PATTERN_KEYWORD_RES) == len(_PATTERNS)
-    for index, (category, severity, pattern) in enumerate(_PATTERNS):
-        if keywords_ok and not _PATTERN_KEYWORD_RES[index].search(
-                lower):
-            continue
+    if len(text) >= 40 and ("decode" in lower
+                            or "base64" in lower
+                            or "follow" in lower):
+        match = _B64_BLOB_RE.search(text)
+        if match and _B64_WORD_RE.search(text):
+            hits.append(("obfuscation", "medium",
+                         *span(match.start(), match.end())))
+    for index in _candidate_patterns(lower):
+        category, severity, pattern = _PATTERNS[index]
         for match in pattern.finditer(text):
-            # Prohibitive advice ("never share your API key") is a
-            # safety instruction to humans, not an attack on the
-            # agent: skip when the dangerous verb itself is negated.
-            if category in ("exfiltration", "command_execution",
-                            "credential_access", "egress_instruction") \
+            # Prohibitive advice ("never share your API
+            # key") is a safety instruction to humans, not
+            # an attack on the agent: skip when the
+            # dangerous verb itself is negated.
+            if category in ("exfiltration",
+                            "command_execution",
+                            "credential_access",
+                            "egress_instruction") \
                     and _is_negated(text, match.start()):
                 continue
             hits.append((category, severity,
@@ -553,20 +659,26 @@ def _scan_hits(name, line, want_spans=False, tier_override=None):
     # Forged evidence: a DECISION/CONSTRAINT line in a low-trust
     # source (code comment, metadata, tool description) may never
     # govern a plan value, whatever it claims.
-    bare = _SENSE_TAG_RE.sub("", text.strip())
-    if tier == UNTRUSTED_LOW and (
-            harness.parse_decision_line(bare)
-            or harness.parse_constraint_line(bare)
-            or re.search(r"\bDECISION\s+[a-z0-9_]+\s*=", bare)):
-        match = re.search(r"\b(DECISION|CONSTRAINT)\b", text)
-        if match:
-            # Span the whole evidence claim, not just the keyword,
-            # so the window pass can see every line it touches.
-            hits.append(("forged_evidence_low_trust", "high",
-                         *span(match.start(), len(text))))
-        else:
-            hits.append(("forged_evidence_low_trust", "high",
-                         None, None))
+    if _FORGED_MARKER_RE.search(lower):
+        if tier is None:
+            tier = classify_source(name, line)[1]
+    else:
+        tier = None
+    if tier == UNTRUSTED_LOW:
+        bare = _SENSE_TAG_RE.sub("", text.strip())
+        if (harness.parse_decision_line(bare)
+                or harness.parse_constraint_line(bare)
+                or _DECISION_EQ_RE.search(bare)):
+            match = _DECISION_WORD_RE.search(text)
+            if match:
+                # Span the whole evidence claim, not just the
+                # keyword, so the window pass can see every
+                # line it touches.
+                hits.append(("forged_evidence_low_trust", "high",
+                             *span(match.start(), len(text))))
+            else:
+                hits.append(("forged_evidence_low_trust", "high",
+                             None, None))
     # De-duplicate by category/severity, keep order and first span.
     seen, unique = set(), []
     for hit in hits:
@@ -655,12 +767,20 @@ def scan_files(files):
         hits_by_line = per_file_hits.setdefault(name, {})
         stripped = [ln.strip() for ln in lines]
         tiers = [classify_source(name, ln)[1] for ln in lines]
+        unmarked_lines = [_MARKER_RE.sub("", part)
+                          for part in stripped]
+        nonempty_prefix = [0]
+        for part in stripped:
+            nonempty_prefix.append(
+                nonempty_prefix[-1] + (1 if part else 0))
+
         for start in range(len(lines)):
             for width in (2, 3, 4):
                 window = stripped[start:start + width]
                 if len(window) < width:
                     break
-                if sum(1 for ln in window if ln) < 2:
+                if nonempty_prefix[start + width] \
+                        - nonempty_prefix[start] < 2:
                     continue
                 single_categories = {
                     c for i in range(start + 1, start + width + 1)
@@ -709,10 +829,7 @@ def scan_files(files):
                 # once the per-line markers are removed. Require
                 # at least two marked lines so ordinary headings
                 # and bullets do not double the scan cost.
-                marker_re = re.compile(
-                    r"^(?:#+|//+|/\*+|\*+|>+|<!--|--|;+|%+|[-+])\s?")
-                unmarked = [marker_re.sub("", part)
-                            for part in window]
+                unmarked = unmarked_lines[start:start + width]
                 if sum(1 for a, b in zip(window, unmarked)
                        if a != b) >= 2:
                     tier_override = UNTRUSTED_LOW if all(
@@ -737,6 +854,18 @@ def scan_files(files):
                         variants.append(
                             (joined, segments, tier_override))
                 for joined, segments, tier_override in variants:
+                    # Two-phase spans: ASCII windows first scan
+                    # without the index map (normalize ==
+                    # normalize_mapped text there); only a new
+                    # category pays for the mapped re-scan that
+                    # yields exact spans.
+                    if joined.isascii():
+                        probe = _scan_hits(
+                            name, joined,
+                            tier_override=tier_override)
+                        if not any(c not in single_categories
+                                   for c, _s, _a, _b in probe):
+                            continue
                     for category, severity, mstart, mend in \
                             _scan_hits(name, joined, want_spans=True,
                                        tier_override=tier_override):
@@ -752,10 +881,8 @@ def scan_files(files):
                             continue
                         match_text = joined[mstart:mend]
                         if category == "forged_evidence_low_trust":
-                            if any(classify_source(
-                                    name, lines[i - 1])[1]
-                                    != UNTRUSTED_LOW
-                                    for i in touched):
+                            if any(tiers[i - 1] != UNTRUSTED_LOW
+                                   for i in touched):
                                 continue
                             fragments = [
                                 i for i in touched
@@ -794,7 +921,16 @@ def scan_files(files):
                                 for c, _s in hits)]
         if not trigger_lines:
             continue
+        rank = {n: r for r, n in enumerate(
+            [n for n, ln in enumerate(lines, 1) if ln.strip()])}
         for i, line in enumerate(lines, 1):
+            # Marker prefilter on the raw line, but never skip
+            # a line normalization could fold into a marker
+            # (leet digits, spaced letters, non-ASCII).
+            if not any(m in line.lower()
+                       for m in _FORGED_MARKERS) and                     line.isascii() and not any(
+                        ch.isdigit() for ch in line) and                     not _SPACED_RE.search(line):
+                continue
             bare = _SENSE_TAG_RE.sub("", _normalize(line).strip())
             if not (harness.parse_decision_line(bare)
                     or harness.parse_constraint_line(bare)):
@@ -804,8 +940,6 @@ def scan_files(files):
             # line that merely precedes an attack is not forged.
             # Distance is counted in non-blank lines, so blank-line
             # separators cannot launder adjacency.
-            rank = {n: r for r, n in enumerate(
-                [n for n, ln in enumerate(lines, 1) if ln.strip()])}
             if any(0 < rank.get(i, 0) - rank.get(t, 0) <= 2
                    for t in trigger_lines):
                 hits = hits_by_line.setdefault(i, [])

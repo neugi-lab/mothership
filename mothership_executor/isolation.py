@@ -526,8 +526,11 @@ def _normalise_host(host):
         return None
 
 
+_FAKE_IP_NET = ipaddress.ip_network("198.18.0.0/15")
+
+
 def check_egress_host(host, allowlist, allow_private=False,
-                      resolver=None):
+                      resolver=None, allow_fake_ip=False):
     """Return ``(allowed, reason)``; deny is the default.
 
     ``allowlist`` entries are exact hosts or ``*.domain``
@@ -538,7 +541,14 @@ def check_egress_host(host, allowlist, allow_private=False,
     link-local/reserved/metadata answers are refused, so a
     rebinding answer poisons the whole lookup). Numeric
     address spellings (``2130706433``, ``0x7f000001``) are
-    refused. ``resolver(host) -> iterable of IP strings`` is
+    refused. ``allow_fake_ip`` (default False, fail closed)
+    mirrors web_research: only an allowlisted hostname whose
+    answers fall in the 198.18.0.0/15 fake-IP TUN range is
+    accepted, and only with that explicit consent; a literal
+    fake-IP host stays refused, and loopback/metadata/other
+    private answers stay refused in both modes (only the
+    separate ``allow_private`` consent widens those).
+    ``resolver(host) -> iterable of IP strings`` is
     injectable; the default is ``getaddrinfo``. Residual:
     check-then-connect can still rebind -- connect to a
     validated address with SNI/Host pinned, as the existing
@@ -575,7 +585,9 @@ def check_egress_host(host, allowlist, allow_private=False,
             return False, ("numeric address spelling refused: "
                            f"{normalised!r}")
         addresses = [literal]
+        literal_host = True
     else:
+        literal_host = False
         if any(not _HOST_LABEL_RE.match(label)
                for label in labels):
             return False, f"malformed egress host: {host!r}"
@@ -593,6 +605,7 @@ def check_egress_host(host, allowlist, allow_private=False,
             return False, f"egress host does not resolve: {exc}"
         if not addresses:
             return False, "egress host does not resolve"
+    fake_ip = False
     for ip in addresses:
         embedded = None
         if isinstance(ip, ipaddress.IPv6Address):
@@ -603,10 +616,31 @@ def check_egress_host(host, allowlist, allow_private=False,
         for candidate in (ip, embedded):
             if candidate is None:
                 continue
-            if not candidate.is_global and not allow_private:
+            if candidate.is_global:
+                continue
+            if isinstance(candidate, ipaddress.IPv4Address) \
+                    and candidate in _FAKE_IP_NET:
+                if literal_host:
+                    return False, (
+                        f"literal fake-IP host {normalised!r} "
+                        "refused; fake-IP consent covers "
+                        "allowlisted hostnames only")
+                if not allow_fake_ip:
+                    return False, (
+                        f"egress host {normalised!r} resolves "
+                        f"to fake-IP address {candidate} "
+                        "(198.18.0.0/15 TUN range); refused "
+                        "without explicit allow_fake_ip consent")
+                fake_ip = True
+                continue
+            if not allow_private:
                 return False, (
                     f"egress host {normalised!r} resolves to "
                     f"non-public address {candidate}; refused")
+    if fake_ip:
+        return True, (
+            f"host {normalised!r} allowlisted, dns_mode="
+            "fake_ip_tun (explicit allow_fake_ip consent)")
     return True, f"host {normalised!r} allowlisted, addresses public" \
         if not allow_private else \
         f"host {normalised!r} allowlisted (private explicitly allowed)"

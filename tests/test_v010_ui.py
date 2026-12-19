@@ -1,4 +1,4 @@
-"""v0.10.2 lane B UI guards: MCP card, companion chips,
+"""v0.10.3 lane B UI guards: MCP card, companion chips,
 browser co-pilot ask, voice pill, Proof badge. Static only;
 backend MCP endpoints are the backend lane's contract."""
 import pathlib, unittest
@@ -49,14 +49,18 @@ class CompanionChips(unittest.TestCase):
     def test_one_chip_component_two_lists(self):
         js = read("ui/mothership-app.js")
         self.assertEqual(js.count("function renderChips("), 1)
-        self.assertIn("STARTER_CHIPS", js)
-        self.assertIn("FOLLOWUP_CHIPS", js)
-        for label in ("Audit workspace saya",
-                      "Jelaskan halaman browser",
-                      "Review bukti terakhir",
-                      "Rencanakan tugas",
-                      "Beri bukti barisnya",
-                      "Buat rencana langkahnya",
+        # Chips live in the I18N dictionary (v0.10.3):
+        # English default, Indonesian gated in the id block.
+        self.assertIn("starterChips()", js)
+        self.assertIn("followupChips()", js)
+        for label in ("Audit my workspace",
+                      "Explain the browser page",
+                      "Review the latest proof",
+                      "Plan a task",
+                      "Show the line evidence",
+                      "Turn it into a plan",
+                      "Run it as a Drone",
+                      "Audit workspace saya",
                       "Jalankan sebagai Drone"):
             self.assertIn(label, js)
         # click fills composer + focus, never auto-sends
@@ -124,7 +128,7 @@ class ProofBadge(unittest.TestCase):
 class NoRegressions(unittest.TestCase):
     def test_version_and_logo_untouched(self):
         html = read("ui/app.html")
-        self.assertIn('id="hdr-version">v0.10.2<', html)
+        self.assertIn('id="hdr-version">v0.10.3<', html)
         self.assertIn("mothership-header-dot-pixel.webm", html)
     def test_composer_still_fixed(self):
         css = read("ui/app-shell.css")

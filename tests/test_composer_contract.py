@@ -235,7 +235,7 @@ class DynamicLabelsNoNativeTitle(unittest.TestCase):
         self.assertEqual(
             self.js.count("function setLabel("), 1)
         for needle in ('setLabel(t,collapsed?"Expand sidebar"',
-                       'setLabel(btn,"Isi composer: "',
+                       'setLabel(btn,chipText().fillLabel',
                        'setLabel(b,on?"Stop voice note"',
                        'setLabel(send,"Send"',
                        'setLabel(stop,"Stop","Stop")'):

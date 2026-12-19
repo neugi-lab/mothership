@@ -23,7 +23,8 @@ import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from .protocol import (INTERNAL_ERROR, INVALID_PARAMS,
+from .protocol import (CLIENT_VERSION, INTERNAL_ERROR,
+                       INVALID_PARAMS,
                        INVALID_REQUEST, LATEST_VERSION,
                        LEGACY_VERSION, METHOD_NOT_FOUND, PARSE_ERROR,
                        SUPPORTED_VERSIONS, UNSUPPORTED_VERSION,
@@ -33,12 +34,14 @@ from .protocol import (INTERNAL_ERROR, INVALID_PARAMS,
 
 
 class McpServer:
-    def __init__(self, name, version="0.5.0", instructions=None,
+    def __init__(self, name, version=None, instructions=None,
                  max_message_bytes=1_048_576):
         if max_message_bytes <= 0:
             raise ValueError("max_message_bytes must be positive")
         self.name = name
-        self.version = version
+        # Default serverInfo version is the product version
+        # (version.py, single source), never a stale literal.
+        self.version = version or CLIENT_VERSION
         self.instructions = instructions
         self.max_message_bytes = max_message_bytes
         self._tools = {}       # name -> (descriptor, handler)

@@ -26,6 +26,10 @@ SUPPORTED_VERSIONS = ("2026-07-28", "2025-11-25", "2025-06-18",
 LATEST_VERSION = SUPPORTED_VERSIONS[0]
 LEGACY_VERSION = "2025-11-25"   # last handshake revision
 CLIENT_NAME = "neugi-mothership"
+try:
+    from version import __version__ as CLIENT_VERSION
+except ImportError:  # package copied without the product tree
+    CLIENT_VERSION = "0.0.0+unknown"
 TOOL_NAME_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.\-]{0,127}$")
 
 # JSON-RPC / MCP error codes used here.
@@ -79,7 +83,7 @@ def error_response(request_id, code, message, data=None):
 
 
 def stateless_meta(version=LATEST_VERSION, client_name=CLIENT_NAME,
-                   client_version="0.5.0"):
+                   client_version=CLIENT_VERSION):
     """Per-request metadata for the 2026-07-28 stateless revision."""
     return {
         "io.modelcontextprotocol/protocolVersion": version,

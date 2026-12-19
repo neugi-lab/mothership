@@ -145,7 +145,7 @@ class Effort(str, Enum):
         try:
             return cls(str(value).strip().lower())
         except ValueError:
-            raise CoreError(f"effort tidak dikenal: {value!r}") from None
+            raise CoreError(f"unknown effort: {value!r}") from None
 
 
 # Cap token generik per effort; None = default provider. Integrator memetakan
@@ -171,7 +171,7 @@ class Mode(str, Enum):
         try:
             return cls(str(value).strip().lower())
         except ValueError:
-            raise CoreError(f"mode tidak dikenal: {value!r}") from None
+            raise CoreError(f"unknown mode: {value!r}") from None
 
 
 # Satu daftar mode untuk app/core/TUI/CLI: surface lain mengimpor
@@ -548,18 +548,19 @@ class BrowserGateWiring:
 
     def status(self) -> dict[str, Any]:
         if self.available:
-            return {"available": True, "reason": "provider terpasang"}
+            return {"available": True, "reason": "provider installed"}
         return {"available": False,
-                "reason": "browser provider unavailable: belum ada provider "
-                          "nyata terpasang, tidak ada aksi browser yang jalan"}
+                "reason": "browser provider unavailable: no real "
+                          "provider is installed, so no browser "
+                          "action can run"}
 
     def _check_url(self, url: str) -> str:
         parts = urlsplit(str(url).strip())
         if parts.username or parts.password:
-            raise CoreError("URL browser tidak boleh berisi kredensial")
+            raise CoreError("browser URL must not contain credentials")
         host = (parts.hostname or "").lower()
         if not host:
-            raise CoreError(f"URL browser tidak valid: {url!r}")
+            raise CoreError(f"invalid browser URL: {url!r}")
         is_loopback_name = host in ("localhost",) or host.endswith(".localhost")
         ip = None
         try:
@@ -568,30 +569,31 @@ class BrowserGateWiring:
             pass
         is_loopback = is_loopback_name or (ip is not None and ip.is_loopback)
         if parts.scheme == "http" and not (self._allow_localhost and is_loopback):
-            raise CoreError("URL browser wajib https (http hanya loopback "
-                            "bila allow_localhost eksplisit)")
+            raise CoreError("browser URL must use https (http only "
+                            "for loopback with explicit "
+                            "allow_localhost)")
         if parts.scheme not in ("https", "http"):
-            raise CoreError(f"skema URL browser ditolak: {parts.scheme!r}")
+            raise CoreError(f"browser URL scheme refused: {parts.scheme!r}")
         if ip is not None and (ip.is_private or ip.is_loopback
                                or ip.is_link_local or ip.is_reserved
                                or ip.is_multicast or ip.is_unspecified):
             if not (self._allow_localhost and ip.is_loopback):
-                raise CoreError(f"target browser private/loopback ditolak: {host}")
+                raise CoreError(f"private/loopback browser target refused: {host}")
         if is_loopback_name and not self._allow_localhost:
-            raise CoreError(f"target browser loopback ditolak: {host}")
+            raise CoreError(f"loopback browser target refused: {host}")
         if host.endswith(".local") or host.endswith(".internal"):
-            raise CoreError(f"target browser internal ditolak: {host}")
+            raise CoreError(f"internal browser target refused: {host}")
         origin = f"{parts.scheme}://{host}"
         if parts.port:
             origin += f":{parts.port}"
         if self._allowed is not None and origin not in self._allowed:
-            raise CoreError(f"origin browser di luar allowlist: {origin}")
+            raise CoreError(f"browser origin not in allowlist: {origin}")
         return origin
 
     def propose(self, action: str, url: str, target: str = "") -> BrowserProposal:
         action = str(action).strip().lower()
         if action not in BROWSER_ACTIONS:
-            raise CoreError(f"aksi browser tidak dikenal: {action!r}")
+            raise CoreError(f"unknown browser action: {action!r}")
         origin = self._check_url(url)
         proposal = BrowserProposal(
             proposal_id="bp_" + uuid.uuid4().hex[:12],
@@ -611,7 +613,7 @@ class BrowserGateWiring:
     def _get(self, proposal_id: str) -> BrowserProposal:
         proposal = self._proposals.get(proposal_id)
         if proposal is None:
-            raise ApprovalError(f"proposal browser tak dikenal: {proposal_id!r}")
+            raise ApprovalError(f"unknown browser proposal: {proposal_id!r}")
         return proposal
 
     def approve(self, proposal_id: str) -> BrowserProposal:
@@ -619,8 +621,8 @@ class BrowserGateWiring:
             proposal = self._get(proposal_id)
             if proposal.status != "proposed":
                 raise ApprovalError(
-                    f"proposal {proposal_id} sudah {proposal.status}, "
-                    "approval hanya bisa dikonsumsi sekali")
+                    f"proposal {proposal_id} is already {proposal.status}; "
+                    "an approval can be consumed only once")
             proposal.status = "approved"
         if self._trace:
             self._trace.emit("browser_approve", action=proposal.action,
@@ -631,7 +633,7 @@ class BrowserGateWiring:
         with self._lock:
             proposal = self._get(proposal_id)
             if proposal.status in ("executed", "rejected"):
-                raise ApprovalError(f"proposal {proposal_id} sudah {proposal.status}")
+                raise ApprovalError(f"proposal {proposal_id} is already {proposal.status}")
             proposal.status = "rejected"
         if self._trace:
             self._trace.emit("browser_reject", action=proposal.action,
@@ -642,12 +644,12 @@ class BrowserGateWiring:
         with self._lock:
             proposal = self._get(proposal_id)
             if proposal.status == "rejected":
-                raise ApprovalError("proposal browser ditolak: nol aksi")
+                raise ApprovalError("browser proposal was rejected: no action taken")
             if proposal.status == "executed":
-                raise ApprovalError("proposal browser sudah dieksekusi sekali")
+                raise ApprovalError("browser proposal already executed once")
             if proposal.requires_approval and proposal.status != "approved":
                 raise ApprovalError(
-                    "aksi browser mutating belum di-approve: nol aksi")
+                    "mutating browser action is not approved yet: no action taken")
             if self._provider is None:
                 proposal.status = "unavailable"
                 if self._trace:
@@ -694,7 +696,7 @@ def route_key(key: str, mode: "Mode | str" = Mode.HYBRID) -> Route:
         return Route.DIRECT
     if k in _ENTER_KEYS or k.strip().lower() in _ENTER_KEYS:
         return Route.DIRECT if mode is Mode.BUILD else Route.DISCUSS
-    raise CoreError(f"tombol kirim tidak dikenal: {key!r}")
+    raise CoreError(f"unknown send key: {key!r}")
 
 
 # ---------------------------------------------------------------- session
@@ -745,12 +747,12 @@ class CoreSession:
     def _valid_model(model: str) -> str:
         name = str(model).strip()
         if not name:
-            raise CoreError("nama model kosong")
+            raise CoreError("model name is empty")
         if len(name) > 200 or any(
                 c.isspace() or ord(c) < 0x20 or
                 0x7f <= ord(c) <= 0x9f for c in name):
             raise CoreError(
-                "nama model tidak sah: spasi/kontrol ditolak")
+                "invalid model name: spaces/control characters refused")
         return name
 
     @property
@@ -839,7 +841,7 @@ class CoreSession:
         existing = self._items[item_id]
         if existing.lane is not lane or existing.text != text:
             raise IdempotencyConflictError(
-                f"idempotency_key {key!r} sudah dipakai payload lain")
+                f"idempotency_key {key!r} was already used with a different payload")
         return existing
 
     def _new_item(self, lane: Lane, kind: str, text: str,
@@ -873,15 +875,15 @@ class CoreSession:
         jalur Ctrl+Enter. Routing mengikuti mode; lihat route_key()."""
         text = str(text)
         if not text.strip():
-            raise CoreError("pesan kosong")
+            raise CoreError("message is empty")
         with self._lock:
             self.cancel_token.raise_if_cancelled()
             if self._mode in (Mode.PLAN, Mode.DISCUSS) and direct:
                 self._trace("submit_rejected", lane=Lane.BUILD.value,
-                            error="direct ditolak di mode read-only")
+                            error="direct refused in read-only mode")
                 raise LaneViolationError(
-                    f"mode {self._mode.value} read-only: direct ke Build "
-                    "ditolak, ganti mode dulu")
+                    f"mode {self._mode.value} is read-only: direct to "
+                    "Build refused; switch mode first")
             lane = Lane.BUILD if (direct or self._mode is Mode.BUILD) \
                 else Lane.DISCUSS
             if idempotency_key:
@@ -946,12 +948,12 @@ class CoreSession:
                 self._trace("write_rejected", lane=item.lane.value,
                             item_id=item_id, error="lane discuss read-only")
                 raise LaneViolationError(
-                    "lane discuss read-only: tidak punya tool tulis")
+                    "discuss lane is read-only: it has no write tools")
             if item.status not in (ItemStatus.DISETUJUI,
                                    ItemStatus.DIJALANKAN):
                 raise LaneViolationError(
-                    f"item build belum disetujui (status {item.status.value}): "
-                    "tulis ditolak")
+                    f"build item is not approved yet (status "
+                    f"{item.status.value}): write refused")
             self.cancel_token.raise_if_cancelled()
             return item
 
@@ -962,12 +964,12 @@ class CoreSession:
         with self._lock:
             source = self._get_item(item_id)
             if source.lane is not Lane.DISCUSS:
-                raise LaneViolationError("hanya item discuss yang bisa di-promote")
+                raise LaneViolationError("only a discuss item can be promoted")
             if item_id in self._promoted:
-                raise StateError(f"item {item_id} sudah pernah di-promote")
+                raise StateError(f"item {item_id} was already promoted once")
             if self._mode in (Mode.PLAN, Mode.DISCUSS):
                 raise LaneViolationError(
-                    f"mode {self._mode.value} read-only: promote ditolak")
+                    f"mode {self._mode.value} is read-only: promote refused")
             self._promoted.add(item_id)
             item = self._new_item(
                 Lane.BUILD, "build_cmd", source.text, None,
@@ -1007,23 +1009,23 @@ class CoreSession:
             option = self._options.get(option_id)
             reason = None
             if option is None:
-                reason = "option_id tak dikenal"
+                reason = "unknown option_id"
             elif scope_hash != option.scope_hash:
-                reason = "scope_hash verdict tidak cocok dengan opsi"
+                reason = "verdict scope_hash does not match the option"
             elif option.scope_hash != self._scope_hash:
-                reason = "scope_hash opsi basi, scope turn sudah berubah"
+                reason = "stale option scope_hash; the turn scope changed"
             elif lane is not None and lane is not option.lane:
-                reason = "lane verdict tidak cocok dengan lane opsi"
+                reason = "verdict lane does not match the option lane"
             elif execute and option.consumed:
-                reason = "opsi sudah dikonsumsi verdict eksekusi"
+                reason = "option was already consumed by an execute verdict"
             if reason is not None:
                 self._trace("verdict_rejected", option_id=option_id,
                             execute=execute, error=reason)
-                raise StaleVerdictError(f"verdict ditolak: {reason}")
+                raise StaleVerdictError(f"verdict refused: {reason}")
             assert option is not None
             if not execute:
                 item = self._new_item(
-                    Lane.DISCUSS, "verdict", f"preferensi: {option.label}",
+                    Lane.DISCUSS, "verdict", f"preference: {option.label}",
                     None, provenance={"option_id": option.option_id})
                 item.status = ItemStatus.DISKUSI
                 self._trace("verdict_preference", lane=Lane.DISCUSS.value,
@@ -1033,11 +1035,11 @@ class CoreSession:
                 self._trace("verdict_rejected", option_id=option_id,
                             execute=True, error="mode read-only")
                 raise LaneViolationError(
-                    f"mode {self._mode.value} read-only: verdict eksekusi "
-                    "ditolak")
+                    f"mode {self._mode.value} is read-only: execute "
+                    "verdict refused")
             option.consumed = True
             item = self._new_item(
-                Lane.BUILD, "verdict", f"jalankan opsi: {option.label}",
+                Lane.BUILD, "verdict", f"run option: {option.label}",
                 None, provenance={"option_id": option.option_id})
             self._new_approval(item, "verdict", option.label)
             self._trace("verdict_execute", lane=Lane.BUILD.value,
@@ -1053,14 +1055,14 @@ class CoreSession:
     def _consume_approval(self, approval_id: str, decision: str) -> Approval:
         approval = self._approvals.get(approval_id)
         if approval is None:
-            raise ApprovalError(f"approval tak dikenal: {approval_id!r}")
+            raise ApprovalError(f"unknown approval: {approval_id!r}")
         if approval.consumed:
             raise ApprovalError(
-                f"approval {approval_id} sudah dikonsumsi "
-                f"({approval.decision}); double-spend ditolak")
+                f"approval {approval_id} was already consumed "
+                f"({approval.decision}); double-spend refused")
         if approval.scope_hash != self._scope_hash:
             raise ApprovalError(
-                "approval basi: scope turn sudah berubah, minta approval baru")
+                "stale approval: the turn scope changed; request a new approval")
         approval.consumed = True
         approval.decision = decision
         return approval
@@ -1092,7 +1094,7 @@ class CoreSession:
     def _get_item(self, item_id: str) -> Envelope:
         item = self._items.get(item_id)
         if item is None:
-            raise StateError(f"item tak dikenal: {item_id!r}")
+            raise StateError(f"unknown item: {item_id!r}")
         return item
 
     def get_item(self, item_id: str) -> Envelope:
@@ -1112,8 +1114,8 @@ class CoreSession:
             item = self.guard_write(item_id)
             if item.status is not ItemStatus.DISETUJUI:
                 raise StateError(
-                    f"item {item_id} status {item.status.value}, "
-                    "hanya DISETUJUI yang bisa DIJALANKAN")
+                    f"item {item_id} has status {item.status.value}; "
+                    "only an APPROVED item can run")
             item.status = ItemStatus.DIJALANKAN
             self._trace("running", lane=item.lane.value, item_id=item_id)
             return item
@@ -1127,13 +1129,13 @@ class CoreSession:
             if item.lane is Lane.DISCUSS:
                 if item.status not in (ItemStatus.ANTRE, ItemStatus.DISKUSI):
                     raise StateError(
-                        f"item discuss status {item.status.value} "
-                        "tidak bisa diselesaikan")
+                        f"discuss item with status {item.status.value} "
+                        "cannot be completed")
             elif item.status not in (ItemStatus.DIJALANKAN,
                                      ItemStatus.DISETUJUI):
                 raise StateError(
-                    f"item build status {item.status.value} "
-                    "tidak bisa diselesaikan")
+                    f"build item with status {item.status.value} "
+                    "cannot be completed")
             item.status = ItemStatus.DONE
             item.result = result
             if reply is not None:
@@ -1147,7 +1149,7 @@ class CoreSession:
             item = self._get_item(item_id)
             if item.status in (ItemStatus.DONE, ItemStatus.DITOLAK,
                                ItemStatus.DIBATALKAN):
-                raise StateError(f"item {item_id} sudah {item.status.value}")
+                raise StateError(f"item {item_id} is already {item.status.value}")
             item.status = ItemStatus.DIBATALKAN
             for approval in self._approvals.values():
                 if approval.item_id == item_id and not approval.consumed:
@@ -1424,18 +1426,18 @@ def render_tui(state: Mapping[str, Any], width: int = 80,
                 f"[{approval.get('approval_id', '')}]", "yellow"))
 
     if mode == Mode.BUILD.value:
-        footer = ("Enter: Direct ke Build (approval) · q: Keluar"
+        footer = ("Enter: Direct ke Build (approval) · q+Enter: Keluar"
                   if id_lang else
-                  "Enter: Direct to Build (approval) · q: Quit")
+                  "Enter: Direct to Build (approval) · q+Enter: Quit")
     elif mode in (Mode.PLAN.value, Mode.DISCUSS.value):
-        footer = ("Enter: Diskusi (read-only) · q: Keluar"
+        footer = ("Enter: Diskusi (read-only) · q+Enter: Keluar"
                   if id_lang else
-                  "Enter: Discuss (read-only) · q: Quit")
+                  "Enter: Discuss (read-only) · q+Enter: Quit")
     else:
         footer = ("Enter: Diskusi · /build <teks>: Direct ke Build "
-                  "(approval) · q: Keluar" if id_lang else
+                  "(approval) · q+Enter: Keluar" if id_lang else
                   "Enter: Discuss · /build <text>: Direct to Build "
-                  "(approval) · q: Quit")
+                  "(approval) · q+Enter: Quit")
     foot = [paint("-" * min(width, 72), "dim"),
             paint(footer, "dim")]
     # Footer selalu terlihat: body yang dipangkas, bukan footer.

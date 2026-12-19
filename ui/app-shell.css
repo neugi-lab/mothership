@@ -655,3 +655,11 @@ body.app-shell #composer>textarea:focus{outline:none}
 .composer-send-slot .icon-btn[hidden]{display:none}
 #composer-send[aria-disabled="true"]{opacity:.45;
   cursor:not-allowed}
+
+/* Settings form cap (v0.10.3): one column measure, controls
+   never stretch into giant columns on wide screens. */
+body.app-shell #view-settings{max-width:1080px}
+body.app-shell .setting>div:first-child{flex:1 1 240px;min-width:0}
+body.app-shell .setting select,
+body.app-shell .setting input[type="text"]{
+  flex:0 1 220px;max-width:220px;width:100%}

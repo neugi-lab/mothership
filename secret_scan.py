@@ -795,6 +795,139 @@ def _looks_binary(raw):
     return len(nonprintable) / len(head) > 0.15
 
 
+_COMPILED_PATTERNS = None
+_EXTRA_SECRET_RE = None
+_EXTRA_SECRET_ANCHORS = ("sk-", "akia", "ghp_", "private key",
+                        '"api_key"', '"password"')
+
+
+def _compiled_patterns():
+    global _COMPILED_PATTERNS
+    if _COMPILED_PATTERNS is None:
+        _COMPILED_PATTERNS = {name: re.compile(pattern)
+                              for name, pattern in PATTERNS.items()}
+    return _COMPILED_PATTERNS
+
+
+def _windowed_haystack(text, lowered, words):
+    """Windows around assignment/header-shaped secret names.
+
+    Single owner for the window logic _scan_bytes and
+    has_secret_content share: assigned-secret matches are local
+    to their secret-bearing name, so scanning windows around
+    those names keeps 100KB corpus files affordable (v0.6.8).
+    Radius covers values up to ~1KB; a value behind a paren and
+    a long comment sits far from its name (P1-3), hence 8192.
+    """
+    spans = []
+    for word in words:
+        start = 0
+        while True:
+            pos = lowered.find(word, start)
+            if pos < 0:
+                break
+            # Only assignment/header-shaped occurrences open a
+            # window: filler prose mentioning passwords is not
+            # an assignment (v0.6.8).
+            segment = lowered[pos:pos + 640]
+            if word in ("access", "encryption", "ssh", "gpg") \
+                    and not re.match(
+                        r"(?:access|encryption|ssh|gpg)[_-]?key\b",
+                        segment):
+                start = pos + len(word)
+                continue
+            opener = re.match(
+                    r"[a-z0-9_\-'\"]{0,80}"
+                    r"(?:\s*(?::=|=>|[:=]))?\s*$",
+                    segment) or re.match(
+                    r"[^\n]{0,40}[\]'\"]\s*[:=]",
+                    segment) or re.match(
+                    r"[a-z0-9_\-'\"]{0,80}"
+                    r"(?:\s|/\*.*?\*/|#[^\n]*\n|//[^\n]*\n){0,4}"
+                    r"(?::\s*[a-z][a-z0-9_.\[\], ]{0,40})?"
+                    r"\s*(?::=|=>|[:=])",
+                    segment, re.S)
+            if opener or re.match(
+                    r"(?:bearer|basic|authorization|cookie|"
+                    r"getenv|environ)\b[^\n]{0,40}[:.(\s]",
+                    segment):
+                commented = re.match(
+                    r"[a-z0-9_\-'\"]{0,80}\s*(?::=|=>|[:=])"
+                    r"\s*\(?\s*(?:#|//)", segment)
+                radius = 8192 if commented else \
+                    4096 if opener and (
+                        opener.end() > 700
+                        or opener.end() == len(segment)
+                        and segment.rstrip() != segment) else 1280
+                spans.append((max(0, pos - 128), pos + radius))
+            start = pos + len(word)
+    spans.sort()
+    merged = []
+    for lo, hi in spans:
+        if merged and lo <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], hi))
+        else:
+            merged.append((lo, hi))
+    return "\n".join(text[lo:hi] for lo, hi in merged)
+
+
+def has_secret_content(text):
+    """True when text carries a non-placeholder secret match.
+
+    Public single-owner helper for prompt/ingest paths: same
+    82 PATTERNS, same anchor prefilter (PREFILTERS) and same
+    windowed haystack as _scan_bytes, so ingest no longer runs
+    every pattern over every file. Fixture placeholders do not
+    count; any non-placeholder match does. Fail closed is the
+    caller's job if this module cannot load at all.
+    """
+    global _EXTRA_SECRET_RE
+    body = text or ""
+    if not body:
+        return False
+    lowered = body.lower()
+    windowed_cache = {}
+    # Anchor presence once per unique anchor (C substring
+    # search), not one regex search per pattern per file.
+    present = set()
+    for anchors in PREFILTERS.values():
+        for anchor in anchors:
+            if anchor in present:
+                continue
+            haystack = lowered if anchor == anchor.lower() \
+                else body
+            if anchor in haystack:
+                present.add(anchor)
+    for name, pattern in _compiled_patterns().items():
+        if not any(anchor in present
+                   for anchor in PREFILTERS.get(name, ())):
+            continue
+        haystack = body
+        if name in _WINDOWED:
+            words = ("key",) if name == "assigned-bare-key" \
+                else _WINDOW_WORDS
+            if words not in windowed_cache:
+                windowed_cache[words] = _windowed_haystack(
+                    body, lowered, words)
+            haystack = windowed_cache[words]
+        for match in pattern.finditer(haystack):
+            if not placeholder_match(name, match.group(0)):
+                return True
+    if any(anchor in lowered for anchor in _EXTRA_SECRET_ANCHORS):
+        if _EXTRA_SECRET_RE is None:
+            _EXTRA_SECRET_RE = re.compile(
+                r"(sk-[A-Za-z0-9_\-]{16,}|AKIA[0-9A-Z]{16}|"
+                r"ghp_[A-Za-z0-9]{20,}|"
+                r"-----BEGIN [A-Z ]*PRIVATE KEY|"
+                r'"api_key"\s*:\s*"[^"]{8,}"|'
+                r'"password"\s*:\s*"[^"]{4,}")')
+        for match in _EXTRA_SECRET_RE.finditer(body):
+            if not placeholder_match("assigned-secret",
+                                     match.group(0)):
+                return True
+    return False
+
+
 def _scan_bytes(rel, raw, compiled, hits, only=None,
                 exceptions=None):
     # Scan every plausible decoding: a NUL prefix must not garble
@@ -1092,78 +1225,11 @@ def _scan_bytes(rel, raw, compiled, hits, only=None,
             continue
         haystack = text
         if name in _WINDOWED:
-            # Assigned-secret matches are local to their
-            # secret-bearing name; scanning windows around
-            # those names keeps 100KB corpus files affordable
-            # (v0.6.8). Radius covers values up to ~1KB.
             words = ("key",) if name == "assigned-bare-key" \
                 else _WINDOW_WORDS
             if words not in windowed_cache:
-                spans = []
-                for word in words:
-                    start = 0
-                    while True:
-                        pos = lowered.find(word, start)
-                        if pos < 0:
-                            break
-                        # Only assignment/header-shaped
-                        # occurrences open a window: filler
-                        # prose mentioning passwords is not
-                        # an assignment (v0.6.8).
-                        segment = lowered[pos:pos + 640]
-                        if word in ("access", "encryption",
-                                    "ssh", "gpg") and not \
-                                re.match(
-                                    r"(?:access|encryption|"
-                                    r"ssh|gpg)[_-]?key\b",
-                                    segment):
-                            start = pos + len(word)
-                            continue
-                        opener = re.match(
-                                r"[a-z0-9_\-'\"]{0,80}"
-                                r"(?:\s*(?::=|=>|[:=]))?\s*$",
-                                segment) or re.match(
-                                r"[^\n]{0,40}[\]'\"]\s*[:=]",
-                                segment) or re.match(
-                                r"[a-z0-9_\-'\"]{0,80}"
-                                r"(?:\s|/\*.*?\*/|#[^\n]*\n|"
-                                r"//[^\n]*\n){0,4}"
-                                r"(?::\s*[a-z][a-z0-9_.\[\], ]"
-                                r"{0,40})?\s*(?::=|=>|[:=])",
-                                segment, re.S)
-                        if opener or re.match(
-                                r"(?:bearer|basic|authorization|"
-                                r"cookie|getenv|environ)\b"
-                                r"[^\n]{0,40}[:.(\s]",
-                                segment):
-                            # A value behind a paren and a
-                            # long comment ("password = ( #
-                            # <2000 chars>\n \"V\")") sits
-                            # far from its name (P1-3).
-                            commented = re.match(
-                                r"[a-z0-9_\-'\"]{0,80}"
-                                r"\s*(?::=|=>|[:=])\s*\(?\s*"
-                                r"(?:#|//)", segment)
-                            radius = 8192 if commented else \
-                                4096 if opener and (
-                                    opener.end() > 700
-                                    or opener.end()
-                                    == len(segment)
-                                    and segment.rstrip()
-                                    != segment) else 1280
-                            spans.append((max(0, pos - 128),
-                                          pos + radius))
-                        start = pos + len(word)
-                spans.sort()
-                merged = []
-                for lo, hi in spans:
-                    if merged and lo <= merged[-1][1]:
-                        merged[-1] = (merged[-1][0],
-                                      max(merged[-1][1], hi))
-                    else:
-                        merged.append((lo, hi))
-                windowed_cache[words] = "\n".join(
-                    text[lo:hi] for lo, hi in merged)
+                windowed_cache[words] = _windowed_haystack(
+                    text, lowered, words)
             haystack = windowed_cache[words]
         if pattern.search(haystack):
             if _grandfathered(rel, name):

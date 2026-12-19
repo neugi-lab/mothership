@@ -69,7 +69,7 @@ from mothership_trust.authority import (
 from .launch import (LaunchApprovalRequired, LaunchGate,
                      approve_stamp_payload, check_stamp_payload,
                      descriptor_digest, server_descriptor)
-from .protocol import (CLIENT_NAME, LEGACY_VERSION, McpError,
+from .protocol import (CLIENT_VERSION, CLIENT_NAME, LEGACY_VERSION, McpError,
                        SUPPORTED_VERSIONS, descriptor_hash,
                        notification, request, stateless_meta,
                        validate_tool_descriptor)
@@ -1034,7 +1034,7 @@ class McpClient:
                 "protocolVersion": LEGACY_VERSION,
                 "capabilities": {},
                 "clientInfo": {"name": CLIENT_NAME,
-                               "version": "0.5.0"}})
+                               "version": CLIENT_VERSION}})
         except McpError as exc:
             if exc.code not in (-32601, -32602, -32022):
                 raise
