@@ -18,7 +18,10 @@ def _write_tree(root, files):
         path.write_bytes(content)
         digest = hashlib.sha256(content).hexdigest()
         lines.append(f"{digest}  {rel}")
-    (root / "SHA256SUMS").write_text("\n".join(lines) + "\n")
+    # write_bytes: write_text would emit CRLF on
+    # Windows and package_check rejects CRLF sums.
+    (root / "SHA256SUMS").write_bytes(
+        ("\n".join(lines) + "\n").encode())
 
 
 class PackageCheck(unittest.TestCase):

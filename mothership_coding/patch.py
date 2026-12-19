@@ -22,7 +22,7 @@ import pathlib
 import stat
 
 from mothership_portable_lock import (
-    ConfinedDir, fchmod_if_available)
+    ConfinedDir, fchmod_if_available, replace_exact_text)
 
 from ._common import (CodingError, MAX_FILE_BYTES, redact_secrets,
                       require_approval, resolve_in_workspace,
@@ -179,7 +179,8 @@ class PatchSet:
             elif op.kind == "replace_exact":
                 if before is None:
                     raise CodingError(f"replace_exact target missing: {op.path}")
-                count = before.count(op.old)
+                count, replaced = replace_exact_text(
+                    before, op.old, op.new)
                 if count == 0:
                     raise CodingError(
                         f"old text not found in {op.path}; refusing to "
@@ -188,7 +189,7 @@ class PatchSet:
                     raise CodingError(
                         f"old text occurs {count}x in {op.path}; add "
                         "context until it is unique")
-                after = before.replace(op.old, op.new, 1)
+                after = replaced
             else:  # pragma: no cover - constructors gate kinds
                 raise CodingError(f"unknown op kind: {op.kind}")
             if after is not None and len(after.encode()) > MAX_FILE_BYTES:

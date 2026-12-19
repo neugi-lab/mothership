@@ -55,6 +55,39 @@ def fchmod_if_available(fd, mode):
         os.fchmod(fd, mode)
 
 
+def _to_line_ending(text, ending):
+    return text.replace("\r\n", "\n").replace("\n", ending)
+
+
+def replace_exact_text(text, old, new):
+    """(count, result) for a unique exact replacement.
+
+    Exact bytes win. When they do not occur, retry once with
+    old/new converted to the file's own dominant line ending:
+    a plan authored with LF must still edit a CRLF checkout
+    (and vice versa), and the replacement keeps the file's
+    ending style instead of mixing endings into it. Uniqueness
+    is enforced on whichever form matched; count != 1 returns
+    (count, None) and the caller refuses, never guesses.
+    """
+    count = text.count(old)
+    if count == 1:
+        return 1, text.replace(old, new, 1)
+    if count > 1 or "\n" not in old:
+        return count, None
+    crlf = text.count("\r\n")
+    bare_lf = text.count("\n") - crlf
+    ending = "\r\n" if crlf > bare_lf else "\n"
+    old_conv = _to_line_ending(old, ending)
+    if old_conv == old:
+        return 0, None
+    count = text.count(old_conv)
+    if count != 1:
+        return count, None
+    return 1, text.replace(
+        old_conv, _to_line_ending(new, ending), 1)
+
+
 def _dir_fd_supported():
     """True only where the full dir_fd operation set exists.
 

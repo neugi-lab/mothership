@@ -73,7 +73,8 @@ import threading
 import time
 
 from mothership_portable_lock import (
-    ConfinedDir, O_NOFOLLOW, flock_exclusive)
+    ConfinedDir, O_NOFOLLOW, flock_exclusive,
+    replace_exact_text)
 
 try:
     import resource
@@ -762,11 +763,11 @@ class GitSandboxExecutor:
                 text = self._read_confined(rel).decode("utf-8")
             else:
                 raise GitExecutorError(f"file does not exist: {rel}")
-            count = text.count(old)
+            count, replaced = replace_exact_text(text, old, new)
             if count != 1:
                 raise GitExecutorError(
                     f"old text occurs {count} times in {rel} (need 1)")
-            virtual[rel] = text.replace(old, new, 1)
+            virtual[rel] = replaced
         else:  # create_file
             content = step.get("content")
             if not isinstance(content, str) or \
@@ -1575,11 +1576,12 @@ class GitSandboxExecutor:
                 elif op == "replace_exact":
                     rel = step["path"]
                     text = self._read_confined(rel).decode("utf-8")
-                    if text.count(step["old"]) != 1:
+                    count, replaced = replace_exact_text(
+                        text, step["old"], step["new"])
+                    if count != 1:
                         raise GitExecutorError(
                             f"old text no longer unique in {rel}")
-                    digest = self._atomic_write(
-                        rel, text.replace(step["old"], step["new"], 1))
+                    digest = self._atomic_write(rel, replaced)
                     self._audit("replace_exact",
                                 {"path": rel, "file_sha256": digest})
                     results.append({"step": i, "op": op, "ok": True,

@@ -22,6 +22,14 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 import neugi_cli
+from mothership_portable_lock import replace_exact_text
+
+
+def _write(path, text):
+    # write_bytes, never write_text: on Windows write_text
+    # translates \n to CRLF, which silently changes fixture
+    # bytes (a CRLF calc.py vs an LF plan old-text).
+    path.write_bytes(text.encode())
 
 
 def _args(**kw):
@@ -51,8 +59,8 @@ class StarterConfigLoading(unittest.TestCase):
 
     def _write(self, cfg, name="neugi-mothership.json"):
         path = self.dir / name
-        path.write_text(cfg if isinstance(cfg, str)
-                        else json.dumps(cfg))
+        _write(path, cfg if isinstance(cfg, str)
+               else json.dumps(cfg))
         return path
 
     def test_explicit_config_loaded(self):
@@ -120,7 +128,7 @@ class RoutingBudgetConsumption(unittest.TestCase):
         self.addCleanup(self._tmp.cleanup)
         self.dir = pathlib.Path(self._tmp.name)
         self.starter = self.dir / "neugi-mothership.json"
-        self.starter.write_text(json.dumps(STARTER))
+        _write(self.starter, json.dumps(STARTER))
 
     def test_starter_routing_and_budget_consumed(self):
         cfg = neugi_cli.routing_config(
@@ -133,7 +141,7 @@ class RoutingBudgetConsumption(unittest.TestCase):
 
     def test_routing_config_file_overrides_starter(self):
         routing = self.dir / "routing.json"
-        routing.write_text(json.dumps(
+        _write(routing, json.dumps(
             {"small_provider": "savant", "budget_tokens": 999}))
         cfg = neugi_cli.routing_config(_args(
             config=str(self.starter),
@@ -194,7 +202,7 @@ class InitAndDoctor(unittest.TestCase):
 
     def test_doctor_reports_consumed_config(self):
         path = self.dir / "neugi-mothership.json"
-        path.write_text(json.dumps(STARTER))
+        _write(path, json.dumps(STARTER))
         buf = io.StringIO()
         env = {k: v for k, v in os.environ.items()
                if k != "SUBQ_API_KEY"}
@@ -213,7 +221,7 @@ class InitAndDoctor(unittest.TestCase):
 
     def test_doctor_flags_broken_config(self):
         path = self.dir / "neugi-mothership.json"
-        path.write_text("{broken")
+        _write(path, "{broken")
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
             rc = neugi_cli.cmd_doctor(types.SimpleNamespace(
@@ -233,15 +241,15 @@ class FixConsumesConfig(unittest.TestCase):
         self.repo = pathlib.Path(self._tmp.name) / "repo"
         (self.repo / "src").mkdir(parents=True)
         (self.repo / "tests").mkdir()
-        (self.repo / "src" / "calc.py").write_text(
-            "def add(a, b):\n    return a - b  # bug\n")
-        (self.repo / "tests" / "test_calc.py").write_text(
-            "import sys, unittest\n"
-            "sys.path.insert(0, 'src')\n"
-            "from calc import add\n"
-            "class T(unittest.TestCase):\n"
-            "    def test_add(self):\n"
-            "        self.assertEqual(add(2, 3), 5)\n")
+        _write(self.repo / "src" / "calc.py",
+               "def add(a, b):\n    return a - b  # bug\n")
+        _write(self.repo / "tests" / "test_calc.py",
+               "import sys, unittest\n"
+               "sys.path.insert(0, 'src')\n"
+               "from calc import add\n"
+               "class T(unittest.TestCase):\n"
+               "    def test_add(self):\n"
+               "        self.assertEqual(add(2, 3), 5)\n")
         plan = {"steps": [
             {"order": 1, "op": "run_tests", "test_label": "unit",
              "claim": "self.assertEqual(add(2, 3), 5)",
@@ -259,14 +267,14 @@ class FixConsumesConfig(unittest.TestCase):
              "position": "tests/test_calc.py:L6",
              "rationale": "confirm green"},
         ]}
-        (self.repo / "plan.json").write_text(json.dumps(plan))
+        _write(self.repo / "plan.json", json.dumps(plan))
         python = sys.executable.replace("\\", "/")
         cfg = {"fix_defaults": {
             "allow_prefix": ["src/"],
             "test_cmds": {
                 "unit": f"{python} -m unittest discover -s tests"}}}
-        (self.repo / "neugi-mothership.json").write_text(
-            json.dumps(cfg))
+        _write(self.repo / "neugi-mothership.json",
+               json.dumps(cfg))
         self._git("init", "-q", "-b", "main")
         self._git("add", "-A")
         self._git("-c", "user.name=t", "-c",
@@ -306,21 +314,70 @@ class FixConsumesConfig(unittest.TestCase):
         cfg = json.loads(
             (self.repo / "neugi-mothership.json").read_text())
         cfg["fix_defaults"]["allow_prefix"] = ["docs/"]
-        (self.repo / "neugi-mothership.json").write_text(
-            json.dumps(cfg))
+        _write(self.repo / "neugi-mothership.json",
+               json.dumps(cfg))
         proc = self._fix("--allow-prefix", "src/")
         self.assertEqual(proc.returncode, 0,
                          proc.stdout + proc.stderr)
         self.assertIn("return a + b",
                       (self.repo / "src" / "calc.py").read_text())
 
+    def test_fix_lf_plan_on_crlf_checkout(self):
+        # Windows checkout: calc.py CRLF, plan old-text LF.
+        calc = self.repo / "src" / "calc.py"
+        calc.write_bytes(
+            b"def add(a, b):\r\n    return a - b  # bug\r\n")
+        self._git("add", "-A")
+        self._git("-c", "user.name=t", "-c",
+                  "user.email=t@example.com",
+                  "commit", "-qm", "crlf checkout")
+        proc = self._fix()
+        self.assertEqual(proc.returncode, 0,
+                         proc.stdout + proc.stderr)
+        data = calc.read_bytes()
+        self.assertIn(b"return a + b\r\n", data)
+        self.assertNotIn(b"\n", data.replace(b"\r\n", b""))
+
     def test_broken_config_is_human_error(self):
-        (self.repo / "neugi-mothership.json").write_text("{broken")
+        _write(self.repo / "neugi-mothership.json", "{broken")
         proc = self._fix()
         self.assertNotEqual(proc.returncode, 0)
         combined = proc.stdout + proc.stderr
         self.assertIn("Config error", combined)
         self.assertNotIn("Traceback", combined)
+
+
+class ReplaceExactLineEndings(unittest.TestCase):
+    """LF plan vs CRLF checkout (and reverse) must still edit,
+    preserving the file's ending style; ambiguity refuses."""
+
+    def test_lf_old_matches_crlf_file(self):
+        text = "def add(a, b):\r\n    return a - b\r\n"
+        count, out = replace_exact_text(
+            text, "    return a - b\n", "    return a + b\n")
+        self.assertEqual(count, 1)
+        self.assertEqual(
+            out, "def add(a, b):\r\n    return a + b\r\n")
+
+    def test_crlf_old_matches_lf_file(self):
+        text = "a\nb\n"
+        count, out = replace_exact_text(text, "b\r\n", "c\r\n")
+        self.assertEqual((count, out), (1, "a\nc\n"))
+
+    def test_exact_match_wins_unchanged(self):
+        text = "a\r\nb\n"
+        count, out = replace_exact_text(text, "b\n", "c\n")
+        self.assertEqual((count, out), (1, "a\r\nc\n"))
+
+    def test_ambiguous_after_conversion_refuses(self):
+        text = "x\r\nx\r\n"
+        count, out = replace_exact_text(text, "x\n", "y\n")
+        self.assertEqual(count, 2)
+        self.assertIsNone(out)
+
+    def test_absent_still_zero(self):
+        count, out = replace_exact_text("a\r\n", "z\n", "y\n")
+        self.assertEqual((count, out), (0, None))
 
 
 if __name__ == "__main__":
