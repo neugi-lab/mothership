@@ -8,10 +8,10 @@
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#f97002">
 
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-PvI2mAKTOXLLDGuAmq98lQ/uMY13oKP4IBYPMfLpYEw='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-SlODXhspBUxRj9hgjj9Ipu37SX0riFDwFoqHnU8nN8A='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>NeuGI MotherShip v0.9.6, measured leaps</title>
+<title>NeuGI MotherShip, Measured leaps</title>
 <meta name="description" content="Measured leaps, contested claims, minority reports and the outcome ledger from recorded MotherShip runs.">
 <link rel="stylesheet" href="styles.css">
 <link rel="stylesheet" href="theme.css">
@@ -21,7 +21,7 @@
 <a class="skip-link" href="#main">Skip to main content</a>
 <header class="wrap page-head">
   <div class="brand"><img class="header-logo" src="assets/mothership-header-64.png" srcset="assets/mothership-header-64.png 521w, assets/mothership-header-96.png 781w" sizes="(max-width:759px) 225px, 260px" alt="MotherShip" width="521" height="64" decoding="async"><div><h1 class="sr-only">NeuGI MotherShip <span id="version"></span></h1>
-  <p class="subtitle">a proof-carrying mothership powered by SubQ Savant + Snap reflex · v0.9.6</p></div></div>
+  <p class="subtitle">a proof-carrying mothership powered by SubQ Savant + Snap reflex · v0.9.7</p></div></div>
   <nav class="site-nav" aria-label="MotherShip surfaces"><a href="index.html">Overview</a><a href="app.html">App</a><a href="feed.html">Feed</a><a href="editor.html">Workspace IDE</a><a href="workspace.html">Recorded workspace</a><a href="inspector.html">Evidence inspector</a><a href="memory.html">Memory</a><a href="meter.html">Meter</a><a href="v050.html" aria-current="page">Measured leaps</a></nav>
 </header>
 <main class="wrap" id="main" tabindex="-1">
@@ -59,7 +59,7 @@
   </section>
 </main>
 <footer class="wrap site-footer">
-  <p>NeuGI MotherShip v0.9.6, the model proposes, deterministic code disposes.</p>
+  <p>NeuGI MotherShip v0.9.7, the model proposes, deterministic code disposes.</p>
 </footer>
 <noscript><p class="wrap label-note">This page needs JavaScript to show the recorded gates. Nothing is sent anywhere.</p></noscript>
 <script src="v050-data.js"></script>
@@ -169,7 +169,7 @@
   }
 })();
 
-if("serviceWorker" in navigator&&location.protocol!=="file:")navigator.serviceWorker.register("sw.js").catch(function(){});
+if("serviceWorker" in navigator&&location.protocol!=="file:")navigator.serviceWorker.register("sw.js",{updateViaCache:"none"}).then(function(r){r.update();}).catch(function(){});
 </script>
 <script src="theme.js"></script>
 </body>

@@ -58,6 +58,39 @@
        #theme-picker select gets the same five themes the
        workspace dropdown offers, persisted via MSTheme.set. */
     var picker = document.querySelector("#theme-picker");
+    if (!picker && !document.querySelector("#theme-dd")) {
+      /* Reaudit v0.9.6 item 11: picker parity on every surface,
+         not only workspace/app Settings. Inject the same compact
+         select into the surfaces nav (or header) so theme choice
+         is reachable everywhere, persisted via MSTheme.set. */
+      var host = null;
+      [".brand", "header.top", "nav.site-nav", "nav.surfaces",
+       "header"].forEach(function (sel) {
+        if (!host) host = document.querySelector(sel);
+      });
+      if (host) {
+        var wrap = document.createElement("label");
+        wrap.className = "theme-quick";
+        wrap.setAttribute("data-tip", "Theme");
+        wrap.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true">'
+          + '<circle cx="12" cy="12" r="8"/><path d="M12 4v16"/>'
+          + '<path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"'
+          + ' stroke="none"/></svg>';
+        picker = document.createElement("select");
+        picker.id = "theme-picker";
+        picker.setAttribute("aria-label", "Theme");
+        [["hull", "Hull Signal"], ["graphite", "Graphite Deck"],
+         ["daylight", "Daylight Manifest"],
+         ["beacon", "Beacon Contrast"],
+         ["monogram", "Black Monogram"]].forEach(function (pair) {
+          var opt = document.createElement("option");
+          opt.value = pair[0]; opt.textContent = pair[1];
+          picker.appendChild(opt);
+        });
+        wrap.appendChild(picker);
+        host.appendChild(wrap);
+      }
+    }
     if (picker) {
       picker.value = stored();
       picker.addEventListener("change", function () {
@@ -539,4 +572,82 @@ document.addEventListener("DOMContentLoaded", function () {
   window.addEventListener("scroll", queuePlace, { passive: true });
   window.addEventListener("resize", queuePlace);
   document.addEventListener("click", queuePlace);
+});
+
+/* Floating sidepanel bridge (20 Dec 2026, Rangga): proof
+   surfaces used to feel like jumping to another app. Every
+   surface now carries the same minimal retractable panel
+   beside it: Work (the app shell) and Proof in one place.
+   app.html has the full sidebar; editor.html has its own IDE
+   rail; inside the app proof frame the shell panel is already
+   there, so those three get no injected rail. */
+document.addEventListener("DOMContentLoaded", function () {
+  if (window.top !== window.self) return;
+  if (document.querySelector("nav.thumb")) return;
+  var page = (location.pathname.split("/").pop() || "").toLowerCase();
+  if (page === "editor.html" || page === "app.html") return;
+  var ICONS = {
+    collapse: '<rect x="3" y="4" width="18" height="16" rx="2"/>'
+      + '<path d="M9 4v16M16 10l-3 2 3 2"/>',
+    chat: '<path d="M21 12a8 8 0 0 1-8 8H4l2-3a8 8 0 1 1 15-5z"/>',
+    overview: '<circle cx="12" cy="12" r="9"/>'
+      + '<path d="M3 12h18M12 3c2.5 2.6 3.9 5.7 3.9 9'
+      + 'S14.5 18.4 12 21c-2.5-2.6-3.9-5.7-3.9-9S9.5 5.6 12 3z"/>',
+    feed: '<path d="M4 6h16M4 12h16M4 18h10"/>',
+    workspace: '<rect x="3" y="4" width="18" height="16" rx="2"/>'
+      + '<path d="M3 9h18M9 9v11"/>',
+    inspector: '<circle cx="11" cy="11" r="7"/>'
+      + '<path d="M21 21l-4.3-4.3M11 8v3l2 2"/>',
+    memory: '<path d="M6 3h12v18l-6-4-6 4z"/>',
+    meter: '<path d="M4 19a9 9 0 1 1 16 0"/>'
+      + '<path d="M12 15l4-6"/><circle cx="12" cy="15" r="1"/>',
+    leaps: '<path d="M4 20V10M10 20V4M16 20v-8M22 20H2"/>'
+  };
+  function item(href, label, icon) {
+    var current = page === href ? ' aria-current="page"' : "";
+    return '<a href="' + href + '"' + current
+      + ' aria-label="' + label + '" title="' + label + '">'
+      + '<svg viewBox="0 0 24 24" aria-hidden="true">'
+      + ICONS[icon] + '</svg>'
+      + '<span class="ms-rail-label">' + label + '</span></a>';
+  }
+  var rail = document.createElement("nav");
+  rail.className = "ms-rail";
+  rail.setAttribute("aria-label", "MotherShip sections");
+  rail.innerHTML =
+    '<button type="button" class="ms-rail-toggle"'
+    + ' aria-expanded="false" aria-label="Expand sidepanel"'
+    + ' title="Sidepanel"><svg viewBox="0 0 24 24"'
+    + ' aria-hidden="true">' + ICONS.collapse + '</svg>'
+    + '<span class="ms-rail-label">Collapse</span></button>'
+    + '<p class="ms-rail-group">Work</p>'
+    + item("app.html", "App chat", "chat")
+    + '<p class="ms-rail-group">Proof</p>'
+    + item("index.html", "Overview", "overview")
+    + item("feed.html", "Feed", "feed")
+    + item("workspace.html", "Recorded workspace", "workspace")
+    + item("inspector.html", "Evidence inspector", "inspector")
+    + item("memory.html", "Memory", "memory")
+    + item("meter.html", "Meter", "meter")
+    + item("v050.html", "Measured leaps", "leaps");
+  document.body.appendChild(rail);
+  document.body.classList.add("ms-has-rail");
+  var toggle = rail.querySelector(".ms-rail-toggle");
+  function setOpen(open) {
+    rail.classList.toggle("open", open);
+    toggle.setAttribute("aria-expanded", String(open));
+    toggle.setAttribute("aria-label",
+      open ? "Collapse sidepanel" : "Expand sidepanel");
+    toggle.querySelector(".ms-rail-label").textContent =
+      open ? "Collapse" : "Expand";
+    try {
+      localStorage.setItem("ms-rail", open ? "open" : "closed");
+    } catch (e) {}
+  }
+  var saved = null;
+  try { saved = localStorage.getItem("ms-rail"); } catch (e) {}
+  setOpen(saved === "open");
+  toggle.addEventListener("click", function () {
+    setOpen(!rail.classList.contains("open"));
+  });
 });

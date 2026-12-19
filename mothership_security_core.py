@@ -2644,11 +2644,62 @@ _V082_LABEL_VALUE_RE = re.compile(
     r"credential|sandi|kredensial)\s*[:=]\s*[\"']?([^\s\"';,]{8,})", re.I)
 
 
+# Code identifiers are vocabulary, not entropy (reaudit
+# v0.9.6 live chat, 20 Dec 2026): TestCase, assertTrue,
+# self.assertTrue, HelloWorld and calculateTotalPrice were
+# eaten by the bare-entropy passes, so generated code could
+# not be copy-pasted. A token that parses as identifier
+# words (camel/snake/dotted segments, each word pronounceable
+# or a short acronym) is shielded from entropy/chunk passes
+# only; label-gated and vendor-shape passes still redact it
+# in secret position (api_key = ..., accessToken: ...).
+# Random mixed-case strings do not parse: their camel
+# segments are single letters or vowel-less fragments.
+_IDENT_SECRET_WORDS = frozenset(
+    "password passwd passphrase secret token apikey credential "
+    "credentials private auth bearer session cookie".split())
+_IDENT_SHORT_WORDS = frozenset(
+    "str cls ctx msg fmt src dst tmp cfg env url uri id db io "
+    "os re py js ts md css sql xml html http https json yaml "
+    "toml utf sha md5 api sdk cli gui cpu gpu ram".split())
+
+
+def _is_code_identifier(tok):
+    tok = (tok or "").strip(".,;:")
+    if not re.fullmatch(
+            r"[A-Za-z][A-Za-z0-9]*"
+            r"(?:[._\-/][A-Za-z][A-Za-z0-9]*)*", tok):
+        return False
+    words = []
+    for seg in re.split(r"[._\-/]", tok):
+        words.extend(re.findall(
+            r"[A-Z]+(?![a-z])|[A-Z][a-z]+|[a-z]+|[0-9]+", seg))
+    words = [w for w in words if w.isalpha()]
+    if len(words) < 2:
+        return False
+    for w in words:
+        low = w.lower()
+        if low in _IDENT_SECRET_WORDS:
+            return False
+        if len(w) < 2:
+            return False
+        if any(c in "aeiouy" for c in low):
+            continue
+        if w.isupper() and len(w) <= 6:
+            continue
+        if low in _IDENT_SHORT_WORDS:
+            continue
+        return False
+    return True
+
+
 def _v082_entropy_pass(text):
     hits = 0
     def repl(m):
         nonlocal hits
         tok = m.group(0).strip("-_/=")
+        if _is_code_identifier(tok):
+            return m.group(0)
         if len(tok) < 16:
             return m.group(0)
         if re.fullmatch(r"[0-9a-fA-F\-]+", tok):
@@ -4401,7 +4452,16 @@ def _v089_csv_pass(text):
                 name=fields[0][2].strip().strip("\"'").lower()
                 val=fields[1][2].strip().strip("\"'")
                 vlow=[_v088_tok_low(w) for w in val.split()]
-                if name not in ("name","nama","field","key","label","value","nilai","note","catatan","status","type","tipe") and (
+                # Prose guard (20 Dec 2026): "A man, a plan,
+                # a canal" is a sentence, not headerless
+                # name,value. A headerless name is one token
+                # and a passphrase value carries no articles
+                # or function words.
+                _prose = any(w in ("a","an","the","dan","yang",
+                    "ini","itu","di","ke","dari","untuk","dengan",
+                    "adalah","atau","juga","sudah","akan","tidak")
+                    for w in vlow)
+                if not _prose and " " not in name and name not in ("name","nama","field","key","label","value","nilai","note","catatan","status","type","tipe") and (
                     re.fullmatch(r"[0-9]{4,10}",val) or (val.isalpha() and len(val)>=8) or
                     (len(vlow)>=2 and all(w.isalpha() for w in vlow)
                      and not any(w in _V088_FUNC or w in _V088_VERB or w in _V088_META for w in vlow))):
@@ -4418,6 +4478,7 @@ def _v089_entropy_pass(text):
     spans=[]
     for m in re.finditer(r"(?<![A-Za-z0-9_.\-/])[A-Za-z0-9+/=_.\-]{8,}(?![A-Za-z0-9_.\-/])",text):
         tok=m.group(0).strip(".,")
+        if _is_code_identifier(tok): continue
         if re.fullmatch(r"[0-9a-fA-F]{32,}",tok): continue
         if re.fullmatch(r"[0-9a-fA-F]{8}-[0-9a-fA-F-]{27,}",tok): continue
         dg=sum(c.isdigit() for c in tok); up=sum(c.isupper() for c in tok); lo=sum(c.islower() for c in tok)
@@ -4946,7 +5007,7 @@ def _v090_csv_phrase_pass(text):
             for s,e,p in fields:
                 v=p.strip().strip("\"'")
                 ws=v.split()
-                if 2<=len(ws)<=4 and all(w.isalpha() for w in ws) and not any(w.lower() in _v090_META_DISCUSS for w in ws):
+                if 2<=len(ws)<=4 and all(w.isalpha() for w in ws) and not any(w.lower() in _v090_META_DISCUSS for w in ws) and not any(w.lower() in ("a","an","the","dan","yang","ini","itu","di","ke","dari","untuk","dengan","adalah","atau","juga","sudah","akan","tidak") for w in ws):
                     # only if other field is name/status short
                     others=[q.strip().strip("\"'") for _,_,q in fields if q is not p]
                     if any(o.lower() in ("budi","aktif","user","nama","name") or (o.isalpha() and len(o)<=12) for o in others):
@@ -4976,6 +5037,7 @@ def _v090_entropy_pass(text):
     spans=[]
     for m in re.finditer(r"(?<![A-Za-z0-9_-])[A-Za-z0-9]{12,}(?![A-Za-z0-9_-])",text):
         tok=m.group(0)
+        if _is_code_identifier(tok): continue
         if any(c.isupper() for c in tok) and any(c.islower() for c in tok) and (any(c.isdigit() for c in tok) or len(tok)>=12):
             cls=[0 if c.isupper() else 1 if c.islower() else 2 for c in tok]
             if sum(a!=b for a,b in zip(cls,cls[1:]))>=3: spans.append((m.start(),m.end()))
@@ -6397,6 +6459,8 @@ def _v093_chunk_strong(tok):
 
 
 def _v093_chunk_strong_uncached(tok):
+    if _is_code_identifier(tok):
+        return False
     if re.fullmatch(r"[A-Z][a-z]+", tok):
         return False
     if any(c.isdigit() for c in tok):
@@ -6413,6 +6477,16 @@ def _v093_chunk_strong_uncached(tok):
     # Indonesian digraphs ng/ny/kh/sy are single consonants:
     # sebaiknya/tangkapan/langsung are prose, not entropy.
     folded = re.sub(r"ng|ny|kh|sy", "n", low)
+    # Pronounceable lowercase words are vocabulary, not split
+    # chunks (20 Dec 2026 live chat): world/self/baz were
+    # "strong" via consonant cluster, low vowel ratio, or a
+    # qxzj letter, so ordinary code/prose runs redacted.
+    # Gibberish chunks still qualify: no/low vowels or a
+    # consonant run of 4+ (xqzwk, abxkzq, qwerty ratio).
+    if tok.isalpha() and tok.islower() and ratio >= 0.2:
+        runs = re.findall(r"[^aeiou]+", folded)
+        if not runs or max(len(r) for r in runs) <= 3:
+            return False
     return bool(re.search(r"[^aeiou]{3,}", folded)) \
         or ratio <= 0.25 \
         or any(c in "qxzj" for c in low)

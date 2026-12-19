@@ -25,6 +25,7 @@ import base64
 import hashlib
 import json
 import os
+import platform
 import pathlib
 import secrets
 import shutil
@@ -78,27 +79,100 @@ def validate_navigate_url(url):
         "refused")
 
 
-def discover_browser_binary():
+def _windows_browser_candidates(environ):
+    """Installed Chromium paths on Windows (Chrome is rarely
+    on PATH there; the desktop shell finds it by path, and
+    browser control must too -- reaudit 20 Dec 2026)."""
+    roots = []
+    for var in ("PROGRAMFILES", "PROGRAMFILES(X86)",
+                "LOCALAPPDATA"):
+        value = (environ.get(var) or "").strip()
+        if value:
+            roots.append(value)
+    if not roots:  # env stripped: standard install roots
+        roots = [r"C:\Program Files",
+                 r"C:\Program Files (x86)"]
+    tails = (
+        r"Google\Chrome\Application\chrome.exe",
+        r"Microsoft\Edge\Application\msedge.exe",
+        r"BraveSoftware\Brave-Browser\Application\brave.exe",
+        r"Chromium\Application\chrome.exe",
+    )
+    return [root.rstrip("\\/") + "\\" + tail
+            for tail in tails for root in roots]
+
+
+def _registry_browser_candidates():
+    """HKLM/HKCU App Paths for chrome.exe / msedge.exe."""
+    try:
+        import winreg
+    except ImportError:
+        return []
+    found = []
+    for hive in (winreg.HKEY_CURRENT_USER,
+                 winreg.HKEY_LOCAL_MACHINE):
+        for exe in ("chrome.exe", "msedge.exe", "brave.exe"):
+            key = ("SOFTWARE\\Microsoft\\Windows\\"
+                   "CurrentVersion\\App Paths\\" + exe)
+            try:
+                with winreg.OpenKey(hive, key) as handle:
+                    value, _ = winreg.QueryValueEx(handle, None)
+            except OSError:
+                continue
+            if value:
+                found.append(str(value))
+    return found
+
+
+def discover_browser_binary(environ=None, system=None,
+                            which=shutil.which, exists=None):
     """Local Chromium binary or None. Never a remote one."""
-    env = (os.environ.get("NEUGI_BROWSER_BIN") or "").strip()
+    environ = os.environ if environ is None else environ
+    system = system or platform.system()
+    exists = exists or (
+        lambda p: pathlib.Path(p).is_file()
+        and os.access(p, os.X_OK))
+    env = (environ.get("NEUGI_BROWSER_BIN") or "").strip()
     if env:
         path = pathlib.Path(env).expanduser()
-        return str(path) if path.is_file() and os.access(
-            path, os.X_OK) else None
+        return str(path) if exists(str(path)) else None
     for name in ("chromium", "chromium-browser",
                  "google-chrome", "google-chrome-stable",
-                 "chrome", "headless_shell",
-                 "chrome-headless-shell"):
-        found = shutil.which(name)
+                 "chrome", "chrome.exe", "msedge",
+                 "msedge.exe", "brave", "brave.exe",
+                 "headless_shell", "chrome-headless-shell"):
+        found = which(name)
         if found:
             return found
+    candidates = []
+    if system == "Windows":
+        candidates += _windows_browser_candidates(environ)
+        candidates += _registry_browser_candidates()
+    elif system == "Darwin":
+        candidates += [
+            "/Applications/Google Chrome.app/Contents/MacOS/"
+            "Google Chrome",
+            "/Applications/Microsoft Edge.app/Contents/MacOS/"
+            "Microsoft Edge",
+            "/Applications/Brave Browser.app/Contents/MacOS/"
+            "Brave Browser",
+            "/Applications/Chromium.app/Contents/MacOS/Chromium",
+        ]
+    for candidate in candidates:
+        if exists(candidate):
+            return candidate
     cache = pathlib.Path.home() / ".cache" / "ms-playwright"
     patterns = (
         "chromium-*/chrome-linux64/chrome",
         "chromium-*/chrome-linux/chrome",
+        "chromium-*/chrome-win/chrome.exe",
+        "chromium-*/chrome-mac/Chromium.app/Contents/MacOS/"
+        "Chromium",
         "chromium_headless_shell-*/"
         "chrome-headless-shell-linux64/chrome-headless-shell",
         "chromium_headless_shell-*/chrome-linux/headless_shell",
+        "chromium_headless_shell-*/chrome-win/"
+        "headless_shell.exe",
     )
     for pattern in patterns:
         hits = sorted(cache.glob(pattern), reverse=True)
@@ -453,52 +527,91 @@ class BrowserController:
                 "NEUGI_BROWSER_CDP_URL (loopback)", 503)
         profile = self.home / "browser-profile"
         profile.mkdir(parents=True, exist_ok=True)
-        port_file = profile / "DevToolsActivePort"
-        port_file.unlink(missing_ok=True)
-        args = [
-            binary,
-            "--remote-debugging-address=127.0.0.1",
-            "--remote-debugging-port=0",
-            f"--user-data-dir={profile}",
-            "--no-first-run", "--no-default-browser-check",
-            "--disable-gpu", "--no-sandbox",
-            "--disable-dev-shm-usage",
-            f"--window-size={VIEWPORT[0]},{VIEWPORT[1]}",
-        ]
-        if "headless" not in pathlib.Path(binary).name:
-            args.append("--headless=new")
-        args.append("about:blank")
-        self._proc = subprocess.Popen(
-            args, stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL)
-        deadline = time.monotonic() + 20
-        port = None
-        while time.monotonic() < deadline:
-            if self._proc.poll() is not None:
-                raise BrowserError(
-                    "local Chromium exited during startup "
-                    f"(code {self._proc.returncode})", 502)
-            if port_file.is_file():
-                lines = port_file.read_text(
-                    errors="replace").splitlines()
-                if lines and lines[0].strip().isdigit():
-                    port = int(lines[0].strip())
+        # Explicit free port + poll /json/version. The old
+        # --remote-debugging-port=0 + DevToolsActivePort file
+        # read never completed on the reaudit Windows machine
+        # (Chrome launched, port file unread within 20s);
+        # an explicit loopback port is observable directly.
+        last_error = None
+        for attempt in (1, 2):
+            for stale in ("DevToolsActivePort", "SingletonLock",
+                          "SingletonSocket", "SingletonCookie"):
+                (profile / stale).unlink(missing_ok=True)
+            with socket.socket() as probe:
+                probe.bind(("127.0.0.1", 0))
+                port = probe.getsockname()[1]
+            args = [
+                binary,
+                "--remote-debugging-address=127.0.0.1",
+                f"--remote-debugging-port={port}",
+                f"--user-data-dir={profile}",
+                "--no-first-run", "--no-default-browser-check",
+                "--disable-gpu", "--no-sandbox",
+                "--disable-dev-shm-usage", "--mute-audio",
+                f"--window-size={VIEWPORT[0]},{VIEWPORT[1]}",
+            ]
+            if "headless" not in pathlib.Path(binary).name:
+                args.append("--headless=new")
+            args.append("about:blank")
+            log_path = profile / "browser-launch.log"
+            log_handle = open(log_path, "wb")
+            kwargs = {}
+            if os.name == "nt":
+                kwargs["creationflags"] = getattr(
+                    subprocess, "CREATE_NO_WINDOW", 0)
+            try:
+                self._proc = subprocess.Popen(
+                    args, stdout=log_handle,
+                    stderr=log_handle, **kwargs)
+            finally:
+                log_handle.close()
+            base = f"http://127.0.0.1:{port}"
+            deadline = time.monotonic() + 20
+            version = None
+            while time.monotonic() < deadline:
+                if self._proc.poll() is not None:
                     break
-            time.sleep(0.1)
-        if port is None:
+                try:
+                    version = _http_json(
+                        base + "/json/version", timeout=1.0)
+                    break
+                except Exception:
+                    time.sleep(0.15)
+            if version is not None:
+                break
+            tail = ""
+            try:
+                tail = log_path.read_text(
+                    errors="replace")[-400:].strip()
+            except OSError:
+                pass
+            exited = self._proc.poll()
+            last_error = BrowserError(
+                "local Chromium did not answer loopback CDP "
+                f"on port {port} within 20s"
+                + (f" (exited code {exited})"
+                   if exited is not None else "")
+                + (f"; browser log tail: {tail}" if tail
+                   else ""), 504)
+            self._launched = True  # so close kills the proc
+            self._close_locked(kill=True)
+        else:
+            raise last_error
+        try:
+            targets = _http_json(base + "/json/list")
+            page = next(
+                (t for t in targets if t.get("type") == "page"
+                 and t.get("webSocketDebuggerUrl")), None)
+            if page is None:
+                page = _http_json(
+                    base + "/json/new?about:blank",
+                    method="PUT")
+        except Exception as exc:
+            self._launched = True
             self._close_locked(kill=True)
             raise BrowserError(
-                "local Chromium did not open its loopback "
-                "CDP port within 20s", 504)
-        base = f"http://127.0.0.1:{port}"
-        version = _http_json(base + "/json/version")
-        targets = _http_json(base + "/json/list")
-        page = next(
-            (t for t in targets if t.get("type") == "page"
-             and t.get("webSocketDebuggerUrl")), None)
-        if page is None:
-            page = _http_json(
-                base + "/json/new?about:blank", method="PUT")
+                "CDP answered /json/version but no page "
+                f"target could be opened ({exc})", 502) from None
         self._cdp = _CDP(page["webSocketDebuggerUrl"])
         self._provider = "cdp-launched"
         self._launched = True

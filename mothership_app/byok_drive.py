@@ -234,9 +234,13 @@ def live_byok_stream(catalog, config, messages, persona=None,
                      transport=None, effort="default"):
     """One capped BYOK call streamed through the vault gate.
 
-    Yields text pieces + final {usage, model}, same shape as
-    chat_transport.live_savant_stream. ``transport`` is a test
-    seam only; production egress is the pinned transport."""
+    Yields typed chunks ({"thought": str} for provider
+    reasoning, {"text": str} for answer) + final
+    {usage, model}, same shape as
+    chat_transport.live_savant_stream; typed chunks cross the
+    gate marker-encoded as one text stream and are decoded
+    back after it. ``transport`` is a test seam only;
+    production egress is the pinned transport."""
     payload = json.dumps({
         "model": config["model"],
         "max_tokens": chat_transport.EFFORT_MAX_TOKENS.get(
@@ -257,19 +261,21 @@ def live_byok_stream(catalog, config, messages, persona=None,
             raise chat_transport.error_for_status(
                 int(raw["status"]), persona)
         if "lines" in raw:
-            yield from chat_transport._sse_delta_events(
-                raw["lines"])
+            yield from chat_transport._encode_typed_chunks(
+                chat_transport._sse_delta_events(raw["lines"]))
         else:
             body = raw.get("body") or b""
             if isinstance(body, (bytes, bytearray)):
                 body = bytes(body).decode("utf-8", "replace")
-            yield from chat_transport._sse_delta_events(
-                body.splitlines(True))
+            yield from chat_transport._encode_typed_chunks(
+                chat_transport._sse_delta_events(
+                    body.splitlines(True)))
 
     try:
-        yield from catalog.use_secret_stream(
-            CONNECTOR, config["host"], "api", callback,
-            scope="spending", operation=OPERATION)
+        yield from chat_transport._decode_typed_chunks(
+            catalog.use_secret_stream(
+                CONNECTOR, config["host"], "api", callback,
+                scope="spending", operation=OPERATION))
     except chat_transport.ChatError:
         raise
     except Exception as exc:

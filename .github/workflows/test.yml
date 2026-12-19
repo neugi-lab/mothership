@@ -53,3 +53,112 @@ jobs:
           else
             echo "SHA256SUMS not in repo tree; package_check runs on the release archive"
           fi
+
+  browser:
+    # Playwright E2E smoke (auditor roadmap lane 1): every
+    # surface opens with zero CSP errors, fragment-token
+    # auto-connect, one dummy-labelled chat, embedded IDE,
+    # one single-use approval. REQUIRED=1 turns a missing
+    # browser into a failure, never a silent skip.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Playwright + Chromium
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "playwright>=1.44"
+          python -m playwright install --with-deps chromium
+      - name: Browser E2E smoke
+        env:
+          MOTHERSHIP_E2E_REQUIRED: "1"
+        run: python -m unittest tests.e2e_browser_smoke -v
+      - name: Static guards
+        run: python -m unittest tests.test_static_guards -v
+
+  windows-install:
+    # Real Windows install A-Z (auditor roadmap lane 1):
+    # install.ps1 into a backslash path WITH A SPACE, the
+    # .cmd launcher resolved through PATHEXT by cmd.exe,
+    # doctor + offline demo, CRLF/LF line-ending proof, and
+    # the exclusive loopback port bind. No admin, no PATH
+    # mutation of the runner profile (--no-path).
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Line endings (CRLF scripts, LF shell + sums)
+        shell: pwsh
+        run: |
+          $bad = @()
+          foreach ($f in Get-ChildItem *.bat, *.ps1) {
+            $raw = [IO.File]::ReadAllText($f.FullName)
+            if ($raw -match "(?<!`r)`n") { $bad += $f.Name }
+          }
+          foreach ($f in Get-ChildItem *.sh) {
+            $raw = [IO.File]::ReadAllText($f.FullName)
+            if ($raw.Contains("`r`n")) { $bad += $f.Name }
+          }
+          if (Test-Path SHA256SUMS) {
+            $raw = [IO.File]::ReadAllText(
+              (Resolve-Path SHA256SUMS))
+            if ($raw.Contains("`r")) { $bad += "SHA256SUMS" }
+          }
+          if ($bad) { throw "line endings wrong: $bad" }
+          Write-Host "line endings OK"
+      - name: Install smoke (space + backslash path)
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP "Mother Ship CI"
+          $env:NEUGI_INSTALL_DIR = Join-Path $root "install"
+          $env:NEUGI_MOTHERSHIP_HOME = Join-Path $root "home"
+          $env:NEUGI_NO_OPEN = "1"
+          powershell -NoProfile -ExecutionPolicy Bypass `
+            -File .\install.ps1 --no-path --no-shortcut
+          if ($LASTEXITCODE -ne 0) {
+            throw "install.ps1 exit $LASTEXITCODE" }
+          $launcher = Join-Path $env:NEUGI_INSTALL_DIR `
+            "bin\neugi-mothership.cmd"
+          if (-not (Test-Path $launcher)) {
+            throw "launcher missing: $launcher" }
+          & $launcher --version
+          if ($LASTEXITCODE -ne 0) { throw "version failed" }
+          & $launcher doctor
+          if ($LASTEXITCODE -ne 0) { throw "doctor failed" }
+          & $launcher demo
+          if ($LASTEXITCODE -ne 0) { throw "demo failed" }
+          # PATHEXT: cmd.exe must resolve the bare name to
+          # the .cmd launcher with only the bin dir on PATH.
+          $bin = Split-Path $launcher
+          cmd /c "set PATH=$bin;%PATH% && neugi-mothership --version"
+          if ($LASTEXITCODE -ne 0) {
+            throw "PATHEXT resolution failed" }
+      - name: Exclusive loopback port bind
+        shell: pwsh
+        run: |
+          python -c @"
+          import tempfile, threading
+          from mothership_app.app_server import (
+              MotherShipApp, make_server)
+          app = MotherShipApp(tempfile.mkdtemp())
+          first = make_server(app, port=0)
+          port = first.server_address[1]
+          try:
+              second = make_server(app, port=port)
+          except OSError:
+              print('second bind refused on port', port)
+          else:
+              second.server_close()
+              raise SystemExit(
+                  'FAIL: second instance stole the port')
+          finally:
+              first.server_close()
+          "@
+          if ($LASTEXITCODE -ne 0) {
+            throw "exclusive bind check failed" }

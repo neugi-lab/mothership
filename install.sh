@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# NeuGI MotherShip v0.9.6 one-command install for Linux and macOS.
+# NeuGI MotherShip v0.9.7 one-command install for Linux and macOS.
 # Usage: bash install.sh
 #
 # Finds a Python 3.10 or newer and hands over to installer.py,

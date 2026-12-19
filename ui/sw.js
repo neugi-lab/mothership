@@ -12,7 +12,14 @@
  * stale-while-revalidate. Install caches each shell file
  * individually, so one missing file cannot fail the whole install.
  */
-const CACHE = "neugi-mothership-shell-18";
+/* Cache name carries the product version (reaudit v0.9.6,
+ * 20 Dec 2026): a fixed shell-N name meant sw.js bytes never
+ * changed between releases, so the browser kept the old
+ * worker and could serve a stale shell after a server
+ * restart (connected UI, chat rejecting the token, fragment
+ * not scrubbed). Bump with version.py every release; the
+ * static guard test pins CACHE to __version__. */
+const CACHE = "neugi-mothership-shell-v0.9.7";
 const SHELL = [
   "./app.html", "./editor.html", "./mothership-app.js", "./theme.css", "./theme.js", "./index.html", "./feed.html", "./workspace.html",
   "./inspector.html", "./v050.html", "./memory.html",
@@ -80,7 +87,7 @@ function isImage(url) {
 async function networkFirst(request) {
   const cache = await caches.open(CACHE);
   try {
-    const fresh = await fetch(request, {cache: "no-cache"});
+    const fresh = await fetch(request, {cache: "reload"});
     if (cacheable(fresh)) {
       await cache.put(cacheKey(request), fresh.clone());
     }
@@ -99,7 +106,7 @@ async function networkFirst(request) {
 async function staleWhileRevalidate(request, event) {
   const cache = await caches.open(CACHE);
   const hit = await cache.match(cacheKey(request));
-  const refresh = fetch(request, {cache: "no-cache"}).then(async (fresh) => {
+  const refresh = fetch(request, {cache: "reload"}).then(async (fresh) => {
     if (cacheable(fresh)) {
       await cache.put(cacheKey(request), fresh.clone());
     }

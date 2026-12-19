@@ -36,7 +36,7 @@ document.addEventListener("click",e=>{
 function show(view){
   $$(".view").forEach(v=>v.classList.toggle(
     "active", v.id==="view-"+view));
-  $$("nav.thumb button").forEach(b=>{
+  $$("nav.thumb button[data-view-link]").forEach(b=>{
     const on=b.dataset.viewLink===view;
     b.setAttribute("aria-pressed", on ? "true":"false");
     if(on)b.setAttribute("aria-current","page");
@@ -63,7 +63,9 @@ function setSidebar(collapsed){
   if(t){t.setAttribute("aria-expanded",collapsed?"false":"true");
     t.setAttribute("aria-label",
       collapsed?"Expand sidebar":"Collapse sidebar");
-    t.dataset.tip=(collapsed?"Expand":"Collapse")+" sidebar ( [ )";}
+    t.dataset.tip=(collapsed?"Expand":"Collapse")+" sidebar ( [ )";
+    const tx=$("#sidebar-toggle-text");
+    if(tx)tx.textContent=collapsed?"Expand":"Collapse";}
   try{localStorage.setItem("ms-sidebar",
     collapsed?"collapsed":"expanded");}catch(e){}}
 try{setSidebar(localStorage.getItem("ms-sidebar")==="collapsed");}
@@ -79,12 +81,78 @@ document.addEventListener("keydown",e=>{
      (e.target&&e.target.isContentEditable))return;
   setSidebar(!document.body.classList
     .contains("sidebar-collapsed"));});
+/* About popover: the honesty copy lives behind the header info
+   icon, not as permanent header text (Rangga 19 Dec night).
+   Non-modal dialog: Esc / outside click closes, focus returns
+   to the info button. #demo-badge/#demo-detail/#status-line
+   keep their ids inside it, so connected/demo labelling and
+   the theme.js header mirror keep working unchanged. */
+function setAbout(open,restoreFocus){
+  const pop=$("#about-popover"),btn=$("#about-open");
+  if(!pop||!btn)return;
+  pop.hidden=!open;
+  btn.setAttribute("aria-expanded",open?"true":"false");
+  if(open){const c=$("#about-close");
+    if(c)c.focus({preventScroll:true});}
+  else if(restoreFocus)btn.focus({preventScroll:true});}
+document.addEventListener("click",e=>{
+  if(e.target.closest("#about-open")){
+    setAbout($("#about-popover").hidden,true);return;}
+  if(e.target.closest("#about-close")){setAbout(false,true);return;}
+  const pop=$("#about-popover");
+  if(pop&&!pop.hidden&&!e.target.closest("#about-popover"))
+    setAbout(false,false);});
+document.addEventListener("keydown",e=>{
+  const pop=$("#about-popover");
+  if(e.key==="Escape"&&pop&&!pop.hidden)setAbout(false,true);});
+/* Animated header logo (dot-pixel webm): static poster/img is
+   the fallback for reduced motion, load error, blocked
+   autoplay and hidden tabs; CSS in app-shell.css swaps them. */
+(function(){
+  const v=$(".header-logo-video");if(!v)return;
+  const reduced=window.matchMedia(
+    "(prefers-reduced-motion: reduce)");
+  function sync(){
+    if(reduced.matches||document.hidden){v.pause();return;}
+    const played=v.play();
+    if(played&&played.catch)played.catch(()=>{
+      document.body.classList.add("logo-static-only");});}
+  v.addEventListener("error",()=>{
+    document.body.classList.add("logo-static-only");},true);
+  document.addEventListener("visibilitychange",sync);
+  if(reduced.addEventListener)
+    reduced.addEventListener("change",sync);
+  sync();})();
 document.addEventListener("click", e=>{
   const more=e.target.closest("#nav-more");
   if(more){const open=$("#thumb").classList.toggle("proof-open");
     more.setAttribute("aria-expanded", open?"true":"false");}
+  /* Proof cluster opens inside the shell (Rangga, 20 Dec
+     2026): Work already did, Proof used to jump pages like
+     switching apps. The href stays as the no-JS fallback;
+     with JS the surface loads in the proof frame and chat,
+     status and token stay alive. */
+  const proof=e.target.closest("a[data-proof]");
+  if(proof){e.preventDefault();
+    const frame=$("#proof-frame"),title=$("#proof-title"),
+      expand=$("#proof-expand");
+    if(frame&&frame.getAttribute("src")!==proof.dataset.proof)
+      frame.src=proof.dataset.proof;
+    if(title)title.textContent=proof.textContent.trim();
+    if(expand)expand.href=proof.dataset.proof;
+    show("proof");
+    $$(".surfaces a[data-proof]").forEach(a=>{
+      if(a===proof)a.setAttribute("aria-current","page");
+      else a.removeAttribute("aria-current");});
+    const moreBtn=$("#nav-more");
+    if(moreBtn)moreBtn.setAttribute("aria-pressed","true");
+    $("#thumb").classList.remove("proof-open");
+    if(moreBtn)moreBtn.setAttribute("aria-expanded","false");
+    return;}
   const link=e.target.closest("[data-view-link]");
   if(link){show(link.dataset.viewLink);
+    const moreBtn=$("#nav-more");
+    if(moreBtn)moreBtn.removeAttribute("aria-pressed");
     $("#thumb").classList.remove("proof-open");
     $("#nav-more").setAttribute("aria-expanded","false");}
   const wiz=e.target.closest("[data-wizard]");
@@ -476,7 +544,7 @@ function applyLanguage(){
   const dict=I18N[lang]||I18N.English;
   document.documentElement.lang=
     lang==="Bahasa Indonesia"?"id":"en";
-  $$("nav.thumb button").forEach(b=>{
+  $$("nav.thumb button[data-view-link]").forEach(b=>{
     const label=dict.nav[b.dataset.viewLink];
     if(!label)return;
     const text=[...b.childNodes].find(
@@ -703,7 +771,16 @@ async function api(path,body,token,timeoutMs){
       signal:ctrl.signal});
     const data=await r.json().catch(()=>({}));
     if(!r.ok){const e=new Error(data.error||("HTTP "+r.status));
-      e.status=r.status;throw e;}
+      e.status=r.status;
+      /* Server restarted, tab token stale (reaudit 20 Dec):
+         a 401 against the token this tab believes in must
+         drop the Connected badge at once, not keep claiming
+         Connected while every save fails "token required".
+         Probe calls with a different candidate are exempt:
+         connectLocal owns their failure labels. */
+      if(r.status===401&&localConnected&&
+         (!token||token===localToken))markTokenStale();
+      throw e;}
     return data;
   }catch(e){
     if(e&&e.name==="AbortError")
@@ -805,6 +882,10 @@ function setConnectedLabels(version,keys){
     +"born OFF, wired when you turn them on.";
   const sl=$("#status-line");
   if(sl)sl.classList.add("connected");
+  const hs=$("#hdr-state");
+  if(hs){hs.textContent="Connected";hs.classList.add("on");}
+  ["#hdr-version","#about-version"].forEach(sel=>{
+    const el=$(sel);if(el)el.textContent="v"+version;});
   const mode=$("#settings-mode");
   if(mode)mode.textContent="Connected: settings save on "+
     "this machine, except channels (not wired yet, "+
@@ -890,6 +971,8 @@ function setDemoLabels(){
     "real registry once connected; channels are not wired.";
   const sl=$("#status-line");
   if(sl)sl.classList.remove("connected");
+  const hs=$("#hdr-state");
+  if(hs){hs.textContent="Demo";hs.classList.remove("on");}
   const mode=$("#settings-mode");
   if(mode)mode.textContent="Demo settings: changes not saved, keys not stored. Launch MotherShip from its shortcut or run neugi-mothership desktop to connect automatically. "+
     "Channels not wired yet, disabled, unsavable.";
@@ -988,7 +1071,10 @@ async function connectLocal(opts){
     connectorServer={};vaultKeys=[];
     setDemoLabels();renderCards();renderDemoDynamic();
     renderBrowser();
-    if(e&&e.status===401){
+    if(e&&e.status===401&&localToken===candidate){
+      /* Only clear the token that was refused; a fresh
+         fragment token may have landed via hashchange
+         while this attempt was in flight. */
       localToken="";storeToken("");}
     $("#connect-state").textContent="Not connected: "+e.message;
     const ws=$("#wizard-connect-state");
@@ -997,6 +1083,26 @@ async function connectLocal(opts){
     toast("Connect failed: "+e.message);
   }finally{connectInFlight=false;btn.disabled=false;}}
 $("#connect-local").addEventListener("click",connectLocal);
+function markTokenStale(){
+  localConnected=false;localToken="";storeToken("");
+  connectorServer={};vaultKeys=[];
+  setDemoLabels();renderCards();renderDemoDynamic();
+  renderBrowser();
+  $("#connect-state").textContent="Not connected: the local "+
+    "server restarted and this tab's token is stale. "+
+    "Relaunch MotherShip from its shortcut to reconnect.";
+  toast("Local token stale after server restart; "+
+    "relaunch MotherShip to reconnect.");}
+/* Same-tab relaunch: launcher opens app.html#token=... in the
+   already-open tab, which fires hashchange, not a reload.
+   Consume the fresh fragment token and reconnect instead of
+   leaving the stale token (and stale Connected badge). */
+window.addEventListener("hashchange",()=>{
+  const fresh=fragmentToken();
+  if(!fresh||fresh===localToken)return;
+  localToken=fresh;storeToken(fresh);
+  if(location.protocol.startsWith("http"))
+    connectLocal({auto:true});});
 /* One save in flight per key: a second change while the
    first is still saving used to capture the optimistic
    value as its "previous", so when both saves were
@@ -1647,6 +1753,9 @@ document.addEventListener("click",e=>{
   const btn=e.target.closest("[data-attach-remove]");if(!btn)return;
   composerAttachments.splice(Number(btn.dataset.attachRemove),1);
   renderAttachments();});
+document.querySelector('label[for], .composer-controls .icon-btn')
+  ?.addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" "){
+    e.preventDefault();$("#composer-attach").click();}});
 $("#composer-attach").addEventListener("change",async e=>{
   const files=[...e.target.files];e.target.value="";
   for(const file of files){
@@ -1767,15 +1876,343 @@ $("#persona-form").addEventListener("submit",async e=>{
    (dummy/mock/live), recalled memories, and first-token ms.
    Not connected: labelled demo preview, nothing sent. */
 let chatHistory=[], chatInFlight=false;
+/* Pin the log to the bottom while streaming, unless the
+   reader scrolled up (composer itself is fixed by CSS). */
+(function(){
+  const log=$("#chat-log"); if(!log)return;
+  let pinned=true;
+  log.addEventListener("scroll",()=>{
+    pinned=log.scrollHeight-log.scrollTop-log.clientHeight<80;
+  },{passive:true});
+  new MutationObserver(()=>{
+    if(pinned)log.scrollTop=log.scrollHeight;
+  }).observe(log,{childList:true,characterData:true,subtree:true});
+})();
+/* Chat experience (20 Dec 2026, Rangga): safe markdown render
+   for assistant replies, collapsible Thoughts, and a reveal
+   that actually feels like streaming. Model text is NEVER
+   injected as HTML: every node is built with createElement /
+   createTextNode, links are http(s)-only with rel=noopener,
+   images degrade to links (no remote loads, CSP-clean). */
+const MD_INLINE=/(`+)([\s\S]*?)\1|!\[([^\]\n]*)\]\((https?:\/\/[^\s)]+)\)|\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)|\*\*([\s\S]+?)\*\*|__([\s\S]+?)__|\*([^*\n]+?)\*|_([^_\n]+?)_|~~([\s\S]+?)~~|(https?:\/\/[^\s<]+[^\s<.,;:!?)\]])/g;
+function mdEl(tag,cls,text){const n=document.createElement(tag);
+  if(cls)n.className=cls;
+  if(text!=null)n.textContent=text;return n;}
+function mdLink(parent,label,url,depth){
+  let parsed=null;
+  try{parsed=new URL(url);}catch(_e){parsed=null;}
+  if(!parsed||(parsed.protocol!=="http:"&&
+      parsed.protocol!=="https:")){
+    parent.appendChild(document.createTextNode(label));return;}
+  const a=mdEl("a",null);a.href=parsed.href;
+  a.target="_blank";a.rel="noopener noreferrer";
+  appendInline(a,label,depth+1);parent.appendChild(a);}
+function appendInline(parent,text,depth){
+  depth=depth||0;
+  if(depth>4||!text){
+    if(text)parent.appendChild(document.createTextNode(text));
+    return;}
+  /* Fresh regex per call: appendInline recurses for bold/
+     link text, and a shared global lastIndex would be
+     clobbered by the inner call, looping the outer scan. */
+  const re=new RegExp(MD_INLINE.source,"g");
+  let last=0,m;
+  while((m=re.exec(text))!==null){
+    if(m.index>last)parent.appendChild(
+      document.createTextNode(text.slice(last,m.index)));
+    const [whole,,code,imgAlt,imgUrl,linkText,linkUrl,
+      boldStar,boldUnder,italStar,italUnder,strike,bare]=m;
+    if(code!=null){
+      parent.appendChild(mdEl("code","md-inline-code",
+        code.replace(/^ | $/g,"")));}
+    else if(imgUrl!=null){
+      mdLink(parent,imgAlt||imgUrl,imgUrl,depth);}
+    else if(linkUrl!=null){
+      mdLink(parent,linkText,linkUrl,depth);}
+    else if(boldStar!=null||boldUnder!=null){
+      const s=mdEl("strong");
+      appendInline(s,boldStar!=null?boldStar:boldUnder,depth+1);
+      parent.appendChild(s);}
+    else if(italStar!=null||italUnder!=null){
+      /* snake_case_words are not italics: underscore emphasis
+         needs a non-word boundary before the opener. */
+      const before=m.index>0?text[m.index-1]:"";
+      if(italUnder!=null&&/[\w]/.test(before)){
+        parent.appendChild(document.createTextNode(whole));}
+      else{const s=mdEl("em");
+        appendInline(s,italStar!=null?italStar:italUnder,
+          depth+1);
+        parent.appendChild(s);}}
+    else if(strike!=null){
+      const s=mdEl("s");appendInline(s,strike,depth+1);
+      parent.appendChild(s);}
+    else if(bare!=null){mdLink(parent,bare,bare,depth);}
+    last=m.index+whole.length;
+    if(whole.length===0)re.lastIndex++;}
+  if(last<text.length)parent.appendChild(
+    document.createTextNode(text.slice(last)));}
+const COPY_PATHS=["M9 9h11v11H9z",
+  "M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"];
+function copyIcon(){
+  const svg=document.createElementNS(
+    "http://www.w3.org/2000/svg","svg");
+  svg.setAttribute("viewBox","0 0 24 24");
+  svg.setAttribute("aria-hidden","true");
+  for(const d of COPY_PATHS){
+    const p=document.createElementNS(
+      "http://www.w3.org/2000/svg","path");
+    p.setAttribute("d",d);svg.appendChild(p);}
+  return svg;}
+async function copyTextToClipboard(text){
+  try{
+    if(navigator.clipboard&&window.isSecureContext){
+      await navigator.clipboard.writeText(text);return true;}
+  }catch(_e){/* fall through to the legacy path */}
+  try{
+    const ta=document.createElement("textarea");
+    ta.value=text;ta.setAttribute("readonly","");
+    ta.style.position="fixed";ta.style.opacity="0";
+    document.body.appendChild(ta);ta.select();
+    const ok=document.execCommand("copy");
+    ta.remove();return ok;
+  }catch(_e){return false;}}
+function makeCopyButton(cls,label,tip,getText){
+  const btn=mdEl("button",cls);
+  btn.type="button";btn.dataset.tip=tip;
+  btn.setAttribute("aria-label",tip);
+  btn.appendChild(copyIcon());
+  const span=mdEl("span",null,label);btn.appendChild(span);
+  let timer=null;
+  btn.addEventListener("click",async()=>{
+    const ok=await copyTextToClipboard(getText());
+    span.textContent=ok?"Copied":"Copy failed";
+    btn.classList.toggle("copied",ok);
+    clearTimeout(timer);
+    timer=setTimeout(()=>{span.textContent=label;
+      btn.classList.remove("copied");},1600);});
+  return btn;}
+function mdCodeBlock(lang,code){
+  const wrap=mdEl("div","md-code");
+  const head=mdEl("div","md-code-head");
+  head.appendChild(mdEl("span","md-code-lang",lang||"code"));
+  head.appendChild(makeCopyButton("md-copy","Copy",
+    "Copy code",()=>code));
+  const pre=mdEl("pre");
+  pre.appendChild(mdEl("code",null,code));
+  wrap.appendChild(head);wrap.appendChild(pre);
+  return wrap;}
+function mdTable(rows){
+  const wrap=mdEl("div","md-table-wrap");
+  const table=mdEl("table","md-table");
+  rows.forEach((cells,r)=>{
+    const tr=mdEl("tr");
+    for(const cell of cells){
+      const td=mdEl(r===0?"th":"td");
+      appendInline(td,cell,0);tr.appendChild(td);}
+    table.appendChild(tr);});
+  wrap.appendChild(table);return wrap;}
+function splitTableRow(line){
+  return line.trim().replace(/^\||\|$/g,"")
+    .split("|").map(c=>c.trim());}
+const MD_FENCE=/^\s*(```+|~~~+)\s*([\w+-]*)\s*$/;
+const MD_HEADING=/^(#{1,6})\s+(.+?)\s*#*\s*$/;
+const MD_HR=/^\s*([-*_])(\s*\1){2,}\s*$/;
+const MD_UL=/^(\s*)[-*+]\s+(.*)$/;
+const MD_OL=/^(\s*)\d+[.)]\s+(.*)$/;
+const MD_QUOTE=/^\s*>\s?(.*)$/;
+function mdIsBlockStart(line,next){
+  return MD_FENCE.test(line)||MD_HEADING.test(line)||
+    MD_HR.test(line)||MD_UL.test(line)||MD_OL.test(line)||
+    MD_QUOTE.test(line)||
+    (line.includes("|")&&next!=null&&
+     /^\s*\|?[\s:|-]+\|?\s*$/.test(next)&&next.includes("-"));}
+function renderMarkdownInto(container,source,depth){
+  depth=depth||0;
+  container.replaceChildren();
+  const lines=String(source||"").replace(/\r\n?/g,"\n")
+    .split("\n");
+  let i=0;
+  while(i<lines.length){
+    const line=lines[i];
+    if(!line.trim()){i++;continue;}
+    const fence=line.match(MD_FENCE);
+    if(fence){
+      const marker=fence[1][0],lang=fence[2]||"";
+      const buf=[];i++;
+      while(i<lines.length){
+        const close=lines[i].match(MD_FENCE);
+        if(close&&close[1][0]===marker){i++;break;}
+        buf.push(lines[i]);i++;}
+      container.appendChild(
+        mdCodeBlock(lang,buf.join("\n")));
+      continue;}
+    const heading=line.match(MD_HEADING);
+    if(heading){
+      const h=mdEl("h"+Math.min(6,heading[1].length+2),
+        "md-heading");
+      appendInline(h,heading[2],0);
+      container.appendChild(h);i++;continue;}
+    if(MD_HR.test(line)){
+      container.appendChild(mdEl("hr","md-hr"));i++;continue;}
+    if(MD_QUOTE.test(line)){
+      const buf=[];
+      while(i<lines.length&&MD_QUOTE.test(lines[i])){
+        buf.push(lines[i].match(MD_QUOTE)[1]);i++;}
+      const quote=mdEl("blockquote","md-quote");
+      if(depth<3)renderMarkdownInto(quote,buf.join("\n"),
+        depth+1);
+      else appendInline(quote,buf.join(" "),0);
+      container.appendChild(quote);continue;}
+    if(line.includes("|")&&i+1<lines.length&&
+        /^\s*\|?[\s:|-]+\|?\s*$/.test(lines[i+1])&&
+        lines[i+1].includes("-")){
+      const rows=[splitTableRow(line)];i+=2;
+      while(i<lines.length&&lines[i].includes("|")&&
+          lines[i].trim()){
+        rows.push(splitTableRow(lines[i]));i++;}
+      container.appendChild(mdTable(rows));continue;}
+    if(MD_UL.test(line)||MD_OL.test(line)){
+      const stack=[];
+      let root=null;
+      while(i<lines.length){
+        const item=lines[i].match(MD_UL)||
+          lines[i].match(MD_OL);
+        if(!item)break;
+        const indent=item[1].replace(/\t/g,"  ").length;
+        const ordered=MD_OL.test(lines[i]);
+        while(stack.length&&
+            indent<stack[stack.length-1].indent)stack.pop();
+        if(!stack.length||
+            indent>stack[stack.length-1].indent){
+          const list=mdEl(ordered?"ol":"ul","md-list");
+          if(stack.length){
+            const parentLi=stack[stack.length-1].list
+              .lastElementChild;
+            if(parentLi)parentLi.appendChild(list);
+            else container.appendChild(list);}
+          else{root=list;container.appendChild(list);}
+          stack.push({indent:indent,list:list});}
+        const li=mdEl("li");
+        let content=item[2];
+        const task=content.match(/^\[([ xX])\]\s+(.*)$/);
+        if(task){
+          const box=document.createElement("input");
+          box.type="checkbox";box.disabled=true;
+          box.checked=task[1].toLowerCase()==="x";
+          box.className="md-task";
+          li.appendChild(box);content=task[2];}
+        appendInline(li,content,0);
+        stack[stack.length-1].list.appendChild(li);
+        i++;}
+      continue;}
+    const buf=[line];i++;
+    while(i<lines.length&&lines[i].trim()&&
+        !mdIsBlockStart(lines[i],lines[i+1])){
+      buf.push(lines[i]);i++;}
+    const p=mdEl("p","md-p");
+    buf.forEach((part,idx)=>{
+      if(idx>0)p.appendChild(document.createElement("br"));
+      appendInline(p,part,0);});
+    container.appendChild(p);}}
+function fmtElapsed(ms){
+  const s=ms/1000;
+  if(s<60)return (s<10?s.toFixed(1):String(Math.round(s)))+"s";
+  return Math.floor(s/60)+"m "+
+    String(Math.round(s%60)).padStart(2,"0")+"s";}
 async function streamChat(text){
   const log=$("#chat-log");
-  log.insertAdjacentHTML("beforeend",
-    `<div class="msg"><span></span><div class="proof"></div></div>`);
-  const bubble=log.lastElementChild,
-        body=bubble.querySelector("span"),
-        proof=bubble.querySelector(".proof");
+  const bubble=mdEl("div","msg msg-assistant streaming");
+  /* Thoughts panel: only ever shown when the server really
+     sends thought events; never fabricated. Open/closed
+     preference persists across replies. */
+  const thoughts=mdEl("details","thoughts");
+  thoughts.hidden=true;
+  const summary=mdEl("summary","thoughts-summary");
+  summary.appendChild(mdEl("span","thoughts-label","Thoughts"));
+  const thoughtsMeta=mdEl("span","thoughts-meta","");
+  summary.appendChild(thoughtsMeta);
+  const thoughtsBody=mdEl("div","thoughts-body");
+  thoughts.appendChild(summary);
+  thoughts.appendChild(thoughtsBody);
+  let thoughtsInit=true;
+  try{thoughts.open=
+    localStorage.getItem("ms-thoughts-open")==="1";}
+  catch(_e){thoughts.open=false;}
+  thoughts.addEventListener("toggle",()=>{
+    if(thoughtsInit)return;
+    try{localStorage.setItem("ms-thoughts-open",
+      thoughts.open?"1":"0");}catch(_e){}});
+  const body=mdEl("div","msg-body md");
+  const foot=mdEl("div","msg-foot");
+  const proof=mdEl("span","proof");
   proof.textContent="Thinking…";
-  let answer="", recalled=0;
+  const copyAnswer=makeCopyButton("msg-copy","Copy",
+    "Copy whole answer",()=>answer);
+  copyAnswer.hidden=true;
+  foot.appendChild(proof);foot.appendChild(copyAnswer);
+  bubble.appendChild(thoughts);bubble.appendChild(body);
+  bubble.appendChild(foot);
+  log.appendChild(bubble);
+  requestAnimationFrame(()=>{thoughtsInit=false;});
+  let answer="",thoughtText="",recalled=0;
+  let shown=0,rafId=null,streamEnded=false,finished=false;
+  let doneReceived=false,errorShown=false;
+  const startedAt=performance.now();
+  let firstTokenAt=null,thoughtStartAt=null,thoughtEndAt=null;
+  const reduced=window.matchMedia&&
+    window.matchMedia("(prefers-reduced-motion: reduce)")
+      .matches;
+  function paint(){
+    if(errorShown)return;
+    renderMarkdownInto(body,answer.slice(0,shown));
+    if(!finished){
+      const cursor=mdEl("span","stream-cursor");
+      cursor.setAttribute("aria-hidden","true");
+      let host=body,last=body.lastElementChild;
+      while(last&&/^(P|LI|H[3-6]|BLOCKQUOTE|TD|TH|STRONG|EM|A)$/
+          .test(last.tagName)){
+        host=last;last=last.lastElementChild;}
+      host.appendChild(cursor);}}
+  function maybeFinish(){
+    if(finished||!streamEnded||shown<answer.length)return;
+    finished=true;
+    clearInterval(timer);
+    bubble.classList.remove("streaming");
+    paint();
+    copyAnswer.hidden=!answer;
+    if(thoughtText){
+      const end=thoughtEndAt||performance.now();
+      thoughtsMeta.textContent="Thought for "+
+        fmtElapsed(end-(thoughtStartAt||startedAt));}}
+  function revealTick(){
+    rafId=null;
+    const backlog=answer.length-shown;
+    if(backlog>0){
+      /* Adaptive: small backlog trickles, big backlog drains
+         in ~5 frames so the reveal never lags the wire. */
+      let step=reduced?backlog:
+        Math.max(2,Math.ceil(backlog/5));
+      shown=Math.min(answer.length,shown+step);
+      const code=answer.charCodeAt(shown-1);
+      if(shown<answer.length&&code>=0xd800&&code<=0xdbff)
+        shown++;
+      paint();}
+    if(shown<answer.length)
+      rafId=requestAnimationFrame(revealTick);
+    maybeFinish();}
+  function scheduleReveal(){
+    if(reduced){shown=answer.length;paint();maybeFinish();
+      return;}
+    if(rafId==null)rafId=requestAnimationFrame(revealTick);}
+  const timer=setInterval(()=>{
+    if(finished||doneReceived||streamEnded)return;
+    const elapsed=fmtElapsed(performance.now()-startedAt);
+    proof.textContent=(firstTokenAt?"Streaming… ":"Thinking… ")+
+      elapsed;
+    if(thoughtText&&!firstTokenAt)
+      thoughtsMeta.textContent="Thinking… "+elapsed;
+  },100);
+  paint();
   chatAbort=new AbortController();
   $("#composer-stop").disabled=false;
   try{
@@ -1810,13 +2247,33 @@ async function streamChat(text){
           l=>l.startsWith("data: "));
         if(!line)continue;
         const event=JSON.parse(line.slice(6));
-        if(event.type==="token"){
-          answer+=event.text;body.textContent=answer;}
+        if(event.type==="thought"){
+          if(!thoughtText){
+            thoughtStartAt=performance.now();
+            thoughts.hidden=false;}
+          thoughtText+=String(event.text||"");
+          thoughtsBody.textContent=thoughtText;
+          if(thoughts.open)
+            thoughtsBody.scrollTop=thoughtsBody.scrollHeight;
+          if(!firstTokenAt)thoughtsMeta.textContent=
+            "Thinking… "+
+            fmtElapsed(performance.now()-startedAt);}
+        else if(event.type==="token"){
+          if(!firstTokenAt){
+            firstTokenAt=performance.now();
+            if(thoughtText&&!thoughtEndAt)
+              thoughtEndAt=firstTokenAt;
+            proof.textContent="Streaming… "+
+              fmtElapsed(firstTokenAt-startedAt);}
+          answer+=event.text;scheduleReveal();}
         else if(event.type==="recall"){
           recalled=event.memories.length;}
         else if(event.type==="done"){
+          doneReceived=true;
+          if(thoughtText&&!thoughtEndAt)
+            thoughtEndAt=performance.now();
           const comp=event.composer||{};
-          proof.textContent=event.label+" · recalled "+
+          const full=event.label+" · recalled "+
             recalled+" memories · first token "+
             Math.round(event.first_token_ms)+" ms · "+
             event.persona_name+" · model "+(comp.model||"")+
@@ -1825,25 +2282,42 @@ async function streamChat(text){
             (comp.composer_mode||"")+
             ((comp.attachments||[]).length
               ?" · attached "+comp.attachments.join(", "):"");
+          proof.textContent=event.label+" · recalled "+
+            recalled+" · first token "+
+            Math.round(event.first_token_ms)+" ms";
+          proof.title=full;
           const badge=$("#chat-mode-badge");
           if(badge)badge.textContent=
             event.mode==="live"?"Chat live: Savant on your key"
             :"Chat wired: dummy until SubQ key connected";}
         else if(event.type==="error"){
+          errorShown=true;
+          body.replaceChildren();
           body.textContent=event.message;
           proof.textContent=(event.setup_steps||[]).join(" ");}
         window.scrollTo(0,document.body.scrollHeight);}}}
   catch(err){
     if(err&&err.name==="AbortError"){
-      if(!answer)body.textContent="(stopped)";
-      proof.textContent="Stopped by you. The partial reply "+
+      if(!answer&&!errorShown){
+        errorShown=true;body.textContent="(stopped)";}
+      proof.textContent="Stopped by you.";
+      proof.title="Stopped by you. The partial reply "+
         "above is all that arrived. A live call that already "+
         "started may still finish on your key.";
     }else{
-      body.textContent=err.message||
-        "Chat failed. Check the local app is running, then retry.";
+      if(!answer){
+        errorShown=true;
+        body.replaceChildren();
+        body.textContent=err.message||
+          "Chat failed. Check the local app is running, then retry.";}
       proof.textContent="Nothing was charged.";}}
   finally{chatAbort=null;$("#composer-stop").disabled=true;}
+  streamEnded=true;
+  if(thoughtText&&!thoughtEndAt)thoughtEndAt=performance.now();
+  if(reduced||errorShown){shown=answer.length;paint();}
+  scheduleReveal();maybeFinish();
+  /* Thoughts are display-only: history and voice get the
+     answer alone, exactly as before. */
   if(answer){chatHistory.push(
     {role:"user",content:text},
     {role:"assistant",content:answer.slice(0,4000)});
@@ -2980,4 +3454,13 @@ document.addEventListener("keydown", e=>{
   if(e.key==="Escape"){$("#toast").style.display="none";}
 });
 renderCards();renderDemoDynamic();
-if("serviceWorker" in navigator&&location.protocol!=="file:")navigator.serviceWorker.register("sw.js").catch(function(){});
+if("serviceWorker" in navigator&&location.protocol!=="file:")navigator.serviceWorker.register("sw.js",{updateViaCache:"none"}).then(function(r){r.update();}).catch(function(){});
+/* New shell took control: reload once so this tab never runs
+   a stale UI against a newer server (reaudit v0.9.6). Only
+   when a previous controller existed, so first install does
+   not reload, and sessionStorage guards against loops. */
+if("serviceWorker" in navigator&&navigator.serviceWorker.controller){
+  navigator.serviceWorker.addEventListener("controllerchange",()=>{
+    if(sessionStorage.getItem("ms-sw-reloaded"))return;
+    sessionStorage.setItem("ms-sw-reloaded","1");
+    location.reload();});}

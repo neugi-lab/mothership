@@ -8,7 +8,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#f97002">
 
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-yZJTfqmQoz/9o/Y6N4/eHK/U/8uPps2BoaBcQzhfNAo='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'"><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-QwqhR8SSSMYChvMzyNtCcoqkPJ0Cj2hCIiHzZv+KDfc='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="description" content="Evidence inspector and counterfactual replay audit: click any claim or pivotal fact to see its exact verbatim quote. Recorded run data.">
 <title>NeuGI MotherShip, Evidence Inspector</title>
@@ -175,12 +175,12 @@ html[data-theme="monogram"]{
 <a class="skip-link" href="#main">Skip to main content</a>
 <header>
   <div class="brand"><img class="header-logo" src="assets/mothership-header-64.png" srcset="assets/mothership-header-64.png 521w, assets/mothership-header-96.png 781w" sizes="(max-width:759px) 225px, 260px" alt="MotherShip" width="521" height="64" decoding="async"><div><h1 class="sr-only">NeuGI MotherShip</h1>
-  <p class="sub">a proof-carrying mothership powered by SubQ Savant + Snap reflex · v0.9.6</p></div></div>
+  <p class="sub">a proof-carrying mothership powered by SubQ Savant + Snap reflex · v0.9.7</p></div></div>
   <span class="badge" id="run-label">Run: loading…</span>
   <span class="badge" id="data-kind">Data: loading…</span>
   <span class="badge" id="consensus-label">Consensus: loading…</span>
   <details class="payload"><summary>Payload label: recorded run data</summary><span id="payload-label">loading…</span></details>
-  <span class="badge">v0.9.6</span>
+  <span class="badge">v0.9.7</span>
   <nav class="surfaces" aria-label="MotherShip surfaces">
     <a href="index.html">Overview</a><a href="app.html">App</a>
       <a href="feed.html">Feed</a>
@@ -220,7 +220,7 @@ html[data-theme="monogram"]{
     <div id="diffs"></div>
   </section>
 </main>
-<footer><p>NeuGI MotherShip v0.9.6, recorded data, honest labels.
+<footer><p>NeuGI MotherShip v0.9.7, recorded data, honest labels.
 Accepting a diff here applies nothing.</p></footer>
 <noscript><p style="padding:16px">This inspector needs JavaScript to show the recorded evidence. Nothing is sent anywhere.</p></noscript>
 <script src="data.js"></script>
@@ -554,7 +554,7 @@ if(audit.status!=="ok"){
   `<p><small>${esc(n)}</small></p>`).join("");
 }
 
-if("serviceWorker" in navigator&&location.protocol!=="file:")navigator.serviceWorker.register("sw.js").catch(function(){});
+if("serviceWorker" in navigator&&location.protocol!=="file:")navigator.serviceWorker.register("sw.js",{updateViaCache:"none"}).then(function(r){r.update();}).catch(function(){});
 </script>
 <script src="theme.js"></script>
 </body>

@@ -1,0 +1,222 @@
+"""Playwright browser E2E smoke (auditor roadmap lane 1).
+
+The reaudit proved install/auto-connect/embedded IDE by hand;
+this turns that walk into a CI gate. Against a real loopback
+MotherShipApp server (ephemeral port, throwaway home) in a
+real Chromium:
+
+1. every ui/*.html surface opens 200 with its title and zero
+   CSP violations / page errors;
+2. app.html#token=... auto-connects, scrubs the fragment, and
+   the token appears nowhere in URL or page text;
+3. one chat round-trip streams a labelled dummy reply (no key,
+   no model, no spend -- honest dummy, asserted as such);
+4. the Workspace IDE embeds in the shell (editor.html iframe
+   loads same-origin, framed by the shell);
+5. one approval card is created and approved once, and the
+   card leaves the pending list (single-use, live held).
+
+Skip honesty: without Playwright or a browser binary this
+skips locally with the reason. CI sets MOTHERSHIP_E2E_REQUIRED=1
+so a missing browser is a FAILURE there, never a silent skip.
+MOTHERSHIP_CHROMIUM_PATH may point at a specific Chromium
+executable (local caches); CI uses `playwright install`.
+
+Run: python -m unittest tests.e2e_browser_smoke -v
+     (or discover: the file is importable but named e2e_* so
+     plain `unittest discover -s tests` does not require
+     Playwright on every matrix OS; the CI `browser` job runs
+     it explicitly.)
+"""
+import os
+import pathlib
+import sys
+import tempfile
+import threading
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+SURFACES = ["index.html", "app.html", "feed.html", "editor.html",
+            "workspace.html", "inspector.html", "memory.html",
+            "meter.html", "v050.html"]
+REQUIRED = os.environ.get("MOTHERSHIP_E2E_REQUIRED") == "1"
+
+try:
+    from playwright.sync_api import sync_playwright
+    _PW_ERROR = None
+except Exception as exc:  # ImportError or broken install
+    sync_playwright = None
+    _PW_ERROR = exc
+
+
+def _unavailable(reason):
+    if REQUIRED:
+        raise AssertionError(
+            f"MOTHERSHIP_E2E_REQUIRED=1 but {reason}")
+    raise unittest.SkipTest(reason)
+
+
+class BrowserSmokeTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if sync_playwright is None:
+            _unavailable(f"playwright not importable: "
+                         f"{_PW_ERROR}")
+        from mothership_app.app_server import (
+            MotherShipApp, make_server)
+        cls._tmp = tempfile.TemporaryDirectory(
+            prefix="mothership-e2e-")
+        home = pathlib.Path(cls._tmp.name) / "home"
+        workspace = pathlib.Path(cls._tmp.name) / "workspace"
+        workspace.mkdir(parents=True)
+        (workspace / "hello.txt").write_text(
+            "e2e workspace file\n", encoding="utf-8")
+        cls.app = MotherShipApp(str(home),
+                                workspace_root=str(workspace))
+        cls.server = make_server(cls.app, port=0)
+        cls.port = cls.server.server_address[1]
+        cls.base = f"http://127.0.0.1:{cls.port}"
+        cls._thread = threading.Thread(
+            target=cls.server.serve_forever, daemon=True)
+        cls._thread.start()
+        cls._pw = sync_playwright().start()
+        launch = {"headless": True}
+        exe = os.environ.get("MOTHERSHIP_CHROMIUM_PATH")
+        if exe:
+            launch["executable_path"] = exe
+        try:
+            cls.browser = cls._pw.chromium.launch(**launch)
+        except Exception as exc:
+            cls.server.shutdown()
+            cls._pw.stop()
+            _unavailable(f"chromium launch failed: {exc}")
+
+    @classmethod
+    def tearDownClass(cls):
+        if getattr(cls, "browser", None):
+            cls.browser.close()
+        if getattr(cls, "_pw", None):
+            cls._pw.stop()
+        if getattr(cls, "server", None):
+            cls.server.shutdown()
+            cls.server.server_close()
+        if getattr(cls, "_tmp", None):
+            cls._tmp.cleanup()
+
+    def _page(self):
+        """Fresh context+page with CSP/pageerror collectors."""
+        context = self.browser.new_context()
+        self.addCleanup(context.close)
+        page = context.new_page()
+        problems = []
+
+        def on_console(msg):
+            if msg.type == "error" and (
+                    "Content Security Policy" in msg.text
+                    or "Refused to" in msg.text):
+                problems.append(f"CSP: {msg.text}")
+
+        page.on("console", on_console)
+        page.on("pageerror",
+                lambda err: problems.append(f"pageerror: {err}"))
+        return page, problems
+
+    def _connected_page(self):
+        page, problems = self._page()
+        page.goto(f"{self.base}/app.html"
+                  f"#token={self.app.token}")
+        page.wait_for_selector("body.ms-connected",
+                               timeout=15000)
+        return page, problems
+
+    def test_every_surface_opens_without_csp_errors(self):
+        for name in SURFACES:
+            with self.subTest(surface=name):
+                page, problems = self._page()
+                resp = page.goto(f"{self.base}/{name}")
+                self.assertIsNotNone(resp, name)
+                self.assertEqual(resp.status, 200, name)
+                self.assertIn("NeuGI MotherShip", page.title(),
+                              name)
+                page.wait_for_load_state("networkidle",
+                                         timeout=15000)
+                self.assertEqual(problems, [],
+                                 f"{name}: {problems}")
+                page.close()
+
+    def test_auto_connect_scrubs_token(self):
+        page, problems = self._connected_page()
+        self.assertNotIn(self.app.token, page.url)
+        self.assertNotIn("#", page.url)
+        state = page.text_content("#wizard-connect-state")
+        self.assertIn("Connected to the local MotherShip",
+                      state)
+        self.assertNotIn(self.app.token,
+                         page.text_content("body"))
+        # No demo badge survives a real connection.
+        visible = page.locator(
+            "[data-still-demo]:visible").count()
+        self.assertEqual(visible, 0)
+        self.assertEqual(problems, [])
+
+    def test_one_chat_round_trip_dummy_labelled(self):
+        page, problems = self._connected_page()
+        # Auto-connect lands on the chat view.
+        page.fill("#composer-text", "hello e2e smoke")
+        page.click("#composer button[type=submit]")
+        page.wait_for_selector(
+            "#chat-log .msg:has-text('hello e2e smoke')",
+            timeout=15000)
+        # Keyless reply must arrive AND stay honestly dummy.
+        # (Locator waits, not wait_for_function: the page CSP
+        # script-src 'self' rightly blocks string eval.)
+        page.wait_for_selector("#chat-log .msg >> nth=2",
+                               timeout=30000)
+        log = page.text_content("#chat-log").lower()
+        self.assertIn("dummy", log)
+        self.assertEqual(problems, [])
+
+    def test_embedded_ide_loads_in_shell(self):
+        page, problems = self._connected_page()
+        page.click('[data-view-link="editor"]')
+        frame_el = page.wait_for_selector(
+            "#view-editor iframe[data-ide-src]",
+            timeout=15000)
+        page.wait_for_selector(
+            "#view-editor iframe[src*='editor.html']",
+            timeout=15000)
+        frame = frame_el.content_frame()
+        self.assertIsNotNone(frame)
+        frame.wait_for_load_state("domcontentloaded",
+                                  timeout=15000)
+        self.assertIn("editor.html", frame.url)
+        self.assertIn("NeuGI MotherShip", frame.title())
+        self.assertEqual(problems, [])
+
+    def test_approve_one_action_single_use(self):
+        page, problems = self._connected_page()
+        # Approval cards live in the floating approvals panel.
+        page.click("#float-open-approvals")
+        page.wait_for_selector("#decision-action",
+                               state="visible", timeout=15000)
+        page.fill("#decision-action", "E2E smoke action")
+        page.fill("#decision-detail", "approve me once")
+        page.fill("#decision-scope", "read:e2e")
+        page.click("#decision-create")
+        approve = page.wait_for_selector(
+            "#decision-list [data-decision-approve]",
+            timeout=15000)
+        card = page.text_content("#decision-list")
+        self.assertIn("E2E smoke action", card)
+        approve.click()
+        # Single-use: the pending card leaves the list and no
+        # approve button for it remains.
+        page.wait_for_selector(
+            "#decision-list [data-decision-approve]",
+            state="detached", timeout=15000)
+        self.assertEqual(problems, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

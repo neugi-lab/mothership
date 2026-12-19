@@ -39,6 +39,31 @@ otherwise.
 - Findings were human-checked; "checked against source" does
   not mean every citation was machine-verified.
 
+## Replay the shape offline (no key)
+
+The exact run cannot be replayed, but its shape can.
+[examples/self-audit/](../examples/self-audit/) is a fixture
+built for that: a 35-line target with 4 planted bugs, 4
+human-checked findings, an approved fix, and 6 tests that go
+RED 0/6 to GREEN 6/6. It runs deterministically with no API
+key and no network:
+
+```sh
+python3 examples/self-audit/run_fixture.py
+# RED    0/6  (buggy target, as planted)
+# AUDIT  findings: 4/4  (deterministic stand-in, no API key)
+# GREEN  6/6  (after fix/ledger.py)
+# verdict: PASS
+```
+
+The fixture's audit step is a deterministic stand-in written
+for those planted bugs, not the model that produced the
+recorded findings, and the fixture does not reproduce the
+1,071,526-token prompt or the original snapshot. It proves
+the verdict shape (findings, checked fix, tests as judge) is
+replayable; the recorded numbers above remain a report of one
+run, exactly as stated.
+
 ## Run the analogous check yourself
 
 1. Install MotherShip and connect your own Savant key

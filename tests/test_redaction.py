@@ -122,5 +122,67 @@ class RedactionEntryPoints(unittest.TestCase):
         self.assertEqual(_common.estimate_tokens("12345678"), 2)
 
 
+CODE_BLOCK = """```python
+import unittest
+
+def is_palindrome(s: str) -> bool:
+    cleaned = [ch.lower() for ch in s if ch.isalnum()]
+    return cleaned == cleaned[::-1]
+
+class TestPalindrome(unittest.TestCase):
+    def test_simple_palindrome(self):
+        self.assertTrue(is_palindrome("racecar"))
+    def test_phrase_with_punctuation_and_spaces(self):
+        self.assertTrue(
+            is_palindrome("A man, a plan, a canal: Panama"))
+    def test_edge_cases(self):
+        self.assertTrue(is_palindrome(""))
+
+if __name__ == "__main__":
+    unittest.main()
+```
+Ada 3 unit test di atas, kompleksitas O(n).
+"""
+
+
+class CodeBlockFalsePositives(unittest.TestCase):
+    """Reaudit v0.9.6 live chat: generated code was eaten by
+    bare-entropy/chunk/CSV passes (TestCase, assertTrue,
+    racecar, a plan) and could not be copy-pasted."""
+
+    def test_generated_code_survives_exact(self):
+        self.assertEqual(
+            injection_defense.redact_secrets(CODE_BLOCK),
+            CODE_BLOCK)
+        self.assertEqual(_common.redact_secrets(CODE_BLOCK),
+                         CODE_BLOCK)
+        comp, _ = mothership_compaction.redact_secrets(
+            CODE_BLOCK)
+        self.assertEqual(comp, CODE_BLOCK)
+
+    def test_identifiers_and_prose_survive(self):
+        for text in (
+                "HelloWorld calculateTotalPrice getUserName",
+                "HTTPResponseHandler JSONDataParser",
+                "hello world, foo bar baz",
+                "A man, a plan, a canal: Panama"):
+            with self.subTest(text=text):
+                self.assertEqual(
+                    injection_defense.redact_secrets(text), text)
+
+    def test_secret_inside_code_fence_still_dies(self):
+        secret = _j("sk-", "dummy1234567890abcdefghijklmnopqrstuv")
+        text = ("```python\napi_key = \"" + secret
+                + "\"\n```")
+        out = injection_defense.redact_secrets(text)
+        self.assertNotIn(secret, out)
+
+    def test_bare_random_token_still_dies(self):
+        for tok in ("XkQpZwRtYvNmHsLd", "aB3dE5gH7jK9mN2pQ4"):
+            self.assertNotIn(
+                tok, injection_defense.redact_secrets(
+                    "value " + tok + " end"))
+
+
 if __name__ == "__main__":
     unittest.main()

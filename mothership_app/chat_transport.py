@@ -16,6 +16,14 @@ already existed in the canon:
   data (id, source, learned_at), never as instructions.
 - Savant streaming: upstream ``stream: true`` SSE is parsed
   into token events and re-emitted to the UI as SSE.
+  Provider reasoning (``delta.reasoning_content`` /
+  ``reasoning`` / ``thinking``, or ``<think>...</think>``
+  inside content) becomes separate ``thought`` events the UI
+  can show or hide; thoughts never enter the answer text,
+  ``answer_chars``, or caller-side history. A provider that
+  sends no reasoning (Savant may not) yields no thought
+  events and ``thought_chars: 0`` in done: empty is honest,
+  never fabricated.
 
 Honest bounds, labelled in every result:
 
@@ -30,12 +38,24 @@ Honest bounds, labelled in every result:
   delta passes the vault chunk-holdback gate
   (``use_secret_stream``: last max(512, 8*len(key)+128) chars
   stay buffered, full secret-echo check before every release),
-  then per-chunk redaction with its own 256-char holdback.
-  Short answers therefore still arrive at stream end; long
-  answers stream. The done event says
+  then redaction with its own holdback: release once more
+  than 384 chars are pending, always keeping a 256-char tail
+  buffered (lowered from a 1024-char threshold, same tail, so
+  a secret split across chunks still completes inside the
+  tail and is redacted whole before its head leaves).
+  Thought and answer each get that redaction holdback in
+  their own pending (flushed on a channel switch, so order
+  is preserved and a secret in thoughts cannot redact the
+  answer). Short answers therefore still arrive at
+  stream end (the vault gate alone holds 512+ chars); longer
+  answers and thoughts stream. The done event says
   ``streaming: "chunk-holdback"``. Residual vs whole-body
   buffering: unbounded separator padding / binary-digit echoes
-  can span the holdback (stated in the vault gate docstring).
+  can span the holdback (stated in the vault gate docstring),
+  a generic secret longer than the 256-char tail can straddle
+  a release boundary, and a secret split exactly across a
+  thought/answer boundary can leak a fragment because the
+  channel marker interrupts the pattern.
 - A 429 is a hard stop, never retried.
 - Errors are human language (ID/EN by persona language), with
   the next step named; raw provider bodies and tracebacks
@@ -79,6 +99,32 @@ COMPOSER_MODES = ("hybrid", "plan", "build", "discuss")
 MAX_ATTACHMENTS = 5
 MAX_ATTACHMENT_CHARS = 16000
 MAX_ATTACHMENTS_TOTAL_CHARS = 32000
+# Redaction holdback (live/byok): release once pending grows
+# past REDACT_RELEASE_CHARS, always retaining the last
+# REDACT_TAIL_CHARS. The tail is the safety property (a secret
+# split across chunks completes inside it); the release
+# threshold is only latency, so it dropped 1024 -> 384 while
+# the tail stayed 256.
+REDACT_RELEASE_CHARS = 384
+REDACT_TAIL_CHARS = 256
+# Provider reasoning delta fields, in preference order. Only
+# the first string field present is used: some gateways mirror
+# the same reasoning into two fields, and taking both would
+# double every thought.
+REASONING_FIELDS = ("reasoning_content", "reasoning",
+                    "thinking")
+# Channel markers for carrying typed thought/text chunks as
+# one plain-text stream (through the vault gate, whose dict
+# handling flushes buffered answer text ahead of a dict, and
+# through the unified redaction pending). Provider text has
+# NUL stripped before encoding, so a model cannot forge a
+# marker and reclassify its own output. The surrounding spaces
+# keep a preceding ``password=<value>`` scrub match from
+# swallowing the marker.
+_THOUGHT_MARKER = " \x00\x01\x00 "
+_TEXT_MARKER = " \x00\x02\x00 "
+_CHANNEL_MARKERS = (("thought", _THOUGHT_MARKER),
+                    ("text", _TEXT_MARKER))
 
 SETUP_STEPS = (
     "Open Settings, find 'SubQ Savant + Snap (your key)'",
@@ -822,18 +868,261 @@ def _word_chunks(text):
             yield word + " "
 
 
+# -- thought / answer channel splitting -------------------------------
+# Typed chunks everywhere above the vault gate: {"thought": str}
+# for provider reasoning, {"text": str} for answer text, plus
+# the existing {"usage": ..., "model": ...} meta dict. Plain
+# str chunks remain valid answer text (dummy/mock legacy).
+
+def _reasoning_text(delta):
+    """First string reasoning field in one provider delta."""
+    if not isinstance(delta, dict):
+        return ""
+    for field in REASONING_FIELDS:
+        value = delta.get(field)
+        if isinstance(value, str) and value:
+            return value
+    return ""
+
+
+def _append_segment(segments, channel, text):
+    if not text:
+        return
+    if segments and segments[-1][0] == channel:
+        segments[-1] = (channel, segments[-1][1] + text)
+    else:
+        segments.append((channel, text))
+
+
+class _ThinkTagSplitter:
+    """Stateful ``<think>...</think>`` splitter over content.
+
+    A tag split across chunk boundaries (``<thi`` + ``nk>``)
+    is held in ``carry`` and never leaks into the answer. An
+    unclosed think block stays thought to end of stream; a
+    partial tag at end of stream is literal text in the
+    current channel; a stray ``</think>`` with no opener is
+    literal answer text (only the paired form is reasoning).
+    Tag match is case-insensitive.
+    """
+
+    _OPEN = "<think>"
+    _CLOSE = "</think>"
+
+    def __init__(self):
+        self._in_think = False
+        self._carry = ""
+
+    @property
+    def _channel(self):
+        return "thought" if self._in_think else "text"
+
+    def feed(self, text):
+        buffer = self._carry + text
+        self._carry = ""
+        segments = []
+        while buffer:
+            tag = self._CLOSE if self._in_think else self._OPEN
+            index = buffer.lower().find(tag)
+            if index < 0:
+                hold = 0
+                lowered = buffer.lower()
+                for size in range(
+                        min(len(buffer), len(tag) - 1), 0, -1):
+                    if tag.startswith(lowered[-size:]):
+                        hold = size
+                        break
+                _append_segment(
+                    segments, self._channel,
+                    buffer[:len(buffer) - hold])
+                self._carry = buffer[len(buffer) - hold:] \
+                    if hold else ""
+                break
+            _append_segment(segments, self._channel,
+                            buffer[:index])
+            self._in_think = not self._in_think
+            buffer = buffer[index + len(tag):]
+        return segments
+
+    def flush(self):
+        segments = []
+        _append_segment(segments, self._channel, self._carry)
+        self._carry = ""
+        return segments
+
+
+class _TypedChunkDecoder:
+    """Inverse of the channel-marker encoding, stateful.
+
+    Gate releases and redaction releases may split a marker
+    across pieces; a trailing partial marker is held until
+    the next piece (or flush, where it is literal text with
+    the marker control chars stripped).
+    """
+
+    def __init__(self):
+        self._buffer = ""
+        self._channel = "text"
+
+    @property
+    def has_buffer(self):
+        return bool(self._buffer)
+
+    def feed(self, text):
+        self._buffer += text
+        segments = []
+        while self._buffer:
+            found = None
+            for channel, marker in _CHANNEL_MARKERS:
+                index = self._buffer.find(marker)
+                if index >= 0 and (found is None
+                                   or index < found[0]):
+                    found = (index, channel, marker)
+            if found is None:
+                hold = 0
+                for _channel, marker in _CHANNEL_MARKERS:
+                    for size in range(
+                            min(len(self._buffer),
+                                len(marker) - 1), 0, -1):
+                        if marker.startswith(
+                                self._buffer[-size:]):
+                            hold = max(hold, size)
+                            break
+                _append_segment(
+                    segments, self._channel,
+                    self._buffer[:len(self._buffer) - hold])
+                self._buffer = self._buffer[
+                    len(self._buffer) - hold:] if hold else ""
+                break
+            index, channel, marker = found
+            _append_segment(segments, self._channel,
+                            self._buffer[:index])
+            self._channel = channel
+            self._buffer = self._buffer[index + len(marker):]
+        return segments
+
+    def flush(self):
+        segments = self.feed("")
+        # feed("") held any partial marker; at end of stream it
+        # is literal text, minus the control chars themselves.
+        literal = self._buffer.translate(
+            {0x00: None, 0x01: None, 0x02: None})
+        self._buffer = ""
+        _append_segment(segments, self._channel, literal)
+        return segments
+
+
+def _encode_typed_chunk(channel, text):
+    marker = _THOUGHT_MARKER if channel == "thought" \
+        else _TEXT_MARKER
+    return marker + text.replace("\x00", "")
+
+
+def _encode_typed_chunks(chunks):
+    """Typed chunks -> one marker-encoded text stream.
+
+    This is what crosses the vault gate: as plain text it gets
+    the gate's chunk holdback and unified secret-echo check in
+    stream order, whereas a thought dict would be treated as
+    metadata and flush buffered answer text ahead of itself
+    (releasing a possible split-secret head early). Meta dicts
+    pass through unchanged.
+    """
+    try:
+        for chunk in chunks:
+            if isinstance(chunk, dict) and (
+                    isinstance(chunk.get("thought"), str)
+                    or isinstance(chunk.get("text"), str)):
+                if isinstance(chunk.get("thought"), str) \
+                        and chunk["thought"]:
+                    yield _encode_typed_chunk(
+                        "thought", chunk["thought"])
+                if isinstance(chunk.get("text"), str) \
+                        and chunk["text"]:
+                    yield _encode_typed_chunk(
+                        "text", chunk["text"])
+            else:
+                yield chunk
+    finally:
+        # Stop/disconnect must reach the upstream iterator,
+        # not stop at this wrapper.
+        close = getattr(chunks, "close", None)
+        if callable(close):
+            close()
+
+
+def _decode_typed_chunks(items):
+    """Marker-encoded gate output -> typed chunks again."""
+    decoder = _TypedChunkDecoder()
+    try:
+        for item in items:
+            if isinstance(item, str):
+                for channel, text in decoder.feed(item):
+                    yield {channel: text}
+            else:
+                for channel, text in decoder.flush():
+                    yield {channel: text}
+                yield item
+        for channel, text in decoder.flush():
+            yield {channel: text}
+    finally:
+        close = getattr(items, "close", None)
+        if callable(close):
+            close()
+
+
 # -- live Savant through the vault gate --------------------------------
+
+def _clean_usage(usage):
+    if not isinstance(usage, dict):
+        return {}
+    return {key: usage[key] for key in (
+        "prompt_tokens", "completion_tokens", "total_tokens")
+        if isinstance(usage.get(key), int)
+        and not isinstance(usage.get(key), bool)}
+
+
+def _plain_message_segments(body):
+    """(segments, usage, model) from a non-SSE JSON body.
+
+    Segments are (channel, text): reasoning fields and
+    ``<think>`` blocks are thought, the rest is answer.
+    Raises ChatError unreadable on a malformed body.
+    """
+    try:
+        payload = json.loads(body or "")
+        message = payload["choices"][0]["message"]
+        content = message["content"]
+    except (ValueError, KeyError, IndexError, TypeError):
+        raise ChatError("unreadable") from None
+    segments = []
+    _append_segment(segments, "thought",
+                    _reasoning_text(message))
+    if isinstance(content, str) and content:
+        splitter = _ThinkTagSplitter()
+        for channel, text in splitter.feed(content) \
+                + splitter.flush():
+            _append_segment(segments, channel, text)
+    return segments, payload.get("usage") or {}, \
+        payload.get("model") or MODEL
+
 
 def parse_sse_body(body):
     """Parse an OpenAI-compatible SSE (or plain JSON) body.
 
-    Returns (chunks, usage, model). Raises ChatError with a
-    human message on unreadable/empty replies.
+    Returns (chunks, usage, model) for compatibility with
+    existing callers: chunks are ANSWER text only. Provider
+    reasoning and ``<think>`` blocks are excluded here (the
+    streaming path surfaces them as thought events instead),
+    so a reply that is only reasoning is an empty reply.
+    Raises ChatError with a human message on
+    unreadable/empty replies.
     """
     if isinstance(body, (bytes, bytearray)):
         body = bytes(body).decode("utf-8", "replace")
     chunks, usage, model = [], {}, MODEL
     saw_sse = False
+    splitter = _ThinkTagSplitter()
     for line in (body or "").splitlines():
         line = line.strip()
         if not line.startswith("data:"):
@@ -846,30 +1135,32 @@ def parse_sse_body(body):
             payload = json.loads(data)
         except ValueError:
             continue
+        if not isinstance(payload, dict):
+            continue
         if isinstance(payload.get("usage"), dict):
             usage = payload["usage"]
         model = payload.get("model") or model
         for choice in payload.get("choices") or []:
-            delta = (choice.get("delta") or {}).get("content")
-            if isinstance(delta, str) and delta:
-                chunks.append(delta)
-    if not saw_sse:
-        try:
-            payload = json.loads(body or "")
-            content = payload["choices"][0]["message"]["content"]
-        except (ValueError, KeyError, IndexError, TypeError):
-            raise ChatError("unreadable") from None
-        if isinstance(content, str) and content:
-            chunks = [content]
-        usage = payload.get("usage") or {}
-        model = payload.get("model") or model
+            if not isinstance(choice, dict):
+                continue
+            delta = choice.get("delta") or {}
+            content = delta.get("content") \
+                if isinstance(delta, dict) else None
+            if isinstance(content, str) and content:
+                for channel, text in splitter.feed(content):
+                    if channel == "text":
+                        chunks.append(text)
+    if saw_sse:
+        for channel, text in splitter.flush():
+            if channel == "text":
+                chunks.append(text)
+    else:
+        segments, usage, model = _plain_message_segments(body)
+        chunks = [text for channel, text in segments
+                  if channel == "text"]
     if not "".join(chunks).strip():
         raise ChatError("empty_reply")
-    clean_usage = {key: usage[key] for key in (
-        "prompt_tokens", "completion_tokens", "total_tokens")
-        if isinstance(usage.get(key), int)
-        and not isinstance(usage.get(key), bool)}
-    return chunks, clean_usage, model
+    return chunks, _clean_usage(usage), model
 
 
 def live_transport(request):
@@ -952,9 +1243,11 @@ def live_savant_chunks(catalog, messages, persona=None,
                        transport=None, model="", effort="default"):
     """One capped Savant call through the vault secret gate.
 
-    Returns (chunks, usage, model). Upstream streaming is
-    requested, but chunks are collected inside the vault gate
-    (secret-echo check) before any token reaches the UI.
+    Returns (chunks, usage, model), answer chunks only (see
+    parse_sse_body; thoughts are a streaming-path surface).
+    Upstream streaming is requested, but chunks are collected
+    inside the vault gate (secret-echo check) before any token
+    reaches the UI.
     """
     payload = json.dumps({
         "model": model or MODEL, "temperature": 1,
@@ -1032,8 +1325,29 @@ def live_transport_stream(request):
 
 
 def _sse_delta_events(lines):
-    """Yield delta text / final meta dict from SSE byte lines."""
+    """Typed chunks from SSE lines; closing this generator
+    closes the line iterator (upstream response cleanup)."""
+    try:
+        yield from _sse_delta_events_inner(lines)
+    finally:
+        close = getattr(lines, "close", None)
+        if callable(close):
+            close()
+
+
+def _sse_delta_events_inner(lines):
+    """Yield typed chunks / final meta dict from SSE lines.
+
+    ``{"thought": str}`` for provider reasoning (reasoning
+    delta fields first, then ``<think>`` blocks inside
+    content, split statefully across chunks), ``{"text": str}``
+    for answer text, and one final ``{"usage", "model"}``.
+    A plain JSON body delivered line-wise takes the same
+    channel split. No reasoning from the provider means no
+    thought chunks at all.
+    """
     usage, model, saw_sse, plain = {}, MODEL, False, []
+    splitter = _ThinkTagSplitter()
     for raw in lines:
         line = raw.decode("utf-8", "replace") \
             if isinstance(raw, (bytes, bytearray)) else str(raw)
@@ -1050,30 +1364,45 @@ def _sse_delta_events(lines):
             payload = json.loads(data)
         except ValueError:
             continue
+        if not isinstance(payload, dict):
+            continue
         if isinstance(payload.get("usage"), dict):
             usage = payload["usage"]
         model = payload.get("model") or model
         for choice in payload.get("choices") or []:
-            delta = (choice.get("delta") or {}).get("content")
-            if isinstance(delta, str) and delta:
-                yield delta
-    if not saw_sse:
+            if not isinstance(choice, dict):
+                continue
+            delta = choice.get("delta") or {}
+            if not isinstance(delta, dict):
+                continue
+            reasoning = _reasoning_text(delta)
+            if reasoning:
+                yield {"thought": reasoning}
+            content = delta.get("content")
+            if isinstance(content, str) and content:
+                for channel, text in splitter.feed(content):
+                    yield {channel: text}
+    if saw_sse:
+        for channel, text in splitter.flush():
+            yield {channel: text}
+    else:
         # Plain JSON body delivered line-wise.
-        chunks, usage, model = parse_sse_body("".join(plain))
-        yield from chunks
-    clean_usage = {key: usage[key] for key in (
-        "prompt_tokens", "completion_tokens", "total_tokens")
-        if isinstance(usage.get(key), int)
-        and not isinstance(usage.get(key), bool)}
-    yield {"usage": clean_usage, "model": model}
+        segments, usage, model = _plain_message_segments(
+            "".join(plain))
+        for channel, text in segments:
+            yield {channel: text}
+    yield {"usage": _clean_usage(usage), "model": model}
 
 
 def live_savant_stream(catalog, messages, persona=None,
                        transport=None, model="",
                        effort="default"):
     """One capped Savant call, streamed through the vault
-    chunk-holdback gate. Yields answer text pieces (gate
-    released) and one final {"usage", "model"} dict. An
+    chunk-holdback gate. Yields typed chunks (gate released):
+    {"thought": str} / {"text": str}, then one final
+    {"usage", "model"} dict. Typed chunks cross the gate
+    marker-encoded as one text stream (see
+    _encode_typed_chunks) and are decoded back after it. An
     injected transport returning {status, body} still works
     (body parsed line-wise through the same gate)."""
     payload = json.dumps({
@@ -1094,17 +1423,20 @@ def live_savant_stream(catalog, messages, persona=None,
         if raw["status"] != 200:
             raise error_for_status(int(raw["status"]), persona)
         if "lines" in raw:
-            yield from _sse_delta_events(raw["lines"])
+            yield from _encode_typed_chunks(
+                _sse_delta_events(raw["lines"]))
         else:
             body = raw.get("body") or b""
             if isinstance(body, (bytes, bytearray)):
                 body = bytes(body).decode("utf-8", "replace")
-            yield from _sse_delta_events(body.splitlines(True))
+            yield from _encode_typed_chunks(
+                _sse_delta_events(body.splitlines(True)))
 
     try:
-        yield from catalog.use_secret_stream(
-            CONNECTOR, HOST, "api", callback,
-            scope="spending", operation=OPERATION)
+        yield from _decode_typed_chunks(
+            catalog.use_secret_stream(
+                CONNECTOR, HOST, "api", callback,
+                scope="spending", operation=OPERATION))
     except ChatError:
         raise
     except Exception as exc:
@@ -1130,14 +1462,20 @@ def stream_chat_events(user_text, history=None, persona=None,
                        byok_transport=None):
     """Yield SSE-ready event dicts for one chat turn.
 
-    Order: route (Snap reflex) -> recall (FTS5) -> token* ->
-    done | error. ``mode`` is dummy | mock | live | byok; mock
-    means ``transport(messages)`` yields text chunks (test
-    seam), live means the vault Savant path above, byok means
-    the user's other-model key through the same vault gate to
-    an allowlisted host (byok_drive). ``brain_note`` carries
-    an honest routing note (e.g. chosen brain not wired, so
-    dummy only) into route + done events.
+    Order: route (Snap reflex) -> recall (FTS5) ->
+    (thought | token)* in stream order -> done | error.
+    ``mode`` is dummy | mock | live | byok; mock means
+    ``transport(messages)`` yields text chunks and/or typed
+    {"thought": str} / {"text": str} dicts (test seam), live
+    means the vault Savant path above, byok means the user's
+    other-model key through the same vault gate to an
+    allowlisted host (byok_drive). Thought events carry the
+    same redaction + scrub as answer tokens in live/byok, but
+    never count into ``answer_chars`` or ``first_token_ms``
+    (first ANSWER token); done reports ``thought_chars``
+    separately (0 when the provider sent no reasoning).
+    ``brain_note`` carries an honest routing note (e.g. chosen
+    brain not wired, so dummy only) into route + done events.
     """
     started = time.monotonic()
     persona = persona if isinstance(persona, dict) else {}
@@ -1232,48 +1570,104 @@ def stream_chat_events(user_text, history=None, persona=None,
             raise ChatError("generic", persona)
         first_token_ms = None
         total_chars = 0
-        # Redaction holdback (live): gate-released pieces are
-        # redacted as a window and only released past a
-        # 256-char tail, so a generic secret pattern split
-        # across pieces is caught whole before its head leaves.
-        redact_pending = ""
+        thought_chars = 0
+        answer_has_content = False
+        # Redaction holdback (live/byok): each channel has its
+        # own pending, redacted as a window and released once
+        # past REDACT_RELEASE_CHARS with a REDACT_TAIL_CHARS
+        # tail retained, so a generic secret pattern split
+        # across pieces (within a channel) is caught whole
+        # before its head leaves. A channel switch flushes the
+        # previous channel first (order preserved; a secret in
+        # thoughts cannot redact the answer). Residuals are
+        # stated in the module docstring.
+        redact_pending = {"thought": "", "text": ""}
+        last_channel = None
+
+        def emit_segments(segments, final=False):
+            nonlocal first_token_ms, total_chars, thought_chars
+            nonlocal answer_has_content
+            if final and not answer_has_content and not any(
+                    text.strip() for channel, text in segments
+                    if channel == "text"):
+                # Whitespace-only final answer is an empty
+                # reply, not a first token (prior behaviour);
+                # thoughts still surface before the error.
+                segments = [(channel, text)
+                            for channel, text in segments
+                            if channel == "thought"]
+            for channel, text in segments:
+                if not text:
+                    continue
+                if channel == "thought":
+                    if thought_chars == 0 and not text.strip():
+                        continue
+                    thought_chars += len(text)
+                    yield {"type": "thought", "text": text}
+                    continue
+                if text.strip():
+                    answer_has_content = True
+                if first_token_ms is None:
+                    first_token_ms = round(
+                        (time.monotonic() - started) * 1000, 3)
+                total_chars += len(text)
+                yield {"type": "token", "text": text}
+
         try:
             for chunk in chunks:
+                pieces = []
                 if isinstance(chunk, dict):
                     if isinstance(chunk.get("usage"), dict):
                         usage = chunk["usage"]
                     if isinstance(chunk.get("model"), str) \
                             and chunk["model"]:
                         model = chunk["model"]
-                    continue
-                if not isinstance(chunk, str) or not chunk:
-                    continue
-                if streaming == "chunk-holdback":
-                    redact_pending += chunk
-                    if len(redact_pending) <= 1024:
+                    if isinstance(chunk.get("thought"), str) \
+                            and chunk["thought"]:
+                        pieces.append(
+                            ("thought", chunk["thought"]))
+                    if isinstance(chunk.get("text"), str) \
+                            and chunk["text"]:
+                        pieces.append(("text", chunk["text"]))
+                elif isinstance(chunk, str) and chunk:
+                    pieces.append(("text", chunk))
+                for channel, text in pieces:
+                    if streaming != "chunk-holdback":
+                        yield from emit_segments(
+                            [(channel, scrub_chunk(text))])
                         continue
-                    window = scrub_chunk(
-                        redact_text(redact_pending))
-                    chunk, redact_pending = (
-                        window[:-256], window[-256:])
-                    if not chunk:
+                    if last_channel is not None \
+                            and channel != last_channel \
+                            and redact_pending[last_channel]:
+                        window = scrub_chunk(redact_text(
+                            redact_pending[last_channel]))
+                        redact_pending[last_channel] = ""
+                        yield from emit_segments(
+                            [(last_channel, window)])
+                    last_channel = channel
+                    redact_pending[channel] += text
+                    if len(redact_pending[channel]) \
+                            <= REDACT_RELEASE_CHARS:
                         continue
-                else:
-                    chunk = scrub_chunk(chunk)
-                if first_token_ms is None:
-                    first_token_ms = round(
-                        (time.monotonic() - started) * 1000, 3)
-                total_chars += len(chunk)
-                yield {"type": "token", "text": chunk}
-            if redact_pending:
-                chunk = scrub_chunk(redact_text(redact_pending))
-                redact_pending = ""
-                if chunk.strip():
-                    if first_token_ms is None:
-                        first_token_ms = round(
-                            (time.monotonic() - started) * 1000, 3)
-                    total_chars += len(chunk)
-                    yield {"type": "token", "text": chunk}
+                    window = scrub_chunk(redact_text(
+                        redact_pending[channel]))
+                    release, redact_pending[channel] = (
+                        window[:-REDACT_TAIL_CHARS],
+                        window[-REDACT_TAIL_CHARS:])
+                    yield from emit_segments(
+                        [(channel, release)])
+            # At most the last channel still holds pending
+            # (switches flush), but flush both defensively in
+            # stream order.
+            for channel in ("thought", "text") \
+                    if last_channel == "text" \
+                    else ("text", "thought"):
+                if redact_pending[channel]:
+                    window = scrub_chunk(redact_text(
+                        redact_pending[channel]))
+                    redact_pending[channel] = ""
+                    yield from emit_segments(
+                        [(channel, window)], final=True)
         finally:
             # Stop/disconnect closes this generator; close the
             # transport iterator with it instead of leaving
@@ -1307,6 +1701,7 @@ def stream_chat_events(user_text, history=None, persona=None,
            "elapsed_ms": round(
                (time.monotonic() - started) * 1000, 3),
            "answer_chars": total_chars,
+           "thought_chars": thought_chars,
            "label": {
                "dummy": "Dummy mode: no model ran, no tokens "
                         "spent, reply grounded in recalled "

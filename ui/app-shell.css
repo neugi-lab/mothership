@@ -144,3 +144,414 @@ body.app-shell.sidebar-collapsed .sidebar-toggle svg{
   #voice-btn.recording{animation:voice-pulse 1.6s ease-in-out infinite}
   @keyframes voice-pulse{50%{opacity:.55}}
 }
+/* Composer system (19 Dec night, Rangga screenshot): one control
+   height, icon-only actions senada mic/stop, aligned field widths.
+   No wide text buttons inside composer rows. */
+body.app-shell .composer{display:flex;align-items:center;gap:7px}
+body.app-shell .composer>input{flex:1 1 auto;min-width:0;width:auto}
+body.app-shell .composer>select{flex:0 1 150px;min-width:0}
+body.app-shell .composer .icon-btn{width:var(--ctl-h);
+  height:var(--ctl-h);min-height:var(--ctl-h);border-radius:8px}
+body.app-shell .composer-controls{display:grid;align-items:end;
+  gap:7px;margin:0 0 8px;
+  grid-template-columns:minmax(170px,1.7fr) minmax(104px,.72fr)
+    minmax(104px,.72fr) var(--ctl-h) var(--ctl-h) auto}
+body.app-shell .ctl-field{display:flex;flex-direction:column;gap:4px;
+  min-width:0}
+body.app-shell .ctl-field>span{font-size:.76rem;font-weight:600;
+  letter-spacing:.02em;color:var(--muted);line-height:1}
+body.app-shell .ctl-field select{width:100%;min-width:0;
+  height:var(--ctl-h)}
+body.app-shell .composer-controls .icon-btn{width:var(--ctl-h);
+  height:var(--ctl-h);min-height:var(--ctl-h);border-radius:8px;
+  cursor:pointer}
+body.app-shell .ctl-lane{display:inline-flex;align-items:center;
+  height:var(--ctl-h);padding:0 10px;border-radius:8px;
+  font-size:.72rem;font-weight:700;letter-spacing:.06em}
+body.app-shell #fleet-create-form>input{flex:1 1 0;min-width:0}
+body.app-shell #fleet-create-form>select{flex:0 1 150px}
+@media(max-width:759px){
+  body.app-shell .composer-controls{
+    grid-template-columns:minmax(0,1fr) minmax(0,1fr) 42px 42px}
+  body.app-shell .ctl-model{grid-column:1/-1}
+  body.app-shell .ctl-lane{display:none}
+  body.app-shell .composer .icon-btn,
+  body.app-shell .composer-controls .icon-btn{width:42px;height:42px;
+    min-height:42px}
+}
+
+/* Decision forms (reaudit v0.9.6 + screenshot): labels above
+   fields, full-width aligned inputs, icon submit senada composer.
+   Wizard/approval CTAs stay text: risky actions stay explicit. */
+body.app-shell .decision-form{display:flex;flex-direction:column}
+body.app-shell .decision-form>label{display:flex;flex-direction:column;
+  gap:4px;min-width:0;font-weight:600;color:var(--muted)}
+body.app-shell .decision-form>label input{width:100%;min-width:0;
+  box-sizing:border-box;color:var(--text);font-weight:400}
+body.app-shell .form-actions{display:flex;justify-content:flex-end;
+  margin-top:2px}
+body.app-shell .form-actions .icon-btn{width:var(--ctl-h);
+  height:var(--ctl-h);min-height:var(--ctl-h);border-radius:8px}
+@media(max-width:759px){
+  body.app-shell .form-actions .icon-btn{width:42px;height:42px;
+    min-height:42px}
+}
+@media(max-width:759px){
+  body.app-shell .composer>input{min-height:42px;height:42px}
+}
+
+/* Design system (19 Dec night, Rangga header screenshot +
+   auditor roadmap): one token set for header, nav, buttons,
+   toast and focus. Header carries logo + small status +
+   version + info icon only; the honesty copy lives in the
+   About popover behind that icon. Density stays 80%. */
+:root{
+  --icon:19px;--ctl-radius:8px;--nav-h:40px;--touch-h:42px;
+  --focus-ring:2px solid var(--accent);
+}
+body.app-shell button,body.app-shell .btn,
+body.app-shell .hdr-icon-btn,body.app-shell .icon-btn{
+  border-radius:var(--ctl-radius)}
+body.app-shell .hdr-icon-btn{
+  min-width:var(--ctl-h);height:var(--ctl-h);
+  min-height:var(--ctl-h);padding:0 9px;justify-content:center}
+body.app-shell .hdr-icon-btn svg,body.app-shell .icon-btn svg,
+body.app-shell nav.thumb .ico svg{
+  width:var(--icon);height:var(--icon)}
+body.app-shell :focus-visible{outline:var(--focus-ring);
+  outline-offset:2px}
+body.app-shell nav.thumb button{min-height:var(--nav-h)}
+body.app-shell .toast{
+  background:var(--panel2,var(--surface2));color:var(--text);
+  border:1px solid var(--line2,var(--border));
+  border-left:3px solid var(--accent);
+  border-radius:var(--radius);padding:10px 12px;font-size:.9rem}
+body.app-shell #toast-close{
+  width:var(--ctl-h-sm);height:var(--ctl-h-sm);
+  min-height:var(--ctl-h-sm);border-radius:var(--ctl-radius)}
+body.app-shell #toast-close svg{width:16px;height:16px}
+/* Clean header: logo, status pill, version, icon actions. */
+body.app-shell header.app-header{
+  flex-wrap:nowrap;gap:10px;padding:7px 14px;min-height:50px}
+body.app-shell .hdr-meta{display:inline-flex;align-items:center;
+  gap:8px;flex:none;min-width:0}
+body.app-shell .hdr-state{display:inline-flex}
+body.app-shell .hdr-version{
+  font-family:ui-monospace,SFMono-Regular,Menlo,monospace;
+  font-size:.74rem;color:var(--muted);white-space:nowrap}
+body.app-shell .header-actions{
+  margin-left:auto;gap:6px;flex-wrap:nowrap;order:initial;
+  width:auto;justify-content:flex-end}
+/* Header tooltips drop below the bar, never off-screen. */
+body.app-shell header [data-tip]::after{
+  left:auto;right:0;bottom:auto;top:calc(100% + 7px);
+  transform:translate(0,-3px)}
+body.app-shell header [data-tip]:hover::after,
+body.app-shell header [data-tip]:focus-visible::after{
+  transform:translate(0,0)}
+/* About popover: tagline + what-is-real honesty copy. */
+.about-popover{position:absolute;top:calc(100% + 8px);right:14px;
+  z-index:70;width:min(420px,calc(100vw - 28px));
+  max-height:min(70dvh,560px);overflow:auto;padding:14px 16px;
+  background:var(--panel2,var(--surface2));color:var(--text);
+  border:1px solid var(--line2,var(--border));
+  border-radius:var(--radius);
+  box-shadow:0 16px 40px rgba(0,0,0,.45)}
+.about-popover[hidden]{display:none}
+.about-head{display:flex;align-items:center;
+  justify-content:space-between;gap:10px}
+.about-head h2{font-size:1rem;margin:0}
+.about-tagline{color:var(--muted);font-size:.86rem;
+  margin:6px 0 10px}
+.about-status{display:flex;gap:8px;align-items:baseline;
+  margin:0 0 8px;font-size:.9rem}
+.about-popover #demo-detail{color:var(--muted);font-size:.88rem;
+  line-height:1.55;margin:0}
+/* Collapse toggle: first sidebar item, aligned with nav icons,
+   separated from the Work group below it. */
+body.app-shell nav.thumb .sidebar-toggle{
+  margin-bottom:6px;padding-bottom:10px;
+  border-bottom:1px solid var(--line,var(--border));
+  border-radius:var(--ctl-radius) var(--ctl-radius) 0 0}
+body.app-shell.sidebar-collapsed nav.thumb .sidebar-toggle{
+  padding:10px 0}
+/* Animated logo fallback: JS adds .logo-static-only on load
+   error / blocked autoplay; reduced motion swaps in CSS. */
+body.logo-static-only header video.header-logo{
+  display:none!important}
+body.logo-static-only header img.header-logo-static{
+  display:block!important}
+@media(prefers-reduced-motion:reduce){
+  body.app-shell header video.header-logo{display:none!important}
+  body.app-shell header img.header-logo-static{
+    display:block!important}
+  .about-popover{transition:none}}
+@media(max-width:759px){
+  /* Bottom bar has no sidebar to collapse. */
+  body.app-shell nav.thumb .sidebar-toggle{display:none!important}
+  body.app-shell nav.thumb button{min-height:48px}
+  body.app-shell header.app-header{flex-wrap:wrap;
+    padding:8px 12px;min-height:0}
+  body.app-shell .header-actions{order:3;width:100%}
+  body.app-shell .hdr-icon-btn{
+    min-width:var(--touch-h);height:var(--touch-h);
+    min-height:var(--touch-h)}
+  .about-popover{right:12px;width:calc(100vw - 24px)}
+}
+@media(max-width:759px){
+  /* Logo was 120x15 on phones; row one has room now that the
+     tagline/status text left the header. */
+  body.app-shell header video.header-logo{
+    width:min(168px,44vw)!important;height:auto!important}
+  body.app-shell header img.header-logo-static{
+    width:min(168px,44vw)!important;height:auto!important}
+}
+
+/* Composer clean (20 Dec 2026, Rangga screenshot): chatbox is a
+   chatbox. One shell, input row on top, slim invisible selectors
+   below it (text + tight chevron, no labels, no boxes), memory
+   and persona live in Settings, not in the composer. */
+body.app-shell .chat-status{margin:0 0 6px;text-align:right}
+body.app-shell .chat-status .demo-badge{border:0;background:none;
+  padding:0;font-weight:500;color:var(--muted);font-size:.76rem}
+body.app-shell .composer-shell{border:1px solid var(--border);
+  border-radius:14px;background:var(--surface2);
+  padding:5px 6px 3px}
+body.app-shell .composer-shell:focus-within{border-color:var(--accent)}
+body.app-shell .composer-attachments:empty{display:none}
+body.app-shell .composer-attachments{padding:4px 6px 0}
+body.app-shell #composer{gap:2px}
+body.app-shell #composer>input{border:0;background:transparent;
+  min-height:36px;padding:6px 6px;font-size:.98rem}
+body.app-shell #composer>input:focus{outline:none}
+body.app-shell .ghost-btn{background:transparent;border-color:transparent;
+  color:var(--muted)}
+body.app-shell .ghost-btn:hover{color:var(--text);
+  border-color:var(--border)}
+body.app-shell .composer-controls{display:flex;align-items:center;
+  gap:2px;margin:0;padding:1px 2px 2px}
+body.app-shell .ctl-select{appearance:none;-webkit-appearance:none;
+  border:0;background-color:transparent;color:var(--muted);
+  font-size:.82rem;font-weight:500;line-height:1.2;cursor:pointer;
+  min-height:26px;height:26px;padding:3px 15px 3px 5px;border-radius:6px;
+  max-width:210px;text-overflow:ellipsis;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%239a8f7d' stroke-width='2.4' stroke-linecap='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat:no-repeat;background-position:right 3px center;
+  background-size:11px}
+body.app-shell .ctl-select:hover{color:var(--text);
+  background-color:var(--surface)}
+body.app-shell .ctl-select:focus-visible{outline:2px solid var(--accent);
+  outline-offset:1px}
+body.app-shell .ctl-spacer{flex:1}
+body.app-shell .ctl-lane{display:inline-flex;align-items:center;
+  height:auto;padding:0 4px;border:0;background:none;
+  font-size:.68rem;font-weight:700;letter-spacing:.08em;
+  color:var(--muted)}
+body.app-shell .composer-controls .icon-btn{width:26px;height:26px;
+  min-height:26px;border-radius:6px}
+body.app-shell .composer-controls .icon-btn svg{width:13px;height:13px}
+body.app-shell .composer-controls .icon-btn:disabled{opacity:.35}
+@media(max-width:759px){
+  body.app-shell .ctl-select{min-height:34px;height:34px;
+    max-width:38vw;font-size:.85rem}
+  body.app-shell .ctl-lane{display:none}
+  body.app-shell .composer-controls .icon-btn{width:34px;height:34px;
+    min-height:34px}
+  body.app-shell #composer .icon-btn{width:42px;height:42px;
+    min-height:42px}
+}
+/* Stop only exists while streaming; lane badge duplicates the
+   mode selector text, so it stays DOM/AT-only. */
+body.app-shell #composer-stop:disabled{display:none}
+body.app-shell .ctl-lane{position:absolute;width:1px;height:1px;
+  overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+
+/* Composer fixed at the bottom (Rangga, 20 Dec 2026): the
+   chat card is a viewport-height flex column, the log
+   scrolls inside it, and the composer shell never moves
+   while a reply streams. Page scroll no longer pushes the
+   composer away. */
+body.app-shell .chat-card{display:flex;flex-direction:column;
+  height:min(780px,calc(100dvh - 118px));min-height:430px}
+body.app-shell .chat-card .chat-status{flex:none}
+body.app-shell .chat-log{flex:1 1 auto;min-height:0;
+  overflow-y:auto;overscroll-behavior:contain;
+  scrollbar-gutter:stable;padding-right:2px}
+body.app-shell .composer-shell{flex:none}
+@media(max-width:759px){
+  /* Header + thumb nav + safe area own the rest. */
+  body.app-shell .chat-card{
+    height:calc(100dvh - 176px);min-height:380px}
+}
+
+/* Chat experience (20 Dec 2026, Rangga): markdown replies,
+   collapsible Thoughts, streaming cursor, copy actions.
+   Theme tokens only; density stays 80%; code and tables
+   scroll inside the bubble so the page never overflows. */
+body.app-shell .msg-assistant{max-width:96%;min-width:0;
+  align-self:flex-start}
+body.app-shell .msg-body{min-width:0;overflow-wrap:break-word}
+body.app-shell .md-p{margin:0 0 8px}
+body.app-shell .md-p:last-child{margin-bottom:0}
+body.app-shell .md-heading{margin:12px 0 6px;line-height:1.3;
+  font-weight:700}
+body.app-shell .md-heading:first-child{margin-top:0}
+body.app-shell h3.md-heading{font-size:1.08rem}
+body.app-shell h4.md-heading{font-size:1rem}
+body.app-shell h5.md-heading,body.app-shell h6.md-heading{
+  font-size:.94rem}
+body.app-shell .md-list{margin:0 0 8px;padding-left:20px}
+body.app-shell .md-list:last-child{margin-bottom:0}
+body.app-shell .md-list li{margin:2px 0}
+body.app-shell .md-list .md-list{margin:2px 0 4px}
+body.app-shell .md-task{margin:0 6px 0 -2px;vertical-align:-2px;
+  accent-color:var(--accent)}
+body.app-shell .md-quote{margin:0 0 8px;padding:2px 0 2px 12px;
+  background:transparent;border-radius:0;
+  border-left:3px solid var(--line2,var(--border));
+  color:var(--muted)}
+body.app-shell .md-quote:last-child{margin-bottom:0}
+body.app-shell .md-hr{border:0;margin:12px 0;
+  border-top:1px solid var(--line,var(--border))}
+body.app-shell .md a{color:var(--accent);
+  text-decoration:underline;text-underline-offset:2px;
+  overflow-wrap:anywhere}
+body.app-shell .md-inline-code{
+  font-family:ui-monospace,SFMono-Regular,Menlo,monospace;
+  font-size:.86em;padding:1px 5px;border-radius:5px;
+  background:var(--panel3,var(--surface2));
+  border:1px solid var(--line,var(--border));
+  overflow-wrap:anywhere}
+body.app-shell .md-code{margin:0 0 8px;border-radius:8px;
+  background:var(--panel,var(--surface));
+  border:1px solid var(--line,var(--border))}
+body.app-shell .md-code:last-child{margin-bottom:0}
+body.app-shell .md-code-head{display:flex;align-items:center;
+  gap:8px;padding:3px 6px 3px 12px;border-radius:8px 8px 0 0;
+  background:var(--panel2,var(--surface2));
+  border-bottom:1px solid var(--line,var(--border))}
+body.app-shell .md-code-lang{flex:1;min-width:0;
+  font-family:ui-monospace,SFMono-Regular,Menlo,monospace;
+  font-size:.72rem;font-weight:600;letter-spacing:.04em;
+  color:var(--muted);text-transform:lowercase;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+body.app-shell .md-code pre{margin:0;padding:10px 12px;
+  overflow-x:auto;max-width:100%;border-radius:0 0 8px 8px}
+body.app-shell .md-code pre code{
+  font-family:ui-monospace,SFMono-Regular,Menlo,monospace;
+  font-size:.84rem;line-height:1.55;color:var(--text);
+  white-space:pre;background:transparent;border:0;
+  padding:0;border-radius:0}
+body.app-shell .md-copy,body.app-shell .msg-copy{
+  display:inline-flex;align-items:center;gap:5px;flex:none;
+  min-height:26px;height:26px;padding:0 8px;border-radius:6px;
+  background:transparent;border:1px solid transparent;
+  color:var(--muted);font-size:.78rem;font-weight:500}
+body.app-shell .md-copy:hover,body.app-shell .msg-copy:hover{
+  color:var(--text);border-color:var(--line,var(--border));
+  background:var(--panel3,var(--surface2))}
+body.app-shell .md-copy svg,body.app-shell .msg-copy svg{
+  width:13px;height:13px;fill:none;stroke:currentColor;
+  stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+body.app-shell .md-copy.copied,body.app-shell .msg-copy.copied{
+  color:var(--ok)}
+body.app-shell .md-table-wrap{margin:0 0 8px;overflow-x:auto;
+  max-width:100%;border:1px solid var(--line,var(--border));
+  border-radius:8px}
+body.app-shell .md-table-wrap:last-child{margin-bottom:0}
+body.app-shell .md-table{border-collapse:collapse;width:100%;
+  margin:0;font-size:.9rem}
+body.app-shell .md-table th,body.app-shell .md-table td{
+  padding:6px 10px;text-align:left;vertical-align:top;
+  border-bottom:1px solid var(--line,var(--border))}
+body.app-shell .md-table th{color:var(--text);
+  background:var(--panel2,var(--surface2));font-weight:650}
+body.app-shell .md-table tr:last-child td{border-bottom:0}
+/* Thoughts: quiet panel above the answer, opens on demand. */
+body.app-shell .thoughts{margin:0 0 8px;padding-left:12px;
+  border-left:2px solid var(--line2,var(--border))}
+body.app-shell .thoughts[hidden]{display:none}
+body.app-shell .thoughts-summary{display:flex;align-items:center;
+  gap:8px;padding:2px 0;cursor:pointer;list-style:none;
+  color:var(--muted);user-select:none}
+body.app-shell .thoughts-summary::-webkit-details-marker{
+  display:none}
+body.app-shell .thoughts-summary::after{content:"";flex:none;
+  width:7px;height:7px;margin-left:auto;
+  border-right:1.8px solid currentColor;
+  border-bottom:1.8px solid currentColor;
+  transform:rotate(-45deg);
+  transition:transform 160ms var(--shell-ease)}
+body.app-shell .thoughts[open] .thoughts-summary::after{
+  transform:rotate(45deg)}
+body.app-shell .thoughts-label{font-size:.84rem;font-weight:650}
+body.app-shell .thoughts-meta{
+  font-family:ui-monospace,SFMono-Regular,Menlo,monospace;
+  font-size:.74rem;color:var(--faint,var(--muted));
+  white-space:nowrap}
+body.app-shell .thoughts-body{margin-top:4px;max-height:260px;
+  overflow-y:auto;overscroll-behavior:contain;
+  white-space:pre-wrap;overflow-wrap:break-word;
+  color:var(--muted);font-size:.88rem;line-height:1.55}
+/* Foot: muted proof line (full detail in title) + copy. */
+body.app-shell .msg-foot{display:flex;align-items:center;gap:8px;
+  margin-top:8px}
+body.app-shell .msg-assistant .proof{flex:1;min-width:0;
+  margin:0;font-size:.74rem;color:var(--faint,var(--muted));
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+body.app-shell .msg-copy{margin-left:auto}
+/* Streaming cursor: soft blink, gone when the reply lands. */
+body.app-shell .stream-cursor{display:inline-block;width:7px;
+  height:1em;margin-left:3px;vertical-align:-2px;
+  border-radius:2px;background:var(--accent)}
+@media(prefers-reduced-motion:no-preference){
+  body.app-shell .stream-cursor{
+    animation:stream-blink 1.05s ease-in-out infinite}
+  @keyframes stream-blink{50%{opacity:.15}}}
+@media(prefers-reduced-motion:reduce){
+  body.app-shell .thoughts-summary::after{transition:none}}
+@media(max-width:759px){
+  body.app-shell .msg-assistant{max-width:100%}
+  body.app-shell .md-code pre code{font-size:.8rem}
+  body.app-shell .thoughts-body{max-height:200px}
+  body.app-shell .md-copy,body.app-shell .msg-copy{
+    min-height:34px;height:34px}
+}
+body.app-shell .msg-copy[hidden]{display:none}
+
+/* Floating sidepanel (20 Dec 2026, Rangga): the sidebar is a
+   minimal retractable panel floating beside the shell, the
+   bridge between Work and Proof, not a full-height wall.
+   Proof surfaces load in the proof frame inside the shell. */
+@media(min-width:760px){
+  body.app-shell{padding-left:96px}
+  body.app-shell nav.thumb{
+    left:10px;top:64px;bottom:10px;right:auto;width:64px;
+    padding:10px 7px;overflow-y:auto;overflow-x:hidden;
+    scrollbar-width:none;
+    background:var(--panel);color:var(--text);
+    border:1px solid var(--line2,var(--border));
+    border-radius:14px;box-shadow:var(--shadow)}
+  body.app-shell nav.thumb::-webkit-scrollbar{display:none}
+  body.app-shell.sidebar-collapsed{padding-left:80px}
+  body.app-shell.sidebar-collapsed nav.thumb{width:56px;
+    padding:10px 6px}
+}
+@media(min-width:1100px){
+  body.app-shell{padding-left:calc(var(--sidebar-w) + 22px)}
+  body.app-shell nav.thumb{width:var(--sidebar-w);
+    padding:12px 9px}
+  body.app-shell.sidebar-collapsed{padding-left:80px}
+  body.app-shell.sidebar-collapsed nav.thumb{width:56px}
+}
+body.app-shell .proof-title{font-size:1rem;margin:0;flex:none}
+body.app-shell .proof-frame{height:min(78vh,820px)}
+@media(max-width:759px){
+  body.app-shell .proof-frame{height:66dvh}
+  /* Proof sheet floats above the bottom bar, same panel
+     language as the desktop sidepanel. */
+  body.app-shell nav.thumb.proof-open .nav-proof{
+    left:8px;right:8px;bottom:76px;border-radius:14px;
+    border:1px solid var(--line2,var(--border));
+    box-shadow:var(--shadow)}
+}

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' data: blob:; connect-src 'self'; frame-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
-<title>NeuGI MotherShip, a proof-carrying mothership powered by SubQ Savant + Snap reflex</title>
+<title>NeuGI MotherShip</title>
 <meta name="description" content="NeuGI MotherShip app: opened as a file it is a labelled demo; launch MotherShip and it connects automatically to settings, vault, connector consent, live state/events, blackboard evidence, and single-use approval cards on this machine (loopback-proven, live held). Chat transport is wired (dummy labelled until your SubQ key is connected); files and editor stay labelled previews; artifacts are a real hash-pinned registry once connected.">
 <link rel="icon" href="favicon.ico" sizes="any">
 <link rel="apple-touch-icon" href="neugi-mothership-icon-180.png">
@@ -18,14 +18,41 @@
 </head>
 <body class="app-shell">
 <a class="skip-link" href="#main">Skip to main content</a>
-<header>
+<header class="app-header">
   <video class="header-logo header-logo-video" autoplay loop muted playsinline preload="metadata" poster="assets/mothership-header-64.png" width="521" height="64" role="img" aria-label="MotherShip"><source src="assets/mothership-header-dot-pixel.webm" type="video/webm"></video>
   <img class="header-logo header-logo-static" src="assets/mothership-header-64.png" srcset="assets/mothership-header-64.png 521w, assets/mothership-header-96.png 781w" sizes="(max-width:759px) 225px, 260px" alt="MotherShip" width="521" height="64" decoding="async">
-  <div>
-    <h1 class="sr-only">NeuGI MotherShip</h1>
-    <p class="subtitle">a proof-carrying mothership powered by SubQ Savant + Snap reflex · v0.9.6</p>
-    <details class="status-line" id="status-line">
-      <summary><span class="status-dot" aria-hidden="true"></span><span id="demo-badge">Demo: not connected, nothing here is stored, connected, or sent.</span> <span class="status-more">What is real here?</span></summary>
+  <h1 class="sr-only">NeuGI MotherShip</h1>
+  <div class="hdr-meta">
+    <span class="hdr-state" id="hdr-state" role="status">Demo</span>
+    <span class="hdr-version" id="hdr-version">v0.9.7</span>
+  </div>
+  <div class="header-actions">
+    <button type="button" class="hdr-icon-btn" id="about-open"
+      aria-expanded="false" aria-controls="about-popover"
+      aria-haspopup="dialog" aria-label="About MotherShip"
+      data-tip="About">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.5h.01"/></svg>
+    </button>
+    <button type="button" class="hdr-icon-btn" id="drawer-open"
+      aria-expanded="false" aria-controls="browser-drawer"
+      aria-label="Open browser drawer" data-tip="Browser drawer">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16M18 9h.01M18 13h.01"/></svg>
+      <span class="hdr-icon-label">Browser</span>
+    </button>
+  </div>
+  <div class="about-popover" id="about-popover" role="dialog"
+    aria-labelledby="about-title" hidden>
+    <div class="about-head">
+      <h2 id="about-title">About MotherShip</h2>
+      <button type="button" class="hdr-icon-btn" id="about-close"
+        aria-label="Close about" data-tip="Close">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <p class="about-tagline">A proof-carrying mothership powered by
+    SubQ Savant + Snap reflex · <span id="about-version">v0.9.7</span></p>
+    <div class="status-line" id="status-line">
+      <p class="about-status"><span class="status-dot" aria-hidden="true"></span><span id="demo-badge">Demo: not connected, nothing here is stored, connected, or sent.</span></p>
       <p id="demo-detail">Opened as a file this page is a labelled demo. Run
       the MotherShip shortcut (or <code>neugi-mothership desktop</code>); it connects automatically to make
       settings, vault, connector consent, live state and events, blackboard
@@ -33,21 +60,7 @@
       (loopback only). Chat is wired once connected (labelled dummy
       until your SubQ key is connected); files, editor, artifacts,
       and channels stay labelled previews either way.</p>
-    </details>
-  </div>
-  <div class="header-actions">
-    <button type="button" class="hdr-icon-btn sidebar-toggle" id="sidebar-toggle"
-      aria-expanded="true" aria-controls="thumb"
-      aria-label="Collapse sidebar" data-tip="Collapse sidebar ( [ )">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16M16 10l-3 2 3 2"/></svg>
-    </button>
-    <span class="hdr-state" id="hdr-state" role="status">Demo</span>
-    <button type="button" class="hdr-icon-btn" id="drawer-open"
-      aria-expanded="false" aria-controls="browser-drawer"
-      aria-label="Open browser drawer" title="Browser drawer">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16M18 9h.01M18 13h.01"/></svg>
-      <span class="hdr-icon-label">Browser</span>
-    </button>
+    </div>
   </div>
 </header>
 
@@ -142,8 +155,7 @@
         placeholder="e.g. To team@example.com, Summary" autocomplete="off"></label>
       <label>Scope <input id="decision-scope" type="text"
         placeholder="e.g. email:send" autocomplete="off"></label>
-      <div class="row"><button class="primary" id="decision-create">
-        Request approval card</button></div>
+      <div class="row form-actions"><button class="primary icon-btn" id="decision-create" aria-label="Request approval card" data-tip="Request approval card (single-use, expiring)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z"/><path d="M12 8v6M9 11h6"/></svg><span class="sr-only">Request approval card</span></button></div>
     </div>
     <div id="decision-list" aria-live="polite"></div>
   </div>
@@ -158,60 +170,35 @@
       <input id="discuss-text" type="text" autocomplete="off"
         placeholder="Brainstorm topic, e.g. plan my launch week"
         aria-label="Discussion topic">
-      <button class="primary" type="submit" id="discuss-send">Discuss</button>
+      <button class="primary icon-btn" type="submit" id="discuss-send" aria-label="Discuss" data-tip="Discuss (executes nothing)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a8 8 0 0 1-8 8H4l2-3a8 8 0 1 1 15-5z"/><path d="M8.5 12h.01M12 12h.01M15.5 12h.01"/></svg><span class="sr-only">Discuss</span></button>
     </form>
     <div id="discuss-answer" aria-live="polite"></div>
     <div id="discuss-options" aria-live="polite"></div>
     <div id="discuss-tasks" aria-live="polite"></div>
   </div>
-  <div class="card">
-    <p><span class="demo-badge" id="chat-mode-badge">Demo chat preview</span></p>
+  <div class="card chat-card">
+    <p class="chat-status"><span class="demo-badge" id="chat-mode-badge">Demo chat preview</span></p>
     <div class="chat-log" id="chat-log" role="log" aria-live="polite" aria-label="Conversation">
       <div class="msg">Hello. Ask me anything, when I state a
       fact, I show the exact line it came from.
         <div class="proof">Demo line, proof-carrying memory is not live in this preview</div></div>
     </div>
-    <div class="row" id="composer-controls"><label>Model <select id="composer-model" data-tip="Model from connected key"><option value="">Default</option></select></label><label>Effort <select id="composer-effort" data-tip="Thinking budget"><option>default</option><option>low</option><option>high</option><option>max</option></select></label><label>Mode <select id="composer-mode" data-tip="Enter discuss, Ctrl+Enter build with approval"><option>hybrid</option><option>plan</option><option>build</option><option>discuss</option></select></label><label class="btn" data-tip="Attach text files (max 5, sent as fenced data; PDF/image attach is not wired, raw pixels bypass the text redactor so secret screenshots need transcript+redaction or explicit approval)">Attach<input id="composer-attach" type="file" multiple hidden accept="text/*,.md,.py,.js,.json,.csv,.log,.txt"></label><button type="button" class="icon-btn danger" id="composer-stop" aria-label="Stop" data-tip="Stop the streaming reply" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1"/></svg><span class="sr-only">Stop</span></button><span class="badge" id="composer-lane">HYBRID</span></div>
-    <div class="row" id="composer-attachments" aria-live="polite"></div>
+    <div class="composer-shell">
+    <div class="row composer-attachments" id="composer-attachments" aria-live="polite"></div>
     <form class="composer" id="composer">
+      <label class="btn icon-btn ghost-btn" tabindex="0" role="button" aria-label="Attach text files" data-tip="Attach text files (max 5, sent as fenced data; PDF/image attach is not wired, raw pixels bypass the text redactor so secret screenshots need transcript+redaction or explicit approval)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12.5l-8.2 8.2a5 5 0 0 1-7-7L13 5.5a3.3 3.3 0 0 1 4.7 4.7l-8.2 8.2a1.7 1.7 0 0 1-2.4-2.4l7.4-7.4"/></svg><span class="sr-only">Attach</span><input id="composer-attach" type="file" multiple hidden accept="text/*,.md,.py,.js,.json,.csv,.log,.txt"></label>
       <input id="composer-text" type="text" autocomplete="off"
              placeholder="Type a message…" aria-label="Message">
-      <button type="button" id="voice-btn"
-              aria-label="Voice note"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
-      <button class="primary" type="submit">Send</button>
+      <button type="button" class="icon-btn ghost-btn" id="voice-btn"
+              aria-label="Voice note" data-tip="Voice note (tap to talk)"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+      <button class="primary icon-btn" type="submit" aria-label="Send" data-tip="Send message"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg><span class="sr-only">Send</span></button>
     </form>
-    <p class="hint" id="chat-hint">Demo surface: replies here are
+    <div class="composer-controls" id="composer-controls"><select class="ctl-select ctl-model" id="composer-model" aria-label="Model" data-tip="Model from connected key"><option value="">Default</option></select><select class="ctl-select" id="composer-effort" aria-label="Effort" data-tip="Thinking budget"><option>default</option><option>low</option><option>high</option><option>max</option></select><select class="ctl-select" id="composer-mode" aria-label="Mode" data-tip="Enter discuss, Ctrl+Enter build with approval"><option>hybrid</option><option>plan</option><option>build</option><option>discuss</option></select><span class="ctl-spacer"></span><span class="ctl-lane" id="composer-lane">HYBRID</span><button type="button" class="icon-btn ghost-btn danger" id="composer-stop" aria-label="Stop" data-tip="Stop the streaming reply" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1"/></svg><span class="sr-only">Stop</span></button></div>
+    </div>
+    <p class="hint sr-only" id="chat-hint">Demo surface: replies here are
     local previews and nothing is sent. Connect the local app and
     this chat streams for real: labelled dummy until your SubQ key
     is connected, then Savant answers on your key.</p>
-    <form class="composer" id="memory-form">
-      <input id="memory-text" type="text" autocomplete="off"
-             placeholder="Save a memory for recall…"
-             aria-label="Memory to save">
-      <button type="submit">Remember</button>
-    </form>
-    <p class="hint" id="memory-hint">Persona: <span
-      id="persona-name">NeuGI MotherShip</span>. Saved memories
-      are recalled automatically into chat context.</p>
-    <details id="persona-edit">
-      <summary>Edit persona</summary>
-      <form class="decision-form" id="persona-form">
-        <label>Name <input id="persona-field-name" type="text"
-          maxlength="200" autocomplete="off"></label>
-        <label>Vibe <input id="persona-field-vibe" type="text"
-          maxlength="200" autocomplete="off"></label>
-        <label>Tone <input id="persona-field-tone" type="text"
-          maxlength="200" autocomplete="off"></label>
-        <label>Language <input id="persona-field-language"
-          type="text" maxlength="200" autocomplete="off"
-          placeholder="en or id"></label>
-        <div class="row"><button class="primary" type="submit">
-          Save persona</button></div>
-        <p class="hint" id="persona-state" role="status">Connect
-        the local app to load and save the persona on this
-        machine.</p>
-      </form>
-    </details>
   </div>
   <div class="card" id="fleet-card">
     <h3>Fleet: MotherShip, Drone, Wingman</h3>
@@ -238,7 +225,7 @@
         <option value="main">Captain key</option>
         <option value="byok">BYOK pin</option>
       </select>
-      <button class="primary" type="submit">Create Wingman</button>
+      <button class="primary icon-btn" type="submit" aria-label="Create Wingman" data-tip="Create Wingman (persistent lane)"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="8" r="3.5"/><path d="M3.5 20a6.5 6.5 0 0 1 13 0M18 5v6M15 8h6"/></svg><span class="sr-only">Create Wingman</span></button>
     </form>
     <form class="composer" id="fleet-drone-form" style="margin-top:8px">
       <input id="fleet-prompt" type="text" maxlength="4000"
@@ -318,9 +305,8 @@ Budget ceiling: 2,000,000.
 </textarea>
     </div>
     <div class="row" style="margin-top:12px">
-      <button class="primary" id="editor-propose">
-        Propose change</button>
-      <button id="editor-revert">Revert</button>
+      <button class="primary icon-btn" id="editor-propose" aria-label="Propose change" data-tip="Propose change (approval first)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg><span class="sr-only">Propose change</span></button>
+      <button class="icon-btn" id="editor-revert" aria-label="Revert" data-tip="Revert editor buffer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3"/></svg><span class="sr-only">Revert</span></button>
     </div>
     <pre class="diff" id="editor-diff" hidden></pre>
   </div>
@@ -366,8 +352,7 @@ Commands: help · status · roles · clear
       <label>File path on this machine
         <input id="artifact-path" type="text"
         autocomplete="off" placeholder="path/to/report.md"></label>
-      <div class="row"><button class="primary" type="submit">
-        Register artifact (hash-pin)</button></div>
+      <div class="row form-actions"><button class="primary icon-btn" type="submit" aria-label="Register artifact (hash-pin)" data-tip="Register artifact (hash-pin, verified byte-for-byte)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4L7 20M17 4l-2 16M4 9h17M3 15h17"/></svg><span class="sr-only">Register artifact (hash-pin)</span></button></div>
     </form>
   </div>
 </section>
@@ -419,8 +404,7 @@ Commands: help · status · roles · clear
       <label>Verbatim quote from that source
         <input id="goal-evidence-quote" type="text"
         autocomplete="off"></label>
-      <div class="row"><button class="primary" type="submit">
-        Create goal with proof</button></div>
+      <div class="row form-actions"><button class="primary icon-btn" type="submit" aria-label="Create goal with proof" data-tip="Create goal with proof (verbatim evidence)"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/></svg><span class="sr-only">Create goal with proof</span></button></div>
     </form>
   </div>
   <div class="card" id="ideas-card">
@@ -433,8 +417,7 @@ Commands: help · status · roles · clear
         maxlength="300" autocomplete="off"></label>
       <label>Summary <input id="idea-summary" type="text"
         maxlength="1000" autocomplete="off"></label>
-      <div class="row"><button class="primary" type="submit">
-        Save idea</button></div>
+      <div class="row form-actions"><button class="primary icon-btn" type="submit" aria-label="Save idea" data-tip="Save idea (executes nothing)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18h6M10 21h4"/><path d="M12 3a6 6 0 0 1 3.5 10.9c-.7.5-1 1.2-1.1 2.1h-4.8c-.1-.9-.4-1.6-1.1-2.1A6 6 0 0 1 12 3z"/></svg><span class="sr-only">Save idea</span></button></div>
     </form>
   </div>
   <div class="card" id="feed-card">
@@ -450,8 +433,7 @@ Commands: help · status · roles · clear
       <label>Topics (comma separated)
         <input id="feed-topics" type="text"
         autocomplete="off" placeholder="ai, lokal"></label>
-      <div class="row"><button type="submit">
-        Save feed prompt (daily)</button></div>
+      <div class="row form-actions"><button class="icon-btn" type="submit" aria-label="Save feed prompt (daily)" data-tip="Save feed prompt (daily)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 11a8 8 0 0 1 8 8M5 4a15 15 0 0 1 15 15"/><circle cx="6" cy="18" r="1.6"/></svg><span class="sr-only">Save feed prompt (daily)</span></button></div>
     </form>
     <form class="decision-form" id="feed-publish-form">
       <label>Unit title <input id="feed-unit-title" type="text"
@@ -464,8 +446,7 @@ Commands: help · status · roles · clear
       <label>Verbatim quote supporting title and body
         <input id="feed-evidence-quote" type="text"
         autocomplete="off"></label>
-      <div class="row"><button class="primary" type="submit">
-        Publish unit with citation</button></div>
+      <div class="row form-actions"><button class="primary icon-btn" type="submit" aria-label="Publish unit with citation" data-tip="Publish unit with citation (verbatim source)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5z"/><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/></svg><span class="sr-only">Publish unit with citation</span></button></div>
     </form>
   </div>
   <div class="card" data-panel="blackboard">
@@ -516,6 +497,38 @@ Commands: help · status · roles · clear
     </select></div>
     <div id="setting-list"></div>
   </div>
+  <div class="card" id="memory-persona-card">
+    <h2>Memory &amp; persona</h2>
+    <p class="hint">Saved memories are recalled automatically
+    into chat context. Kept here, out of the chatbox.</p>
+    <form class="composer" id="memory-form">
+      <input id="memory-text" type="text" autocomplete="off"
+             placeholder="Save a memory for recall…"
+             aria-label="Memory to save">
+      <button type="submit" class="icon-btn" aria-label="Remember" data-tip="Save memory for recall"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-6-4-6 4z"/></svg><span class="sr-only">Remember</span></button>
+    </form>
+    <p class="hint" id="memory-hint">Persona: <span
+      id="persona-name">NeuGI MotherShip</span>. Saved memories
+      are recalled automatically into chat context.</p>
+    <details id="persona-edit">
+      <summary>Edit persona</summary>
+      <form class="decision-form" id="persona-form">
+        <label>Name <input id="persona-field-name" type="text"
+          maxlength="200" autocomplete="off"></label>
+        <label>Vibe <input id="persona-field-vibe" type="text"
+          maxlength="200" autocomplete="off"></label>
+        <label>Tone <input id="persona-field-tone" type="text"
+          maxlength="200" autocomplete="off"></label>
+        <label>Language <input id="persona-field-language"
+          type="text" maxlength="200" autocomplete="off"
+          placeholder="en or id"></label>
+        <div class="row form-actions"><button class="primary icon-btn" type="submit" aria-label="Save persona" data-tip="Save persona on this machine"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="8" r="3.5"/><path d="M3.5 20a6.5 6.5 0 0 1 13 0"/><path d="M15.5 12.5l2 2 3.5-4"/></svg><span class="sr-only">Save persona</span></button></div>
+        <p class="hint" id="persona-state" role="status">Connect
+        the local app to load and save the persona on this
+        machine.</p>
+      </form>
+    </details>
+  </div>
   <div class="card" id="experimental-card">
     <h2>Experimental features: effective state</h2>
     <p class="hint">Born OFF. Opt-in above is recorded;
@@ -546,7 +559,7 @@ Commands: help · status · roles · clear
       active on this machine, a custom connector row appears
       above from the server payload and can be turned off here.</p>
       <div class="row">
-        <button id="custom-connector">Build from document…</button>
+        <button class="icon-btn" id="custom-connector" aria-label="Build from document" data-tip="Build connector from document (CLI today)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M12 12v6M9 15h6"/></svg><span class="sr-only">Build from document</span></button>
       </div>
     </details>
   </div>
@@ -605,11 +618,28 @@ Commands: help · status · roles · clear
     is not a saved configuration. You never need to edit this.</p>
   </details>
 </section>
+<section id="view-proof" aria-labelledby="proof-title" class="view">
+  <div class="ide-frame-wrap proof-frame-wrap">
+    <div class="ide-frame-bar">
+      <h2 id="proof-title" class="proof-title">Proof</h2>
+      <p class="hint">Proof surfaces open inside MotherShip; chat,
+      status and token stay alive.</p>
+      <a class="btn" id="proof-expand" href="index.html"
+        data-tip="Open full page">Expand</a>
+    </div>
+    <iframe class="ide-frame proof-frame" id="proof-frame"
+      title="Proof surface" loading="lazy"></iframe>
+  </div>
+</section>
 </main>
 
 <div class="toast" id="toast" role="status" aria-live="polite"><span id="toast-text"></span><button id="toast-close" aria-label="Dismiss message"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
 
 <nav class="thumb" id="thumb" aria-label="App sections">
+  <button type="button" class="sidebar-toggle" id="sidebar-toggle"
+    aria-expanded="true" aria-controls="thumb"
+    aria-label="Collapse sidebar" data-tip="Collapse sidebar ( [ )">
+    <span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16M16 10l-3 2 3 2"/></svg></span><span class="nav-text" id="sidebar-toggle-text">Collapse</span></button>
   <p class="nav-label">Work</p>
   <button data-view-link="chat" aria-pressed="false" aria-label="Chat" data-tip="Chat">
     <span class="ico"><svg viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-8 8H4l2-3a8 8 0 1 1 15-5z"/></svg></span><span class="nav-text">Chat</span></button>
@@ -630,14 +660,14 @@ Commands: help · status · roles · clear
   <div class="nav-proof" id="nav-proof">
     <p class="nav-label">Proof</p>
     <nav class="surfaces" aria-label="MotherShip surfaces">
-      <a href="index.html">Overview</a>
+      <a href="index.html" data-proof="index.html">Overview</a>
       <a href="app.html" aria-current="page">App</a>
-      <a href="feed.html">Feed</a>
-      <a href="editor.html">Workspace IDE</a><a href="workspace.html">Recorded workspace</a>
-      <a href="inspector.html">Evidence inspector</a>
-      <a href="memory.html">Memory</a>
-      <a href="meter.html">Meter</a>
-      <a href="v050.html">Measured leaps</a>
+      <a href="feed.html" data-proof="feed.html">Feed</a>
+      <a href="editor.html" data-proof="editor.html">Workspace IDE</a><a href="workspace.html" data-proof="workspace.html">Recorded workspace</a>
+      <a href="inspector.html" data-proof="inspector.html">Evidence inspector</a>
+      <a href="memory.html" data-proof="memory.html">Memory</a>
+      <a href="meter.html" data-proof="meter.html">Meter</a>
+      <a href="v050.html" data-proof="v050.html">Measured leaps</a>
     </nav>
   </div>
 </nav>

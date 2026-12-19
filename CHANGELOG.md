@@ -1,5 +1,95 @@
 # Changelog
 
+## v0.9.7
+
+- Floating sidepanel, one shell (20 Dec, Rangga): the sidebar
+  is a minimal retractable panel floating beside the shell,
+  the bridge between Work and Proof. Proof surfaces now open
+  inside the shell in a proof frame (chat, status and token
+  stay alive; Expand opens the full page; hrefs remain the
+  no-JS fallback), instead of jumping pages like switching
+  apps. Proof surfaces carry the same floating rail injected
+  by theme.js (Work + Proof, collapse persisted; editor keeps
+  its IDE rail, the proof frame gets no duplicate).
+- Theme readability (20 Dec, Rangga screenshots): Daylight
+  Manifest was unreadable and the logo vanished on Daylight
+  and Black Monogram. Root cause was body.app-shell
+  redefining panel/line/ink tokens with dark literals in
+  styles.css, so Daylight dark text sat on dark cards.
+  Tokens now come from theme.css only, every theme defines
+  ink/highlight tokens, hardcoded dark panel backgrounds in
+  styles/editor/workspace follow the theme, and the header
+  logo swaps black monogram on Daylight, white monogram on
+  Black Monogram, animated dot-pixel webm elsewhere.
+
+- Browser control Windows reaudit fixes (20 Dec): Chrome/
+  Edge/Brave installed off-PATH are now discovered by
+  install path (Program Files, LocalAppData, registry App
+  Paths), same as the desktop shell; launch uses an
+  explicit free loopback CDP port polled via /json/version
+  with a browser log tail on failure, instead of
+  --remote-debugging-port=0 + DevToolsActivePort which
+  never completed on the reaudit machine; a stale tab
+  token after server restart drops the Connected badge on
+  the first 401, and same-tab relaunch via #token=
+  hashchange reconnects with the fresh token.
+
+Composer anti-slop follow-up (Rangga screenshot, 19 Dec night);
+v0.9.6 tag and assets are not moved.
+
+- Attach, Send, Remember, Discuss, Create Wingman, Propose
+  change and Revert are icon buttons with tooltips, senada
+  with mic/stop/run: one 38px square, one radius, sr-only
+  labels kept. No wide text buttons inside composer rows.
+- Composer controls are an aligned grid: Model wider,
+  Effort/Mode equal, attach/stop icon squares, lane badge
+  same control height; labels above fields, one rhythm.
+- Composer fields flex with min-width 0 so inputs, selects
+  and icon actions never push each other out of alignment;
+  mobile keeps 42px touch targets and hides the lane badge.
+- Reaudit v0.9.6 residuals: theme picker now reachable on
+  every surface (injected compact select where a page had
+  none; app Settings and workspace dropdown unchanged),
+  meter heading matches its title (Routing & Meter), and
+  decision-form submits (approval card, persona, artifact,
+  goal, idea, feed prompt, publish, connector) are icon
+  buttons with tooltips over aligned full-width fields.
+  Wizard and approve/deny stay text: risky actions explicit.
+- Live-chat reaudit fixes (20 Dec): code identifiers
+  (TestCase, assertTrue, self.assertTrue, HelloWorld) and
+  ordinary prose ("A man, a plan, a canal: Panama") are no
+  longer eaten by bare-entropy/chunk/CSV redaction passes,
+  so generated code copy-pastes clean; labelled and
+  vendor-shaped secrets inside code fences still redact.
+  Service worker cache name now carries the product
+  version, registration bypasses the HTTP cache and updates
+  immediately, and an open tab reloads once when a new
+  shell takes control, so a server restart cannot leave a
+  stale UI. Composer is fixed at the bottom of a
+  viewport-height chat card; the log scrolls inside it and
+  pins to the bottom while streaming unless scrolled up.
+
+- Chat experience (20 Dec): replies render real markdown
+  (headings, lists, tables, blockquotes, links http/https
+  only) built as DOM nodes, never innerHTML from model
+  text, so script/onerror/javascript: payloads stay inert
+  text. Fenced code gets a language header and a Copy
+  button; a copy-answer button appears when the reply
+  lands. Provider reasoning (reasoning_content/reasoning/
+  thinking deltas or <think> tags, split-chunk safe) now
+  streams as separate thought events through the same
+  redaction holdback, shown in a collapsible Thoughts
+  panel the reader can open or hide mid-stream (choice
+  persisted; no reasoning from the provider means no
+  panel, nothing invented; thoughts never enter history
+  or voice). Redaction release threshold drops 1024 to
+  384 chars (256-char safety tail unchanged) so long
+  replies start visibly sooner; the UI reveals chunks
+  with adaptive smoothing, a live Thinking/Streaming
+  elapsed status, and a one-line proof (full detail on
+  hover). Short answers still arrive at stream end: the
+  vault secret-echo gate buffers before first release.
+
 ## v0.9.6
 
 Reaudit 0c098d2 follow-up, new immutable release; v0.9.5 tag

@@ -144,7 +144,7 @@ from mothership_security_core import (  # noqa: F401
     _V093_BENIGN_AFTER_LABEL, _V094_LABEL_WORDS, _V094_FUNC_WORDS,
     _v094_discussion_line, _v093_shield, _v093_chunk_shaped,
     _V093_STRONG_CACHE, _v093_chunk_strong,
-    _v093_chunk_strong_uncached, _v093_digit_benign,
+    _v093_chunk_strong_uncached, _is_code_identifier, _v093_digit_benign,
     _v093_digit_mini_spans, _v093_chunk_pass, _v093_prefix_cookie_pass,
     _v093_wrap_piece, _v093_wrap, _v095_reserve_pass, _ansi_terminal_pass, _base64,
     _binascii, _html, _unicodedata, _urlparse, _v090_base64,

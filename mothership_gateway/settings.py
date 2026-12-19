@@ -7,7 +7,7 @@ cards with plain English labels, one-tap connector setup, and
 human-readable errors. Nobody edits JSON/TOML; that layer exists
 only as a hidden advanced view. API keys go into the vault:
 encrypted at rest (HMAC-CTR keystream + encrypt-then-MAC under a
-mode-0600 vault key, separate subkeys for encryption and MAC, the
+vault key, separate subkeys for encryption and MAC, the
 MAC bound to the entry name and status), never displayed, never
 logged, revocable, and every use is egress-audited by connector +
 host + purpose (never the secret itself).
@@ -1005,10 +1005,180 @@ def _contains_handle(result, handle, _depth=0):
     return False
 
 
+# -- vault key protection at rest -------------------------------------
+#
+# The vault key decrypts every entry in vault.json, so a plaintext
+# vault.key sitting next to it made the encryption worthless
+# against anyone who could copy the home directory (backup, sync,
+# stolen disk image, another local account where ACLs were loose).
+#
+# Windows (os.name == "nt"): the key file holds a DPAPI envelope,
+# ``dpapi1:<base64>``, produced by CryptProtectData in current-user
+# scope (never CRYPTPROTECT_LOCAL_MACHINE, which any local account
+# could decrypt). Copying vault.key + vault.json to another machine
+# or another Windows user no longer opens the vault; the blob only
+# unprotects under the same Windows user profile. Honest bounds:
+# any process running as that same user can also call
+# CryptUnprotectData, so DPAPI is not a defence against same-user
+# malware, and if the Windows profile is lost the vault is
+# unrecoverable (re-enter keys from the provider). The fixed
+# entropy below is domain separation, not a secret: it is in the
+# source, and changing it would orphan existing envelopes.
+#
+# POSIX (Linux/macOS): no stdlib Keychain/libsecret binding exists,
+# and a ctypes binding to Security.framework / libsecret would
+# need code-signing identity (macOS Keychain ACLs) and D-Bus
+# session handling this build does not have. The key therefore
+# stays a mode-0600 plaintext file, enforced on every read, and
+# that residual is documented in docs/THREAT-MODEL.md instead of
+# being dressed up as OS-keychain protection.
+#
+# Migration: a legacy plaintext vault.key (bare hex token) stays
+# readable everywhere. On Windows the first read upgrades it in
+# place to a DPAPI envelope (atomic replace); if that upgrade
+# fails the legacy key is still returned -- bricking an existing
+# vault would be worse -- and the failure is audit-logged once per
+# Vault instance. Creating a NEW key on Windows is fail-closed:
+# if DPAPI is unavailable no plaintext key is written at all.
+# vault.json format is untouched by all of this.
+
+_DPAPI_ENVELOPE_PREFIX = b"dpapi1:"
+_DPAPI_ENTROPY = b"neugi-mothership-vault-key-v1"
+_CRYPTPROTECT_UI_FORBIDDEN = 0x1
+
+
+def vault_key_protection():
+    """How vault.key is protected at rest on this OS (label only)."""
+    if os.name == "nt":
+        return "dpapi-current-user"
+    return "posix-mode-0600"
+
+
+def _encode_dpapi_envelope(blob):
+    return _DPAPI_ENVELOPE_PREFIX + base64.b64encode(blob)
+
+
+def _decode_dpapi_envelope(raw):
+    """DPAPI blob bytes, or None for a legacy plaintext key file.
+
+    A file carrying the envelope prefix but a malformed body is
+    refused, never silently treated as a legacy key."""
+    if not raw.startswith(_DPAPI_ENVELOPE_PREFIX):
+        return None
+    body = raw[len(_DPAPI_ENVELOPE_PREFIX):].strip()
+    try:
+        blob = base64.b64decode(body, validate=True)
+    except (ValueError, base64.binascii.Error):
+        raise SettingsError(
+            "vault key DPAPI envelope is malformed") from None
+    if not blob:
+        raise SettingsError("vault key DPAPI envelope is empty")
+    return blob
+
+
+def _dpapi_call(protect, data):
+    """One CryptProtectData/CryptUnprotectData round via ctypes.
+
+    Windows only; every failure is a SettingsError, never a raw
+    ctypes/OSError leak. Not yet proven on physical Windows
+    hardware by the lane that wrote it -- tests mock this seam on
+    other OSes and a real roundtrip test runs wherever
+    os.name == "nt" (see tests/test_vault_dpapi.py)."""
+    if os.name != "nt":
+        raise SettingsError(
+            "vault key is DPAPI-protected for a Windows user "
+            "and cannot be opened on this OS; open the vault "
+            "on that Windows account or re-enter the keys")
+    import ctypes
+    from ctypes import wintypes
+
+    class _Blob(ctypes.Structure):
+        _fields_ = [("cbData", wintypes.DWORD),
+                    ("pbData", ctypes.POINTER(ctypes.c_byte))]
+
+    try:
+        crypt32 = ctypes.windll.crypt32
+        kernel32 = ctypes.windll.kernel32
+    except AttributeError:
+        raise SettingsError(
+            "DPAPI (crypt32) is unavailable on this system; "
+            "refusing to fall back to a plaintext vault key"
+        ) from None
+    func = crypt32.CryptProtectData if protect \
+        else crypt32.CryptUnprotectData
+    func.argtypes = [ctypes.POINTER(_Blob), ctypes.c_void_p,
+                     ctypes.POINTER(_Blob), ctypes.c_void_p,
+                     ctypes.c_void_p, wintypes.DWORD,
+                     ctypes.POINTER(_Blob)]
+    func.restype = wintypes.BOOL
+    in_buf = ctypes.create_string_buffer(data, len(data) + 1)
+    entropy_buf = ctypes.create_string_buffer(
+        _DPAPI_ENTROPY, len(_DPAPI_ENTROPY) + 1)
+    in_blob = _Blob(len(data), ctypes.cast(
+        in_buf, ctypes.POINTER(ctypes.c_byte)))
+    entropy_blob = _Blob(len(_DPAPI_ENTROPY), ctypes.cast(
+        entropy_buf, ctypes.POINTER(ctypes.c_byte)))
+    out_blob = _Blob()
+    ok = func(ctypes.byref(in_blob), None,
+              ctypes.byref(entropy_blob), None, None,
+              _CRYPTPROTECT_UI_FORBIDDEN, ctypes.byref(out_blob))
+    if not ok:
+        raise SettingsError(
+            "DPAPI {} failed (Windows error {}); no plaintext "
+            "fallback was written".format(
+                "protect" if protect else "unprotect",
+                ctypes.get_last_error()))
+    try:
+        return ctypes.string_at(out_blob.pbData, out_blob.cbData)
+    finally:
+        kernel32.LocalFree(out_blob.pbData)
+
+
+def _dpapi_protect(plaintext):
+    return _dpapi_call(True, plaintext)
+
+
+def _dpapi_unprotect(blob):
+    return _dpapi_call(False, blob)
+
+
+def _write_all(fd, content):
+    view = memoryview(content)
+    while view:
+        view = view[os.write(fd, view):]
+
+
+def _atomic_replace_key(path, content):
+    """Replace the key file atomically (same-dir temp + rename),
+    mode 0600, so a crash mid-upgrade cannot truncate the only
+    copy of the vault key."""
+    tmp = path.with_name(
+        path.name + ".tmp-{}-{}".format(
+            os.getpid(), secrets.token_hex(4)))
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        _write_all(fd, content)
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    try:
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
 class Vault:
     """Encrypted-at-rest secret store. Values never come back out
     through any display path; gated use hands a secret to a
-    connector callback and egress-audits the decision."""
+    connector callback and egress-audits the decision.
+
+    The vault key itself is DPAPI-protected on Windows and a
+    mode-0600 file on POSIX; see the protection note above and
+    docs/THREAT-MODEL.md for the honest bounds of both."""
 
     def __init__(self, home):
         home = pathlib.Path(home)
@@ -1017,6 +1187,35 @@ class Vault:
         self.store = JsonStore(home / "vault.json", "vault")
         self.audit = HashChainLog(home / "vault-audit.jsonl")
         self._key_path = home / "vault.key"
+        self._key_upgrade_attempted = False
+
+    def _upgrade_legacy_key(self, raw):
+        """Windows migration: rewrite a legacy plaintext key as a
+        DPAPI envelope, best-effort and once per instance. The
+        caller still returns the key either way; a failed upgrade
+        leaves the pre-existing plaintext file exactly as it was
+        (no worse than before) and is audit-logged, never silent."""
+        if self._key_upgrade_attempted:
+            return
+        self._key_upgrade_attempted = True
+        try:
+            content = _encode_dpapi_envelope(
+                _dpapi_protect(raw)) + b"\n"
+            _atomic_replace_key(self._key_path, content)
+        except Exception:
+            try:
+                self.audit.append(
+                    "vault_key_upgrade_failed",
+                    {"protection": "dpapi-current-user"})
+            except Exception:
+                pass
+            return
+        try:
+            self.audit.append(
+                "vault_key_upgraded",
+                {"protection": "dpapi-current-user"})
+        except Exception:
+            pass
 
     def _key(self, create=False):
         if self._key_path.exists() or self._key_path.is_symlink():
@@ -1035,16 +1234,34 @@ class Vault:
             if info.st_size > 4096:
                 raise SettingsError("vault key looks oversized")
             raw = self._key_path.read_bytes().strip()
+            blob = _decode_dpapi_envelope(raw)
+            if blob is not None:
+                # Raises a labelled SettingsError off Windows.
+                key = _dpapi_unprotect(blob)
+                if len(key) < 16:
+                    raise SettingsError(
+                        "vault key looks truncated")
+                return key
             if len(raw) < 16:
                 raise SettingsError("vault key looks truncated")
+            if os.name == "nt":
+                self._upgrade_legacy_key(raw)
             return raw
         if not create:
             return None
         raw = secrets.token_hex(32).encode()
+        if os.name == "nt":
+            # Fail-closed: protect BEFORE creating the file, so
+            # a DPAPI failure writes nothing -- never a silent
+            # plaintext downgrade on Windows.
+            content = _encode_dpapi_envelope(
+                _dpapi_protect(raw)) + b"\n"
+        else:
+            content = raw + b"\n"
         fd = os.open(self._key_path,
                      os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         try:
-            os.write(fd, raw + b"\n")
+            _write_all(fd, content)
         finally:
             os.close(fd)
         return raw

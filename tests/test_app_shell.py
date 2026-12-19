@@ -74,7 +74,15 @@ class AppShellTest(unittest.TestCase):
                               f"{page.name} missing {target}")
         sw = (UI / "sw.js").read_text(encoding="utf-8")
         self.assertIn("./app-shell.css", sw)
-        self.assertIn("shell-18", sw)
+        # Cache name carries the product version so every
+        # release changes sw.js bytes and the browser
+        # installs the new worker (reaudit v0.9.6 stale UI).
+        import version as _v
+        self.assertIn(
+            f"neugi-mothership-shell-v{_v.__version__}", sw)
+        self.assertIn("skipWaiting", sw)
+        self.assertIn("clients.claim", sw)
+        self.assertIn('cache: "reload"', sw)
 
     def test_tui_one_language_and_q_quits(self):
         from mothership_core_session import render_tui
