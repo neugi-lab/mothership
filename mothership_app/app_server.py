@@ -2228,9 +2228,15 @@ def make_server(app, port=0):
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Referrer-Policy", "no-referrer")
             self.send_header("X-Frame-Options", "DENY")
-            self.end_headers()
-            if not head_only:
-                self.wfile.write(raw)
+            try:
+                self.end_headers()
+                if not head_only:
+                    self.wfile.write(raw)
+            except (BrokenPipeError, ConnectionResetError,
+                    ConnectionAbortedError, OSError):
+                # Browser cancelled/navigated away (WinError
+                # 10053 on Windows): client is gone, stay quiet.
+                return
 
         def _send_sse(self, events):
             # Chat streaming: one SSE frame per event, flushed
@@ -2622,15 +2628,17 @@ def serve(home, port=8766, seconds=None, workspace_root=None):
     server = make_server(app, port=port)
     bound = server.server_address[1]
     print(f"NeuGI MotherShip v{__version__} app: "
-          f"http://127.0.0.1:{bound}/app.html", flush=True)
-    print(f"Local token (paste once in Settings): {app.token}",
+          f"http://127.0.0.1:{bound}/app.html#token={app.token}",
           flush=True)
+    print("Open that link and the app connects automatically "
+          "(fragment is scrubbed by the UI; manual token "
+          f"fallback: {app.token})", flush=True)
     print("Loopback only. Settings persist, keys go to the "
           "vault and are never shown. Ctrl-C stops.", flush=True)
     if app.workspace is not None:
         print(f"Workspace editor (confined to "
               f"{app.workspace.root}): "
-              f"http://127.0.0.1:{bound}/editor.html",
+              f"http://127.0.0.1:{bound}/editor.html#token={app.token}",
               flush=True)
     try:
         if seconds:

@@ -4,8 +4,8 @@
 <link rel="icon" type="image/png" sizes="16x16" href="neugi-mothership-icon-16.png">
 <link rel="apple-touch-icon" href="neugi-mothership-icon-180.png">
 <link rel="manifest" href="manifest.webmanifest">
-<meta name="theme-color" content="#ff7a1a">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-tkgpXgmIvBs7PG1IavTwfly+qRWdStUEfN+79sor2Qo='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="theme-color" content="#f97002">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-T2WVEy8bq6PtTlB1LLOuJZAmrBBgWMOYeLV8fJS1yYs='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="description" content="NeuGI MotherShip workspace editor: confined local files, allowlisted terminal, Python LSP, breakpoint snapshots. Loopback web workspace, not a native IDE.">
 <title>NeuGI MotherShip, Editor</title><link rel="stylesheet" href="theme.css">
@@ -445,7 +445,7 @@ button:disabled:active{transform:none}
 "use strict";
 const $=id=>document.getElementById(id);
 const esc=s=>String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-let token=sessionStorage.getItem("neugi-token")||"";
+let token="";try{const _p=new URLSearchParams(location.hash.slice(1));const _v=_p.get("token")||"";if(_v){history.replaceState(null,"",location.pathname+location.search);if(/^[A-Za-z0-9_-]{16,200}$/.test(_v)){token=_v;sessionStorage.setItem("neugi-token",_v);}}if(!token)token=sessionStorage.getItem("neugi-token")||"";}catch(e){}
 let connected=false,rootName="",treeEntries=[];
 let tabs=[];           // {path,text,sha256,language,dirty}
 let active=-1;
@@ -553,12 +553,12 @@ async function connect(){
 }
 function connectModal(){
  openModal("<h2>Connect to this machine</h2>"+
-  "<p class='sub'>Paste the local token printed by <code>neugi-mothership app --workspace &lt;dir&gt;</code>. It stays in this tab session and is sent only to loopback.</p>"+
+  "<p class='sub'>Normally MotherShip connects automatically when launched from its shortcut. Manual fallback: paste the local token printed by the launcher. It stays in this tab session and is sent only to loopback.</p>"+
   "<input type='password' id='tok' autocomplete='off' placeholder='Local token'>"+
   "<div class='row'><button class='btn' id='tok-cancel'>Cancel</button>"+
   "<button class='btn primary' id='tok-go'>Connect</button></div>");
  $("tok-cancel").onclick=closeModal;
- const go=()=>{const v=$("tok").value.trim();if(!v){toast("Paste the local token first.");return;}
+ const go=()=>{const v=$("tok").value.trim();if(!v){toast("Launch MotherShip from its shortcut to connect automatically, or paste the manual fallback token.");return;}
   token=v;sessionStorage.setItem("neugi-token",token);closeModal();connect();};
  $("tok-go").onclick=go;
  $("tok").addEventListener("keydown",e=>{if(e.key==="Enter")go();});
@@ -919,7 +919,7 @@ $("term-in").addEventListener("keydown",e=>{
  const cmd=$("term-in").value.trim();if(!cmd)return;
  $("term-in").value="";
  termPrint("$ "+cmd+"\n","cmd");
- if(!connected){termPrint("not connected: paste the local token first\n","err");return;}
+ if(!connected){termPrint("not connected: launch MotherShip from its shortcut to connect automatically\n","err");return;}
  runTerminal(cmd);
 });
 $("term-clear").onclick=()=>{$("term-out").innerHTML="";};
@@ -1513,7 +1513,7 @@ function updatePreview(){
    kind="css on sample scaffold";
    doc=previewDoc("<style>"+
     code.value.replace(/<\/style/gi,"<\\/style")+
-    "</style><main><h1>Heading</h1><p>Paragraph with "+
+    "</style><main><h2>Heading</h2><p>Paragraph with "+
     "<a href='#'>a link</a> and <button>button</button>.</p>"+
     "<ul><li>One</li><li>Two</li></ul></main>");
   }else{

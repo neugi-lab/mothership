@@ -57,8 +57,8 @@ and run the bundled installer yourself. Full details in
 
 ## Quick start
 
-The app window opens after install. Paste the one-time local
-token from the terminal into the connect step, add your SubQ key
+The app window opens after install and connects automatically
+(no token to copy). Add your SubQ key
 in Settings (or set `SUBQ_API_KEY` for CLI runs), and talk to
 MotherShip. Later launches: the desktop shortcut, or:
 

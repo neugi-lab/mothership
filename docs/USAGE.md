@@ -16,10 +16,11 @@ neugi-mothership app              # same app, prints a loopback URL
 neugi-mothership desktop --workspace .   # app plus editor for this folder
 ```
 
-The server binds `127.0.0.1` only. A per-run local token prints
-once in the terminal; paste it into the app's connect step. The
-token is never in the URL. Ctrl-C in that terminal stops the
-server.
+The server binds `127.0.0.1` only and the app connects
+automatically: the launcher hands the per-run local token to the
+UI in the URL fragment, the UI stores it only in that tab session
+and scrubs the fragment. Manual token paste in Settings is only a
+fallback. Ctrl-C in that terminal stops the server.
 
 Check the install any time:
 

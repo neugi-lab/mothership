@@ -12,9 +12,9 @@
  * stale-while-revalidate. Install caches each shell file
  * individually, so one missing file cannot fail the whole install.
  */
-const CACHE = "neugi-mothership-shell-16";
+const CACHE = "neugi-mothership-shell-17";
 const SHELL = [
-  "./app.html", "./index.html", "./feed.html", "./workspace.html",
+  "./app.html", "./editor.html", "./mothership-app.js", "./theme.css", "./theme.js", "./index.html", "./feed.html", "./workspace.html",
   "./inspector.html", "./v050.html", "./memory.html",
   "./meter.html", "./styles.css", "./app.js", "./data.js",
   "./inspector-data.js", "./v050-data.js", "./memory-data.js",

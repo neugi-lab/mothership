@@ -29,10 +29,11 @@ Usage:
   python3 mothership_desktop.py install-shortcut     # shortcut, standard OS place
 
 Security posture is inherited, not weakened: the server still binds
-loopback only, every API call still needs the per-run token printed
-once here, and the isolated browser profile lives under the
-MotherShip home folder. The token is never written to disk by this
-module and never put in the window URL.
+loopback only, every API call still needs the per-run token. The launcher
+passes it once in the URL fragment (#token=...), which browsers
+never send to the server or write to server logs; the UI moves it
+to tab sessionStorage and scrubs the fragment immediately. The
+token is never written to disk by this module.
 """
 import argparse
 import json
@@ -130,7 +131,7 @@ def plan(home=None, workspace=None, port=0, system=None,
         "command": (window_command(browser, url, profile)
                     if browser else None),
         "profile_dir": str(profile),
-        "token": "per-run, printed once, never in URL or on disk",
+        "token": "per-run, fragment handoff to UI, never on disk",
     }
 
 
@@ -165,6 +166,7 @@ def launch(home=None, workspace=None, port=0, seconds=None,
     server = make_server(app, port=port)
     bound = server.server_address[1]
     url = f"http://127.0.0.1:{bound}/app.html"
+    open_url = f"{url}#token={app.token}"
     thread = threading.Thread(target=server.serve_forever,
                               kwargs={"poll_interval": 0.1},
                               daemon=True)
@@ -175,7 +177,7 @@ def launch(home=None, workspace=None, port=0, seconds=None,
         browser, kind = find_browser(system=system)
         profile = home / "desktop-profile"
         if browser:
-            command = window_command(browser, url, profile)
+            command = window_command(browser, open_url, profile)
             if opener is not None:
                 opener(command, "app-mode")
             else:
@@ -186,15 +188,15 @@ def launch(home=None, workspace=None, port=0, seconds=None,
             window = "app-mode"
         else:
             if opener is not None:
-                opener(url, "default-browser-fallback")
+                opener(open_url, "default-browser-fallback")
             else:
-                webbrowser.open(url)
+                webbrowser.open(open_url)
             window = "default-browser-fallback"
         print(f"{APP_NAME} desktop shell: {url}", flush=True)
         print(f"Window: {window}"
               + (f" ({browser})" if browser else
                  " (no Chromium-family browser found)"), flush=True)
-        print(f"Local token (paste once in Settings): {app.token}",
+        print("Connected automatically in the app window; manual token fallback: "+app.token,
               flush=True)
         print("Loopback only, unsigned desktop shell, not a native "
               "IDE. Ctrl-C stops.", flush=True)
@@ -574,10 +576,7 @@ def main(argv=None):
     parser.add_argument("--dry-run", action="store_true",
                         help="print the launch plan as JSON")
     parser.add_argument("--detach", action="store_true",
-                        help="open the shell detached and return "
-                             "at once (installer auto-open); the "
-                             "token prints in this terminal, or "
-                             "its own console on Windows")
+                        help="open the shell detached and return at once (installer auto-open); the app connects automatically")
     sub = parser.add_subparsers(dest="command")
     sc = sub.add_parser("shortcut",
                         help="write OS shortcut files to a folder")
@@ -624,9 +623,9 @@ def main(argv=None):
             extra += ["--port", str(args.port)]
         report = open_detached(extra_args=extra)
         print(f"{APP_NAME} desktop shell opening detached "
-              f"(pid {report['pid']}); its URL and one-time "
-              "local token print here next. Unsigned shell, "
-              "loopback only.", flush=True)
+              f"(pid {report['pid']}); the app window connects "
+              "automatically. Unsigned shell, loopback only.",
+              flush=True)
         return 0
     report = launch(home=args.home, workspace=args.workspace,
                     port=args.port, seconds=args.seconds)

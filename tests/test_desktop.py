@@ -44,7 +44,7 @@ class PlanAndCheck(unittest.TestCase):
         self.assertFalse(plan["signed"])
         self.assertEqual(plan["window"],
                          "default-browser-fallback")
-        self.assertIn("never in URL", plan["token"])
+        self.assertIn("fragment handoff", plan["token"])
 
     def test_plan_with_browser_builds_app_mode_command(self):
         plan = desktop.plan(

@@ -1,7 +1,7 @@
 {
-  "name": "NeuGI MotherShip — a proof-carrying mothership powered by SubQ Savant + Snap reflex",
+  "name": "NeuGI MotherShip \u2014 a proof-carrying mothership powered by SubQ Savant + Snap reflex",
   "short_name": "MotherShip",
-  "description": "NeuGI MotherShip app. Opened as a file: labelled demo, nothing stored. Connected via neugi-mothership app + local token: settings, vault, and connector consent persist on this machine; chat, files, editor, terminal, artifacts, and roles stay labelled previews.",
+  "description": "NeuGI MotherShip app. Launch from the shortcut and it connects automatically on loopback; opened as a file it is a labelled demo.",
   "id": "./app.html",
   "start_url": "./app.html",
   "scope": "./",
@@ -9,17 +9,48 @@
   "orientation": "any",
   "lang": "en",
   "dir": "ltr",
-  "categories": ["productivity", "developer tools", "utilities"],
-  "background_color": "#0b1220",
-  "theme_color": "#ff7a1a",
+  "categories": [
+    "productivity",
+    "developer tools",
+    "utilities"
+  ],
+  "background_color": "#141311",
+  "theme_color": "#f97002",
   "icons": [
-    {"src": "neugi-mothership-icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
-    {"src": "neugi-mothership-icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
-    {"src": "neugi-mothership-icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}
+    {
+      "src": "neugi-mothership-icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "neugi-mothership-icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "neugi-mothership-icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
   ],
   "shortcuts": [
-    {"name": "Overview", "url": "./index.html", "description": "The MotherShip at a glance, recorded run"},
-    {"name": "Workspace IDE", "url": "./workspace.html", "description": "Explorer, editor, terminal and blackboard"},
-    {"name": "Evidence inspector", "url": "./inspector.html", "description": "Click any claim for its verbatim proof"}
+    {
+      "name": "Overview",
+      "url": "./index.html",
+      "description": "The MotherShip at a glance, recorded run"
+    },
+    {
+      "name": "Workspace IDE",
+      "url": "./editor.html",
+      "description": "Explorer, editor, terminal and blackboard"
+    },
+    {
+      "name": "Evidence inspector",
+      "url": "./inspector.html",
+      "description": "Click any claim for its verbatim proof"
+    }
   ]
 }

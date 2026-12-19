@@ -874,9 +874,11 @@ class SpeakerSetting(unittest.TestCase):
         self.assertIn("SWARAI Nano", spec["wired"])
 
     def test_ui_wires_speaker_and_vad(self):
-        ui = (pathlib.Path(__file__).resolve().parent.parent
-              / "ui" / "app.html").read_text(
+        root = pathlib.Path(__file__).resolve().parent.parent
+        ui = ((root / "ui" / "app.html").read_text(
                   encoding="utf-8")
+              + (root / "ui" / "mothership-app.js").read_text(
+                  encoding="utf-8"))
         self.assertIn('key:"voice_speaker"', ui)
         self.assertIn("voiceSpeakerId()", ui)
         self.assertIn("/api/voice/vad", ui)

@@ -92,7 +92,7 @@ launch it spawns the installed app server
 (`neugi-mothership app --port 0`), reads the ephemeral loopback
 URL and per-run token from the child's stdout, polls until the
 server answers, navigates the webview to `127.0.0.1`, injects
-the token into the page's `sessionStorage` (never the URL),
+the token via URL fragment into the page's `sessionStorage`, then the fragment is scrubbed,
 and kills the child when the window closes. No Tauri IPC
 commands are exposed to the page. Overrides:
 `NEUGI_MOTHERSHIP_BIN` (launcher to spawn), or
