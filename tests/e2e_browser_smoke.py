@@ -31,6 +31,7 @@ Run: python -m unittest tests.e2e_browser_smoke -v
 import os
 import pathlib
 import sys
+import time
 import tempfile
 import threading
 import unittest
@@ -130,6 +131,18 @@ class BrowserSmokeTest(unittest.TestCase):
                                timeout=15000)
         return page, problems
 
+    def _wait_until(self, fn, timeout=30.0):
+        """Poll a Python-side condition (CSP blocks page eval,
+        and frame.url / streamed text commit asynchronously)."""
+        deadline = time.time() + timeout
+        last = None
+        while time.time() < deadline:
+            last = fn()
+            if last:
+                return last
+            time.sleep(0.25)
+        return last
+
     def test_every_surface_opens_without_csp_errors(self):
         for name in SURFACES:
             with self.subTest(surface=name):
@@ -173,6 +186,9 @@ class BrowserSmokeTest(unittest.TestCase):
         # script-src 'self' rightly blocks string eval.)
         page.wait_for_selector("#chat-log .msg >> nth=2",
                                timeout=30000)
+        self._wait_until(
+            lambda: "dummy" in (
+                page.text_content("#chat-log") or "").lower())
         log = page.text_content("#chat-log").lower()
         self.assertIn("dummy", log)
         self.assertEqual(problems, [])
@@ -191,6 +207,8 @@ class BrowserSmokeTest(unittest.TestCase):
         self.assertIsNotNone(frame)
         frame.wait_for_load_state("domcontentloaded",
                                   timeout=15000)
+        self._wait_until(
+            lambda: "editor.html" in frame.url, timeout=15.0)
         self.assertIn("editor.html", frame.url)
         self.assertIn("NeuGI MotherShip", frame.title())
         self.assertEqual(problems, [])
