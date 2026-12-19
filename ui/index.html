@@ -11,7 +11,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-072haiUhSCaNXjHRTDdvKISAlQiw2u8zD1/VOiOicaQ='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>NeuGI MotherShip, a proof-carrying mothership powered by SubQ Savant + Snap reflex</title>
+<title>NeuGI MotherShip, Overview</title>
 <meta name="description" content="NeuGI MotherShip demo: four specialist roles share one giant context; shared memory accepts only verbatim-verified evidence. Recorded live run data, no API key needed.">
 <link rel="stylesheet" href="styles.css">
 <link rel="stylesheet" href="theme.css">
@@ -19,25 +19,25 @@
 </head>
 <body>
 <a class="skip-link" href="#main">Skip to main content</a>
-<header class="site-header">
-  <div class="wrap">
-    <p class="eyebrow">Recorded live run · demo data · no API key needed</p>
-    <div class="brand"><img class="header-logo" src="assets/mothership-header-64.png" srcset="assets/mothership-header-64.png 521w, assets/mothership-header-96.png 781w" sizes="(max-width:759px) 225px, 260px" alt="MotherShip" width="521" height="64" decoding="async"><div><h1 class="sr-only">NeuGI MotherShip</h1>
-    <p class="subtitle">a proof-carrying mothership powered by SubQ Savant + Snap reflex · v0.10.0</p></div></div>
-    <p class="lede">Three model roles read the exact same giant
+<header class="ms-proof-header">
+  <div class="brand"><img class="header-logo" src="assets/mothership-header-64.png" srcset="assets/mothership-header-64.png 521w, assets/mothership-header-96.png 781w" sizes="(max-width:759px) 225px, 260px" alt="MotherShip" width="521" height="64" decoding="async"><h1 class="sr-only">NeuGI MotherShip</h1><span class="ms-page-name">Overview</span></div>
+  <span class="ms-status">Recorded run</span>
+  <span class="ms-version">v0.10.1</span>
+  <div class="ms-header-actions"></div>
+  <nav class="site-nav" aria-label="MotherShip surfaces"><a href="index.html" aria-current="page">Overview</a><a href="app.html">App</a><a href="feed.html">Feed</a><a href="editor.html">Workspace IDE</a><a href="workspace.html">Recorded workspace</a><a href="inspector.html">Evidence inspector</a><a href="memory.html">Memory</a><a href="meter.html">Meter</a><a href="v050.html">Measured leaps</a></nav>
+</header>
+
+<main class="wrap" id="main" tabindex="-1">
+<p class="lede">Three model roles read the exact same giant
     context. Shared memory accepts only evidence that deterministic code
     verifies verbatim. Click any blackboard entry to see its proof.</p>
-    <nav class="main-nav" aria-label="Demo sections">
+<nav class="main-nav" aria-label="Demo sections">
       <button type="button" data-view="overview" aria-pressed="true">At a glance</button>
       <button type="button" data-view="blackboard" aria-pressed="false">Blackboard</button>
       <button type="button" data-view="consensus" aria-pressed="false">Consensus</button>
       <button type="button" data-view="executor" aria-pressed="false">Executor diff</button>
     </nav>
-<nav class="site-nav" aria-label="MotherShip surfaces"><a href="index.html" aria-current="page">Overview</a><a href="app.html">App</a><a href="feed.html">Feed</a><a href="editor.html">Workspace IDE</a><a href="workspace.html">Recorded workspace</a><a href="inspector.html">Evidence inspector</a><a href="memory.html">Memory</a><a href="meter.html">Meter</a><a href="v050.html">Measured leaps</a></nav>
-  </div>
-</header>
 
-<main class="wrap" id="main" tabindex="-1">
   <section id="view-overview" class="view" aria-labelledby="overview-title">
     <h2 id="overview-title">The mothership at a glance</h2>
     <div id="summary-cards" class="cards"></div>
@@ -108,7 +108,7 @@
 </main>
 
 <footer class="wrap site-footer">
-  <p>NeuGI MotherShip v0.10.0, the model proposes, deterministic code disposes.
+  <p>NeuGI MotherShip v0.10.1, the model proposes, deterministic code disposes.
   Demo data is a recorded live run with honest labels; numbers are read
   from run artifacts, never typed into this page.</p>
 </footer>

@@ -106,8 +106,8 @@ class ChatExperienceUi(unittest.TestCase):
         self.assertIn("prefers-reduced-motion: reduce",
                       self.block)
         self.assertIn("shown=answer.length", self.block)
-        # Short proof line, full detail in title.
-        self.assertIn("proof.title=full", self.block)
+        # Short proof line, full detail in aria-label (no native title).
+        self.assertIn('proof.setAttribute("aria-label",full)', self.block)
         self.assertIn("copyAnswer.hidden=!answer", self.block)
 
     def test_user_message_and_composer_no_regression(self):

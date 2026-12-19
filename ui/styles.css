@@ -1,16 +1,4 @@
-:root {
-  --bg: #121110;
-  --surface: #1b1916;
-  --surface-2: #25221d;
-  --text: #f3efe8;
-  --muted: #c0b6a6;
-  --accent: #ff7a1a;
-  --accent-ink: #2a1503;
-  --warn: #fbbf24;
-  --border: #3b362e;
-  --highlight: #14532d;
-  --radius: 14px;
-}
+/* Colour/density tokens: theme.css is the one owner. */
 * { box-sizing: border-box; }
 body {
   margin: 0;
@@ -171,8 +159,6 @@ code{overflow-wrap:anywhere}
 @media print{nav,.site-nav,.toolbar{display:none}
   body{background:#fff;color:#000}}
 
-:root{--bg:#121110;--surface:#1b1916;--surface-2:#25221d;--text:#f3efe8;
---muted:#c0b6a6;--border:#3b362e;--radius:8px;--highlight:#24351f}
 .site-header{background:var(--bg);padding:40px 0 22px}
 h1,h2,h3{font-family:var(--font-display);
 letter-spacing:-.01em;font-weight:650}
@@ -211,7 +197,6 @@ blockquote{border-radius:4px}
  .site-header{padding:26px 0 16px}
 }
 
-:root{--bg:#121110;--surface:#1b1916;--surface2:#25221d;--text:#f3efe8;--muted:#c0b6a6;--border:#3b362e;--radius:8px;--shadow:none}
 html,body{overflow-x:clip}body,header{background:var(--bg)}header>div{min-width:0;flex:1}.surfaces{max-width:100%}header{align-items:flex-start;padding:20px 22px 14px}header img{height:42px;margin-top:2px}
 h1,h2,h3{font-family:var(--font-display);letter-spacing:-.01em}header h1{font-size:1.5rem}
 .card{background:var(--surface);box-shadow:none;padding:22px}#view-welcome>.card{max-width:840px;border-left:3px solid var(--accent)}
@@ -816,28 +801,6 @@ html[data-theme="monogram"] body.app-shell header video.header-logo{
   body.app-shell header video.header-logo{display:none!important}
   body.app-shell header img.header-logo-static{display:block!important}
 }
-
-/* NeuGI web type, bundled locally (OFL 1.1, licences in
-   assets/fonts/): Archivo Black display + Space Grotesk body,
-   same pairing as neugi.com. No external request, works offline. */
-@font-face{font-family:"Archivo Black";src:url("assets/fonts/archivo-black.woff2") format("woff2");font-weight:400;font-style:normal;font-display:swap}
-@font-face{font-family:"Space Grotesk";src:url("assets/fonts/space-grotesk.woff2") format("woff2");font-weight:300 700;font-style:normal;font-display:swap}
-:root{
-  --font-display:"Archivo Black","Space Grotesk",sans-serif;
-  --font-body:"Space Grotesk","Helvetica Neue",Arial,sans-serif;
-  --serif:var(--font-display);
-  --font:var(--font-body);
-}
-body{font-family:var(--font-body)}
-h1,h2,h3,.display{font-family:var(--font-display);font-weight:400;letter-spacing:-.01em}
-/* Custom scrollbar, coloured only by theme tokens so it follows
-   the selected (persisted) theme on every surface. */
-*{scrollbar-width:thin;scrollbar-color:var(--line2,var(--border,#4c463c)) var(--panel,var(--surface,#1c1a17))}
-*::-webkit-scrollbar{width:10px;height:10px}
-*::-webkit-scrollbar-track{background:var(--panel,var(--surface,#1c1a17))}
-*::-webkit-scrollbar-thumb{background:var(--line2,var(--border,#4c463c));border:2px solid var(--panel,var(--surface,#1c1a17));border-radius:6px}
-*::-webkit-scrollbar-thumb:hover{background:var(--accent,#f97002)}
-*::-webkit-scrollbar-corner{background:var(--panel,var(--surface,#1c1a17))}
 
 .card .big,.drawer-empty p,.state-empty p{font-family:var(--font-display)}
 

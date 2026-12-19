@@ -43,9 +43,38 @@ class DrawerSlider(unittest.TestCase):
         self.assertIn("can_back", bc)
         srv = read("mothership_app/app_server.py")
         self.assertIn('"back", "forward"', srv)
+    def test_header_panel_icons_use_tooltip_layer(self):
+        # Rangga 20 Dec: header/slide-panel icons had no mouseover
+        # tooltip. Root cause: float panel buttons and close/dock
+        # icon buttons used the native title attribute, which the
+        # tooltip layer never sees. Every icon button must carry
+        # data-tip; native title on a button is a regression.
+        js = read("ui/theme.js")
+        self.assertIn('btn.setAttribute("data-tip", spec.tip)', js)
+        self.assertNotIn("btn.title", js)
+        self.assertNotIn('title="Close"', js)
+        for tip in ("Activity: live state", "Discuss: options",
+                    "Approvals: single-use", "Fleet: Wingman",
+                    "Collapse background progress",
+                    "Hide background progress"):
+            self.assertIn(tip, js)
+        self.assertIn('data-tip="Dismiss"', read("ui/app.html"))
+        self.assertIn('data-tip="Close settings"',
+                      read("ui/workspace.html"))
+        ed = read("ui/editor.html")
+        self.assertIn("data-tip='Close tab'", ed)
+        self.assertIn("data-tip='Delete task'", ed)
+    def test_fleet_icon_is_formation_not_ufo(self):
+        js = read("ui/theme.js")
+        self.assertNotIn("M3 15l3-6h12l3 6-4 3H7z", js)  # saucer
+        self.assertIn("M12 3l4 8-4-2.4L8 11z", js)      # captain
+        self.assertIn("M4.5 10l3 6-3-1.8L2 16z", js)    # wingman
+        # Discuss is overlapping bubbles, not a generic list.
+        self.assertNotIn("M9 6h12M9 12h12M9 18h12", js)
+        self.assertIn("M8 5h11a2 2 0 0 1 2 2v6", js)
     def test_version(self):
-        self.assertIn('__version__ = "0.10.0"', read("version.py"))
-        self.assertIn("shell-v0.10.0", read("ui/sw.js"))
+        self.assertIn('__version__ = "0.10.1"', read("version.py"))
+        self.assertIn("shell-v0.10.1", read("ui/sw.js"))
 
 if __name__ == "__main__":
     unittest.main()

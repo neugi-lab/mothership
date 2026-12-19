@@ -39,7 +39,7 @@ class HeaderDesignTest(unittest.TestCase):
         self.assertNotIn("Connected locally", visible)
         self.assertNotIn('class="subtitle"', html)
         for token in ('class="hdr-state" id="hdr-state"',
-                      'id="hdr-version">v0.10.0<',
+                      'id="hdr-version">v0.10.1<',
                       'id="about-open"',
                       'aria-haspopup="dialog"',
                       'aria-controls="about-popover"',
@@ -143,9 +143,9 @@ class HeaderDesignTest(unittest.TestCase):
         self.assertIn("body.app-shell .toast", css)
         self.assertIn("outline:var(--focus-ring)", css)
         self.assertNotRegex(css, r"#[0-9a-fA-F]{6}")
-        # Header tooltips open below the bar, not off-screen.
-        self.assertIn("header [data-tip]::after", css)
-        self.assertIn("top:calc(100% + 7px)", css)
+        # One tooltip layer (theme.js .ms-tooltip), no pseudo.
+        self.assertNotIn("[data-tip]::after", css)
+        self.assertIn(".ms-tooltip{position:fixed", read("theme.css"))
         theme = read("theme.css")
         self.assertIn("min-height:38px", theme)   # theme trigger
         self.assertIn("min-height:42px", theme)   # mobile picker

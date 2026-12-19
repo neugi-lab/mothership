@@ -23,7 +23,7 @@ class AppShellTest(unittest.TestCase):
         self.assertIn("--ctl-h:38px", css)
         self.assertIn("sidebar-collapsed", css)
         self.assertIn("transition:width 230ms", css)
-        self.assertIn("[data-tip]:hover::after", css)
+        self.assertNotIn("[data-tip]:hover::after", css)  # one tooltip layer: theme.js .ms-tooltip
         self.assertIn(".icon-btn", css)
         self.assertIn("prefers-reduced-motion", css)
         # Colour only from theme tokens in the shell layer.

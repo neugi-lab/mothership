@@ -10,16 +10,21 @@ Semantik Hybrid (SPEC-HYBRID 15 Des 2026, SPEC-TURN6 16 Des 2026):
 - Lane Discuss read-only: tanpa tool tulis, tanpa mutasi state Build,
   tidak bisa menerbitkan approval. Jembatan satu-satunya adalah promote()
   eksplisit oleh user menjadi usulan build dengan provenance.
-- Enter = discuss, Ctrl+Enter = direct ke Build lewat approval card.
+- Enter = discuss, direct ke Build lewat approval card
+  (route_key/parse_tui_input memetakan Ctrl+Enter untuk surface raw/
+  web; loop TUI CLI berbasis baris memakai perintah /build karena
+  tidak bisa membedakan Ctrl+Enter, dan footer-nya berkata begitu).
   Di mode Build, Enter juga direct. Di mode Plan/Discuss, direct ditolak
   fail-closed (bukan diam-diam jadi discuss).
 - Verdict opsi terikat option_id + lane + scope_hash. Scope basi, lane
   tidak cocok, atau option_id tak dikenal: ditolak, nol eksekusi.
   Verdict preferensi (execute=False) tercatat di discuss saja; verdict
   eksekusi (execute=True) masuk Build dan tetap butuh approval.
-- Chip status dari state machine runtime, bukan teks model:
-  DISKUSI / ANTRE / DISETUJUI / DIJALANKAN / SELESAI / DITOLAK / DIBATALKAN.
-  Item discuss tidak pernah bisa DISETUJUI/DIJALANKAN (anti false completion).
+- Chip status dari state machine runtime, bukan teks model, satu
+  kosakata tampilan di semua surface (STATUS_LABELS):
+  DISCUSS / QUEUED / APPROVED / RUNNING / DONE / REJECTED / CANCELLED.
+  Nilai internal ItemStatus tidak ditampilkan mentah ke user.
+  Item discuss tidak pernah bisa APPROVED/RUNNING (anti false completion).
 
 Race (GAP butir 8): seq, peta idempotency, konsumsi approval, konsumsi
 verdict eksekusi, dan append trace semuanya di bawah lock, jadi dua thread
@@ -67,10 +72,12 @@ __all__ = [
     "ItemStatus",
     "Lane",
     "LaneViolationError",
+    "MODE_VALUES",
     "Mode",
     "Option",
     "QueueFullError",
     "Route",
+    "STATUS_LABELS",
     "StaleVerdictError",
     "StateError",
     "TraceLog",
@@ -81,6 +88,7 @@ __all__ = [
     "redact_text",
     "render_tui",
     "route_key",
+    "status_label",
 ]
 
 
@@ -166,6 +174,11 @@ class Mode(str, Enum):
             raise CoreError(f"mode tidak dikenal: {value!r}") from None
 
 
+# Satu daftar mode untuk app/core/TUI/CLI: surface lain mengimpor
+# ini, bukan menyalin tuple-nya sendiri.
+MODE_VALUES: tuple[str, ...] = tuple(m.value for m in Mode)
+
+
 class Lane(str, Enum):
     DISCUSS = "discuss"
     BUILD = "build"
@@ -182,7 +195,38 @@ class ItemStatus(str, Enum):
 
     @property
     def chip(self) -> str:
-        return "SELESAI" if self is ItemStatus.DONE else self.name
+        return STATUS_LABELS[self]
+
+
+# Satu kosakata status tampilan untuk CLI/TUI/inline/app. Nilai
+# internal ItemStatus (diskusi/antre/...) adalah detail state
+# machine, tidak pernah dicetak mentah ke user.
+STATUS_LABELS: dict[ItemStatus, str] = {
+    ItemStatus.DISKUSI: "DISCUSS",
+    ItemStatus.ANTRE: "QUEUED",
+    ItemStatus.DISETUJUI: "APPROVED",
+    ItemStatus.DIJALANKAN: "RUNNING",
+    ItemStatus.DONE: "DONE",
+    ItemStatus.DITOLAK: "REJECTED",
+    ItemStatus.DIBATALKAN: "CANCELLED",
+}
+
+# Chip/nilai lama yang mungkin datang dari snapshot tersimpan.
+_LEGACY_STATUS = {s.name: s for s in ItemStatus}
+_LEGACY_STATUS.update({s.value: s for s in ItemStatus})
+_LEGACY_STATUS.update({label: s for s, label in STATUS_LABELS.items()})
+
+
+def status_label(value: "ItemStatus | str") -> str:
+    """Label status tampilan tunggal dari ItemStatus, nilai
+    internal, atau chip lama. Tak dikenal: kembalikan apa adanya
+    dalam huruf besar, jangan mengarang status baru."""
+    if isinstance(value, ItemStatus):
+        return STATUS_LABELS[value]
+    key = str(value).strip()
+    found = _LEGACY_STATUS.get(key) or _LEGACY_STATUS.get(key.upper()) \
+        or _LEGACY_STATUS.get(key.lower())
+    return STATUS_LABELS[found] if found else key.upper()
 
 
 class Route(str, Enum):
@@ -852,8 +896,9 @@ class CoreSession:
                     self._trace("discuss_queue_full", lane=lane.value,
                                 pending=pending, cap=self._discuss_cap)
                     raise QueueFullError(
-                        f"antrean discuss penuh ({pending}/{self._discuss_cap}); "
-                        "tunggu jawaban atau cancel item antre")
+                        f"discuss queue full ({pending}/"
+                        f"{self._discuss_cap}); wait for a reply or "
+                        "cancel a queued item")
                 item = self._new_item(lane, "discuss_msg", text, idempotency_key)
             else:
                 item = self._new_item(lane, "build_cmd", text, idempotency_key)
@@ -1260,21 +1305,54 @@ _ANSI = {"reset": "\x1b[0m", "bold": "\x1b[1m", "dim": "\x1b[2m",
          "green": "\x1b[32m", "yellow": "\x1b[33m", "red": "\x1b[31m",
          "cyan": "\x1b[36m",
          "accent": "\x1b[38;2;255;122;26m"}  # GUI --accent #ff7a1a
-_CHIP_COLOR = {"DISKUSI": "cyan", "ANTRE": "yellow", "DISETUJUI": "green",
-               "DIJALANKAN": "green", "SELESAI": "dim", "DITOLAK": "red",
-               "DIBATALKAN": "red"}
+_CHIP_COLOR = {"DISCUSS": "cyan", "QUEUED": "yellow",
+               "APPROVED": "green", "RUNNING": "green",
+               "DONE": "dim", "REJECTED": "red",
+               "CANCELLED": "red"}
+
+
+def _clip(text: str, width: int) -> str:
+    """Potong ke width dengan penanda ellipsis, bukan memotong
+    diam-diam di tengah nilai sampai terbaca sebagai data utuh."""
+    if len(text) <= width:
+        return text
+    return text[:max(1, width - 1)].rstrip() + "…"
+
+
+def _wrap_fields(fields: list[str], width: int) -> list[str]:
+    """Susun field header per baris utuh; field yang lebih panjang
+    dari width di-clip berellipsis, field lain pindah baris."""
+    lines: list[str] = []
+    current = ""
+    for field in fields:
+        field = _clip(field, width)
+        candidate = f"{current}  {field}" if current else field
+        if len(candidate) <= width:
+            current = candidate
+        else:
+            if current:
+                lines.append(current)
+            current = field
+    if current:
+        lines.append(current)
+    return lines or [""]
 
 
 def render_tui(state: Mapping[str, Any], width: int = 80,
                height: int = 24, ansi: bool = True) -> str:
     """Render state core jadi layar TUI ANSI stdlib. Murni fungsi dari
-    state() yang sama dengan web; resize aman lewat width/height, baris
-    dipotong ke width, tanpa animasi."""
+    state() yang sama dengan web; resize aman lewat width/height.
+
+    Kejujuran surface: footer hanya menjanjikan tombol yang benar-
+    benar ditangani loop input CLI (Enter, /build, q); tidak ada
+    klaim Ctrl+Enter karena loop baris tidak bisa membedakannya.
+    Prompt tidak digambar di sini, loop CLI pemilik satu-satunya
+    prompt. ansi=False (stdout bukan tty) = nol kode escape."""
     width = max(20, int(width))
     height = max(6, int(height))
 
     def paint(text: str, *styles: str) -> str:
-        text = strip_terminal(text)[:width]
+        text = _clip(strip_terminal(text), width)
         if not ansi or not styles:
             return text
         return "".join(_ANSI[s] for s in styles) + text + _ANSI["reset"]
@@ -1286,63 +1364,82 @@ def render_tui(state: Mapping[str, Any], width: int = 80,
     if model in (None, "", "None"):
         model = (
         "belum dipilih" if id_lang else "not selected")
-    header = (f"MotherShip  model={model}  "
-              f"effort={state.get('effort', '-')}  "
-              f"mode={state.get('mode', '-')}  scope={scope}  "
-              f"seq={state.get('seq', 0)}")
-    lines = [paint(header, "bold", "accent"),
-             paint("fleet: MotherShip captain · Drone one-shot · "
-                   "Wingman lane (design)", "dim")]
+    mode = str(state.get("mode") or Mode.HYBRID.value)
+    title = "MotherShip"
+    if state.get("version"):
+        title = f"MotherShip v{state['version']}"
+    head = [paint(line, "bold", "accent") for line in _wrap_fields(
+        [title, f"model={model}",
+         f"effort={state.get('effort', '-')}", f"mode={mode}",
+         f"scope={scope}", f"seq={state.get('seq', 0)}"], width)]
+    head.append(paint("fleet: MotherShip captain · Drone one-shot · "
+                      "Wingman lane (design)", "dim"))
     if state.get("cancelled"):
-        lines.append(paint(
+        head.append(paint(
             "STOP: sesi dibatalkan, aksi berikutnya berhenti"
             if id_lang else
             "STOP: session cancelled, next actions halted",
                            "bold", "red"))
     browser = state.get("browser") or {}
-    lines.append(paint(
+    head.append(paint(
         "browser: " + (
             ("tersedia" if id_lang else "available")
             if browser.get("available") else
             ("tidak tersedia (provider belum terpasang)"
              if id_lang else
              "unavailable (provider not installed)")), "dim"))
-    lines.append(paint("-" * min(width, 72), "dim"))
+    head.append(paint("-" * min(width, 72), "dim"))
 
+    body: list[str] = []
     items = list(state.get("items") or [])
-    body_budget = max(1, height - 8)
-    for item in items[-body_budget:]:
-        chip = str(item.get("chip", "?"))
-        if not id_lang:
-            chip = {"DISKUSI": "DISCUSS", "ANTRE": "QUEUED",
-                    "DISETUJUI": "APPROVED",
-                    "DIJALANKAN": "RUNNING",
-                    "SELESAI": "DONE", "DITOLAK": "REJECTED",
-                    "DIBATALKAN": "CANCELLED"}.get(chip, chip)
+    queued = 0
+    for item in items:
+        chip = status_label(item.get("chip") or item.get("status")
+                            or "?")
+        if chip == STATUS_LABELS[ItemStatus.ANTRE]:
+            queued += 1
         lane = str(item.get("lane", "?"))
-        badge = "Discuss" if lane == "discuss" else "Direct"
+        badge = "Discuss" if lane == "discuss" else "Build"
         text = redact_text(str(item.get("text", ""))).replace("\n", " ")
-        lines.append(paint(f"[{chip}] ({badge}) {text}",
-                           _CHIP_COLOR.get(chip, "dim")))
+        body.append(paint(f"[{chip}] ({badge}) {text}",
+                          _CHIP_COLOR.get(chip, "dim")))
         if item.get("reply"):
             reply = redact_text(str(item["reply"])).replace("\n", " ")
-            lines.append(paint(f"  -> {reply}", "dim"))
+            body.append(paint(f"  -> {reply}", "dim"))
+    if queued:
+        body.append(paint(
+            f"QUEUED: {queued} item belum berjalan "
+            "(menunggu jawaban/approval)" if id_lang else
+            f"QUEUED: {queued} item(s) not running "
+            "(waiting for reply/approval)", "yellow"))
 
     pending = list(state.get("approval_pending") or [])
     if pending:
-        lines.append(paint(f"Approval pending: {len(pending)}", "bold",
-                           "yellow"))
+        body.append(paint(f"Approval pending: {len(pending)}", "bold",
+                          "yellow"))
         for approval in pending[:3]:
             summary = redact_text(str(approval.get("summary", "")))
-            lines.append(paint(
+            body.append(paint(
                 f"  ? {approval.get('kind', '')}: {summary} "
                 f"[{approval.get('approval_id', '')}]", "yellow"))
 
-    lines.append(paint("-" * min(width, 72), "dim"))
-    lines.append(paint("> ", "bold"))
-    lines.append(paint(
-        "Enter: Diskusi · Ctrl+Enter: Direct ke Build "
-        "(approval) · q/Ctrl+C: Keluar" if id_lang else
-        "Enter: Discuss · Ctrl+Enter: Direct to Build "
-        "(approval) · q/Ctrl+C: Quit", "dim"))
-    return "\n".join(lines[:height])
+    if mode == Mode.BUILD.value:
+        footer = ("Enter: Direct ke Build (approval) · q: Keluar"
+                  if id_lang else
+                  "Enter: Direct to Build (approval) · q: Quit")
+    elif mode in (Mode.PLAN.value, Mode.DISCUSS.value):
+        footer = ("Enter: Diskusi (read-only) · q: Keluar"
+                  if id_lang else
+                  "Enter: Discuss (read-only) · q: Quit")
+    else:
+        footer = ("Enter: Diskusi · /build <teks>: Direct ke Build "
+                  "(approval) · q: Keluar" if id_lang else
+                  "Enter: Discuss · /build <text>: Direct to Build "
+                  "(approval) · q: Quit")
+    foot = [paint("-" * min(width, 72), "dim"),
+            paint(footer, "dim")]
+    # Footer selalu terlihat: body yang dipangkas, bukan footer.
+    budget = max(0, height - len(head) - len(foot))
+    if len(body) > budget:
+        body = body[len(body) - budget:] if budget else []
+    return "\n".join(head + body + foot) + "\n"

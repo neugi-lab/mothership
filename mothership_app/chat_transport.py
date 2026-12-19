@@ -71,6 +71,7 @@ import urllib.error
 import urllib.request
 import uuid
 
+from mothership_core_session import MODE_VALUES
 from mothership_snap import reflexes as snap_reflexes
 
 HOST = "api.subq.ai"
@@ -95,7 +96,8 @@ COMPOSER_MODELS = ("", MODEL)
 COMPOSER_EFFORTS = ("default", "low", "high", "max")
 EFFORT_MAX_TOKENS = {"low": 256, "default": MAX_OUTPUT_TOKENS,
                      "high": 2048, "max": 4096}
-COMPOSER_MODES = ("hybrid", "plan", "build", "discuss")
+# One mode list: core enum is the single source (CLI/TUI/app).
+COMPOSER_MODES = MODE_VALUES
 MAX_ATTACHMENTS = 5
 MAX_ATTACHMENT_CHARS = 16000
 MAX_ATTACHMENTS_TOTAL_CHARS = 32000

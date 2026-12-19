@@ -24,7 +24,7 @@
   <h1 class="sr-only">NeuGI MotherShip</h1>
   <div class="hdr-meta">
     <span class="hdr-state" id="hdr-state" role="status">Preview</span>
-    <span class="hdr-version" id="hdr-version">v0.10.0</span>
+    <span class="hdr-version" id="hdr-version">v0.10.1</span>
   </div>
   <div class="header-actions">
     <button type="button" class="hdr-icon-btn" id="about-open"
@@ -50,7 +50,7 @@
       </button>
     </div>
     <p class="about-tagline">A proof-carrying mothership powered by
-    SubQ Savant + Snap reflex · <span id="about-version">v0.10.0</span></p>
+    SubQ Savant + Snap reflex · <span id="about-version">v0.10.1</span></p>
     <div class="status-line" id="status-line">
       <p class="about-status"><span class="status-dot" aria-hidden="true"></span><span id="demo-badge">Not connected, nothing here is stored, connected, or sent.</span></p>
       <p id="demo-detail">Opened as a file this page is a labelled preview. Run
@@ -188,18 +188,25 @@
     <div class="composer-shell">
     <div class="row composer-attachments" id="composer-attachments" aria-live="polite"></div>
     <form class="composer" id="composer">
-      <label class="btn icon-btn ghost-btn" tabindex="0" role="button" aria-label="Attach text files" data-tip="Attach text files (max 5, sent as fenced data; PDF/image attach is not wired, raw pixels bypass the text redactor so secret screenshots need transcript+redaction or explicit approval)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12.5l-8.2 8.2a5 5 0 0 1-7-7L13 5.5a3.3 3.3 0 0 1 4.7 4.7l-8.2 8.2a1.7 1.7 0 0 1-2.4-2.4l7.4-7.4"/></svg><span class="sr-only">Attach</span><input id="composer-attach" type="file" multiple hidden accept="text/*,.md,.py,.js,.json,.csv,.log,.txt"></label>
-      <input id="composer-text" type="text" autocomplete="off"
-             placeholder="Type a message…" aria-label="Message">
+      <button type="button" class="icon-btn ghost-btn" id="composer-attach-btn" aria-label="Attach text files" aria-describedby="composer-attach-hint" data-tip="Attach text files (max 5)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12.5l-8.2 8.2a5 5 0 0 1-7-7L13 5.5a3.3 3.3 0 0 1 4.7 4.7l-8.2 8.2a1.7 1.7 0 0 1-2.4-2.4l7.4-7.4"/></svg><span class="sr-only">Attach</span></button>
+      <input id="composer-attach" type="file" multiple hidden tabindex="-1" aria-hidden="true" accept="text/*,.md,.py,.js,.json,.csv,.log,.txt">
+      <span class="sr-only" id="composer-attach-hint">Max 5 text files, sent as fenced data. PDF/image attach is not wired: raw pixels bypass the text redactor, so secret screenshots need transcript plus redaction or explicit approval.</span>
+      <textarea id="composer-text" rows="1" autocomplete="off"
+             placeholder="Type a message…" aria-label="Message"
+             aria-describedby="composer-keys-hint"></textarea>
+      <span class="sr-only" id="composer-keys-hint">Enter sends, Ctrl+Enter builds with approval, Shift+Enter adds a new line.</span>
       <span class="voice-pill" id="voice-pill" data-state="off"
         role="status" aria-label="Voice state: off"><span
         class="voice-pill-dot" aria-hidden="true"></span><span
         id="voice-pill-text">Off</span></span>
       <button type="button" class="icon-btn ghost-btn" id="voice-btn"
-              aria-label="Voice note" data-tip="Voice note (tap to talk)"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
-      <button class="primary icon-btn" type="submit" aria-label="Send" data-tip="Send message"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg><span class="sr-only">Send</span></button>
+              aria-label="Voice note" aria-pressed="false" data-tip="Voice note (tap to talk)"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+      <span class="composer-send-slot" id="composer-send-slot">
+        <button class="primary icon-btn" type="submit" id="composer-send" aria-label="Send" aria-disabled="true" data-tip="Type a message first"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 16l4-8h10l4 8-4 3H7z"/><path d="M8.5 15.5L12 10l3.5 5.5"/></svg><span class="sr-only">Send</span></button>
+        <button type="button" class="icon-btn ghost-btn danger" id="composer-stop" aria-label="Stop" data-tip="Stop" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1"/></svg><span class="sr-only">Stop</span></button>
+      </span>
     </form>
-    <div class="composer-controls" id="composer-controls"><select class="ctl-select ctl-model" id="composer-model" aria-label="Model" data-tip="Model from connected key"><option value="">Default</option></select><select class="ctl-select" id="composer-effort" aria-label="Effort" data-tip="Thinking budget"><option>default</option><option>low</option><option>high</option><option>max</option></select><select class="ctl-select" id="composer-mode" aria-label="Mode" data-tip="Enter discuss, Ctrl+Enter build with approval"><option>hybrid</option><option>plan</option><option>build</option><option>discuss</option></select><span class="ctl-spacer"></span><span class="ctl-lane" id="composer-lane">HYBRID</span><button type="button" class="icon-btn ghost-btn danger" id="composer-stop" aria-label="Stop" data-tip="Stop the streaming reply" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1"/></svg><span class="sr-only">Stop</span></button></div>
+    <div class="composer-controls" id="composer-controls"><select class="ctl-select ctl-model" id="composer-model" aria-label="Model" data-tip="Model from connected key"><option value="">Default</option></select><select class="ctl-select" id="composer-effort" aria-label="Effort" data-tip="Thinking budget"><option>default</option><option>low</option><option>high</option><option>max</option></select><select class="ctl-select" id="composer-mode" aria-label="Mode" data-tip="Enter discuss, Ctrl+Enter build with approval"><option>hybrid</option><option>plan</option><option>build</option><option>discuss</option></select><span class="ctl-spacer"></span><span class="ctl-lane" id="composer-lane">HYBRID</span></div>
     </div>
     <p class="hint sr-only" id="chat-hint">Preview: replies here are
     local previews and nothing is sent. Connect the local app and
@@ -239,7 +246,7 @@
         placeholder="Task for a Drone, or pick a Wingman below">
       <button type="submit" class="icon-btn" aria-label="Run Drone" data-tip="Run Drone (one-shot background task)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg><span class="sr-only">Run Drone</span></button>
       <button type="button" class="icon-btn danger" id="fleet-stop" aria-label="Global stop" data-tip="Global stop: halt Drone and Wingman lanes"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1"/></svg><span class="sr-only">Global stop</span></button>
-      <button type="button" class="icon-btn " id="fleet-resume" aria-label="Resume" data-tip="Resume fleet lanes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12a7 7 0 1 1 2 4.9M5 12V7m0 5h5"/></svg><span class="sr-only">Resume</span></button>
+      <button type="button" class="icon-btn " id="fleet-resume" aria-label="Resume" data-tip="Resume fleet lanes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg><span class="sr-only">Resume</span></button>
     </form>
     <div id="fleet-list" aria-live="polite"></div>
     <div id="fleet-tasks" aria-live="polite"></div>
@@ -680,7 +687,7 @@ Commands: help · status · roles · clear
 </section>
 </main>
 
-<div class="toast" id="toast" role="status" aria-live="polite"><span id="toast-text"></span><button id="toast-close" aria-label="Dismiss message"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+<div class="toast" id="toast" role="status" aria-live="polite"><span id="toast-text"></span><button id="toast-close" aria-label="Dismiss message" data-tip="Dismiss"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
 
 <nav class="thumb" id="thumb" aria-label="App sections">
   <button type="button" class="sidebar-toggle" id="sidebar-toggle"

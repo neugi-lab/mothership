@@ -428,10 +428,10 @@ class RegistryTest(unittest.TestCase):
         with mock.patch.object(mcp_registry.os, "name", "nt"):
             argv = split_command(
                 r'"C:\Program Files\python.exe" '
-                r'C:\Users\me\server.py')
+                r'C:\srv\me\server.py')
         self.assertEqual(
             argv, [r"C:\Program Files\python.exe",
-                   r"C:\Users\me\server.py"])
+                   r"C:\srv\me\server.py"])
 
 
 class HttpApiTest(unittest.TestCase):

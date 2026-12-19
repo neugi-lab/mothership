@@ -5,7 +5,7 @@
 <link rel="apple-touch-icon" href="neugi-mothership-icon-180.png">
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#f97002">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-T2WVEy8bq6PtTlB1LLOuJZAmrBBgWMOYeLV8fJS1yYs='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-38/MlMUxmJ6gQKw5h7tk/K9iCa2Koj/oR/ptgWl3Ldc='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="description" content="NeuGI MotherShip workspace editor: confined local files, allowlisted terminal, Python LSP, breakpoint snapshots. Loopback web workspace, not a native IDE.">
 <title>NeuGI MotherShip, Editor</title><link rel="stylesheet" href="theme.css">
@@ -14,7 +14,7 @@
 <style>
 :root{--bg:#121110;--panel:#1a1815;--panel2:#23201b;--panel3:#2b2721;--line:#332f28;--line2:#474138;--text:#f3efe8;--muted:#c0b6a6;--faint:#9c9282;--ok:#43d69a;--warn:#ffb454;--bad:#ff7a7a;--blue:#9db8a6;--accent:#ff7a1a;--on-accent:#141005;--side-w:228px;--panel-w:300px;--term-h:168px;--grip1:6px;--grip2:6px;--font:"Space Grotesk","Helvetica Neue",Arial,sans-serif;--mono:ui-monospace,SFMono-Regular,Consolas,monospace;--serif:var(--font-display)}
 *{box-sizing:border-box}html{color-scheme:dark;overflow-x:clip}
-body{margin:0;height:100dvh;overflow:hidden;overflow-x:clip;display:grid;grid-template-rows:auto minmax(0,1fr) auto;background:var(--bg);color:var(--text);font:13px/1.45 var(--font)}
+body{margin:0;height:100dvh;overflow:hidden;overflow-x:clip;display:grid;grid-template-rows:auto minmax(0,1fr) auto;background:var(--bg);color:var(--text);font:.94rem/1.45 var(--font)}
 button,input,textarea{font:inherit;color:inherit}button{cursor:pointer;background:none;border:0}
 button:focus-visible,input:focus-visible,textarea:focus-visible,a:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .skip{position:absolute;left:-9999px}.skip:focus{left:8px;top:8px;z-index:99;background:var(--accent);color:var(--on-accent);padding:6px 10px}
@@ -118,7 +118,6 @@ body.term-hidden .term,body.term-hidden #grip-term{display:none}
 .statusbar button{color:var(--muted);padding:2px 4px;min-height:26px}
 .statusbar button:hover{color:var(--accent)}
 #ws-status{color:var(--muted)}
-#tooltip{position:fixed;z-index:80;max-width:min(300px,90vw);background:var(--panel2);color:var(--text);border:1px solid var(--line2);border-left:3px solid var(--accent);border-radius:6px;padding:7px 10px;font-size:12.5px;line-height:1.45;pointer-events:none;display:none;white-space:pre-wrap;word-break:break-word}
 .overlay{position:fixed;inset:0;z-index:70;background:rgba(10,9,8,.72);display:none;align-items:flex-start;justify-content:center;padding:8dvh 14px 14px}
 .overlay.open{display:flex}
 .modal{width:min(560px,100%);max-height:82dvh;overflow:auto;background:var(--panel);border:1px solid var(--line2);border-radius:8px;padding:18px 20px}
@@ -310,16 +309,16 @@ button:disabled:active{transform:none}
 </style></head><body>
 <a class="skip" href="#code">Skip to editor</a>
 <header class="top">
- <div class="brand"><img class="header-logo" src="assets/mothership-header-64.png" srcset="assets/mothership-header-64.png 521w, assets/mothership-header-96.png 781w" sizes="(max-width:759px) 225px, 260px" alt="MotherShip" width="521" height="64" decoding="async"><span>workspace</span> <span class="stage">editor stage</span></div>
- <span class="pill" id="conn-pill" data-tip="Loopback only. The token printed by neugi-mothership app is the human-act evidence for this surface."><span class="dot warn"></span><span id="conn-text">Not connected</span></span>
+ <div class="brand"><img class="header-logo" src="assets/mothership-header-64.png" srcset="assets/mothership-header-64.png 521w, assets/mothership-header-96.png 781w" sizes="(max-width:759px) 225px, 260px" alt="MotherShip" width="521" height="64" decoding="async"><span>Workspace IDE</span> <span class="pill ms-version">v0.10.1</span></div>
+ <span class="pill" id="conn-pill" data-tip="Loopback only; token is the human-act evidence"><span class="dot warn"></span><span id="conn-text">Not connected</span></span>
  <div class="mode-switch" role="group" aria-label="Workspace mode">
   <button data-mode-btn="developer" aria-pressed="true" aria-label="Cruiser mode" data-tip="Cruiser · Daily driver. Code, files, and terminal, nothing in the way."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5"/></svg>Cruiser</button>
   <button data-mode-btn="vibe" aria-pressed="false" aria-label="Frigate mode" data-tip="Frigate · Prompt to preview. Describe it, see it, iterate."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9.5l5 2.5-5 2.5z"/></svg>Frigate</button>
-  <button data-mode-btn="agentic" aria-pressed="false" aria-label="MotherShip mode" data-tip="MotherShip · Full organism. Giant-context audit, evidence, and approvals."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M20.5 9.5A9 9 0 1 0 21 14"/><circle cx="20.8" cy="7.5" r="1.6"/></svg>MotherShip</button>
+  <button data-mode-btn="agentic" aria-pressed="false" aria-label="MotherShip mode" data-tip="MotherShip · Full organism. Giant-context audit, evidence, and approvals."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l4 8-4-2.4L8 11z"/><path d="M12 8.6V21"/><path d="M4.5 10l3 6-3-1.8L2 16z"/><path d="M19.5 10l3 6-3-1.8L17 16z"/><path d="M4.5 14.2V20M19.5 14.2V20"/></svg>MotherShip</button>
  </div>
- <span class="pill" id="root-pill" data-tip="Files are confined to this root. Secret-shaped files and symlink escapes are refused.">no workspace open</span>
+ <span class="pill" id="root-pill" data-tip="Files confined to this root; secrets refused">no workspace open</span>
  <div class="sp"></div>
- <details class="surfaces-menu"><summary data-tip="MotherShip surfaces">Surfaces</summary><nav class="surfaces" aria-label="MotherShip surfaces"><a href="index.html" target="_top">Overview</a><a href="app.html" target="_top">App</a><a href="feed.html" target="_top">Feed</a><a href="editor.html" target="_top" aria-current="page">Workspace IDE</a><a href="workspace.html" target="_top">Recorded workspace</a><a href="inspector.html" target="_top">Evidence inspector</a><a href="memory.html" target="_top">Memory</a><a href="meter.html" target="_top">Meter</a><a href="v050.html" target="_top">Measured leaps</a></nav></details>
+ <details class="surfaces-menu"><summary data-tip="Go to another MotherShip section">Sections</summary><nav class="surfaces" aria-label="MotherShip surfaces"><a href="index.html" target="_top">Overview</a><a href="app.html" target="_top">App</a><a href="feed.html" target="_top">Feed</a><a href="editor.html" target="_top" aria-current="page">Workspace IDE</a><a href="workspace.html" target="_top">Recorded workspace</a><a href="inspector.html" target="_top">Evidence inspector</a><a href="memory.html" target="_top">Memory</a><a href="meter.html" target="_top">Meter</a><a href="v050.html" target="_top">Measured leaps</a></nav></details>
  <button class="btn" id="palette-btn" aria-label="Palette" data-tip="Command palette: open files and run editor commands. Ctrl+P"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 6l5 6-5 6M12.5 18H19"/></svg>Palette <kbd>Ctrl+P</kbd></button>
  <button class="btn primary" id="connect-btn" data-tip="Paste the local token printed when the app started.">Connect</button>
 </header>
@@ -333,7 +332,7 @@ button:disabled:active{transform:none}
  </nav>
  <aside class="side" id="side" aria-label="Explorer">
   <h2 class="head" id="side-head">Explorer <span class="sub" id="side-root"></span>
-   <button class="head-btn" id="refresh-tree" data-tip="Reload the file tree from disk." aria-label="Reload file tree"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 3v4h-4"/></svg></button></h2>
+   <button class="head-btn" id="refresh-tree" data-tip="Reload the file tree from disk." aria-label="Reload file tree"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg></button></h2>
   <div class="searchrow"><input id="file-search" type="text" autocomplete="off" spellcheck="false" placeholder="Search files (Ctrl+Shift+F)" aria-label="Search files" data-tip="Filter the confined tree. Enter opens the first match."></div>
   <div class="tree" id="tree" role="tree"></div>
   <div class="tasks" id="tasks-box" data-modes="developer">
@@ -360,7 +359,7 @@ button:disabled:active{transform:none}
   </div>
   <div class="grip" id="grip-term" tabindex="0" role="separator" aria-label="Resize terminal" data-tip="Drag to resize the terminal."></div>
   <section class="term" id="term" aria-label="Terminal">
-   <div class="head"><strong>Terminal</strong><span data-tip="pwd, ls, wc, head, tail, read-only git run directly. python3 runs need approval. No shell, no pipes.">allowlist + approval, no shell</span>
+   <div class="head"><strong>Terminal</strong><span data-tip="Read-only commands direct; python3 needs approval">allowlist + approval, no shell</span>
     <button class="head-btn" id="term-clear" data-tip="Clear terminal output." aria-label="Clear terminal"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h16M9 7V4h6v3m-8 0 1 13h8l1-13"/></svg></button></div>
    <pre id="term-out" aria-live="polite"></pre>
    <div class="inrow"><span class="prompt" id="term-prompt">workspace $</span>
@@ -379,12 +378,12 @@ button:disabled:active{transform:none}
    <div class="note" style="border-top:0">Click a line number to set a breakpoint, then launch. With no breakpoint, launch stops on entry so stepping works right away.</div>
    <div class="dap-controls" role="group" aria-label="Debugger controls">
     <button type="button" data-dap="launch" data-tip="Launch the open Python file under the DAP debugger. Needs approval."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4l14 8-14 8z"/></svg>Launch</button>
-    <button type="button" data-dap="continue" disabled data-tip="Continue: run until the next breakpoint or exit (DAP continue)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4l10 8-10 8zM18 4v16"/></svg>Continue</button>
-    <button type="button" data-dap="next" disabled data-tip="Next: step over the current line (DAP next)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6a8 8 0 0 1 13.5-2.5L20 6M20 6V2M20 6h-4M12 12v8M8.5 16.5L12 20l3.5-3.5"/></svg>Next</button>
-    <button type="button" data-dap="stepIn" disabled data-tip="Step in: enter the call on the current line (DAP stepIn)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v10M8 9.5L12 13l4-3.5M5 17h14v4H5z"/></svg>Step in</button>
-    <button type="button" data-dap="stepOut" disabled data-tip="Step out: run until the current function returns (DAP stepOut)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 13V3M8 6.5L12 3l4 3.5M5 17h14v4H5z"/></svg>Step out</button>
-    <button type="button" data-dap="pause" disabled data-tip="Pause the running debuggee (DAP pause)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M8 4v16M16 4v16"/></svg>Pause</button>
-    <button type="button" data-dap="disconnect" disabled data-tip="Disconnect and end the debug session (DAP disconnect)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>Stop</button>
+    <button type="button" data-dap="continue" aria-disabled="true" data-tip="Continue: run until the next breakpoint or exit (DAP continue)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4l10 8-10 8zM18 4v16"/></svg>Continue</button>
+    <button type="button" data-dap="next" aria-disabled="true" data-tip="Next: step over the current line (DAP next)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6a8 8 0 0 1 13.5-2.5L20 6M20 6V2M20 6h-4M12 12v8M8.5 16.5L12 20l3.5-3.5"/></svg>Next</button>
+    <button type="button" data-dap="stepIn" aria-disabled="true" data-tip="Step in: enter the call on the current line (DAP stepIn)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v10M8 9.5L12 13l4-3.5M5 17h14v4H5z"/></svg>Step in</button>
+    <button type="button" data-dap="stepOut" aria-disabled="true" data-tip="Step out: run until the current function returns (DAP stepOut)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 13V3M8 6.5L12 3l4 3.5M5 17h14v4H5z"/></svg>Step out</button>
+    <button type="button" data-dap="pause" aria-disabled="true" data-tip="Pause the running debuggee (DAP pause)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M8 4v16M16 4v16"/></svg>Pause</button>
+    <button type="button" data-dap="disconnect" aria-disabled="true" data-tip="Disconnect and end the debug session (DAP disconnect)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>Stop</button>
    </div>
    <div id="debug-backend-status" aria-live="polite">Debugger backend status not loaded yet; connect to ask the server.</div>
    <div style="padding:0 10px 10px"><button class="btn" id="debug-status-refresh" data-tip="Ask the server for debugger backend status (GET /api/ws/debug/status).">Refresh debugger status</button></div>
@@ -394,16 +393,16 @@ button:disabled:active{transform:none}
    <div style="padding:0 10px 10px"><button class="btn" id="debug-run" data-tip="Run the open Python file once, capturing locals at your breakpoints. Needs approval.">Run breakpoint snapshot</button></div>
    <div id="debug-hits"></div></section>
   <section data-modes="agentic"><h2 class="head">Sources <span class="sub">keyless, cited, untrusted</span></h2>
-   <div class="searchrow"><input id="research-q" type="text" autocomplete="off" placeholder="Ask a research question, then Enter" aria-label="Research question" data-tip="Explicit query only. Public keyless APIs, no key, results are untrusted data with citations."></div>
+   <div class="searchrow"><input id="research-q" type="text" autocomplete="off" placeholder="Ask a research question, then Enter" aria-label="Research question" data-tip="Explicit query only; results are untrusted, cited"></div>
    <div style="padding:0 10px 8px"><button class="btn primary" id="research-go" data-tip="Search public keyless APIs. Provider failures are shown, never hidden.">Search sources</button></div>
    <div id="research-out"><div class="org-row">No search yet. Sources land here with citations you can copy.</div></div></section>
   <section data-modes="vibe"><h2 class="head">Frigate prompt <span class="sub">iterate with preview</span></h2>
    <div style="padding:0 10px 8px">
-    <textarea class="vibe-prompt" id="vibe-prompt" placeholder="Describe the change. Frigate keeps the preview beside this prompt." aria-label="Frigate prompt" data-tip="Iterate records the prompt locally and refreshes the live preview. Request agent run creates a single-use approval card on this machine; approving runs one capped Savant call on your own SubQ key from the vault if connected, else no model is called and setup steps are shown."></textarea>
+    <textarea class="vibe-prompt" id="vibe-prompt" placeholder="Describe the change. Frigate keeps the preview beside this prompt." aria-label="Frigate prompt" data-tip="Iterate: local preview. Agent run: approval card"></textarea>
     <div style="display:flex;gap:6px;margin-top:7px;flex-wrap:wrap">
      <button class="btn primary" id="vibe-iterate" data-tip="Record this prompt as an iteration and refresh the live preview from the editor buffer.">Iterate</button>
      <button class="btn" id="vibe-copy" data-tip="Copy prompt plus open-file context for an agent run elsewhere.">Copy with context</button>
-     <button class="btn" id="vibe-agent" data-tip="Create a single-use approval card for an agent run with this prompt. Approving runs one capped Savant call (max 1024 output tokens) on your own SubQ key; token usage is shown. Needs the local token connection and the SubQ connector enabled in Settings.">Request agent run</button>
+     <button class="btn" id="vibe-agent" data-tip="Request agent run via approval card">Request agent run</button>
     </div>
     <div id="vibe-agent-status" aria-live="polite"></div>
     <p class="note" style="border-top:0;padding:8px 0 0">Agent runs: approving the single-use card runs one capped Savant call on your own SubQ key from the vault (BYOK, Settings: SubQ Savant + Snap, spending scope). Without a connected key no model is called and the setup steps are shown. The answer is text to review; no file is edited for you. The preview below is live from your buffer, sandboxed: scripts, forms and network are blocked.</p>
@@ -414,7 +413,7 @@ button:disabled:active{transform:none}
    <h2 class="head">Iterations <span class="sub">saved on this device</span></h2>
    <div id="vibe-iters"><div class="org-row">No iterations yet.</div></div></section>
   <section data-modes="agentic"><h2 class="head">Organism <span class="sub">agents, live state</span>
-   <button class="head-btn" id="org-refresh" data-tip="Reload organism state: roles, evidence, approvals, ledger." aria-label="Reload organism state"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 3v4h-4"/></svg></button></h2>
+   <button class="head-btn" id="org-refresh" data-tip="Reload organism state" aria-label="Reload organism state"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg></button></h2>
    <div id="org-roles"><div class="org-row">Connect to load agent state.</div></div></section>
   <section data-modes="agentic"><h2 class="head">Approvals <span class="sub">single-use cards</span></h2>
    <div id="org-approvals"><div class="org-row">No pending approvals.</div></div></section>
@@ -432,11 +431,10 @@ button:disabled:active{transform:none}
  <div class="keys">
   <button id="save-btn" data-tip="Save the open file. Refused if it changed on disk since opening.">Save <kbd>Ctrl+S</kbd></button>
   <button id="complete-btn" data-tip="Completion from the Python LSP: keywords, builtins, file symbols.">Complete <kbd>Ctrl+Space</kbd></button>
-  <button id="define-btn" data-tip="Jump to the definition of the name at the cursor, across files inside this folder. Alt+click does the same.">Define <kbd>Alt+click</kbd></button>
+  <button id="define-btn" data-tip="Jump to definition (Alt+click too)">Define <kbd>Alt+click</kbd></button>
  </div>
 </footer>
 <div id="mode-scan" aria-hidden="true"></div>
-<div id="tooltip" role="tooltip"></div>
 <div class="overlay" id="overlay"><div class="modal" id="modal" role="dialog" aria-modal="true"></div></div>
 <div id="toast" role="status"></div>
 <div id="probe" hidden></div>
@@ -478,43 +476,6 @@ function approvalModal(title,argv,reason,note,onApprove,onReject){
  $("ap-yes").onclick=()=>{closeModal();onApprove();};
  $("ap-no").onclick=()=>{closeModal();if(onReject)onReject();};
 }
-/* ---------- tooltip ---------- */
-const tip=$("tooltip");
-let tipTimer=null,tipFor=null,tipWarmUntil=0;
-function hideTip(){clearTimeout(tipTimer);
- if(tipFor)tipWarmUntil=Date.now()+800;
- tip.style.display="none";tipFor=null;}
-function showTip(el,instant){
- const text=el.getAttribute("data-tip");if(!text)return;
- tip.textContent=text;tip.style.display="block";
- const r=el.getBoundingClientRect();
- const x=Math.max(8,Math.min(r.left,
-  innerWidth-tip.offsetWidth-12));
- const below=r.bottom+8+tip.offsetHeight<=innerHeight-8;
- const y=below?r.bottom+8:
-  Math.max(8,r.top-tip.offsetHeight-8);
- tip.style.left=x+"px";tip.style.top=y+"px";
- const ox=Math.max(0,Math.min(tip.offsetWidth,
-  r.left+r.width/2-x));
- tip.style.transformOrigin=ox+"px "+(below?"0":"100%");
- tipFor=el;tipWarmUntil=Date.now()+800;
- if(!instant&&!matchMedia(
-   "(prefers-reduced-motion: reduce)").matches)
-  tip.animate([{transform:"scale(.97)",opacity:0},
-   {transform:"scale(1)",opacity:1}],
-   {duration:150,easing:"ease-out"});}
-function queueTip(el){
- if(!el||el===tipFor)return;
- const warm=Date.now()<tipWarmUntil;hideTip();
- tipTimer=setTimeout(()=>showTip(el,warm),warm?0:350);}
-document.addEventListener("mouseover",e=>{
- queueTip(e.target.closest?e.target.closest("[data-tip]"):null);});
-document.addEventListener("mouseout",e=>{
- if(e.target.closest&&e.target.closest("[data-tip]"))hideTip();});
-document.addEventListener("focusin",e=>{
- queueTip(e.target.closest?e.target.closest("[data-tip]"):null);});
-document.addEventListener("focusout",hideTip);
-addEventListener("scroll",hideTip,true);
 /* ---------- connect ---------- */
 function setConn(ok,label){
  connected=ok;
@@ -609,8 +570,8 @@ function renderTabs(){
   el.setAttribute("data-tip",t.path+(t.dirty?" (unsaved)":"")+". Drag to reorder.");
   el.innerHTML=esc(t.path.split("/").pop())+
    (t.dirty?"<span class='dirty'>●</span>":"")+
-   "<button class='x' aria-label='Close "+esc(t.path)+"'>×</button>";
-  el.onclick=e=>{if(e.target.classList.contains("x"))closeTab(i);else activate(i);};
+   "<button class='x' aria-label='Close "+esc(t.path)+"' data-tip='Close tab'><svg viewBox='0 0 24 24' width='12' height='12' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' aria-hidden='true'><path d='M6 6l12 12M18 6L6 18'/></svg></button>";
+  el.onclick=e=>{if(e.target.closest&&e.target.closest(".x"))closeTab(i);else activate(i);};
   el.addEventListener("dragstart",ev=>{ev.dataTransfer.setData("text/x-tab",String(i));});
   el.addEventListener("dragover",ev=>{ev.preventDefault();el.classList.add("drag-over");});
   el.addEventListener("dragleave",()=>el.classList.remove("drag-over"));
@@ -965,13 +926,16 @@ function dapSetState(state,msg){
  if(msg)$("dap-status").textContent=msg;
  document.querySelectorAll("[data-dap]").forEach(b=>{
   const c=b.dataset.dap;
-  b.disabled=c==="launch"
+  const off=c==="launch"
    ?!(state==="idle"||state==="terminated")
    :c==="pause"?state!=="running"
    :c==="disconnect"
     ?!(state==="running"||state==="stopped"||
       state==="launching")
-   :state!=="stopped";});}
+   :state!=="stopped";
+  if(window.MSSetDisabled)MSSetDisabled(b,off,
+   "Unavailable while debugger is "+state);
+  else b.disabled=off;});}
 function dapEvent(m){
  if(!m||m.type!=="event")return;
  const body=m.body||{};
@@ -1407,7 +1371,7 @@ function renderTasks(){
   row.className="task"+(t.done?" done":"");
   row.innerHTML="<input type='checkbox' "+(t.done?"checked":"")+">"+
    "<span class='txt'>"+esc(t.text)+"</span>"+
-   "<button class='x' aria-label='Delete task'>×</button>";
+   "<button class='x' aria-label='Delete task' data-tip='Delete task'><svg viewBox='0 0 24 24' width='12' height='12' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' aria-hidden='true'><path d='M6 6l12 12M18 6L6 18'/></svg></button>";
   row.querySelector("input").onchange=ev=>{
    t.done=ev.target.checked;saveTasks();};
   row.querySelector(".x").onclick=ev=>{
@@ -1566,7 +1530,7 @@ function renderAgentCard(){
    ?" · expires in "+left+"s":"")+"</div>"+
   "<div class='meta'>"+esc(agentCard.effect||"")+"</div>";
  let stepsShown=true;try{stepsShown=localStorage.getItem("mothership-steps")!=="hide"}catch(e){}
- html+="<div class='steps-head'><span>Reasoning &amp; steps</span><button type='button' class='head-btn' id='agent-steps-toggle' aria-expanded='"+stepsShown+"' aria-controls='agent-steps' aria-label='"+(stepsShown?"Hide":"Show")+" reasoning and steps' data-tip='Hide or show reasoning and steps. Approval buttons stay visible. Choice is remembered.'><svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round' aria-hidden='true'><path d='M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z'/><circle cx='12' cy='12' r='3'/></svg></button></div><div class='agent-steps' id='agent-steps'"+(stepsShown?"":" hidden")+">";
+ html+="<div class='steps-head'><span>Reasoning &amp; steps</span><button type='button' class='head-btn' id='agent-steps-toggle' aria-expanded='"+stepsShown+"' aria-controls='agent-steps' aria-label='"+(stepsShown?"Hide":"Show")+" reasoning and steps' data-tip='"+(stepsShown?"Hide":"Show")+" reasoning and steps'><svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round' aria-hidden='true'><path d='M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z'/><circle cx='12' cy='12' r='3'/></svg></button></div><div class='agent-steps' id='agent-steps'"+(stepsShown?"":" hidden")+">";
  const ar=agentCard.agent_result;
  if(ar){
   html+="<div class='meta'>result: "+esc(ar.status)+
@@ -1601,7 +1565,7 @@ function renderAgentCard(){
   }catch(e){toast(e.message);}
  };
  const st=$("agent-steps-toggle");
- if(st)st.onclick=()=>{const box2=$("agent-steps");const show=box2.hidden;box2.hidden=!show;st.setAttribute("aria-expanded",String(show));st.setAttribute("aria-label",(show?"Hide":"Show")+" reasoning and steps");try{localStorage.setItem("mothership-steps",show?"show":"hide")}catch(e){}};
+ if(st)st.onclick=()=>{const box2=$("agent-steps");const show=box2.hidden;box2.hidden=!show;st.setAttribute("aria-expanded",String(show));const lbl=(show?"Hide":"Show")+" reasoning and steps";if(window.MSSetLabel)MSSetLabel(st,lbl);else st.setAttribute("aria-label",lbl);try{localStorage.setItem("mothership-steps",show?"show":"hide")}catch(e){}};
  const yes=$("vibe-agent-yes"),no=$("vibe-agent-no");
  if(yes)yes.onclick=()=>resolve("approve");
  if(no)no.onclick=()=>resolve("reject");

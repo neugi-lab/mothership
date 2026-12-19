@@ -13,7 +13,7 @@ class ComposerIcons(unittest.TestCase):
             self.assertIn(f'aria-label="{label}"', self.html) if label!="Attach" else \
                 self.assertIn('aria-label="Attach text files"', self.html)
     def test_icon_buttons_have_tooltips(self):
-        for tip in ("Send message","Save memory for recall",
+        for tip in ("Type a message first","Save memory for recall",
                     "Discuss (executes nothing)",
                     "Create Wingman (persistent lane)"):
             self.assertIn(f'data-tip="{tip}"', self.html)

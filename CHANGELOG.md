@@ -1,5 +1,35 @@
 # Changelog
 
+## v0.10.1
+
+Label stays PARTIAL. Deep recursive audit fix-all: one shell,
+one tooltip, one icon language, honest CLI/TUI. Residual,
+unproven on hardware: physical Windows reaudit, mic and
+speaker ear gate, real Mac and Gatekeeper, SmartScreen and
+code signing, browser Go.
+
+- One tooltip layer on every surface (editor/workspace local
+  layers and CSS pseudo-tooltips removed); every icon has a
+  short mouseover and keyboard-focus tooltip, send/start/stop
+  included. No native title tooltips on controls; locked
+  controls explain themselves via aria-disabled plus tooltip.
+- Fleet icon is a formation, not a saucer; send is a hull with
+  a launch chevron, not a generic arrow. Refresh, close, run
+  and stop each have one path and one meaning.
+- Proof pages share the app header (53px, logo, status,
+  version, About, theme picker in one place), one navigation
+  per context, tagline lives in About, one density and token
+  owner. Embedded proof no longer stacks header in header.
+- Composer: attach is a real keyboard button (Stop no longer
+  opens the file picker), textarea auto-grows, Enter sends,
+  Ctrl+Enter builds with approval, Shift+Enter newline,
+  send and stop share one 38px slot, attachments added while
+  streaming survive, mic label follows state.
+- CLI/TUI/inline: build mode never claims read-only, queued
+  work is labelled not running, one prompt, no ANSI when
+  piped, one status vocabulary, one mode list from the core
+  enum, version from one source, help points at real docs.
+
 ## v0.10.0
 
 Label stays PARTIAL. Residual, unproven on hardware: physical

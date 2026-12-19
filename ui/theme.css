@@ -6,6 +6,20 @@
 :root{
   --theme-accent:#f97002;
   --theme-silver:#d7d8d9;
+  /* One token owner (20 Dec 2026 shell lane): colour fallback
+     (Hull Signal, used before theme.js sets data-theme),
+     density and control tokens live here. styles.css and the
+     page inline blocks no longer redefine them. */
+  --bg:#141311;--panel:#1c1a17;--panel2:#24211d;--panel3:#2d2924;
+  --surface:#1c1a17;--surface2:#24211d;--surface-2:#24211d;
+  --line:#38332c;--line2:#4c463c;--border:#38332c;
+  --text:#f2f0ec;--muted:#c9c6c0;--faint:#a8a49c;
+  --accent:#f97002;--on-accent:#1a0e02;--accent-ink:#1a0e02;
+  --ok:#43d69a;--warn:#ffb454;--bad:#ff7a7a;--radius:10px;
+  --shadow:0 14px 34px rgba(0,0,0,.42);
+  --ctl-h:38px;--ctl-h-sm:32px;--ctl-radius:8px;
+  --icon:19px;--nav-h:40px;--touch-h:42px;
+  --header-h:53px;
 }
 html[data-theme="hull"]{
   color-scheme:dark;
@@ -59,7 +73,6 @@ html[data-theme="monogram"]{
 }
 /* Hardcoded chrome follows the theme tokens. */
 html[data-theme] .top,html[data-theme] .rail{background:var(--panel)}
-html[data-theme] #tooltip{background:var(--panel2)}
 html[data-theme] .line:hover{background:var(--panel2)}
 html[data-theme] .ln{color:var(--faint)}
 html[data-theme] .seg button[aria-pressed="true"]{background:var(--panel3)}
@@ -248,10 +261,110 @@ nav.site-nav a{padding:8px 9px;min-height:38px}
   transition:opacity 130ms ease-out,transform 130ms ease-out}
 .ms-tooltip.on{opacity:1;transform:none}
 .ms-tooltip[hidden]{display:none}
-body.ms-tip-layer [data-tip]::after{display:none!important}
 .header-wordmark{font-family:var(--font-display,"Archivo Black",sans-serif);
   font-size:1.3rem;letter-spacing:.01em;color:var(--text);
   white-space:nowrap}
 .header-wordmark::first-letter{color:var(--accent)}
 @media(prefers-reduced-motion:reduce){
   .ms-tooltip{transition:none}}
+
+/* Shell consistency (20 Dec 2026): one header language on
+   every surface. Proof header mirrors the app header: logo,
+   page name, status pill, version, About, theme picker, one
+   53px row. Tagline lives in About only. One nav per
+   context: the top surfaces nav shows only when no rail is
+   present (embedded proof frame, no-JS); standalone the
+   rail is the nav. Embedded proof drops the duplicated
+   brand row and keeps just the slim nav row. */
+body{font-size:.94rem;line-height:1.45}
+.ms-proof-header{position:relative;box-sizing:border-box;
+  display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;
+  min-height:var(--header-h);padding:7px 14px;
+  border-bottom:1px solid var(--line,var(--border));
+  background:var(--panel,var(--surface))}
+.ms-proof-header .brand{display:flex;align-items:center;gap:10px;
+  min-width:0;flex:none}
+.ms-proof-header .brand img.header-logo{height:32px!important;
+  width:auto;display:block}
+.ms-proof-header .ms-page-name{font-family:var(--font-display);
+  font-size:1.02rem;letter-spacing:-.01em;color:var(--text);
+  white-space:nowrap}
+.ms-proof-header .ms-status{display:inline-flex;align-items:center;
+  min-height:24px;padding:1px 9px;border:1px solid var(--line2,var(--border));
+  border-radius:999px;color:var(--muted);font-size:.74rem;
+  font-weight:650;white-space:nowrap}
+.ms-proof-header .ms-version,.ms-version{
+  font-family:ui-monospace,SFMono-Regular,Menlo,monospace;
+  font-size:.74rem;color:var(--muted);white-space:nowrap}
+.ms-header-actions{display:flex;align-items:center;gap:8px;
+  margin-left:auto;flex:none}
+.ms-header-actions .theme-quick{margin-left:0}
+.ms-about-open{display:inline-flex;align-items:center;
+  justify-content:center;width:var(--ctl-h);height:var(--ctl-h);
+  min-height:var(--ctl-h);padding:0;flex:none;
+  background:transparent;border:1px solid transparent;
+  border-radius:var(--ctl-radius);color:var(--muted);cursor:pointer}
+.ms-about-open:hover{color:var(--text);border-color:var(--line2,var(--border))}
+.ms-about-open:focus-visible{outline:2px solid var(--accent);
+  outline-offset:2px}
+.ms-about-open svg{width:var(--icon);height:var(--icon);fill:none;
+  stroke:currentColor;stroke-width:1.8;stroke-linecap:round;
+  stroke-linejoin:round}
+.ms-about-popover{position:absolute;top:calc(100% + 8px);right:14px;
+  z-index:90;width:min(420px,calc(100vw - 28px));
+  padding:14px 16px;background:var(--panel2,var(--surface2));
+  color:var(--text);border:1px solid var(--line2,var(--border));
+  border-radius:var(--radius);box-shadow:var(--shadow)}
+.ms-about-popover[hidden]{display:none}
+.ms-about-popover h2{font-size:1rem;margin:0 32px 6px 0}
+.ms-about-popover p{margin:0 0 8px;color:var(--muted);
+  font-size:.88rem;line-height:1.55}
+.ms-about-popover .ms-about-tagline{color:var(--text)}
+.ms-about-close{position:absolute;top:8px;right:8px;
+  display:inline-flex;align-items:center;justify-content:center;
+  width:var(--ctl-h-sm);height:var(--ctl-h-sm);padding:0;
+  background:transparent;border:1px solid transparent;
+  border-radius:var(--ctl-radius);color:var(--muted);cursor:pointer}
+.ms-about-close:hover{color:var(--text)}
+.ms-about-close:focus-visible{outline:2px solid var(--accent);
+  outline-offset:2px}
+.ms-about-close svg{width:16px;height:16px;fill:none;
+  stroke:currentColor;stroke-width:1.8;stroke-linecap:round}
+/* Top surfaces nav: one nav per context. */
+.ms-proof-header nav.site-nav{order:3;flex:1 1 100%;margin:2px 0 0;
+  padding-top:6px;border-top:1px solid var(--line,var(--border))}
+body.ms-has-rail nav.site-nav,
+body.ms-has-rail nav.surfaces{display:none}
+body.ms-has-rail .ms-proof-header{flex-wrap:nowrap}
+/* Embedded in the app proof frame: no header-in-header.
+   Brand/status/version/About/picker hide, the slim nav row
+   stays so proof sections remain reachable in-frame. */
+body.ms-embedded .ms-proof-header{min-height:0;padding:4px 10px}
+body.ms-embedded .ms-proof-header .brand,
+body.ms-embedded .ms-proof-header .ms-status,
+body.ms-embedded .ms-proof-header .ms-version,
+body.ms-embedded .ms-proof-header .ms-header-actions{display:none}
+body.ms-embedded .ms-proof-header nav.site-nav{border-top:0;
+  padding-top:0;margin:0}
+/* Editor/workspace embedded in the shell IDE frame: brand and
+   surfaces menu hide, working controls stay. */
+body.ms-embedded header.top .brand,
+body.ms-embedded header.top .surfaces-menu,
+body.ms-embedded header.top .hdr-more{display:none}
+/* Locked controls: visible, focusable, explained by tooltip,
+   never executed (theme.js capture guard). */
+[aria-disabled="true"]{opacity:.45;cursor:not-allowed}
+/* One control shape: 8px radius senada app, switches and
+   pills keep their shape. */
+body button:not(.switch):not([role="switch"]),
+body .btn,body input,body select,body textarea{
+  border-radius:var(--ctl-radius)}
+/* Header theme picker compact in the slim IDE top bars. */
+header.top .theme-quick{margin-left:0;padding:2px 3px 2px 8px}
+header.top .theme-quick select{width:100px;max-width:100px;
+  min-height:30px;font-size:.8rem}
+@media(max-width:759px){
+  .ms-proof-header{padding:6px 10px}
+  .ms-proof-header .ms-status{display:none}
+  .ms-proof-header .brand img.header-logo{height:26px!important}
+}

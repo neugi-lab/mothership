@@ -3422,42 +3422,95 @@ def _read_text_arg(path, flag):
 
 
 def cmd_massive(args):
-    """MASSIVE v1.0.0 candidate: Hybrid/TUI/browser on one core session."""
-    from mothership_core_session import (CoreSession, Mode,
-                                         render_tui)
+    """Hybrid/TUI/browser on one core session (MotherShip)."""
+    import shutil
+
+    from mothership_core_session import (CoreError, CoreSession,
+                                         Lane, render_tui,
+                                         status_label)
     session = CoreSession(model=getattr(args, "model", None),
                           effort=getattr(args, "effort", "default"),
                           mode=getattr(args, "mode", "hybrid"))
     scope = getattr(args, "scope", None) or "interactive session"
     session.begin_turn(scope)
+
+    def _state():
+        state = session.state()
+        state["version"] = __version__
+        return state
+
+    def _queued_note(item):
+        # Label mengikuti lane/status item yang benar-benar dibuat,
+        # bukan mode yang diasumsikan: item build tidak pernah
+        # disebut read-only, dan QUEUED tidak pernah disebut jalan.
+        label = status_label(item.status)
+        if item.lane is Lane.BUILD:
+            return (f"[{label}] build item queued for approval "
+                    f"(not running, nothing executed)")
+        return (f"[{label}] discuss item queued (read-only lane, "
+                f"not running: no model call in the TUI)")
+
     if args.command == "tui":
-        if getattr(args, "once", False):
-            sys.stdout.write(render_tui(session.state()))
-            return 0
-        sys.stdout.write(render_tui(session.state()))
-        sys.stdout.write("discuss> ")
-        sys.stdout.flush()
-        for line in sys.stdin:
-            text = line.strip()
-            if text in ("q", "quit", "exit", "/quit"):
-                break
-            if text:
-                item = session.submit(text)
-                say(f"[{item.status.value}] discuss queued "
-                    f"(read-only lane, no write tools)")
-            sys.stdout.write(render_tui(session.state()))
-            sys.stdout.write("discuss> ")
+        # ANSI hanya ke terminal sungguhan; pipe/file = teks polos.
+        ansi = bool(getattr(sys.stdout, "isatty", lambda: False)()) \
+            and not os.environ.get("NO_COLOR")
+        width = shutil.get_terminal_size((80, 24)).columns
+
+        def _draw():
+            sys.stdout.write(render_tui(_state(), width=width,
+                                        ansi=ansi))
+            # Satu-satunya prompt, dinamai mode aktif supaya lane
+            # yang akan menerima Enter tidak pernah tersamar.
+            sys.stdout.write(f"{session.mode.value}> ")
             sys.stdout.flush()
+
+        _draw()
+        if getattr(args, "once", False):
+            sys.stdout.write("\n")
+            return 0
+        try:
+            for line in sys.stdin:
+                text = line.strip()
+                if text in ("q", "quit", "exit", "/quit"):
+                    break
+                if text in ("/help", "help"):
+                    say("Enter sends in the current mode; "
+                        "/build <text> queues a build item for "
+                        "approval (hybrid mode); q quits. Queued "
+                        "items do not run in the TUI.")
+                elif text:
+                    direct = text.startswith("/build ")
+                    payload = text[len("/build "):].strip() \
+                        if direct else text
+                    try:
+                        item = session.submit(payload,
+                                              direct=direct)
+                    except CoreError as exc:
+                        say(f"Not queued: {exc}")
+                    else:
+                        say(_queued_note(item))
+                _draw()
+        except KeyboardInterrupt:
+            sys.stdout.write("\n")
         return 0
     if args.command == "hybrid":
         if getattr(args, "discuss", None):
-            item = session.submit(args.discuss)
-            say(json.dumps({"lane": "discuss",
-                            "status": item.status.value,
-                            "scope_hash": session.scope_hash,
-                            "write_tools": False}, indent=2))
+            try:
+                item = session.submit(args.discuss)
+            except CoreError as exc:
+                return _human_fail(str(exc),
+                                   "check --mode and retry")
+            say(json.dumps({
+                "lane": item.lane.value,
+                "mode": session.mode.value,
+                "status": status_label(item.status),
+                "running": False,
+                "approval_required": item.lane is Lane.BUILD,
+                "scope_hash": session.scope_hash,
+                "write_tools": item.lane is Lane.BUILD,
+                "version": __version__}, indent=2))
             return 0
-        say(json.dumps(session.state(), indent=2, default=str))
+        say(json.dumps(_state(), indent=2, default=str))
         return 0
     if args.command == "browser":
         # Gate-first browser use: no provider is bundled, so a
@@ -4661,7 +4714,7 @@ def main():
                     "+ Snap reflex; Kilo fallback audio/video "
                     "only. Fleet: MotherShip captain, Drone "
                     "background one-shot, Wingman persistent "
-                    "lane (design, docs/WINGMAN.md).")
+                    "lane (design).")
     parser.add_argument("--version", action="version",
                         version=f"neugi-mothership {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -5277,21 +5330,32 @@ def main():
 
 
 
+    # Mode/effort satu sumber: enum core session, bukan salinan
+    # tuple di CLI yang bisa drift dari app/TUI.
+    from mothership_core_session import MODE_VALUES, Effort, Mode
     for _name, _help in (
-            ("hybrid", "Hybrid Plan/Build/Discuss core session"),
-            ("tui", "Terminal UI on the same core session"),
+            ("hybrid", "Core session state ("
+             + "/".join(MODE_VALUES) + ") as JSON"),
+            ("tui", "Terminal UI on the same core session "
+                    "(Enter sends, /build queues for approval, "
+                    "q quits; queued items do not run here)"),
             ("browser", "Browser-use gate (provider honest label)")):
         _cmd = sub.add_parser(_name, help=_help)
         _cmd.add_argument("--model", default=None)
-        _cmd.add_argument("--effort", default="default",
-                          choices=("default", "low", "high", "max"))
-        _cmd.add_argument("--mode", default="hybrid",
-                          choices=("plan", "build", "hybrid",
-                                   "discuss"))
+        _cmd.add_argument("--effort",
+                          default=Effort.DEFAULT.value,
+                          choices=tuple(e.value for e in Effort))
+        _cmd.add_argument("--mode", default=Mode.HYBRID.value,
+                          choices=MODE_VALUES,
+                          help="session mode; build queues build "
+                               "items for approval, plan/discuss "
+                               "are read-only")
         _cmd.add_argument("--scope", default=None)
         if _name == "hybrid":
             _cmd.add_argument("--discuss", default=None,
-                              help="queue a read-only discuss item")
+                              help="queue one item in the current "
+                                   "mode (discuss lane unless "
+                                   "--mode build); it does not run")
         if _name == "tui":
             _cmd.add_argument("--once", action="store_true",
                               help="render once and exit (testing)")

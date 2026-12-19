@@ -59,20 +59,6 @@ body.app-shell details{margin-top:8px}
   stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .icon-btn.danger{color:var(--bad)}
 .icon-btn.danger:hover{border-color:var(--bad)}
-[data-tip]{position:relative}
-[data-tip]::after{content:attr(data-tip);position:absolute;left:50%;
-  bottom:calc(100% + 7px);transform:translate(-50%,3px);z-index:40;
-  width:max-content;max-width:240px;padding:5px 9px;border-radius:6px;
-  background:var(--panel3,var(--surface2));color:var(--text);
-  border:1px solid var(--line2,var(--border));font-size:.78rem;
-  font-weight:500;line-height:1.35;white-space:normal;text-align:center;
-  opacity:0;visibility:hidden;pointer-events:none;
-  transition:opacity 140ms var(--shell-ease),
-    transform 140ms var(--shell-ease),visibility 0s linear 140ms}
-[data-tip]:hover::after,[data-tip]:focus-visible::after{
-  opacity:1;visibility:visible;transform:translate(-50%,0);
-  transition:opacity 140ms var(--shell-ease),
-    transform 140ms var(--shell-ease)}
 /* Sidebar: smooth retract, persisted, icon rail when collapsed. */
 @media(min-width:760px){
   body.app-shell{transition:padding-left 230ms var(--shell-ease)}
@@ -89,14 +75,6 @@ body.app-shell details{margin-top:8px}
   body.app-shell.sidebar-collapsed nav.thumb .nav-text,
   body.app-shell.sidebar-collapsed .nav-label,
   body.app-shell.sidebar-collapsed .nav-proof{display:none}
-  body.app-shell.sidebar-collapsed nav.thumb button[data-tip]::after{
-    left:calc(100% + 10px);bottom:auto;top:50%;
-    transform:translate(3px,-50%)}
-  body.app-shell.sidebar-collapsed
-    nav.thumb button[data-tip]:hover::after,
-  body.app-shell.sidebar-collapsed
-    nav.thumb button[data-tip]:focus-visible::after{
-    transform:translate(0,-50%)}
 }
 .sidebar-toggle svg{transition:transform 230ms var(--shell-ease)}
 body.app-shell.sidebar-collapsed .sidebar-toggle svg{
@@ -116,12 +94,11 @@ body.app-shell.sidebar-collapsed .sidebar-toggle svg{
   body.app-shell input,body.app-shell select{min-height:42px}
   .icon-btn{width:42px;height:42px;min-height:42px}
   .ide-frame{height:62vh}
-  [data-tip]::after{display:none}
 }
 @media(prefers-reduced-motion:reduce){
   body.app-shell,body.app-shell nav.thumb,
   body.app-shell nav.thumb button .nav-text,
-  .sidebar-toggle svg,[data-tip]::after{transition:none}
+  .sidebar-toggle svg{transition:none}
 }
 /* Shared surfaces menu (editor header) + nav consistency. */
 .surfaces-menu{position:relative}
@@ -242,13 +219,6 @@ body.app-shell .hdr-version{
 body.app-shell .header-actions{
   margin-left:auto;gap:6px;flex-wrap:nowrap;order:initial;
   width:auto;justify-content:flex-end}
-/* Header tooltips drop below the bar, never off-screen. */
-body.app-shell header [data-tip]::after{
-  left:auto;right:0;bottom:auto;top:calc(100% + 7px);
-  transform:translate(0,-3px)}
-body.app-shell header [data-tip]:hover::after,
-body.app-shell header [data-tip]:focus-visible::after{
-  transform:translate(0,0)}
 /* About popover: tagline + what-is-real honesty copy. */
 .about-popover{position:absolute;top:calc(100% + 8px);right:14px;
   z-index:70;width:min(420px,calc(100vw - 28px));
@@ -321,9 +291,6 @@ body.app-shell .composer-shell:focus-within{border-color:var(--accent)}
 body.app-shell .composer-attachments:empty{display:none}
 body.app-shell .composer-attachments{padding:4px 6px 0}
 body.app-shell #composer{gap:2px}
-body.app-shell #composer>input{border:0;background:transparent;
-  min-height:36px;padding:6px 6px;font-size:.98rem}
-body.app-shell #composer>input:focus{outline:none}
 body.app-shell .ghost-btn{background:transparent;border-color:transparent;
   color:var(--muted)}
 body.app-shell .ghost-btn:hover{color:var(--text);
@@ -360,9 +327,8 @@ body.app-shell .composer-controls .icon-btn:disabled{opacity:.35}
   body.app-shell #composer .icon-btn{width:42px;height:42px;
     min-height:42px}
 }
-/* Stop only exists while streaming; lane badge duplicates the
-   mode selector text, so it stays DOM/AT-only. */
-body.app-shell #composer-stop:disabled{display:none}
+/* Lane badge duplicates the mode selector text, so it stays
+   DOM/AT-only. Send/stop share one slot (below). */
 body.app-shell .ctl-lane{position:absolute;width:1px;height:1px;
   overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 
@@ -670,3 +636,20 @@ body.app-shell .mcp-form :disabled{opacity:.45;cursor:not-allowed}
     min-height:42px}}
 body.app-shell .nav-label .proof-badge{position:static;
   margin-left:7px;vertical-align:2px}
+
+/* Composer contract: textarea auto-grows to a cap, send/stop
+   share one fixed 38px slot so streaming never reflows. */
+body.app-shell #composer{align-items:flex-end}
+body.app-shell #composer>textarea{flex:1 1 auto;min-width:0;
+  border:0;background:transparent;color:var(--text);
+  min-height:38px;max-height:160px;padding:8px 6px;
+  font:inherit;font-size:.98rem;line-height:1.4;
+  resize:none;overflow-y:auto}
+body.app-shell #composer>textarea:focus{outline:none}
+.composer-send-slot{position:relative;width:38px;height:38px;
+  flex:none}
+.composer-send-slot .icon-btn{position:absolute;inset:0;
+  width:38px;height:38px;min-height:38px}
+.composer-send-slot .icon-btn[hidden]{display:none}
+#composer-send[aria-disabled="true"]{opacity:.45;
+  cursor:not-allowed}

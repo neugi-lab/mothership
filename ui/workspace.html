@@ -5,7 +5,7 @@
 <link rel="apple-touch-icon" sizes="180x180" href="neugi-mothership-icon-180.png">
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#f97002">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-oyU+rcVkNNe1kHEJpnbJiNTp67VXOOgXKyZIf8NRhiI='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-75NElB9LdeCEtttPOgg0l5LmQaJMH3P2U+O8YenV0H4='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="description" content="NeuGI MotherShip workspace IDE: explorer, editor, terminal, chat composer, artifacts and the proof-carrying blackboard over recorded run data."><title>NeuGI MotherShip, Workspace</title><link rel="stylesheet" href="theme.css">
 <link rel="stylesheet" href="app-shell.css">
 <script src="theme.js"></script>
@@ -169,7 +169,6 @@ body.steps-hidden .agent small,body.steps-hidden #caps,body.steps-hidden #filter
 .statusbar button{background:none;border:0;color:var(--muted);padding:2px 4px;min-height:28px}
 .statusbar button:hover{color:var(--accent)}
 #ws-status{color:var(--muted)}
-#tooltip{position:fixed;z-index:60;max-width:280px;background:var(--panel2);color:var(--text);border:1px solid var(--line2);border-left:3px solid var(--accent);border-radius:6px;padding:7px 10px;font-size:12.5px;line-height:1.45;pointer-events:none;display:none}
 #modal-overlay{position:fixed;inset:0;z-index:50;background:rgba(10,9,8,.72);display:none;align-items:flex-start;justify-content:center;padding:8vh 16px 16px}
 #modal-overlay.open{display:flex}
 .modal{width:min(560px,100%);max-height:80vh;overflow:auto;background:var(--panel);border:1px solid var(--line2);border-radius:8px;padding:20px 22px}
@@ -207,7 +206,7 @@ body.steps-hidden .agent small,body.steps-hidden #caps,body.steps-hidden #filter
 .modal h2{font-size:19px}
 .claim{padding:8px 12px}
 .agent{padding:8px 12px}
-@media(max-width:900px){body{font-size:13.5px}.editor{font-size:13px}}
+@media(max-width:900px){body{font-size:.94rem}.editor{font-size:13px}}
 
 /* Mentok UI audit 14 Des: payload label retracted, tighter chips. */
 .payload{flex:1 1 100%;color:var(--muted);font-size:12.5px}
@@ -614,11 +613,11 @@ body.ms-reduced-motion button:active{transform:none}
 </style></head><body>
 <a class="skip" href="#main">Skip to editor</a>
 <a class="skip" href="#claims-heading">Skip to blackboard claims</a>
-<header class="top"><h1 class="brand" style="font-size:15px;margin:0" aria-label="NeuGI MotherShip / workspace"><img class="header-logo" src="assets/mothership-header-64.png" srcset="assets/mothership-header-64.png 521w, assets/mothership-header-96.png 781w" sizes="(max-width:759px) 225px, 260px" alt="MotherShip" width="521" height="64" decoding="async"><span aria-hidden="true">/ workspace</span></h1><span class="pill tagline">a proof-carrying mothership powered by SubQ Savant + Snap reflex · v0.10.0</span>
+<header class="top"><h1 class="brand" style="font-size:15px;margin:0" aria-label="NeuGI MotherShip / workspace"><img class="header-logo" src="assets/mothership-header-64.png" srcset="assets/mothership-header-64.png 521w, assets/mothership-header-96.png 781w" sizes="(max-width:759px) 225px, 260px" alt="MotherShip" width="521" height="64" decoding="async"><span aria-hidden="true">/ workspace</span></h1><span class="pill ms-version">v0.10.1</span>
 <label class="search"><span>Search</span><input id="search" type="search" aria-label="Search files and claims" placeholder="Files, claims, runs"><kbd>Ctrl K</kbd></label>
 <button type="button" class="pill" id="palette-open" aria-label="Commands" data-tip="Command palette. Run workspace actions by name. Shortcut: Ctrl P"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 6l5 6-5 6M12.5 18H19"/></svg>Commands <kbd>Ctrl P</kbd></button><button type="button" class="pill" id="shortcuts-open" aria-label="Shortcuts" data-tip="Keyboard shortcuts for this workspace. Shortcut: ?"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.3A2.6 2.6 0 1 1 12 12.4V14"/><path d="M12 17h.01"/></svg>Shortcuts <kbd>?</kbd></button><button type="button" id="side-toggle" class="pill" aria-expanded="false" aria-controls="side-panel" aria-label="Files and claims" data-tip="Files and claims panel. Shortcut: Ctrl B"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>Files &amp; claims</button>
-<span class="mode-switch" role="group" aria-label="Interface mode"><button type="button" data-mode="developer" aria-pressed="true" aria-label="Cruiser mode" data-tip="Cruiser · Daily driver. Code, files, and terminal, nothing in the way."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5"/></svg>Cruiser</button><button type="button" data-mode="vibe-coder" aria-pressed="false" aria-label="Frigate mode" data-tip="Frigate · Prompt to preview. Describe it, see it, iterate."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9.5l5 2.5-5 2.5z"/></svg>Frigate</button><button type="button" data-mode="mothership" aria-pressed="false" aria-label="MotherShip mode" data-tip="MotherShip · Full organism. Giant-context audit, evidence, and approvals."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M20.5 9.5A9 9 0 1 0 21 14"/><circle cx="20.8" cy="7.5" r="1.6"/></svg>MotherShip</button></span>
-<button type="button" class="pill" id="settings-open" aria-label="Settings" aria-expanded="false" aria-controls="settings-panel" aria-haspopup="dialog" data-tip="Settings. Overlay panel over the workspace: the layout does not move. Shortcut: Ctrl comma"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>Settings <kbd>Ctrl ,</kbd></button><details class="hdr-more"><summary data-tip="Surfaces and run labels. Overlay panel over the workspace: the header stays one slim row.">Surfaces<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></summary><div class="hdr-panel"><span class="pill" id="run-label">Run: loading…</span><span class="pill" id="data-kind">Data: loading…</span><span class="pill" id="consensus-label">Consensus: loading…</span><details class="payload"><summary>Payload label: recorded run data</summary><span id="payload-label">loading…</span></details>
+<span class="mode-switch" role="group" aria-label="Interface mode"><button type="button" data-mode="developer" aria-pressed="true" aria-label="Cruiser mode" data-tip="Cruiser · Daily driver. Code, files, and terminal, nothing in the way."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5"/></svg>Cruiser</button><button type="button" data-mode="vibe-coder" aria-pressed="false" aria-label="Frigate mode" data-tip="Frigate · Prompt to preview. Describe it, see it, iterate."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9.5l5 2.5-5 2.5z"/></svg>Frigate</button><button type="button" data-mode="mothership" aria-pressed="false" aria-label="MotherShip mode" data-tip="MotherShip · Full organism. Giant-context audit, evidence, and approvals."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l4 8-4-2.4L8 11z"/><path d="M12 8.6V21"/><path d="M4.5 10l3 6-3-1.8L2 16z"/><path d="M19.5 10l3 6-3-1.8L17 16z"/><path d="M4.5 14.2V20M19.5 14.2V20"/></svg>MotherShip</button></span>
+<button type="button" class="pill" id="settings-open" aria-label="Settings" aria-expanded="false" aria-controls="settings-panel" aria-haspopup="dialog" data-tip="Settings. Overlay panel over the workspace: the layout does not move. Shortcut: Ctrl comma"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>Settings <kbd>Ctrl ,</kbd></button><details class="hdr-more"><summary data-tip="Run labels. Overlay panel over the workspace: the header stays one slim row.">Run labels<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></summary><div class="hdr-panel"><span class="pill" id="run-label">Run: loading…</span><span class="pill" id="data-kind">Data: loading…</span><span class="pill" id="consensus-label">Consensus: loading…</span><details class="payload"><summary>Payload label: recorded run data</summary><span id="payload-label">loading…</span></details>
 <nav class="surfaces" aria-label="MotherShip surfaces">
 <a href="index.html">Overview</a><a href="app.html">App</a><a href="feed.html">Feed</a><a href="editor.html">Workspace IDE</a><a href="workspace.html" aria-current="page">Recorded workspace</a><a href="inspector.html">Evidence inspector</a><a href="memory.html">Memory</a><a href="meter.html">Meter</a><a href="v050.html">Measured leaps</a>
 </nav></div></details></header>
@@ -641,12 +640,12 @@ body.ms-reduced-motion button:active{transform:none}
 <iframe class="live-preview" id="live-preview" sandbox="" referrerpolicy="no-referrer" title="Live sandboxed preview"></iframe>
 <section class="composer" aria-label="Prompt composer"><div class="box">
 <textarea id="prompt" aria-label="Prompt" placeholder="Ask MotherShip to plan, review, or change code. Claims need evidence."></textarea>
-<div class="bar"><button type="button" class="chip" data-insert="[context] " data-tip="Insert a context marker into the prompt">+ Context</button><button type="button" class="chip" data-insert="@file " data-tip="Insert a file reference into the prompt. You can also drag a claim or a text file here.">@ file</button><span class="pill">Planner → Reviewer → Critic → Executor</span><button type="button" class="chip" id="steps-toggle-main" aria-expanded="true" aria-controls="agents caps claims evidence diffs" aria-label="Hide reasoning and steps" data-tip="Hide or show reasoning and steps: agent actions, blackboard claims, evidence and diffs. Choice is remembered."><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/></svg> Steps</button><span class="pill" id="composer-kind">recorded data</span><button type="button" class="chip" id="preview-toggle" aria-pressed="false" data-tip="Toggle between the recorded source pane and the live sandboxed preview (Frigate).">Preview</button><button type="button" class="send" id="send" data-tip="Nothing is sent. In Frigate, an HTML prompt renders in the live sandboxed preview; other prompts are written to the terminal log only.">Run</button></div>
+<div class="bar"><button type="button" class="chip" data-insert="[context] " data-tip="Insert a context marker into the prompt">+ Context</button><button type="button" class="chip" data-insert="@file " data-tip="Insert a file reference (or drag a file here)">@ file</button><span class="pill">Planner → Reviewer → Critic → Executor</span><button type="button" class="chip" id="steps-toggle-main" aria-expanded="true" aria-controls="agents caps claims evidence diffs" aria-label="Hide reasoning and steps" data-tip="Hide reasoning and steps"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/></svg> Steps</button><span class="pill" id="composer-kind">recorded data</span><button type="button" class="chip" id="preview-toggle" aria-pressed="false" data-tip="Toggle between the recorded source pane and the live sandboxed preview (Frigate).">Preview</button><button type="button" class="send" id="send" data-tip="Run: nothing is sent; preview or terminal log only">Run</button></div>
 </div></section>
 <div class="grip" id="grip-term" role="separator" aria-orientation="horizontal" aria-label="Resize terminal panel" aria-valuemin="90" aria-valuemax="420" aria-valuenow="176" tabindex="0" data-tip="Drag to resize the terminal panel. Arrow keys resize when focused."></div><section class="term" aria-label="Terminal"><div class="head"><strong>Terminal</strong><span id="problems">Problems 0</span><span>Output</span><span>Evidence log</span><button type="button" class="head-btn" id="term-collapse" aria-label="Collapse terminal panel" aria-expanded="true" data-tip="Collapse terminal panel. Shortcut: Ctrl J"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M5 9l7 7 7-7"/></svg></button></div><pre id="term" aria-live="polite"></pre></section>
 </main><div class="grip" id="grip-panel" role="separator" aria-orientation="vertical" aria-label="Resize proof panel" aria-valuemin="240" aria-valuemax="560" aria-valuenow="340" tabindex="0" data-tip="Drag to resize the proof panel. Arrow keys resize when focused."></div>
 <aside class="panel" id="panel" aria-label="Agents, blackboard and evidence">
-<h2><span>Agents</span><span id="agents-count">4 roles</span><button type="button" class="head-btn" id="steps-toggle" aria-expanded="true" aria-controls="agents caps claims evidence diffs" aria-label="Hide reasoning and steps" data-tip="Hide or show reasoning and steps: agent actions, blackboard claims, evidence and diffs. Choice is remembered."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/></svg></button><button type="button" class="head-btn" id="panel-collapse" aria-label="Collapse proof panel" aria-expanded="true" data-tip="Collapse proof panel. Shortcut: Ctrl Shift B"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button></h2><div id="agents"></div>
+<h2><span>Agents</span><span id="agents-count">4 roles</span><button type="button" class="head-btn" id="steps-toggle" aria-expanded="true" aria-controls="agents caps claims evidence diffs" aria-label="Hide reasoning and steps" data-tip="Hide reasoning and steps"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/></svg></button><button type="button" class="head-btn" id="panel-collapse" aria-label="Collapse proof panel" aria-expanded="true" data-tip="Collapse proof panel. Shortcut: Ctrl Shift B"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button></h2><div id="agents"></div>
 <h2><span>Shared context &amp; gates</span></h2><div class="caps" id="caps"></div>
 <h2 id="claims-heading"><span>Blackboard</span><span>click proof</span></h2><div class="filters" id="filters"></div><div id="claims"></div>
 <h2><span>Evidence</span></h2><div class="evidence" id="evidence" aria-live="polite">Select a claim.</div><div id="image-evidence" style="margin:0 12px 12px"></div>
@@ -655,14 +654,14 @@ body.ms-reduced-motion button:active{transform:none}
 <footer class="statusbar"><span>Recorded workspace plus local sandboxed Frigate preview; not a native IDE: no LSP, debugger, extensions, clean-install, or live terminal proven here. Real files in the Cruiser editor.</span><span id="ws-status" aria-live="polite"></span><span class="keys"><button type="button" data-open-shortcuts data-tip="Open the keyboard shortcut list">? shortcuts</button><span><kbd>Ctrl K</kbd> search</span><span><kbd>Ctrl P</kbd> commands</span><span><kbd>Ctrl B</kbd> explorer</span><span><kbd>Ctrl J</kbd> terminal</span></span></footer>
 <div class="settings-scrim" id="settings-scrim" aria-hidden="true"></div>
 <aside class="settings-panel" id="settings-panel" role="dialog" aria-modal="true" aria-labelledby="settings-title" aria-hidden="true">
-<div class="settings-head"><h2 id="settings-title">Settings</h2><span class="hint"><kbd>Esc</kbd> close <kbd>Ctrl ,</kbd> toggle</span><button type="button" class="settings-close" id="settings-close" aria-label="Close settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+<div class="settings-head"><h2 id="settings-title">Settings</h2><span class="hint"><kbd>Esc</kbd> close <kbd>Ctrl ,</kbd> toggle</span><button type="button" class="settings-close" id="settings-close" aria-label="Close settings" data-tip="Close settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
 <div class="settings-grip" id="settings-grip" role="separator" aria-orientation="vertical" aria-label="Resize settings panel" aria-valuemin="280" aria-valuemax="560" aria-valuenow="360" tabindex="0" data-tip="Drag to resize the settings panel. Arrow keys resize when focused, double click resets."></div>
 <div class="settings-body">
 <h3>Appearance</h3>
 <div class="set-row"><span class="set-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h10"/></svg></span><div class="txt"><strong>Density</strong><small>Compact tightens claims and agents.</small></div><span class="seg" role="group" aria-label="Density"><button type="button" id="set-density-comfort" aria-pressed="true" data-tip="Comfortable density: roomier claims and agents">Comfortable</button><button type="button" id="set-density-compact" aria-pressed="false" data-tip="Compact density: tighter claims and agents, more on screen">Compact</button></span></div>
 <div class="set-row"><span class="set-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4l6 14 2.2-5.8L19 10z"/><path d="M15.5 15.5L20 20"/></svg></span><div class="txt"><strong>Tooltips</strong><small>Hover and focus hints on controls, panels and grips.</small></div><button type="button" class="switch" id="set-tooltips" role="switch" aria-checked="true" aria-label="Tooltips" data-tip="Toggle hover and focus hints across the workspace"></button></div>
 <div class="set-row"><span class="set-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8c3-4 6 4 9 0s6 4 9 0"/><path d="M3 17h18"/></svg></span><div class="txt"><strong>Reduce motion</strong><small>Off follows your system setting. On forces instant mode switches and panel slides.</small></div><button type="button" class="switch" id="set-motion" role="switch" aria-checked="false" aria-label="Reduce motion" data-tip="Force instant transitions, or follow your system setting"></button></div>
-<div class="set-row theme-row"><span class="set-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="M12 4v16"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor" stroke="none"/></svg></span><div class="txt"><strong id="theme-label">Theme</strong><small>Hull Signal follows the logo palette.</small></div><div class="theme-dd" id="theme-dd"><button type="button" class="theme-trigger" id="theme-trigger" aria-haspopup="listbox" aria-expanded="false" aria-controls="theme-menu" aria-labelledby="theme-label theme-trigger-name" data-tip="Choose a theme. Hull Signal is the default in the logo palette, silver and signal orange"><span class="sw sw-hull" id="theme-trigger-sw" aria-hidden="true"><i></i><i></i><i></i></span><span class="theme-trigger-name" id="theme-trigger-name">Hull Signal</span><svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button><div class="theme-menu" id="theme-menu" role="listbox" aria-labelledby="theme-label" aria-hidden="true">
+<div class="set-row theme-row"><span class="set-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="M12 4v16"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor" stroke="none"/></svg></span><div class="txt"><strong id="theme-label">Theme</strong><small>Hull Signal follows the logo palette.</small></div><div class="theme-dd" id="theme-dd"><button type="button" class="theme-trigger" id="theme-trigger" aria-haspopup="listbox" aria-expanded="false" aria-controls="theme-menu" aria-labelledby="theme-label theme-trigger-name" data-tip="Choose a theme"><span class="sw sw-hull" id="theme-trigger-sw" aria-hidden="true"><i></i><i></i><i></i></span><span class="theme-trigger-name" id="theme-trigger-name">Hull Signal</span><svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button><div class="theme-menu" id="theme-menu" role="listbox" aria-labelledby="theme-label" aria-hidden="true">
 <button type="button" role="option" data-theme-option="hull" aria-selected="true" tabindex="-1" data-tip="Hull Signal: default theme in the logo palette, silver on warm hull with signal orange"><span class="sw sw-hull" aria-hidden="true"><i></i><i></i><i></i></span><span class="opt-txt"><strong>Hull Signal</strong><small>Logo palette, default</small></span><span class="picked"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>Selected</span></button>
 <button type="button" role="option" data-theme-option="graphite" aria-selected="false" tabindex="-1" data-tip="Graphite Deck: neutral dark deck, silver accent, no warm tint"><span class="sw sw-graphite" aria-hidden="true"><i></i><i></i><i></i></span><span class="opt-txt"><strong>Graphite Deck</strong><small>Neutral dark</small></span><span class="picked"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>Selected</span></button>
 <button type="button" role="option" data-theme-option="daylight" aria-selected="false" tabindex="-1" data-tip="Daylight Manifest: light editorial paper with deep signal orange"><span class="sw sw-daylight" aria-hidden="true"><i></i><i></i><i></i></span><span class="opt-txt"><strong>Daylight Manifest</strong><small>Light editorial</small></span><span class="picked"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>Selected</span></button>
@@ -673,7 +672,7 @@ body.ms-reduced-motion button:active{transform:none}
 <div class="set-modes" role="group" aria-label="Interface mode">
 <button type="button" data-set-mode="developer" data-tip="Cruiser · Daily driver. Code, files, and terminal, nothing in the way." aria-pressed="true"><span class="set-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5"/></svg></span><strong>Cruiser</strong><small>Daily driver: focus task, files, terminal, prompt.</small></button>
 <button type="button" data-set-mode="vibe-coder" data-tip="Frigate · Prompt to preview. Describe it, see it, iterate." aria-pressed="false"><span class="set-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 6l5 6-5 6"/><path d="M12 18h7"/></svg></span><strong>Frigate</strong><small>Vibe coding: prompt and preview iteration, panels retracted.</small></button>
-<button type="button" data-set-mode="mothership" data-tip="MotherShip · Full organism. Giant-context audit, evidence, and approvals." aria-pressed="false"><span class="set-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M20.5 9.5A9 9 0 1 0 21 14"/><circle cx="20.8" cy="7.5" r="1.6"/></svg></span><strong>MotherShip</strong><small>Complete organism: research, evidence, approvals.</small></button>
+<button type="button" data-set-mode="mothership" data-tip="MotherShip · Full organism. Giant-context audit, evidence, and approvals." aria-pressed="false"><span class="set-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l4 8-4-2.4L8 11z"/><path d="M12 8.6V21"/><path d="M4.5 10l3 6-3-1.8L2 16z"/><path d="M19.5 10l3 6-3-1.8L17 16z"/><path d="M4.5 14.2V20M19.5 14.2V20"/></svg></span><strong>MotherShip</strong><small>Complete organism: research, evidence, approvals.</small></button>
 </div>
 <h3>Panels in this mode</h3>
 <div class="set-row"><span class="set-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span><div class="txt"><strong>Explorer</strong><small>Files, claims and run history. Shortcut: Ctrl B</small></div><button type="button" class="switch" id="set-panel-side" role="switch" aria-checked="true" aria-label="Explorer panel" data-tip="Show or retract the explorer in this mode. Shortcut: Ctrl B"></button></div>
@@ -682,7 +681,6 @@ body.ms-reduced-motion button:active{transform:none}
 </div>
 <div class="settings-foot"><span>Saved in this browser only. Recorded preview: nothing is sent anywhere.</span><button type="button" class="set-reset" id="set-reset" data-tip="Forget saved panel sizes, per-mode layout and dock swap, back to Developer defaults"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 9A8 8 0 1 1 4 14"/><path d="M4 4v5h5"/></svg>Reset layout</button></div>
 </aside>
-<div id="tooltip" role="tooltip"></div>
 <div id="modal-overlay"><div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title"><h2 id="modal-title"></h2><p class="sub" id="modal-sub"></p><div id="modal-body"></div><div class="close-row"><button type="button" id="modal-close">Close</button></div></div></div>
 <noscript><p style="padding:16px">This workspace needs JavaScript to show the recorded run. Nothing is sent anywhere.</p></noscript>
 <script src="data.js"></script>
@@ -767,7 +765,7 @@ function highlight(src,span){const at=src.indexOf(span);
 function claimIdUnique(id){return id!==""&&data.claims.filter(c=>String(c.id==null?"":c.id)===id).length===1;}
 function showEvidence(c){if(!c)return;selectedClaim=c;
  openedEvidence.add(String(c.id==null?"":c.id));
- document.querySelectorAll("[data-accept-for]").forEach(b=>{const id=b.getAttribute("data-accept-for");if(claimIdUnique(id)&&openedEvidence.has(id))b.disabled=false;});
+ document.querySelectorAll("[data-accept-for]").forEach(b=>{const id=b.getAttribute("data-accept-for");if(claimIdUnique(id)&&openedEvidence.has(id)&&window.MSSetDisabled)MSSetDisabled(b,false);});
  const ev=$("evidence"),img=$("image-evidence");img.innerHTML="";
  if(asObj(c.image_region)){
   const num=v=>{const n=Number(v);return Number.isFinite(n)?Math.min(1,Math.max(0,n)):0;};
@@ -841,10 +839,10 @@ filters.forEach((f,i)=>{const b=document.createElement("button");b.type="button"
   b.setAttribute("aria-pressed","true");renderClaims(f);};fEl.appendChild(b);});
 function renderDiffs(){const d=selectedDiff;$("diff-file").textContent=d?String(d.file==null?"":d.file):"";
  $("diffs").innerHTML=d?`<div class="diff"><div class="minus">− ${esc(d.before)}</div><div class="plus">+ ${esc(d.after)}</div></div>
- <div class="accept"><button type="button" data-accept-for="${esc(d.claim_id)}" ${claimIdUnique(String(d.claim_id==null?"":d.claim_id))&&openedEvidence.has(String(d.claim_id==null?"":d.claim_id))?"":"disabled"}>Accept</button>
+ <div class="accept"><button type="button" data-accept-for="${esc(d.claim_id)}" data-tip="Accept this diff (recorded run: applies nothing)" ${claimIdUnique(String(d.claim_id==null?"":d.claim_id))&&openedEvidence.has(String(d.claim_id==null?"":d.claim_id))?"":'aria-disabled="true" data-tip="Open its evidence first to unlock Accept"'}>Accept</button>
  <small>Disabled until its evidence is opened. Recorded run: accepting here applies nothing.</small></div>`
  :"<div class='caps'>No executor changes in this run.</div>";
- document.querySelectorAll("[data-accept-for]").forEach(b=>{b.onclick=()=>{b.textContent="Recorded run, nothing applied";b.disabled=true;};});}
+ document.querySelectorAll("[data-accept-for]").forEach(b=>{b.onclick=()=>{b.textContent="Recorded run, nothing applied";if(window.MSSetDisabled)MSSetDisabled(b,true,"Recorded run, nothing applied");};});}
 $("term").textContent="$ mothership workspace --run "+data.run_label+" --data "+data.data_kind+"\n"
  +"roles "+data.roles.length+" · claims "+data.claims.length+" · approved/applied "+approved
  +" · quarantined "+(counts.quarantined||0)+" · image regions "+data.claims.filter(c=>asObj(c.image_region)).length+"\n"
@@ -1162,53 +1160,16 @@ moveIndicator();
 requestAnimationFrame(()=>body.classList.add("nano-ready"));
 addEventListener("resize",moveIndicator);
 addEventListener("load",moveIndicator);
-/* tooltip */
-const tip=$("tooltip");let tipTimer=null,tipFor=null,tipWarmUntil=0;
-function hideTip(){clearTimeout(tipTimer);
- if(tipFor)tipWarmUntil=Date.now()+800;
- tip.style.display="none";tipFor=null;}
-function showTip(el,instant){if(body.classList.contains("ms-no-tooltips"))return;
- const text=el.getAttribute("data-tip");if(!text)return;
- const ddEl=$("theme-dd");
- if(ddEl&&ddEl.classList.contains("open")&&el.id==="theme-trigger")return;
- tip.textContent=text;tip.style.display="block";
- const r=el.getBoundingClientRect();
- let x=Math.min(r.left,innerWidth-tip.offsetWidth-12);
- let y=r.bottom+8;
- if(el.closest&&el.closest(".theme-menu")){
-  const mr=$("theme-menu").getBoundingClientRect();
-  x=mr.left-tip.offsetWidth-8;y=r.top;
-  if(x<8){x=Math.max(8,mr.left);y=mr.top-tip.offsetHeight-8;}}
- const below=y+tip.offsetHeight<=innerHeight-8;
- if(!below)y=r.top-tip.offsetHeight-8;
- tip.style.left=Math.max(8,x)+"px";tip.style.top=Math.max(8,y)+"px";
- const ox=Math.max(0,Math.min(tip.offsetWidth,
-  r.left+r.width/2-x));
- tip.style.transformOrigin=ox+"px "+(below?"0":"100%");
- tipFor=el;tipWarmUntil=Date.now()+800;
- if(!instant&&!reducedMotion())tip.animate(
-  [{transform:"scale(.97)",opacity:0},
-   {transform:"scale(1)",opacity:1}],
-  {duration:150,easing:"ease-out"});}
-document.addEventListener("mouseover",e=>{
- const el=e.target.closest("[data-tip]");
- if(!el||el===tipFor)return;
- const warm=Date.now()<tipWarmUntil;hideTip();
- tipTimer=setTimeout(()=>showTip(el,warm),warm?0:350);});
-document.addEventListener("mouseout",e=>{
- if(e.target.closest&&e.target.closest("[data-tip]"))hideTip();});
-document.addEventListener("focusin",e=>{
- const el=e.target.closest&&e.target.closest("[data-tip]");
- if(el){const warm=Date.now()<tipWarmUntil;hideTip();
-  tipTimer=setTimeout(()=>showTip(el,warm),warm?0:350);}});
-document.addEventListener("focusout",hideTip);
-addEventListener("scroll",hideTip,true);
+/* Tooltip: the one global layer in theme.js. This alias
+   only dismisses it (settings/theme-menu/Esc call sites). */
+const hideTip=()=>{if(window.MSTooltip)MSTooltip.hide();};
 /* retract panels */
 function togglePanel(cls,btnId,label){
  const hidden=body.classList.toggle(cls);
  const btn=$(btnId);
  if(btn){btn.setAttribute("aria-expanded",String(!hidden));
-  btn.setAttribute("aria-label",(hidden?"Show ":"Collapse ")+label);}
+  const lbl=(hidden?"Show ":"Collapse ")+label;
+   if(window.MSSetLabel)MSSetLabel(btn,lbl);else btn.setAttribute("aria-label",lbl);}
  announce(label+(hidden?" collapsed.":" shown."));persist();
  if(window.__msSyncSettings)window.__msSyncSettings();}
 const sc=$("side-collapse");if(sc)sc.onclick=()=>togglePanel("side-hidden","side-collapse","explorer panel");
@@ -1217,7 +1178,7 @@ const sc=$("side-collapse");if(sc)sc.onclick=()=>togglePanel("side-hidden","side
    changed nothing visible (Cruiser/Frigate default). Hiding
    steps never closes the panel; approvals stay. */
 const stepsBtns=[$("steps-toggle"),$("steps-toggle-main")].filter(Boolean);
-function applySteps(show){document.body.classList.toggle("steps-hidden",!show);stepsBtns.forEach(b=>{b.setAttribute("aria-expanded",String(show));b.setAttribute("aria-label",(show?"Hide":"Show")+" reasoning and steps");});try{localStorage.setItem("mothership-steps",show?"show":"hide")}catch(e){}}
+function applySteps(show){document.body.classList.toggle("steps-hidden",!show);stepsBtns.forEach(b=>{b.setAttribute("aria-expanded",String(show));const lbl=(show?"Hide":"Show")+" reasoning and steps";if(window.MSSetLabel)MSSetLabel(b,lbl);else{b.setAttribute("aria-label",lbl);b.setAttribute("data-tip",lbl);}});try{localStorage.setItem("mothership-steps",show?"show":"hide")}catch(e){}}
 try{applySteps(localStorage.getItem("mothership-steps")!=="hide")}catch(e){applySteps(true)}
 stepsBtns.forEach(b=>b.onclick=()=>{const panelHidden=document.body.classList.contains("panel-hidden");const stepsHidden=document.body.classList.contains("steps-hidden");if(panelHidden||stepsHidden){applySteps(true);if(panelHidden)togglePanel("panel-hidden","panel-collapse","proof panel");announce("Reasoning and steps shown.");}else{applySteps(false);announce("Reasoning and steps hidden. Approval buttons stay visible.");}});
 const pc=$("panel-collapse");if(pc)pc.onclick=()=>togglePanel("panel-hidden","panel-collapse","proof panel");
@@ -1263,7 +1224,8 @@ try{const sv=JSON.parse(localStorage.getItem("ms-ws-settings")||"{}");
  if(sv.density==="compact")settingsState.density="compact";
  if(sv.tooltips===false)settingsState.tooltips=false;
  if(sv.motion===true)settingsState.motion=true;
- if(["hull","graphite","daylight","beacon","monogram"].includes(sv.theme))settingsState.theme=sv.theme;
+ /* MSTheme (ms-theme) is the shared owner; the saved
+    workspace copy never overrides the header picker. */
  if(Number.isFinite(sv.width))settingsState.width=
   Math.max(280,Math.min(560,Math.round(sv.width)));}catch(e){}
 function persistSettings(){try{localStorage.setItem("ms-ws-settings",
@@ -1278,6 +1240,7 @@ function applySettings(){
  if(gripEl)gripEl.setAttribute("aria-valuenow",String(settingsState.width));
  if(!settingsState.tooltips)hideTip();}
 function syncSettings(){
+ if(window.MSTheme)settingsState.theme=MSTheme.get();
  const c=settingsState.density==="compact";
  $("set-density-comfort").setAttribute("aria-pressed",String(!c));
  $("set-density-compact").setAttribute("aria-pressed",String(c));

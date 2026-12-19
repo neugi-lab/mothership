@@ -58,16 +58,21 @@
        #theme-picker select gets the same five themes the
        workspace dropdown offers, persisted via MSTheme.set. */
     var picker = document.querySelector("#theme-picker");
-    if (!picker && !document.querySelector("#theme-dd")) {
-      /* Reaudit v0.9.6 item 11: picker parity on every surface,
-         not only workspace/app Settings. Inject the same compact
-         select into the surfaces nav (or header) so theme choice
-         is reachable everywhere, persisted via MSTheme.set. */
+    var pageName = (location.pathname.split("/").pop() || "")
+      .toLowerCase();
+    if (!picker && pageName !== "app.html") {
+      /* One picker, one place (20 Dec 2026 shell lane): the
+         header actions slot on proof pages, the right end of
+         the slim top bar on workspace/editor. Never inside
+         .brand (it overlapped the logo in editor) and never
+         in a nav. app.html keeps its Settings picker, so no
+         second picker is injected there. Workspace settings
+         dropdown remains, synced from MSTheme (shared owner). */
       var host = null;
-      [".brand", "header.top", "nav.site-nav", "nav.surfaces",
-       "header"].forEach(function (sel) {
-        if (!host) host = document.querySelector(sel);
-      });
+      [".ms-header-actions", "header.top", "header"]
+        .forEach(function (sel) {
+          if (!host) host = document.querySelector(sel);
+        });
       if (host) {
         var wrap = document.createElement("label");
         wrap.className = "theme-quick";
@@ -97,8 +102,180 @@
         set(picker.value);
       });
     }
+    /* About (one implementation, proof headers only): the
+       proof-carrying tagline lives here, never beside the
+       logo, same as the app header. */
+    var proofHead = document.querySelector(".ms-proof-header");
+    var actions = proofHead
+      && proofHead.querySelector(".ms-header-actions");
+    if (actions && !actions.querySelector(".ms-about-open")) {
+      var aboutBtn = document.createElement("button");
+      aboutBtn.type = "button";
+      aboutBtn.className = "ms-about-open";
+      aboutBtn.setAttribute("aria-haspopup", "dialog");
+      aboutBtn.setAttribute("aria-expanded", "false");
+      aboutBtn.setAttribute("aria-controls", "ms-about-popover");
+      window.MSSetLabel(aboutBtn, "About", "About");
+      aboutBtn.innerHTML = '<svg viewBox="0 0 24 24"'
+        + ' aria-hidden="true"><circle cx="12" cy="12" r="9"/>'
+        + '<path d="M12 11v5M12 8h.01"/></svg>';
+      var pop = document.createElement("div");
+      pop.className = "ms-about-popover";
+      pop.id = "ms-about-popover";
+      pop.setAttribute("role", "dialog");
+      pop.setAttribute("aria-label", "About MotherShip");
+      pop.hidden = true;
+      pop.innerHTML = "<h2>NeuGI MotherShip</h2>"
+        + '<p class="ms-about-tagline">A proof-carrying'
+        + " mothership powered by SubQ Savant + Snap"
+        + " reflex.</p>"
+        + "<p>Labels on this page say what is recorded,"
+        + " demo, or live. Nothing here is sent anywhere"
+        + " unless a control says so and asks first.</p>";
+      actions.insertBefore(aboutBtn, actions.firstChild);
+      proofHead.appendChild(pop);
+      aboutBtn.addEventListener("click", function () {
+        var open = pop.hidden;
+        pop.hidden = !open;
+        aboutBtn.setAttribute("aria-expanded", String(open));
+        if (open) {
+          var close = pop.querySelector(".ms-about-close");
+          if (close) close.focus({ preventScroll: true });
+        }
+      });
+      var closeBtn = document.createElement("button");
+      closeBtn.type = "button";
+      closeBtn.className = "ms-about-close";
+      window.MSSetLabel(closeBtn, "Close about", "Close");
+      closeBtn.innerHTML = '<svg viewBox="0 0 24 24"'
+        + ' aria-hidden="true">'
+        + '<path d="M6 6l12 12M18 6L6 18"/></svg>';
+      pop.insertBefore(closeBtn, pop.firstChild);
+      closeBtn.addEventListener("click", function () {
+        pop.hidden = true;
+        aboutBtn.setAttribute("aria-expanded", "false");
+        aboutBtn.focus({ preventScroll: true });
+      });
+      document.addEventListener("keydown", function (e) {
+        if (e.key === "Escape" && !pop.hidden) {
+          pop.hidden = true;
+          aboutBtn.setAttribute("aria-expanded", "false");
+          aboutBtn.focus({ preventScroll: true });
+        }
+      });
+    }
   });
   window.MSTheme = { themes: THEMES.slice(), get: stored, set: set, apply: apply };
+})();
+
+
+/* Shared shell helpers (20 Dec 2026 shell lane). One owner for
+   dynamic labels, locked controls and embedded detection, so
+   aria-label and data-tip never drift apart and a locked
+   control explains itself on hover/focus instead of hiding
+   behind a native title on a disabled button (disabled
+   buttons emit no mouse events in Chrome). */
+(function () {
+  if (window.top !== window.self) {
+    document.documentElement.classList.add("ms-embedded");
+  }
+  window.MSSetLabel = function (el, label, tip) {
+    if (!el) return;
+    el.setAttribute("aria-label", label);
+    el.setAttribute("data-tip", tip || label);
+  };
+  window.MSSetDisabled = function (el, off, lockedTip) {
+    if (!el) return;
+    if (off) {
+      if (el.dataset.msTip === undefined) {
+        el.dataset.msTip = el.getAttribute("data-tip") || "";
+      }
+      el.disabled = false;
+      el.setAttribute("aria-disabled", "true");
+      if (lockedTip) el.setAttribute("data-tip", lockedTip);
+      if (/INPUT|TEXTAREA/.test(el.tagName)) el.readOnly = true;
+    } else {
+      el.removeAttribute("aria-disabled");
+      el.disabled = false;
+      if (el.dataset.msTip !== undefined) {
+        if (el.dataset.msTip) {
+          el.setAttribute("data-tip", el.dataset.msTip);
+        } else {
+          el.removeAttribute("data-tip");
+        }
+        delete el.dataset.msTip;
+      }
+      if (/INPUT|TEXTAREA/.test(el.tagName)) el.readOnly = false;
+    }
+  };
+  /* aria-disabled controls never execute: capture phase runs
+     before any page handler, for click and Enter alike. */
+  function lockedTarget(e) {
+    var el = e.target && e.target.closest
+      ? e.target.closest('[aria-disabled="true"]') : null;
+    if (!el) return null;
+    if (/BUTTON|A|INPUT|SELECT|TEXTAREA/.test(el.tagName)
+        || /button|switch|tab|menuitem/.test(
+          el.getAttribute("role") || "")) return el;
+    return null;
+  }
+  document.addEventListener("click", function (e) {
+    if (lockedTarget(e)) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  }, true);
+  document.addEventListener("keydown", function (e) {
+    if ((e.key === "Enter" || e.key === " ")
+        && lockedTarget(e)) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  }, true);
+  /* Bridge for controls other lanes still lock with
+     disabled + title (browser drawer, channel cards):
+     convert to aria-disabled + data-tip, and unlock cleanly
+     when they set disabled=false again. Scoped on purpose:
+     form-wide conversion would break focus traps that test
+     el.disabled. */
+  var BRIDGE = ".browser-drawer button, .browser-drawer input,"
+    + " [data-channel]";
+  function syncLocked(el) {
+    if (!el || !el.matches || !el.matches(BRIDGE)) return;
+    var why = el.getAttribute("title");
+    if (el.disabled && why) {
+      var cur = el.getAttribute("data-tip") || "";
+      if (/to unlock/.test(cur)) el.dataset.msTip = "";
+      window.MSSetDisabled(el, true, why);
+      el.removeAttribute("title");
+      el.dataset.msLocked = "1";
+    } else if (!el.disabled && el.dataset.msLocked) {
+      delete el.dataset.msLocked;
+      window.MSSetDisabled(el, false);
+      el.removeAttribute("title");
+    }
+  }
+  document.addEventListener("DOMContentLoaded", function () {
+    if (window.top !== window.self) {
+      document.body.classList.add("ms-embedded");
+    }
+    document.querySelectorAll(BRIDGE).forEach(syncLocked);
+    if (!window.MutationObserver) return;
+    new MutationObserver(function (records) {
+      records.forEach(function (rec) {
+        if (rec.type === "attributes") syncLocked(rec.target);
+        rec.addedNodes && rec.addedNodes.forEach(function (n) {
+          if (n.querySelectorAll) {
+            n.querySelectorAll(BRIDGE).forEach(syncLocked);
+          }
+          syncLocked(n);
+        });
+      });
+    }).observe(document.body, {
+      subtree: true, childList: true, attributes: true,
+      attributeFilter: ["disabled", "title"]
+    });
+  });
 })();
 
 /* Premium shell chrome for app.html (18 Des 2026): sliding browser
@@ -127,7 +304,7 @@ document.addEventListener("DOMContentLoaded", function () {
     + '<p class="drawer-kicker">MotherShip surface</p>'
     + '<h2 id="drawer-title">Browser</h2></div>'
     + '<button type="button" class="hdr-icon-btn" id="drawer-close"'
-    + ' aria-label="Close browser drawer" title="Close">'
+    + ' aria-label="Close browser drawer" data-tip="Close">'
     + '<svg viewBox="0 0 24 24" aria-hidden="true">'
     + '<path d="M6 6l12 12M18 6L6 18"/></svg></button></div>'
     + '<div class="drawer-body">'
@@ -142,24 +319,24 @@ document.addEventListener("DOMContentLoaded", function () {
     + 'Enable browser control (experimental)</button></div>'
     + '<div class="drawer-controls">'
     + '<button type="button" id="drawer-start">Start browser</button>'
-    + '<button type="button" id="drawer-takeover" disabled>Take over</button>'
-    + '<button type="button" id="drawer-close-browser" disabled>Close</button>'
+    + '<button type="button" id="drawer-takeover" aria-disabled="true" data-tip="Start the browser first to unlock this control.">Take over</button>'
+    + '<button type="button" id="drawer-close-browser" aria-disabled="true" data-tip="Start the browser first to unlock this control.">Close</button>'
     + '</div>'
     + '<label class="drawer-url">Address<span class="drawer-url-row">'
     + '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/>'
     + '<path d="M3 12h18M12 3c2.5 2.6 3.9 5.7 3.9 9S14.5 18.4 12 21'
     + 'c-2.5-2.6-3.9-5.7-3.9-9S9.5 5.6 12 3z"/></svg>'
     + '<input type="text" id="drawer-address" autocomplete="off"'
-    + ' placeholder="https://example.org (take over to drive)" disabled'
+    + ' placeholder="https://example.org (take over to drive)" readonly aria-disabled="true" data-tip="Take over first to unlock this control."'
     + ' aria-describedby="drawer-browser-note"></span></label>'
     + '<div class="drawer-controls drawer-nav-row">'
-    + '<button type="button" class="icon-btn" id="drawer-back" disabled'
+    + '<button type="button" class="icon-btn" id="drawer-back" aria-disabled="true"'
     + ' aria-label="Back" data-tip="Back"><svg viewBox="0 0 24 24"'
     + ' aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>'
-    + '<button type="button" class="icon-btn" id="drawer-forward" disabled'
+    + '<button type="button" class="icon-btn" id="drawer-forward" aria-disabled="true"'
     + ' aria-label="Forward" data-tip="Forward"><svg viewBox="0 0 24 24"'
     + ' aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>'
-    + '<button type="button" class="icon-btn" id="drawer-reload" disabled'
+    + '<button type="button" class="icon-btn" id="drawer-reload" aria-disabled="true"'
     + ' aria-label="Reload" data-tip="Reload page"><svg viewBox="0 0 24 24"'
     + ' aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg></button>'
     + '<button type="button" class="icon-btn" id="drawer-ask"'
@@ -168,8 +345,8 @@ document.addEventListener("DOMContentLoaded", function () {
     + ' aria-hidden="true"><path d="M21 12a8 8 0 0 1-8 8H4l2-3a8 8 0 1 1 15-5z"/>'
     + '<path d="M9.5 9.5a2.5 2.5 0 1 1 3.4 2.3c-.6.3-.9.7-.9 1.7"/>'
     + '<path d="M12 17h.01"/></svg></button>'
-    + '<button type="button" class="primary" id="drawer-go" disabled>Go</button>'
-    + '<button type="button" id="drawer-shot" disabled>Screenshot</button>'
+    + '<button type="button" class="primary" id="drawer-go" aria-disabled="true" data-tip="Take over first to unlock this control.">Go</button>'
+    + '<button type="button" id="drawer-shot" aria-disabled="true" data-tip="Start the browser first to unlock this control.">Screenshot</button>'
     + '</div>'
     + '<div class="drawer-approval" id="drawer-approval" hidden></div>'
     + '<figure class="drawer-view" id="drawer-view" hidden>'
@@ -181,14 +358,14 @@ document.addEventListener("DOMContentLoaded", function () {
     + '<h3 class="drawer-section">Click and type</h3>'
     + '<label class="drawer-url">Selector or visible text'
     + '<span class="drawer-url-row"><input type="text" id="drawer-selector"'
-    + ' autocomplete="off" placeholder="#submit or Send" disabled></span></label>'
+    + ' autocomplete="off" placeholder="#submit or Send" readonly aria-disabled="true" data-tip="Take over first to unlock this control."></span></label>'
     + '<div class="drawer-controls">'
-    + '<button type="button" id="drawer-click" disabled>Click</button></div>'
+    + '<button type="button" id="drawer-click" aria-disabled="true" data-tip="Take over first to unlock this control.">Click</button></div>'
     + '<label class="drawer-url">Text to type'
     + '<span class="drawer-url-row"><input type="text" id="drawer-type-text"'
-    + ' autocomplete="off" placeholder="Type into the focused field" disabled></span></label>'
+    + ' autocomplete="off" placeholder="Type into the focused field" readonly aria-disabled="true" data-tip="Take over first to unlock this control."></span></label>'
     + '<div class="drawer-controls">'
-    + '<button type="button" id="drawer-type" disabled>Type</button>'
+    + '<button type="button" id="drawer-type" aria-disabled="true" data-tip="Take over first to unlock this control.">Type</button>'
     + '<label class="drawer-check"><input type="checkbox" id="drawer-submit">'
     + ' then Enter</label></div>'
     + '<p class="hint" id="drawer-status" role="status"></p>'
@@ -412,23 +589,25 @@ document.addEventListener("DOMContentLoaded", function () {
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var ICONS = {
     activity: '<path d="M3 12h4l2.5-6 4 12 2.5-6H21"/>',
-    discuss: '<path d="M9 6h12M9 12h12M9 18h12"/>'
-      + '<path d="M4 6h.01M4 12h.01M4 18h.01"/>',
+    discuss: '<path d="M8 5h11a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2h-7l-4 4z"/>'
+      + '<path d="M5 9H4a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h1"/>',
     approvals: '<path d="M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z"/>'
       + '<path d="M9 12l2 2 4-4"/>',
-    fleet: '<path d="M3 15l3-6h12l3 6-4 3H7z"/>'
-      + '<path d="M9 9V5h6v4M12 18v2"/>'
+    fleet: '<path d="M12 3l4 8-4-2.4L8 11z"/><path d="M12 8.6V21"/>'
+      + '<path d="M4.5 10l3 6-3-1.8L2 16z"/>'
+      + '<path d="M19.5 10l3 6-3-1.8L17 16z"/>'
+      + '<path d="M4.5 14.2V20M19.5 14.2V20"/>'
   };
   var PANELS = [
-    { key: "activity", label: "Activity", kicker: "Live state, blackboard, events",
+    { key: "activity", label: "Activity", tip: "Activity: live state, blackboard, events", kicker: "Live state, blackboard, events",
       cards: ['[data-panel="live-state"]', "#proactive-card",
               '[data-panel="blackboard"]', '[data-panel="events"]'] },
-    { key: "discuss", label: "Discuss", kicker: "Options, tap or Gas",
+    { key: "discuss", label: "Discuss", tip: "Discuss: options, tap or Gas", kicker: "Options, tap or Gas",
       cards: ["#discuss-card"] },
-    { key: "approvals", label: "Approvals", kicker: "Single-use, expiring cards",
+    { key: "approvals", label: "Approvals", tip: "Approvals: single-use, expiring cards", kicker: "Single-use, expiring cards",
       cards: ["#decision-card", "#decision-live", "#approval-rules-card",
               "#approval-history-card"] },
-    { key: "fleet", label: "Fleet", kicker: "MotherShip captain, Drone one-shot, Wingman lane (design)",
+    { key: "fleet", label: "Fleet", tip: "Fleet: Wingman lanes and Drone tasks", kicker: "MotherShip captain, Drone one-shot, Wingman lane (design)",
       cards: ["#fleet-card"] }
   ];
   var scrim = document.createElement("div");
@@ -445,7 +624,7 @@ document.addEventListener("DOMContentLoaded", function () {
     btn.setAttribute("aria-expanded", "false");
     btn.setAttribute("aria-controls", "float-" + spec.key);
     btn.setAttribute("aria-label", "Open " + spec.label.toLowerCase() + " panel");
-    btn.title = spec.label;
+    btn.setAttribute("data-tip", spec.tip);
     btn.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true">'
       + ICONS[spec.key] + '</svg><span class="hdr-icon-label">'
       + spec.label + '</span><span class="float-badge" hidden></span>';
@@ -463,7 +642,7 @@ document.addEventListener("DOMContentLoaded", function () {
       + '<p class="drawer-kicker"></p><h2></h2></div>'
       + '<button type="button" class="hdr-icon-btn float-close"'
       + ' aria-label="Close ' + spec.label.toLowerCase() + ' panel"'
-      + ' title="Close"><svg viewBox="0 0 24 24" aria-hidden="true">'
+      + ' data-tip="Close"><svg viewBox="0 0 24 24" aria-hidden="true">'
       + '<path d="M6 6l12 12M18 6L6 18"/></svg></button></div>'
       + '<div class="float-body"></div>';
     panel.querySelector(".drawer-kicker").textContent = spec.kicker;
@@ -528,8 +707,13 @@ document.addEventListener("DOMContentLoaded", function () {
     var badge = ui[key].badge;
     badge.hidden = !count;
     badge.textContent = count > 9 ? "9+" : String(count || "");
-    ui[key].btn.setAttribute("aria-label",
-      "Open " + key + " panel" + (count ? ", " + count + " waiting" : ""));
+    var spec = PANELS.filter(function (p) {
+      return p.key === key;
+    })[0];
+    window.MSSetLabel(ui[key].btn,
+      "Open " + key + " panel"
+        + (count ? ", " + count + " waiting" : ""),
+      spec ? spec.tip : "Open " + key + " panel");
   }
 
   /* Approvals: badge always; a NEW card slides the panel in,
@@ -584,11 +768,13 @@ document.addEventListener("DOMContentLoaded", function () {
     + '<span class="dock-label" role="status">Background</span>'
     + '<button type="button" class="dock-btn" id="dock-toggle"'
     + ' aria-expanded="true" aria-controls="discuss-tasks"'
-    + ' aria-label="Collapse background progress">'
+    + ' aria-label="Collapse background progress"'
+    + ' data-tip="Collapse background progress">'
     + '<svg viewBox="0 0 24 24" aria-hidden="true">'
     + '<path d="M6 15l6-6 6 6"/></svg></button>'
     + '<button type="button" class="dock-btn" id="dock-hide"'
-    + ' aria-label="Hide background progress">'
+    + ' aria-label="Hide background progress"'
+    + ' data-tip="Hide background progress">'
     + '<svg viewBox="0 0 24 24" aria-hidden="true">'
     + '<path d="M6 6l12 12M18 6L6 18"/></svg></button></div>';
   dock.appendChild(tasks);
@@ -620,8 +806,9 @@ document.addEventListener("DOMContentLoaded", function () {
       + (n === 1 ? " task" : " tasks");
     dock.classList.toggle("collapsed", collapsed);
     dockToggle.setAttribute("aria-expanded", String(!collapsed));
-    dockToggle.setAttribute("aria-label", collapsed
-      ? "Expand background progress" : "Collapse background progress");
+    window.MSSetLabel(dockToggle, collapsed
+      ? "Expand background progress"
+      : "Collapse background progress");
     placeDock();
   }
   dockToggle.addEventListener("click", function () {
@@ -665,7 +852,10 @@ document.addEventListener("DOMContentLoaded", function () {
     overview: '<circle cx="12" cy="12" r="9"/>'
       + '<path d="M3 12h18M12 3c2.5 2.6 3.9 5.7 3.9 9'
       + 'S14.5 18.4 12 21c-2.5-2.6-3.9-5.7-3.9-9S9.5 5.6 12 3z"/>',
-    feed: '<path d="M4 6h16M4 12h16M4 18h10"/>',
+    feed: '<rect x="4" y="3" width="13" height="18" rx="2"/>'
+      + '<path d="M17 8h2a1 1 0 0 1 1 1v10a2 2 0 0 1-2 2"/>'
+      + '<path d="M7.5 8h6M7.5 11.5h6"/>'
+      + '<path d="m7.5 16 2 2 3.5-3.5"/>',
     workspace: '<rect x="3" y="4" width="18" height="16" rx="2"/>'
       + '<path d="M3 9h18M9 9v11"/>',
     inspector: '<circle cx="11" cy="11" r="7"/>'
@@ -708,9 +898,7 @@ document.addEventListener("DOMContentLoaded", function () {
   function setOpen(open) {
     rail.classList.toggle("open", open);
     toggle.setAttribute("aria-expanded", String(open));
-    toggle.setAttribute("aria-label",
-      open ? "Collapse sidepanel" : "Expand sidepanel");
-    toggle.setAttribute("data-tip",
+    window.MSSetLabel(toggle,
       open ? "Collapse sidepanel" : "Expand sidepanel");
     toggle.querySelector(".ms-rail-label").textContent =
       open ? "Collapse" : "Expand";
@@ -726,13 +914,17 @@ document.addEventListener("DOMContentLoaded", function () {
   });
 });
 
-/* Global tooltip layer (20 Dec 2026, Rangga: left rail icons
-   had no visible tooltip). The CSS pseudo-element tooltip
-   was clipped by the rail's overflow, so tooltips now live
-   in one fixed layer above everything: side-aware (rail ->
-   right, header -> below, drawer -> left, else above),
-   delayed on hover, instant on keyboard focus, Esc/scroll
-   dismisses. Works for every [data-tip] on every surface. */
+/* THE tooltip layer (20 Dec 2026 shell lane): the only
+   tooltip implementation in MotherShip. Editor/workspace
+   local layers and the CSS pseudo-element tooltip
+   are deleted; every surface uses this fixed layer, never
+   clipped by rail overflow. Side-aware (rail right, header
+   below, drawer left, else above), delayed on hover, warm
+   when moving between controls, instant on keyboard focus,
+   Esc/scroll/resize dismisses. The workspace Tooltips
+   setting (body.ms-no-tooltips) really turns it off.
+   aria-describedby is preserved, never clobbered. Touch
+   taps never flash a tooltip. */
 document.addEventListener("DOMContentLoaded", function () {
   var tip = document.createElement("div");
   tip.className = "ms-tooltip";
@@ -741,7 +933,12 @@ document.addEventListener("DOMContentLoaded", function () {
   tip.hidden = true;
   document.body.appendChild(tip);
   document.body.classList.add("ms-tip-layer");
-  var current = null, timer = null;
+  var current = null, pending = null, timer = null;
+  var prevDescribedBy = null, warmUntil = 0;
+  var lastTouchAt = 0;
+  function enabled() {
+    return !document.body.classList.contains("ms-no-tooltips");
+  }
   function place(el) {
     var r = el.getBoundingClientRect();
     tip.hidden = false;
@@ -765,39 +962,85 @@ document.addEventListener("DOMContentLoaded", function () {
     tip.style.left = x + "px";
     tip.style.top = y + "px";
   }
+  function restoreDescribedBy() {
+    if (!current) return;
+    if (prevDescribedBy) {
+      current.setAttribute("aria-describedby", prevDescribedBy);
+    } else {
+      current.removeAttribute("aria-describedby");
+    }
+    prevDescribedBy = null;
+  }
   function show(el) {
+    if (!enabled()) return;
     var text = el.getAttribute("data-tip");
     if (!text) return;
+    if (el.closest(".theme-dd.open")) return;
+    if (current && current !== el) restoreDescribedBy();
     current = el;
+    pending = null;
     tip.textContent = text;
-    el.setAttribute("aria-describedby", "ms-tooltip");
+    var existing = el.getAttribute("aria-describedby");
+    prevDescribedBy = existing && existing !== "ms-tooltip"
+      ? existing : null;
+    el.setAttribute("aria-describedby",
+      prevDescribedBy ? prevDescribedBy + " ms-tooltip"
+        : "ms-tooltip");
     place(el);
     requestAnimationFrame(function () {
-      tip.classList.add("on");
+      if (current === el) tip.classList.add("on");
     });
   }
   function hide() {
     clearTimeout(timer);
-    if (current) current.removeAttribute("aria-describedby");
+    pending = null;
+    if (current) warmUntil = Date.now() + 800;
+    restoreDescribedBy();
     current = null;
     tip.classList.remove("on");
     tip.hidden = true;
   }
-  document.addEventListener("mouseover", function (e) {
-    var el = e.target.closest("[data-tip]");
-    if (!el || el === current) return;
+  window.MSTooltip = { hide: hide };
+  function queue(el, instant) {
+    if (!el || el === current || el === pending) return;
+    if (!enabled()) return;
     clearTimeout(timer);
-    timer = setTimeout(function () { show(el); }, 350);
+    pending = el;
+    var delay = instant || Date.now() < warmUntil ? 0 : 350;
+    timer = setTimeout(function () { show(el); }, delay);
+  }
+  document.addEventListener("pointerdown", function (e) {
+    if (e.pointerType === "touch") {
+      lastTouchAt = Date.now();
+      hide();
+    }
+  }, true);
+  document.addEventListener("mouseover", function (e) {
+    if (Date.now() - lastTouchAt < 700) return;
+    if (window.matchMedia
+        && window.matchMedia("(hover: none)").matches) return;
+    queue(e.target.closest && e.target.closest("[data-tip]"));
   });
   document.addEventListener("mouseout", function (e) {
-    var el = e.target.closest("[data-tip]");
-    if (el && (el === current || timer)) hide();
+    var el = e.target.closest && e.target.closest("[data-tip]");
+    if (!el) return;
+    /* Moving between children of the same control is not
+       leaving it: no flicker. */
+    if (e.relatedTarget && el.contains(e.relatedTarget)) return;
+    if (el === current || el === pending) hide();
   });
   document.addEventListener("focusin", function (e) {
-    var el = e.target.closest("[data-tip]");
-    if (el) show(el);
+    if (Date.now() - lastTouchAt < 500) return;
+    var el = e.target.closest && e.target.closest("[data-tip]");
+    if (el) queue(el, true);
   });
-  document.addEventListener("focusout", hide);
+  document.addEventListener("focusout", function (e) {
+    var el = e.target.closest && e.target.closest("[data-tip]");
+    if (el && e.relatedTarget && el.contains(e.relatedTarget)) {
+      return;
+    }
+    hide();
+  });
   document.addEventListener("keydown", function (e) {
     if (e.key === "Escape") hide();
   });

@@ -4,6 +4,11 @@ const esc = v => String(v == null ? "" : v)
   .replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",
     '"':"&quot;","'":"&#39;"}[c]));
 const $$ = (s, r=document) => [...r.querySelectorAll(s)];
+/* One writer for dynamic control labels: aria-label and the
+   data-tip tooltip always move together, never one stale. */
+function setLabel(el,aria,tip){if(!el)return;
+  el.setAttribute("aria-label",aria);
+  if(tip==null)delete el.dataset.tip;else el.dataset.tip=tip;}
 const state = {settings:{language:"English",
   model_provider:"SubQ Savant", approval_mode:"Ask for risky things",
   channels_enabled:[], web_search:true, voice_replies:false,
@@ -69,9 +74,8 @@ function setSidebar(collapsed){
   document.body.classList.toggle("sidebar-collapsed",collapsed);
   const t=$("#sidebar-toggle");
   if(t){t.setAttribute("aria-expanded",collapsed?"false":"true");
-    t.setAttribute("aria-label",
-      collapsed?"Expand sidebar":"Collapse sidebar");
-    t.dataset.tip=(collapsed?"Expand":"Collapse")+" sidebar ( [ )";
+    setLabel(t,collapsed?"Expand sidebar":"Collapse sidebar",
+      (collapsed?"Expand":"Collapse")+" sidebar ( [ )");
     const tx=$("#sidebar-toggle-text");
     if(tx)tx.textContent=collapsed?"Expand":"Collapse";}
   try{localStorage.setItem("ms-sidebar",
@@ -293,9 +297,10 @@ function channelCard(name){
    <span class="badge">not wired yet</span></h3>
    <p class="hint">Not wired yet: no ${esc(name)} transport
    exists; cannot be saved or connected here.</p></div>
-   <div class="conn-side"><button data-channel="${esc(name)}"
-   disabled aria-disabled="true"
-   title="Not wired yet: no chat transport exists">
+   <div class="conn-side"><button type="button" data-channel="${esc(name)}"
+   aria-disabled="true"
+   aria-label="${esc(name)} channel not available yet"
+   data-tip="Not wired yet: no chat transport exists">
    Not available yet</button></div></article>`;
 }
 function connectorCard(c){
@@ -403,7 +408,8 @@ function renderCards(clearKeyFor){
 }
 document.addEventListener("click", async e=>{
   const ch=e.target.closest("[data-channel]");
-  if(ch){if(ch.disabled){toast("Not wired yet: no chat "+
+  if(ch){if(ch.getAttribute("aria-disabled")==="true"){
+      toast("Not wired yet: no chat "+
       "transport exists, so this cannot be saved or "+
       "connected.");return;}
     const n=ch.dataset.channel;
@@ -735,12 +741,12 @@ function renderSettings(){
    ${s.kind==="toggle"
      ? `<label class="toggle"><input type="checkbox"
         data-setting="${esc(s.key)}" ${state.settings[s.key]?"checked":""}
-        ${s.disabled?"disabled aria-disabled=\"true\" title=\"Not wired yet, cannot be saved\"":""}
+        ${s.disabled?"disabled aria-disabled=\"true\" data-tip=\"Not wired yet, cannot be saved\"":""}
         aria-label="${esc(s.label)}"><span></span></label>`
      : s.kind==="multi"
      ? `<div>${s.choices.map(c=>`<label style="display:block">
         <input type="checkbox" data-setting-multi="${esc(s.key)}"
-        value="${esc(c)}" ${s.disabled?"disabled aria-disabled=\"true\" title=\"Not wired yet, cannot be saved\"":""}
+        value="${esc(c)}" ${s.disabled?"disabled aria-disabled=\"true\" data-tip=\"Not wired yet, cannot be saved\"":""}
         ${Array.isArray(state.settings[s.key])&&state.settings[s.key].includes(c)
           ?"checked":""}> ${esc(c)}</label>`).join("")}</div>`
      : s.kind==="text"
@@ -748,7 +754,7 @@ function renderSettings(){
         value="${esc(state.settings[s.key]||"")}"
         placeholder="${s.key==="byok_base_url"?"api.example.com/v1 (https)":"model-name"}"
         aria-label="${esc(s.label)}">`
-     : `<select data-setting="${esc(s.key)}" ${s.disabled?"disabled":""} aria-label="${esc(dict.labels[s.key]||s.label)}">
+     : `<select data-setting="${esc(s.key)}" ${s.disabled?"disabled aria-disabled=\"true\" data-tip=\"Not wired yet, cannot be saved\"":""} aria-label="${esc(dict.labels[s.key]||s.label)}">
         ${s.choices.map(c=>`<option ${c===state.settings[s.key]
           ?"selected":""}>${esc(c)}</option>`).join("")}</select>`}
    </div>`).join("");
@@ -1426,7 +1432,8 @@ t.textContent=new Date(at*1000).toLocaleTimeString([],
 head.appendChild(t);}
 if(at&&uiTrack.prevAt&&at>=uiTrack.prevAt){
 const gap=at-uiTrack.prevAt,g=mk("span","ev-gap","+"+(gap<60?gap+"s":gap<3600?Math.floor(gap/60)+"m":Math.floor(gap/3600)+"h")+" gap");
-g.title=gap+"s after previous event (gap, not work time)";
+setLabel(g,gap+"s after previous event (gap, not work time)",
+gap+"s gap, not work time");
 head.appendChild(g);}
 const body=mk("div","ev-body"),inner=mk("div");inner.textContent=(e.summary||"")+"\n"+evBodyText(e);
 inner.style.whiteSpace="pre-wrap";body.appendChild(inner);
@@ -1768,8 +1775,27 @@ $("#wizard-connect").addEventListener("click",()=>{
    Always-allow rules list via GET /api/approvals/rules and
    revoke via POST /api/approvals/revoke. Experimental surfaces
    (computer-use, voice, screen watch, browser) stay OFF. */
+/* One owner for composer state: attachments, the in-flight
+   stream, and the send/stop slot all read/write here only. */
 let composerAttachments=[];
 let chatAbort=null;
+let chatInFlight=false;
+function refreshComposer(){
+  const box=$("#composer-text"),send=$("#composer-send"),
+        stop=$("#composer-stop");
+  if(box){box.style.height="auto";
+    box.style.height=Math.min(box.scrollHeight,160)+"px";
+    box.style.overflowY=box.scrollHeight>160?"auto":"hidden";}
+  if(send&&stop){
+    /* Send and Stop share one 38px slot: streaming swaps the
+       occupant, the row never reflows. Empty send stays
+       focusable with aria-disabled plus its explanation. */
+    stop.hidden=!chatInFlight;
+    send.hidden=chatInFlight;
+    const ready=!!(box&&box.value.trim())&&!chatInFlight;
+    send.setAttribute("aria-disabled",ready?"false":"true");
+    setLabel(send,"Send",ready?"Send":"Type a message first");
+    setLabel(stop,"Stop","Stop");}}
 function applyPersona(persona){
   if(!persona)return;
   const el=$("#persona-name");
@@ -1807,15 +1833,15 @@ function renderAttachments(){
   box.innerHTML=composerAttachments.map((a,i)=>
     `<span class="badge">${esc(a.name)} (${a.text.length} chars) `+
     `<button type="button" data-attach-remove="${esc(i)}" `+
-    `aria-label="Remove ${esc(a.name)}">Remove</button></span>`
+    `aria-label="Remove ${esc(a.name)}" `+
+    `data-tip="Remove attachment">Remove</button></span>`
   ).join("");}
 document.addEventListener("click",e=>{
   const btn=e.target.closest("[data-attach-remove]");if(!btn)return;
   composerAttachments.splice(Number(btn.dataset.attachRemove),1);
   renderAttachments();});
-document.querySelector('label[for], .composer-controls .icon-btn')
-  ?.addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" "){
-    e.preventDefault();$("#composer-attach").click();}});
+$("#composer-attach-btn").addEventListener("click",()=>{
+  $("#composer-attach").click();});
 $("#composer-attach").addEventListener("change",async e=>{
   const files=[...e.target.files];e.target.value="";
   for(const file of files){
@@ -1845,6 +1871,55 @@ $("#composer-attach").addEventListener("change",async e=>{
     "they are sent as fenced data with the next message.");});
 $("#composer-stop").addEventListener("click",()=>{
   if(chatAbort)chatAbort.abort();});
+/* Keyboard contract, one submit path: Enter sends/discusses
+   per the selected mode, Ctrl+Enter (Cmd+Enter on Mac) builds
+   with approval, Shift+Enter is a newline. The form submit
+   (Send button) funnels into the same submitComposer. */
+$("#composer-text").addEventListener("keydown",e=>{
+  if(e.key!=="Enter"||e.isComposing||e.shiftKey)return;
+  e.preventDefault();
+  submitComposer((e.ctrlKey||e.metaKey)?"build":"send");});
+$("#composer-text").addEventListener("input",refreshComposer);
+refreshComposer();
+async function submitComposer(intent){
+  const input=$("#composer-text"), text=input.value.trim();
+  if(chatInFlight)return false;
+  if(!text){refreshComposer();
+    input.focus({preventScroll:true});return false;}
+  const modeSel=$("#composer-mode");
+  let mode=modeSel?modeSel.value:"hybrid";
+  if(intent==="build"){
+    /* Ctrl+Enter: direct to Build, approval cards still gate
+       risky actions server-side. Selector moves visibly so
+       the mode state is never hidden from the user. */
+    mode="build";
+    if(modeSel&&modeSel.value!=="build"){
+      modeSel.value="build";syncComposerLane();}}
+  const sentAttachments=composerAttachments.slice();
+  clearChips();
+  $("#chat-log").insertAdjacentHTML("beforeend",
+    `<div class="msg me"></div>`);
+  $("#chat-log").lastElementChild.textContent=text;
+  input.value="";refreshComposer();
+  if(!localConnected){
+    setTimeout(()=>{$("#chat-log").insertAdjacentHTML("beforeend",
+      `<div class="msg">Noted. Connect the local app to chat
+       for real.<div class="proof">Preview reply, local only, `+
+       `nothing sent.</div></div>`);
+      renderFollowupChips();
+      window.scrollTo(0,document.body.scrollHeight);},350);
+    return false;}
+  chatInFlight=true;syncVoicePill();refreshComposer();
+  try{
+    const ok=await streamChat(text,sentAttachments,mode);
+    if(ok){
+      composerAttachments=composerAttachments.filter(
+        a=>!sentAttachments.includes(a));
+      renderAttachments();}
+    else if(!input.value.trim())input.value=text;
+    return ok;
+  }finally{chatInFlight=false;syncVoicePill();
+    refreshComposer();}}
 /* One refresh for the whole Approvals panel: pending cards,
    always-allow rules and history move together, so the panel
    can never show a created/approved card as missing. */
@@ -1935,7 +2010,7 @@ $("#persona-form").addEventListener("submit",async e=>{
    by token with a proof line naming the mode honestly
    (dummy/mock/live), recalled memories, and first-token ms.
    Not connected: labelled demo preview, nothing sent. */
-let chatHistory=[], chatInFlight=false;
+let chatHistory=[];
 /* Pin the log to the bottom while streaming, unless the
    reader scrolled up (composer itself is fixed by CSS). */
 (function(){
@@ -2029,17 +2104,18 @@ async function copyTextToClipboard(text){
   }catch(_e){return false;}}
 function makeCopyButton(cls,label,tip,getText){
   const btn=mdEl("button",cls);
-  btn.type="button";btn.dataset.tip=tip;
-  btn.setAttribute("aria-label",tip);
+  btn.type="button";setLabel(btn,tip,tip);
   btn.appendChild(copyIcon());
   const span=mdEl("span",null,label);btn.appendChild(span);
   let timer=null;
   btn.addEventListener("click",async()=>{
     const ok=await copyTextToClipboard(getText());
     span.textContent=ok?"Copied":"Copy failed";
+    setLabel(btn,span.textContent,span.textContent);
     btn.classList.toggle("copied",ok);
     clearTimeout(timer);
     timer=setTimeout(()=>{span.textContent=label;
+      setLabel(btn,tip,tip);
       btn.classList.remove("copied");},1600);});
   return btn;}
 function mdCodeBlock(lang,code){
@@ -2170,7 +2246,7 @@ function fmtElapsed(ms){
   if(s<60)return (s<10?s.toFixed(1):String(Math.round(s)))+"s";
   return Math.floor(s/60)+"m "+
     String(Math.round(s%60)).padStart(2,"0")+"s";}
-async function streamChat(text){
+async function streamChat(text,sentAttachments,mode){
   const log=$("#chat-log");
   const bubble=mdEl("div","msg msg-assistant streaming");
   /* Thoughts panel: only ever shown when the server really
@@ -2266,7 +2342,7 @@ async function streamChat(text){
   },100);
   paint();
   chatAbort=new AbortController();
-  $("#composer-stop").disabled=false;
+  refreshComposer();
   try{
     const r=await fetch("/api/chat",{method:"POST",
       headers:{"Content-Type":"application/json",
@@ -2279,8 +2355,8 @@ async function streamChat(text){
         history:chatHistory.slice(-20),
         model:$("#composer-model").value,
         effort:$("#composer-effort").value,
-        composer_mode:$("#composer-mode").value,
-        attachments:composerAttachments})});
+        composer_mode:mode||$("#composer-mode").value,
+        attachments:sentAttachments||[]})});
     if(!r.ok){const d=await r.json().catch(()=>({}));
       throw new Error(d.error||("Chat failed (HTTP "+
         r.status+"). Try again."));}
@@ -2337,7 +2413,7 @@ async function streamChat(text){
           proof.textContent=event.label+" · recalled "+
             recalled+" · first token "+
             Math.round(event.first_token_ms)+" ms";
-          proof.title=full;
+          proof.setAttribute("aria-label",full);
           const badge=$("#chat-mode-badge");
           if(badge)badge.textContent=
             event.mode==="live"?"Chat live: Savant on your key"
@@ -2353,9 +2429,10 @@ async function streamChat(text){
       if(!answer&&!errorShown){
         errorShown=true;body.textContent="(stopped)";}
       proof.textContent="Stopped by you.";
-      proof.title="Stopped by you. The partial reply "+
-        "above is all that arrived. A live call that already "+
-        "started may still finish on your key.";
+      proof.setAttribute("aria-label",
+        "Stopped by you. The partial reply above is all "+
+        "that arrived. A live call that already started "+
+        "may still finish on your key.");
     }else{
       if(!answer){
         errorShown=true;
@@ -2363,7 +2440,7 @@ async function streamChat(text){
         body.textContent=err.message||
           "Chat failed. Check the local app is running, then retry.";}
       proof.textContent="Nothing was charged.";}}
-  finally{chatAbort=null;$("#composer-stop").disabled=true;}
+  finally{chatAbort=null;}
   streamEnded=true;
   if(thoughtText&&!thoughtEndAt)thoughtEndAt=performance.now();
   if(reduced||errorShown){shown=answer.length;paint();}
@@ -2373,29 +2450,12 @@ async function streamChat(text){
   if(answer){chatHistory.push(
     {role:"user",content:text},
     {role:"assistant",content:answer.slice(0,4000)});
-    speakReply(answer);}}
-$("#composer").addEventListener("submit", async e=>{
-  e.preventDefault();
-  const input=$("#composer-text"), text=input.value.trim();
-  if(!text||chatInFlight)return;
-  clearChips();
-  $("#chat-log").insertAdjacentHTML("beforeend",
-    `<div class="msg me"></div>`);
-  $("#chat-log").lastElementChild.textContent=text;
-  input.value="";
-  if(!localConnected){
-    setTimeout(()=>{$("#chat-log").insertAdjacentHTML("beforeend",
-      `<div class="msg">Noted. Connect the local app to chat
-       for real.<div class="proof">Preview reply, local only, `+
-       `nothing sent.</div></div>`);
-      renderFollowupChips();
-      window.scrollTo(0,document.body.scrollHeight);},350);
-    return;}
-  chatInFlight=true;syncVoicePill();
-  try{await streamChat(text);
-    composerAttachments=[];renderAttachments();
-  }finally{chatInFlight=false;syncVoicePill();}
-});
+    speakReply(answer);}
+  /* Successful send only when the done event landed clean:
+     abort/error keeps the message attachments for retry. */
+  return doneReceived&&!errorShown;}
+$("#composer").addEventListener("submit",e=>{
+  e.preventDefault();submitComposer("send");});
 $("#memory-form").addEventListener("submit", async e=>{
   e.preventDefault();
   const input=$("#memory-text"), text=input.value.trim();
@@ -2607,6 +2667,7 @@ function fillComposer(text){
   const box=$("#composer-text");if(!box)return;
   box.value=box.value.trim()
     ?box.value.replace(/\s+$/,"")+" "+text:text;
+  refreshComposer();
   box.focus({preventScroll:true});
   try{box.setSelectionRange(box.value.length,
     box.value.length);}catch(e){}}
@@ -2617,9 +2678,8 @@ function renderChips(chips){
     const btn=document.createElement("button");
     btn.type="button";btn.className="chat-chip";
     btn.textContent=chip.label;
-    btn.setAttribute("aria-label",
-      "Isi composer: "+chip.label);
-    btn.dataset.tip="Isi composer, belum terkirim";
+    setLabel(btn,"Isi composer: "+chip.label,
+      "Isi composer, belum terkirim");
     btn.addEventListener("click",()=>fillComposer(chip.fill));
     host.appendChild(btn);}}
 function clearChips(){renderChips([]);}
@@ -2647,9 +2707,11 @@ function setProofBadge(count){
     badge.hidden=!showBadge;
     badge.textContent=showBadge?String(n):"";}
   const btn=$("#nav-more");
-  if(btn)btn.setAttribute("aria-label",showBadge
+  if(btn)setLabel(btn,showBadge
     ?"Proof surfaces, "+n+" pending approval"+
-     (n===1?"":"s"):"Proof surfaces");}
+     (n===1?"":"s"):"Proof surfaces",
+    showBadge?n+" pending approval"+(n===1?"":"s")
+      :"Proof surfaces");}
 
 /* Voice pill: one derivation over the existing state machine.
    Listening = mic capture live, speaking = TTS playback live
@@ -2706,6 +2768,7 @@ function askAboutPage(){
   const box=$("#composer-text");
   if(box){box.value=box.value.trim()
       ?box.value.replace(/\s+$/,"")+"\n\n"+context:context;
+    refreshComposer();
     box.focus({preventScroll:true});
     try{box.setSelectionRange(box.value.length,
       box.value.length);}catch(e){}}
@@ -2970,6 +3033,8 @@ function aecStatusText(){
       "fallback)":"");}
 function setVoiceBtn(on){const b=$("#voice-btn");if(!b)return;
   b.setAttribute("aria-pressed",on?"true":"false");
+  setLabel(b,on?"Stop voice note":"Voice note",
+    on?"Stop voice note":"Voice note (tap to talk)");
   b.classList.toggle("recording",!!on);
   syncVoicePill();}
 function insertTranscript(text){
@@ -2980,6 +3045,7 @@ function insertTranscript(text){
   if(!heard)return false;
   box.value=box.value.trim()?box.value.replace(/\s+$/,"")+
     " "+heard:heard;
+  refreshComposer();
   return true;}
 async function loadVoiceStatus(){
   if(!localConnected)return null;
@@ -3228,6 +3294,7 @@ async function startVoiceInput(){
        never clobbering text typed before recording. */
     $("#composer-text").value=baseDraft.trim()?
       baseDraft.replace(/\s+$/,"")+" "+text:text;
+    refreshComposer();
     if(final)toast("Heard via browser speech fallback: "+
       text+" (review, then Send; nothing auto-sent)");};
   rec.onerror=e=>{voiceRec=null;setVoiceBtn(false);
@@ -3908,14 +3975,10 @@ function renderBrowser(){
       ?"Connect the local app first"
       :!on?"Enable browser control (experimental)"
       :"Browser control ON: open Settings";
-    enable.title=!localConnected
-      ?"Paste the local token in the wizard or Settings, "+
-       "then enable browser control here."
-      :!on?"Saves experimental_browser_control on this "+
-       "machine; Start browser unlocks next. External "+
-       "actions still ask approval."
-      :"Already enabled. Settings holds the toggle to "+
-       "turn it off.";}
+    setLabel(enable,enable.textContent,!localConnected
+      ?"Connect first, then enable here"
+      :!on?"Experimental; external actions ask approval"
+      :"Already enabled; toggle in Settings");}
   badge.textContent=!localConnected
     ?"Preview: connect the local app"
     :!on?"Experimental, born OFF"
@@ -3947,9 +4010,21 @@ function renderBrowser(){
     :!on?"Enable browser control above first"
     :!running?"Start the browser first"
     :"Take over first";
-  const dis=(id,off)=>{const el=browserEl(id);
-    if(el){el.disabled=off;
-      el.title=off?why+" to unlock this control.":"";}};
+  const dis=(id,off)=>{const el=browserEl(id);if(!el)return;
+    if(el.dataset.tipBase==null){
+      el.dataset.tipBase=el.dataset.tip||"";
+      el.dataset.ariaBase=el.getAttribute("aria-label")||"";}
+    /* Buttons stay focusable with aria-disabled + explanation
+       (click guard in wireBrowserDrawer); text inputs keep a
+       real disabled lock with the same explanation. */
+    if(el.tagName==="BUTTON")el.disabled=false;
+    else el.disabled=off;
+    el.setAttribute("aria-disabled",off?"true":"false");
+    if(off)setLabel(el,
+      (el.dataset.ariaBase||el.textContent.trim())+": "+why,
+      why+" to unlock this control");
+    else setLabel(el,el.dataset.ariaBase||
+      el.textContent.trim(),el.dataset.tipBase||null);};
   dis("#drawer-start",!localConnected||!on||running);
   dis("#drawer-takeover",!localConnected||!on||!running);
   dis("#drawer-close-browser",!localConnected||!on||!running);
@@ -3969,8 +4044,10 @@ function renderBrowser(){
      browserState.url!=="about:blank")
     addrEl.value=browserState.url;
   const take=browserEl("#drawer-takeover");
-  if(take)take.textContent=takeover
-    ?"Resume agent":"Take over";
+  if(take){take.textContent=takeover
+      ?"Resume agent":"Take over";
+    if(take.getAttribute("aria-disabled")!=="true")
+      setLabel(take,take.textContent,take.textContent);}
   /* Human input box + screenshot clicking exist only in
      takeover: one input owner, never both. */
   placeHumanInputBox();
@@ -3981,8 +4058,11 @@ function renderBrowser(){
     if(field)field.value="";}
   const img=browserEl("#drawer-img");
   if(img){img.style.cursor=humanOn?"pointer":"";
-    img.title=humanOn
-      ?"You are driving: click to click the page":"";}
+    if(humanOn)setLabel(img,
+      "Browser screenshot: click to click the page",
+      "Click to click the page");
+    else{img.removeAttribute("aria-label");
+      delete img.dataset.tip;}}
   const status=browserEl("#drawer-status");
   if(status&&browserState)status.textContent=
     (browserState.title||"")+
@@ -4074,7 +4154,11 @@ async function humanBrowserAction(body){
   }finally{browserHumanBusy=false;}}
 function wireBrowserDrawer(){
   const on=(id,fn)=>{const el=browserEl(id);
-    if(el)el.addEventListener("click",fn);};
+    if(el)el.addEventListener("click",e=>{
+      if(el.getAttribute("aria-disabled")==="true"){
+        toast(el.dataset.tip||
+          "This control is locked right now.");return;}
+      fn(e);});};
   on("#drawer-enable",async ()=>{
     if(!localConnected){
       const close=browserEl("#drawer-close");
