@@ -132,7 +132,7 @@ class InstallShortcut(unittest.TestCase):
             system="Linux", home=_FAKE_HOME,
             environ={"XDG_DATA_HOME": _FAKE_HOME + "/xdg"})
         self.assertEqual(
-            str(target["path"]),
+            str(target["path"]).replace(chr(92), "/"),
             _FAKE_HOME + "/xdg/applications/neugi-mothership.desktop")
 
     def test_windows_bat_fallback_without_powershell(self):
@@ -267,7 +267,7 @@ class InstallerLogic(unittest.TestCase):
     def test_shortcut_target_three_oses(self):
         linux = installer.desktop_shortcut_target(
             system="Linux", home=_FAKE_HOME, environ={})
-        self.assertTrue(str(linux).endswith(
+        self.assertTrue(str(linux).replace(chr(92), "/").endswith(
             ".local/share/applications/neugi-mothership.desktop"))
         windows = installer.desktop_shortcut_target(
             system="Windows", home="C:" + chr(92) + "Use" + "rs" + chr(92) + "u", environ={})
@@ -276,7 +276,7 @@ class InstallerLogic(unittest.TestCase):
         macos = installer.desktop_shortcut_target(
             system="macOS", home=_FAKE_MAC_HOME, environ={})
         self.assertEqual(
-            str(macos),
+            str(macos).replace(chr(92), "/"),
             _FAKE_MAC_HOME + "/Applications/NeuGI MotherShip.app")
 
     def test_installer_shortcut_mock_home(self):

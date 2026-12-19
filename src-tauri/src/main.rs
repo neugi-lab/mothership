@@ -290,7 +290,7 @@ fn main() {
                          sessionStorage.setItem('neugi-token',\
                          '{escaped}');location.reload();}}"
                     ));
-                }
+                };
             }
         })
         .setup(|app| {

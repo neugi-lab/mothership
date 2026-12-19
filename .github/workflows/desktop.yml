@@ -56,7 +56,8 @@ jobs:
       # projectPath but does not install dependencies;
       # without this the Tauri CLI is missing (exit 127).
       - name: Install Tauri CLI
-        run: npm install --prefix src-tauri --no-audit --no-fund
+        working-directory: src-tauri
+        run: npm install --no-audit --no-fund
 
       - name: Build unsigned desktop bundles
         uses: tauri-apps/tauri-action@v0

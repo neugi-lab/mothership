@@ -837,7 +837,10 @@ class GitSandboxExecutor:
         ``test_targets`` for such labels (P1)."""
         if label in self.test_targets:
             return list(self.test_targets[label]), None
-        prog = pathlib.PurePath(argv[0]).name.lower()
+        prog = pathlib.PurePath(
+            str(argv[0]).replace("\\", "/")).name.lower()
+        if prog.endswith(".exe"):  # Windows python.exe etc.
+            prog = prog[:-4]
         args = list(argv[1:])
 
         def unresolvable(why):
