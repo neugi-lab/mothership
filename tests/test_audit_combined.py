@@ -52,23 +52,20 @@ class HomeContractTest(unittest.TestCase):
         env = {"NEUGI_MOTHERSHIP_HOME": "/tmp/canon-home",
                "NEUGI_HOME": "/tmp/legacy-home"}
         with mock.patch.dict(os.environ, env, clear=False):
+            canon = pathlib.Path("/tmp/canon-home")
+            self.assertEqual(neugi_cli._app_home(self._args()), canon)
             self.assertEqual(
-                str(neugi_cli._app_home(self._args())),
-                "/tmp/canon-home")
+                neugi_cli._settings_home(self._args()), canon)
             self.assertEqual(
-                str(neugi_cli._settings_home(self._args())),
-                "/tmp/canon-home")
-            self.assertEqual(
-                str(neugi_cli.organism_home(self._args())),
-                "/tmp/canon-home")
+                neugi_cli.organism_home(self._args()), canon)
 
     def test_legacy_alias_still_honoured(self):
         env = {"NEUGI_HOME": "/tmp/legacy-home"}
         with mock.patch.dict(os.environ, env, clear=False):
             os.environ.pop("NEUGI_MOTHERSHIP_HOME", None)
             self.assertEqual(
-                str(neugi_cli._app_home(self._args())),
-                "/tmp/legacy-home")
+                neugi_cli._app_home(self._args()),
+                pathlib.Path("/tmp/legacy-home"))
 
 
 class ExclusiveBindTest(unittest.TestCase):
@@ -127,6 +124,24 @@ class DocsAndMicTest(unittest.TestCase):
         css = (ROOT / "ui" / "app-shell.css").read_text(
             encoding="utf-8")
         self.assertIn("#voice-btn.recording", css)
+
+    def test_windows_scripts_ship_crlf(self):
+        # .gitattributes eol=crlf + SHA256SUMS CRLF hashes: a
+        # LF-only .ps1/.bat breaks package_check in a fresh
+        # git checkout (v0.9.4 CI install-smoke failure).
+        for pattern in ("*.ps1", "*.bat"):
+            for path in ROOT.glob(pattern):
+                data = path.read_bytes()
+                self.assertEqual(
+                    data.count(b"\n"), data.count(b"\r\n"),
+                    f"{path.name} must ship CRLF")
+
+    def test_version_consistent(self):
+        from version import __version__
+        get_sh = (ROOT / "get.sh").read_text(encoding="utf-8")
+        self.assertIn(f"v{__version__}", get_sh)
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        self.assertIn(f"pinned v{__version__}", readme)
 
     def test_signing_bypass_documented(self):
         install = (ROOT / "docs" / "INSTALL.md").read_text(

@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.9.5
+
+- CI fix for v0.9.4, shipped as a new immutable release
+  instead of moving the v0.9.4 tag or replacing its assets:
+  `get.ps1` ships CRLF again (a version-bump rewrite had
+  made it LF-only, so `package_check` failed in a fresh git
+  checkout), and the home-contract tests compare paths
+  OS-correctly on Windows. Regression tests now pin both.
+
 ## v0.9.4
 
 Combined reaudit fixes (external Windows reaudit of v0.9.3,
