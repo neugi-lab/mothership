@@ -327,8 +327,12 @@ class FixConsumesConfig(unittest.TestCase):
         calc = self.repo / "src" / "calc.py"
         calc.write_bytes(
             b"def add(a, b):\r\n    return a - b  # bug\r\n")
-        self._git("add", "-A")
-        self._git("-c", "user.name=t", "-c",
+        # autocrlf would normalize the CRLF fixture back to
+        # the committed LF blob and leave nothing to commit
+        # on Windows CI; pin it off for this commit.
+        self._git("-c", "core.autocrlf=false", "add", "-A")
+        self._git("-c", "core.autocrlf=false",
+                  "-c", "user.name=t", "-c",
                   "user.email=t@example.com",
                   "commit", "-qm", "crlf checkout")
         proc = self._fix()

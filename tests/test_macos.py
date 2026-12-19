@@ -5,6 +5,7 @@ fail, and must not tell the user to install it. The .app
 shortcut icon must be the .icns Finder actually reads.
 """
 import pathlib
+import shutil
 import sys
 import tempfile
 import unittest
@@ -58,6 +59,8 @@ class MacBundleIcon(unittest.TestCase):
             self.assertEqual(written["system"], "Darwin")
 
 
+@unittest.skipUnless(shutil.which("bwrap"),
+                     "bubblewrap is Linux-only")
 class BwrapArgv0Bind(unittest.TestCase):
     def test_toolcache_interpreter_prefix_bound(self):
         from mothership_executor.isolation import \
