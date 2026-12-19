@@ -125,6 +125,20 @@ def build_bwrap_argv(argv, repo, home, tmp, env, extra_ro_binds=()):
     if not bwrap:
         raise RuntimeError("bubblewrap (bwrap) not found on PATH")
     wrapped = _base_argv(bwrap)
+    # An absolute argv[0] outside the binds (a CI/toolcache
+    # or venv interpreter under /opt or a home prefix) does
+    # not exist inside the namespace and every run fails to
+    # exec. Bind its install prefix read-only: the parent
+    # of a bin/ directory (so lib/ comes along), else the
+    # executable's own directory. /usr is already bound.
+    if argv:
+        exe = Path(str(argv[0]))
+        if exe.is_absolute() and exe.parts[1:2] != ("usr",):
+            prefix = exe.parent.parent \
+                if exe.parent.name == "bin" else exe.parent
+            if prefix != Path("/") and prefix.is_dir():
+                wrapped += ["--ro-bind", str(prefix),
+                            str(prefix)]
     for bind in extra_ro_binds:
         wrapped += ["--ro-bind", str(bind), str(bind)]
     for directory in (repo, home, tmp):

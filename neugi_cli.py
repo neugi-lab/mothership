@@ -4412,7 +4412,8 @@ def _config_type_problems(cfg):
     return problems
 
 
-def _isolation_doctor_check(iso, os_name=None):
+def _isolation_doctor_check(iso, os_name=None,
+                            platform_name=None):
     """(label, ok) for the bubblewrap line in doctor.
 
     ok is True/False/None (pass/fail/warning). Bubblewrap
@@ -4427,7 +4428,11 @@ def _isolation_doctor_check(iso, os_name=None):
     if not iso.get("warning"):
         return ("Code execution isolation: "
                 + iso.get("effective", "unknown"), True)
-    if (os.name if os_name is None else os_name) == "nt":
+    if (os.name if os_name is None else os_name) == "nt" \
+            or (sys.platform if platform_name is None
+                else platform_name) == "darwin":
+        # Bubblewrap cannot exist on Windows/macOS; absence
+        # there is expected, warn but never fail doctor.
         return (iso["warning"], None)
     return (iso["warning"], False)
 

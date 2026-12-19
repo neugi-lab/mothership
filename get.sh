@@ -27,10 +27,11 @@
 #
 # Re-running is safe: the installer is idempotent and keeps
 # a rollback checkpoint. Your data folder is never touched.
-# Uninstall later from the installed copy:
-#   bash ~/.local/share/neugi-mothership/app/0.9.3/uninstall.sh
-# (path printed by the installer; data kept unless
-# --purge-data).
+# Uninstall later from the installed copy (the installer
+# prints the exact path; on Linux it is under
+# ~/.local/share/neugi-mothership/app/0.9.3/, on macOS
+# under ~/Library/Application Support/NeuGI MotherShip/
+# app/0.9.3/; data kept unless --purge-data).
 #
 # Overrides: NEUGI_VERSION (default v0.9.3), NEUGI_REPO
 # (default neugi-lab/mothership), NEUGI_BASE_URL (release

@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -18,6 +18,20 @@ jobs:
           python-version: "3.12"
       - name: Unit tests
         run: python -m unittest discover -s tests -v
+      - name: Install smoke (POSIX one-liner path)
+        # Real install A-Z into a throwaway HOME on Linux
+        # and macOS: staged copy, package check, launcher,
+        # doctor exit 0, offline demo. This is the macOS
+        # install proof; no Mac hardware needed.
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          export HOME="$(mktemp -d)"
+          export NEUGI_NO_OPEN=1
+          bash install.sh --no-path
+          "$HOME/.local/bin/neugi-mothership" --version
+          "$HOME/.local/bin/neugi-mothership" doctor
+          "$HOME/.local/bin/neugi-mothership" demo
       - name: Package check
         # package_check demands exact SHA256SUMS coverage of a
         # plain file tree, so run it on a git-archive export

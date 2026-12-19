@@ -82,13 +82,16 @@ class VoiceWorker:
         return self._tts
 
     def tts(self, req):
-        import numpy as np
+        # Validate the speaker before importing numpy: a
+        # bad request must say so even where the optional
+        # voice-pack dependencies are not installed.
         speaker = next(
             (s for s in SPEAKERS
              if s["id"] == req.get("speaker")), None)
         if speaker is None:
             raise ValueError(
                 f"unknown speaker {req.get('speaker')!r}")
+        import numpy as np
         session, g2p, stoi, _key = self._load_tts(
             req["nano_dir"], req["model_path"])
         text = req["text"]

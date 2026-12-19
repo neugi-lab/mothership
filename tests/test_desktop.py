@@ -98,7 +98,7 @@ class ShortcutFiles(unittest.TestCase):
             app = pathlib.Path(tmp) / "NeuGI MotherShip.app"
             plist = (app / "Contents" / "Info.plist").read_text()
             launcher = app / "Contents" / "MacOS" / "launcher"
-            icon = app / "Contents" / "Resources" / "icon.png"
+            icon = app / "Contents" / "Resources" / "icon.icns"
             self.assertIn("com.neugi.mothership", plist)
             self.assertIn("CFBundleIconFile", plist)
             self.assertTrue(os.access(launcher, os.X_OK))
@@ -184,7 +184,7 @@ class InstallShortcut(unittest.TestCase):
                 (app / "Contents" / "Info.plist").is_file())
             self.assertTrue(
                 (app / "Contents" / "Resources"
-                 / "icon.png").is_file())
+                 / "icon.icns").is_file())
 
 
 class OpenDetached(unittest.TestCase):

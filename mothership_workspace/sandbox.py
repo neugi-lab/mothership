@@ -53,15 +53,19 @@ def _bwrap_ok():
         return False
 
 
-def isolation_status(_os_name=None):
-    # _os_name is injectable so the Windows branch is
-    # testable on a POSIX host without patching os.name.
+def isolation_status(_os_name=None, _platform=None):
+    # _os_name/_platform are injectable so the Windows and
+    # macOS branches are testable on a Linux host without
+    # patching os.name/sys.platform.
     is_windows = (os.name if _os_name is None
                   else _os_name) == "nt"
+    is_macos = (sys.platform if _platform is None
+                else _platform) == "darwin"
     mode = requested_mode()
     # Bubblewrap is Linux-only; do not probe for it (or
-    # tell a Windows user to install it) on Windows.
-    available = False if is_windows else _bwrap_ok()
+    # tell a Windows/macOS user to install it) there.
+    available = False if (is_windows or is_macos) \
+        else _bwrap_ok()
     if mode == "none":
         effective = POLICY_ONLY
     elif available:
@@ -73,6 +77,16 @@ def isolation_status(_os_name=None):
         effective = POLICY_ONLY
     if effective.startswith("bwrap ("):
         warning = None
+    elif is_macos:
+        warning = (
+            "WARNING same-user: bubblewrap isolation is "
+            "Linux-only and is not available on macOS, "
+            "so workspace code execution is policy-only "
+            "here; approved code can read files your "
+            "macOS user can read and write outside the "
+            "workspace. Set "
+            "NEUGI_WORKSPACE_ISOLATION=bwrap to refuse "
+            "code execution instead.")
     elif is_windows:
         warning = (
             "WARNING same-user: bubblewrap isolation is "

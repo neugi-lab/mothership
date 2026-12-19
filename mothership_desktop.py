@@ -381,11 +381,21 @@ def _windows_bat(python, shell_py):
 def _write_mac_bundle(app, package, python, shell_py, force):
     """Unsigned .app bundle: plist, launcher, icon when present."""
     written = []
-    icon_src = package / "assets" / "neugi-mothership-icon-512.png"
+    # CFBundleIconFile wants an .icns; a PNG there is
+    # ignored by Finder. Prefer the Tauri icon set's icns,
+    # fall back to the PNG only when no icns ships.
+    icns_src = package / "src-tauri" / "icons" / "icon.icns"
+    png_src = package / "assets" / "neugi-mothership-icon-512.png"
+    if icns_src.is_file():
+        icon_src, icon_name = icns_src, "icon.icns"
+    elif png_src.is_file():
+        icon_src, icon_name = png_src, "icon.png"
+    else:
+        icon_src, icon_name = png_src, "icon.png"
     icon_key = ""
     if icon_src.is_file():
         icon_key = ("<key>CFBundleIconFile</key>"
-                    "<string>icon.png</string>\n")
+                    f"<string>{icon_name}</string>\n")
     plist = (
         '<?xml version="1.0" encoding="UTF-8"?>\n'
         '<plist version="1.0"><dict>\n'
@@ -410,7 +420,7 @@ def _write_mac_bundle(app, package, python, shell_py, force):
     path.chmod(0o755)
     written.append(path)
     if icon_src.is_file():
-        icon_dst = app / "Contents" / "Resources" / "icon.png"
+        icon_dst = app / "Contents" / "Resources" / icon_name
         icon_dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(icon_src, icon_dst)
         written.append(icon_dst)
