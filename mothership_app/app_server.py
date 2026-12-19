@@ -159,6 +159,20 @@ _CSP_PAGE_FALLBACK = (
     "manifest-src 'self'; base-uri 'none'; "
     "form-action 'none'; frame-ancestors 'self'")
 _CSP_API = "default-src 'none'; frame-ancestors 'self'"
+# The service worker script's own CSP governs fetch() inside
+# the worker: deny-all there silently kills its network-first
+# shell fetch (embedded IDE iframe died, CI browser E2E).
+_CSP_WORKER = ("default-src 'self'; script-src 'self'; "
+               "connect-src 'self'; worker-src 'self'; "
+               "frame-ancestors 'self'")
+
+
+def _static_csp(target, raw):
+    if target.suffix.lower() == ".html":
+        return _page_csp(raw)
+    if target.name == "sw.js":
+        return _CSP_WORKER
+    return _CSP_API
 _CSP_META_RE = re.compile(
     r'Content-Security-Policy" content="([^"]+)"')
 
@@ -2859,9 +2873,7 @@ def make_server(app, port=0):
             ctype = mimetypes.guess_type(target.name)[0] \
                 or "application/octet-stream"
             raw = target.read_bytes()
-            csp = _page_csp(raw) \
-                if target.suffix.lower() == ".html" \
-                else _CSP_API
+            csp = _static_csp(target, raw)
             return self._send(200, raw, ctype, csp=csp)
 
         def do_HEAD(self):
@@ -2883,7 +2895,7 @@ def make_server(app, port=0):
             ctype = mimetypes.guess_type(target.name)[0] \
                 or "application/octet-stream"
             raw = target.read_bytes()
-            csp = _page_csp(raw)                 if target.suffix.lower() == ".html"                 else _CSP_API
+            csp = _static_csp(target, raw)
             return self._send(200, raw, ctype, head_only=True,
                               csp=csp)
 

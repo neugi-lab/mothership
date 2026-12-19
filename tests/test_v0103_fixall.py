@@ -258,3 +258,16 @@ class PredatorFixes(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WorkerCspTest(unittest.TestCase):
+    def test_sw_js_csp_allows_own_fetch(self):
+        # CI browser E2E: deny-all CSP on sw.js blocked the
+        # worker's network-first fetch, embedded IDE died.
+        from mothership_app.app_server import _static_csp
+        import pathlib as _pl
+        csp = _static_csp(_pl.Path("sw.js"), b"")
+        self.assertIn("connect-src 'self'", csp)
+        self.assertNotIn("default-src 'none'", csp)
+        api = _static_csp(_pl.Path("data.js"), b"")
+        self.assertIn("default-src 'none'", api)
