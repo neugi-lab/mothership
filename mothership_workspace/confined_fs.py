@@ -189,7 +189,16 @@ class ConfinedWorkspace:
         except UnicodeDecodeError:
             raise WorkspaceError(
                 "file is not valid UTF-8 text", status=415)
+        # A UTF-8 BOM is an encoding marker, not content:
+        # strip it from the text the editor shows (audit:
+        # BOM sat in the textarea) and report it so a save
+        # can restore it byte-for-byte via bom=True.
+        # size/sha256 still describe the raw file on disk.
+        bom = text.startswith("\ufeff")
+        if bom:
+            text = text[1:]
         return {"path": rel, "text": text, "size": size,
+                "bom": bom,
                 "sha256": hashlib.sha256(raw).hexdigest(),
                 "language": language_of(rel)}
 
@@ -228,15 +237,19 @@ class ConfinedWorkspace:
                 if dir_fd is not None:
                     os.close(dir_fd)
 
-    def write_file(self, relpath, text, base_sha256=None):
+    def write_file(self, relpath, text, base_sha256=None,
+                   bom=False):
         with self._serialized_write(relpath):
             return self._write_file_locked(
-                relpath, text, base_sha256=base_sha256)
+                relpath, text, base_sha256=base_sha256,
+                bom=bom)
 
     def _write_file_locked(self, relpath, text,
-                           base_sha256=None):
+                           base_sha256=None, bom=False):
         if not isinstance(text, str):
             raise WorkspaceError("text must be a string")
+        if bom and not text.startswith("\ufeff"):
+            text = "\ufeff" + text
         raw = text.encode("utf-8")
         if len(raw) > MAX_FILE_BYTES:
             raise WorkspaceError(

@@ -605,7 +605,7 @@ Commands: help · status · roles · clear
       <a href="index.html">Overview</a>
       <a href="app.html" aria-current="page">App</a>
       <a href="feed.html">Feed</a>
-      <a href="workspace.html">Workspace IDE</a>
+      <a href="editor.html">Workspace IDE</a><a href="workspace.html">Recorded workspace</a>
       <a href="inspector.html">Evidence inspector</a>
       <a href="memory.html">Memory</a>
       <a href="meter.html">Meter</a>
@@ -905,6 +905,10 @@ document.addEventListener("click", async e=>{
       "transport exists, so this cannot be saved or "+
       "connected.");return;}
     const n=ch.dataset.channel;
+    if(settingsSaveInFlight.has("channels_enabled")){
+      toast("Still saving the previous change; "+
+        "this one was not applied.");return;}
+    settingsSaveInFlight.add("channels_enabled");
     const prevChannels=[...state.settings.channels_enabled];
     state.channels[n]=!state.channels[n];
     state.settings.channels_enabled=CHANNELS.filter(
@@ -912,6 +916,7 @@ document.addEventListener("click", async e=>{
     renderCards();renderSettings();
     if(localConnected){
       const r=await persistSetting("channels_enabled");
+      settingsSaveInFlight.delete("channels_enabled");
       if(r==="saved")toast("Channel choice cleared. "+
         n+" is not connected, no live channel was started "+
         "(not wired yet, cannot be saved).");
@@ -920,10 +925,12 @@ document.addEventListener("click", async e=>{
         state.settings.channels_enabled=prevChannels;
         CHANNELS.forEach(c=>{state.channels[c]=
           prevChannels.includes(c);});
-        renderCards();renderSettings();}}
-    else toast("Demo: "+n+" was not "+
+        renderCards();renderSettings();
+        refreshConnectedState().catch(()=>{});}}
+    else{settingsSaveInFlight.delete("channels_enabled");
+      toast("Demo: "+n+" was not "+
       (state.channels[n]?"connected":"disconnected")+
-      ". Nothing changed outside this page.");
+      ". Nothing changed outside this page.");}
     return;}
   const vr=e.target.closest("[data-vault-revoke]");
   if(vr&&localConnected){
@@ -1494,6 +1501,14 @@ async function connectLocal(){
     toast("Connect failed: "+e.message);
   }finally{connectInFlight=false;btn.disabled=false;}}
 $("#connect-local").addEventListener("click",connectLocal);
+/* One save in flight per key: a second change while the
+   first is still saving used to capture the optimistic
+   value as its "previous", so when both saves were
+   refused the second revert restored a value the server
+   never accepted (audit: control keeps the new value,
+   only a reload reverts it). Refuse the overlap instead
+   and snap the control back to the saved value. */
+const settingsSaveInFlight=new Set();
 async function persistSetting(key){
   // Tri-state: "demo" (never connected) is not "failed"
   // (connected, save refused) -- the old boolean made the
@@ -1511,6 +1526,11 @@ document.addEventListener("change", e=>{
   const multi=e.target.closest("[data-setting-multi]");
   if(multi){
     const key=multi.dataset.settingMulti;
+    if(settingsSaveInFlight.has(key)){
+      toast("Still saving the previous change; "+
+        "this one was not applied.");
+      renderSettings();return;}
+    settingsSaveInFlight.add(key);
     const prevMulti=[...state.settings[key]];
     state.settings[key]=$$("[data-setting-multi='"+CSS.escape(key)+"']")
       .filter(i=>i.checked).map(i=>i.value);
@@ -1518,13 +1538,23 @@ document.addEventListener("change", e=>{
       state.channels[c]=state.settings[key].includes(c);});
     renderCards();
     persistSetting(key).then(r=>{
+      settingsSaveInFlight.delete(key);
       if(r==="failed"){state.settings[key]=prevMulti;
         CHANNELS.forEach(c=>{state.channels[c]=
           prevMulti.includes(c);});
-        renderCards();renderSettings();}
+        renderCards();renderSettings();
+        // Authoritative resync: the control must end on
+        // the server value even if local state drifted.
+        refreshConnectedState().catch(()=>{});}
       else if(r==="demo")toast("Demo: not saved, settings reset on reload. Connect the local app to persist.");});
     return;}
   const el=e.target.closest("[data-setting]");if(!el)return;
+  const settingKey=el.dataset.setting;
+  if(settingsSaveInFlight.has(settingKey)){
+    toast("Still saving the previous change; "+
+      "this one was not applied.");
+    renderSettings();return;}
+  settingsSaveInFlight.add(settingKey);
   const prevValue=state.settings[el.dataset.setting];
   state.settings[el.dataset.setting]=
     el.type==="checkbox"?el.checked:el.value;
@@ -1532,9 +1562,15 @@ document.addEventListener("change", e=>{
     applyLanguage();renderSettings();}
   renderCards();
   persistSetting(el.dataset.setting).then(r=>{
+    settingsSaveInFlight.delete(settingKey);
     if(r==="failed"){state.settings[el.dataset.setting]=prevValue;
+      // Snap the control itself back too, not only state:
+      // the visible value is what misled in the audit.
+      if(el.type==="checkbox")el.checked=!!prevValue;
+      else el.value=prevValue==null?"":prevValue;
       if(el.dataset.setting==="language")applyLanguage();
-      renderSettings();renderCards();return;}
+      renderSettings();renderCards();
+      refreshConnectedState().catch(()=>{});return;}
     if(el.dataset.setting==="model_provider"&&
        state.settings.model_provider!=="SubQ Savant")
       toast("Safety gate saved: default live runs blocked "+

@@ -5,6 +5,19 @@
 # Finds a Python 3.10 or newer and hands over to installer.py.
 # No administrator rights, no network. See INSTALL.md.
 $ErrorActionPreference = "Stop"
+# exit is only safe when this file is its own process
+# (powershell -File ..., as the .bat launchers and get.ps1
+# run it). Dot-sourced, &-invoked, or iex'd into an
+# interactive host, exit would terminate that host, so
+# those paths throw instead: same loud failure, host alive.
+$OwnProcess = [Environment]::GetCommandLineArgs() -contains "-File"
+function Fail-With($Code, $Message) {
+    if ($OwnProcess) { exit $Code }
+    throw $Message
+}
+if (-not $MyInvocation.MyCommand.Path) {
+    throw "error: run this as a file (powershell -ExecutionPolicy Bypass -File rollback.ps1); it needs installer.py next to it. For the one-line install use get.ps1."
+}
 $Here = Split-Path -Parent $MyInvocation.MyCommand.Path
 
 function Find-Python {
@@ -43,7 +56,7 @@ if (-not $Python) {
     Write-Host "  'Add python.exe to PATH' during setup."
     Write-Host "  The Microsoft Store python stub does not count."
     Write-Host "  Then run rollback.bat again."
-    exit 2
+    Fail-With 2 "error: rollback did not run; see the message above."
 }
 
 $Installer = Join-Path $Here "installer.py"
@@ -51,9 +64,13 @@ if (-not (Test-Path $Installer)) {
     Write-Host "error: installer.py is missing next to rollback.ps1."
     Write-Host "  Run this from the unpacked package folder."
     Write-Host "  See INSTALL.md."
-    exit 2
+    Fail-With 2 "error: rollback did not run; see the message above."
 }
 
 $ErrorActionPreference = "Continue"
 & $Python $Installer rollback @args
-exit $LASTEXITCODE
+$Code = $LASTEXITCODE
+if ($OwnProcess) { exit $Code }
+if ($Code -ne 0) {
+    throw "error: rollback failed with exit code $Code; see the message above."
+}

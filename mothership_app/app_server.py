@@ -2028,9 +2028,10 @@ class MotherShipApp:
     def ws_read(self, relpath):
         return self._require_workspace().read_file(relpath)
 
-    def ws_write(self, relpath, text, base_sha256=None):
+    def ws_write(self, relpath, text, base_sha256=None,
+                 bom=False):
         result = self._require_workspace().write_file(
-            relpath, text, base_sha256=base_sha256)
+            relpath, text, base_sha256=base_sha256, bom=bom)
         self._emit("workspace.saved",
                    f"Editor saved {result['path']} "
                    f"({result['size']} bytes)")
@@ -2175,7 +2176,8 @@ def make_server(app, port=0):
                 BaseHTTPRequestHandler.log_message(
                     self, *args)
 
-        def _send(self, code, body, ctype="application/json"):
+        def _send(self, code, body, ctype="application/json",
+                  head_only=False):
             if isinstance(body, (dict, list)):
                 raw = json.dumps(body).encode()
             else:
@@ -2190,7 +2192,8 @@ def make_server(app, port=0):
             self.send_header("Referrer-Policy", "no-referrer")
             self.send_header("X-Frame-Options", "DENY")
             self.end_headers()
-            self.wfile.write(raw)
+            if not head_only:
+                self.wfile.write(raw)
 
         def _send_sse(self, events):
             # Chat streaming: one SSE frame per event, flushed
@@ -2356,6 +2359,27 @@ def make_server(app, port=0):
                 or "application/octet-stream"
             return self._send(200, target.read_bytes(), ctype)
 
+        def do_HEAD(self):
+            # Same guard + static confinement as GET, headers
+            # only (audit: HEAD /app.html was 501). API paths
+            # are not run for HEAD: no handler side effects,
+            # no token oracle beyond the guard.
+            if not self._guard():
+                return
+            path = urlparse(self.path).path
+            if path.startswith("/api/"):
+                return self._send(
+                    405, {"error": "HEAD is for static files"},
+                    head_only=True)
+            target = app.static_path(path)
+            if target is None:
+                return self._send(404, {"error": "not found"},
+                                  head_only=True)
+            ctype = mimetypes.guess_type(target.name)[0] \
+                or "application/octet-stream"
+            return self._send(200, target.read_bytes(), ctype,
+                              head_only=True)
+
         def do_POST(self):
             if not self._guard():
                 return
@@ -2488,7 +2512,8 @@ def make_server(app, port=0):
                             return self._send(200, app.ws_write(
                                 body.get("path"),
                                 body.get("text"),
-                                body.get("base_sha256")))
+                                body.get("base_sha256"),
+                                bom=body.get("bom") is True))
                         if path == "/api/ws/terminal":
                             return self._send(
                                 200, app.ws_terminal_run(

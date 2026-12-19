@@ -135,7 +135,7 @@ document.addEventListener("DOMContentLoaded", function () {
     + '<a href="index.html">Overview</a>'
     + '<a href="app.html" aria-current="page">App</a>'
     + '<a href="feed.html">Feed</a>'
-    + '<a href="workspace.html">Workspace IDE</a>'
+    + '<a href="editor.html">Workspace IDE</a><a href="workspace.html">Recorded workspace</a>'
     + '<a href="inspector.html">Evidence inspector</a>'
     + '<a href="memory.html">Memory</a>'
     + '<a href="meter.html">Meter</a>'

@@ -632,7 +632,11 @@ async function openFile(path){
  if(existing>=0){activate(existing);return;}
  try{
   const f=await api("/api/ws/file?path="+encodeURIComponent(path));
-  tabs.push({path:f.path,text:f.text,sha256:f.sha256,language:f.language,dirty:false});
+  // BOM is an encoding marker, never textarea content;
+  // remember it per tab so save restores it (server also
+  // strips + reports f.bom; the char check covers both).
+  const bom=f.bom===true||f.text.charCodeAt(0)===0xFEFF;
+  tabs.push({path:f.path,text:bom&&f.text.charCodeAt(0)===0xFEFF?f.text.slice(1):f.text,sha256:f.sha256,language:f.language,dirty:false,bom:bom});
   activate(tabs.length-1);
   announce("Opened "+f.path+" ("+f.size+" bytes).");
  }catch(e){toast("Cannot open: "+e.message);}
@@ -702,7 +706,7 @@ async function save(){
  if(active<0){toast("Open a file first.");return;}
  const t=tabs[active];
  try{
-  const r=await api("/api/ws/file",{path:t.path,text:code.value,base_sha256:t.sha256});
+  const r=await api("/api/ws/file",{path:t.path,text:code.value,base_sha256:t.sha256,bom:t.bom===true});
   t.sha256=r.sha256;t.text=code.value;t.dirty=false;renderTabs();
   announce("Saved "+r.path+" ("+r.size+" bytes).");
  }catch(e){toast("Save refused: "+e.message);announce("Save refused: "+e.message);}

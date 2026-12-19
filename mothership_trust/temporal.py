@@ -190,7 +190,8 @@ class ClaimGraph:
             suffix=".tmp")
         try:
             with os.fdopen(fd, "w") as handle:
-                os.fchmod(handle.fileno(), 0o600)
+                if hasattr(os, "fchmod"):  # absent on Windows
+                    os.fchmod(handle.fileno(), 0o600)
                 handle.write(json.dumps(body, sort_keys=True))
                 handle.flush()
                 os.fsync(handle.fileno())

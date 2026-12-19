@@ -47,8 +47,13 @@ $Base = if ($env:NEUGI_BASE_URL) { $env:NEUGI_BASE_URL }
 $Archive = "mothership-$Version-windows.zip"
 
 function Fail($Message) {
-    Write-Host "error: $Message"
-    exit 2
+    # throw, never exit: this script is documented as
+    # irm ... | iex, so it runs in the caller's runspace
+    # and exit would terminate the user's whole
+    # PowerShell host, not just the installer. A throw
+    # still fails loudly, runs the finally cleanup below,
+    # and leaves the host alive at its prompt.
+    throw "error: $Message"
 }
 
 $Tmp = Join-Path ([IO.Path]::GetTempPath()) `
@@ -96,7 +101,9 @@ try {
 
     & powershell -NoProfile -ExecutionPolicy Bypass `
         -File (Join-Path $Pkg "install.ps1")
-    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    if ($LASTEXITCODE -ne 0) {
+        Fail "installer failed with exit code $LASTEXITCODE. Nothing more was run."
+    }
 
     $Launcher = Join-Path $env:LOCALAPPDATA `
         "NeuGI\MotherShip\bin\neugi-mothership.cmd"
