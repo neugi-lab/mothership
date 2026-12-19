@@ -1033,7 +1033,9 @@ class VoiceKeyless:
         if sum(len(c) for c in chunks) > MAX_TTS_CHARS:
             raise VoiceError(
                 f"text is too long (max {MAX_TTS_CHARS} chars)")
-        generation = self.duplex.begin_speaking()
+        generation = self.duplex.begin_speaking(
+            " ".join(chunks))
+        turn_id = self.duplex.turn_id
         started = time.monotonic()
         out, first_audio_ms = [], None
         try:
@@ -1065,6 +1067,7 @@ class VoiceKeyless:
                 "chunks": out, "chunk_count": len(chunks),
                 "cancelled": cancelled,
                 "generation": generation,
+                "turn_id": turn_id,
                 "first_audio_ms": first_audio_ms,
                 "latency_ms": round(
                     (time.monotonic() - started) * 1000),
@@ -1076,13 +1079,24 @@ class VoiceKeyless:
     # -- streaming VAD (endpointing / barge-in) -------------
     def vad_feed(self, session_id, pcm16_base64,
                  sample_rate=16000, speaking_tts=False,
-                 reset=False):
+                 reset=False, turn_id=None):
         """Feed one PCM16 mono chunk to a per-session
         EnergyVAD and return its events. This is what
         ends a tap-to-talk turn hands-free (speech_end)
         and what detects barge-in while TTS speaks; the
         audio itself is judged locally and discarded,
-        never stored. Sessions are bounded and expire."""
+        never stored. Sessions are bounded and expire.
+
+        AEC-first: the browser cancels its own TTS echo
+        (echoCancellation/noiseSuppression/autoGainControl)
+        before capture, so this VAD judges cleaned audio;
+        the stricter threshold while speaking_tts is the
+        second guard. A chunk tagged with a turn_id older
+        than the current turn is stale (it was in flight
+        across a barge-in): it is dropped whole, never fed
+        to the VAD, and the dropped frame count is
+        returned. turn_id=None is the legacy untagged path
+        and is always fed."""
         if not isinstance(session_id, str) or not (
                 re.fullmatch(r"[A-Za-z0-9_-]{1,64}",
                              session_id)):
@@ -1101,6 +1115,39 @@ class VoiceKeyless:
             raise VoiceError(
                 "VAD chunk too large (max 256 KiB, about "
                 "8 s at 16 kHz); stream smaller chunks")
+        if isinstance(sample_rate, bool) or not isinstance(
+                sample_rate, int) or not (
+                4000 <= sample_rate <= 96000):
+            raise VoiceError(
+                "sample_rate must be an int in 4000..96000")
+        frame_samples = max(1, sample_rate * 20 // 1000)
+        chunk_frames = -(-(len(pcm) // 2) // frame_samples)
+        try:
+            dropped = self.duplex.drop_stale_frames(
+                turn_id, chunk_frames)
+        except ValueError as exc:
+            raise VoiceError(str(exc)) from None
+        if dropped:
+            entry = self._vad_sessions.get(session_id)
+            vad = entry[0] if entry else None
+            return {
+                "session_id": session_id,
+                "events": [],
+                "state": vad.state if vad else "silence",
+                "threshold_db": round(
+                    vad.threshold_db() if vad else
+                    -48.0 + (8.0 if speaking_tts else 0.0),
+                    1),
+                "noise_db": round(
+                    vad.noise_db if vad else -60.0, 1),
+                "endpoint": False,
+                "barge_in": False,
+                "stale": True,
+                "turn_id": self.duplex.turn_id,
+                "dropped_stale_frames": dropped,
+                "dropped_stale_frames_total":
+                    self.duplex.dropped_stale_frames,
+            }
         now = time.monotonic()
         with self._vad_lock:
             expired = [key for key, (_vad, touched)
@@ -1142,10 +1189,24 @@ class VoiceKeyless:
                 "barge_in": any(
                     name == "barge_in"
                     for name, _t in events),
+                "stale": False,
+                "turn_id": self.duplex.turn_id,
+                "dropped_stale_frames": 0,
+                "dropped_stale_frames_total":
+                    self.duplex.dropped_stale_frames,
             }
 
-    def barge_in(self):
-        return self.duplex.barge_in()
+    def barge_in(self, turn_id=None, heard_chars=None):
+        """Barge-in: cancel the TTS generation, advance
+        the turn (late VAD frames from the interrupted
+        turn drop as stale), and record how much of the
+        reply was actually heard. A stale-tagged barge-in
+        does not cancel a newer turn."""
+        try:
+            return self.duplex.barge_in(
+                turn_id=turn_id, heard_chars=heard_chars)
+        except ValueError as exc:
+            raise VoiceError(str(exc)) from None
 
     def cancel_voice(self):
         return self.duplex.cancel()
@@ -1160,8 +1221,10 @@ class VoiceKeyless:
         # Planning is not speaking: the old begin_speaking()
         # left duplex.state stuck at "speaking" for the
         # whole plan+per-chunk-synth UI flow.
+        generation = self.duplex.plan(" ".join(chunks))
         return {"chunks": chunks,
-                "generation": self.duplex.plan()}
+                "generation": generation,
+                "turn_id": self.duplex.turn_id}
 
 
 def main(argv=None):

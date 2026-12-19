@@ -12,6 +12,8 @@ const state = {settings:{language:"English",
   experimental_voice_control:false,
   experimental_screen_watch:false,
   experimental_browser_control:false,
+  experimental_memory_provenance:false,
+  experimental_plan_annotation:false,
   proactive_daemon:true,byok_base_url:"",byok_model:""},
   channels:{Telegram:false, WhatsApp:false, Slack:false},
   connectors:{}};
@@ -149,6 +151,8 @@ document.addEventListener("click", e=>{
     if(title)title.textContent=proof.textContent.trim();
     if(expand)expand.href=proof.dataset.proof;
     show("proof");
+    if(typeof loadReview==="function")
+      loadReview().catch(()=>{});
     $$(".surfaces a[data-proof]").forEach(a=>{
       if(a===proof)a.setAttribute("aria-current","page");
       else a.removeAttribute("aria-current");});
@@ -681,6 +685,21 @@ const SETTINGS=[
    "screenshot, takeover. External actions ask approval.",
   help:"Warning: page content is untrusted data; takeover "+
    "pauses the agent until you resume."},
+ {key:"experimental_memory_provenance",
+  label:"Experimental: memory provenance",kind:"toggle",
+  badge:"Experimental, default OFF, warning",
+  wired:"Wired: new memories record source, version, "+
+   "validity and relation at write time; the Memory card "+
+   "can explain where a fact came from. Off stores nothing "+
+   "extra.",
+  help:"Warning: experimental, default OFF."},
+ {key:"experimental_plan_annotation",
+  label:"Experimental: plan annotation",kind:"toggle",
+  badge:"Experimental, default OFF, warning",
+  wired:"Wired: approval cards carrying a plan freeze its "+
+   "lines and hash so you can comment per line before "+
+   "approving. Off stores no plan on cards.",
+  help:"Warning: experimental, default OFF."},
  {key:"proactive_daemon",label:"Proactive daemon",
   kind:"toggle",badge:"Wired, local tick loop",
   wired:"Wired: app server ticks the ProactiveEngine "+
@@ -1454,6 +1473,27 @@ return `<div class="card" style="margin:12px 0" `+
 ?`<div class="ttl${left<60?" low":""}" aria-hidden="true">`+
 `<i style="--ttl:${Math.max(0,Math.min(1,left/Math.max(1,(d.expires_at||0)-(d.created_at||(d.expires_at||0)-300)))).toFixed(3)}"></i></div>`:"")+
 `<p class="hint">${esc(d.effect||"")}</p>`+
+(d.plan&&Array.isArray(d.plan.lines)
+?`<div class="plan-lines"><p class="hint">Frozen plan `+
+`v${esc(d.plan.version)} · hash `+
+`${esc(String(d.plan.hash||"").slice(0,12))}`+
+(d.plan.annotation_hash?` · annotations `+
+`${esc(String(d.plan.annotation_hash).slice(0,12))}`:"")+
+`</p>`+d.plan.lines.map((line,i)=>{
+const note=(d.plan.annotations||[]).find(a=>a.line===i+1);
+return `<div class="plan-line"><span>${i+1}. `+
+`${esc(line)}</span>`+(d.status==="pending"
+?`<textarea data-plan-line="${i+1}" rows="1" `+
+`maxlength="500" aria-label="Comment on plan line ${i+1}" `+
+`placeholder="Comment on this line">${esc(note?note.comment:"")}</textarea>`
+:(note?`<span class="hint"> — ${esc(note.comment)}</span>`:""))+
+`</div>`;}).join("")+(d.status==="pending"
+?`<div class="row"><button type="button" class="icon-btn" `+
+`data-plan-annotate="${esc(d.id)}" aria-label="Save plan comments" `+
+`data-tip="Save per-line plan comments (card stays pending)">`+
+`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>`+
+`<span class="sr-only">Save plan comments</span></button></div>`:"")+
+`</div>`:"")+
 (d.status==="pending"
 ?`<div class="row"><button class="primary" `+
 `data-decision-approve="${esc(d.id)}">Approve once</button>`+
@@ -1480,7 +1520,8 @@ function renderDecisions(list,mode){
 uiTrack.pending=list.filter(d=>d.status==="pending").length;
 const box=$("#decision-list");
 const ids=list.map(d=>[d.id,d.status,d.scope,
-  d.always_allowable?"1":"0"].join(":")).join("\n");
+  d.always_allowable?"1":"0",
+  d.plan?d.plan.version_hash:""].join(":")).join("\n");
 if(box.dataset.ids===ids&&list.length){
 for(const d of list){
 const card=box.querySelector(
@@ -2370,10 +2411,211 @@ $("#memory-form").addEventListener("submit", async e=>{
     $("#memory-hint").firstChild.textContent=
       "Memory saved ("+saved.memory.id+"), "+
       saved.memories+" stored. Persona: ";
+    renderMemoryProvenance(saved.memory);
     toast("Memory saved for recall.");}
   catch(err){toast(err.message);}});
+/* Memory provenance (experimental, default OFF): one line +
+   why button in the existing Memory & persona card, only
+   when the saved memory carries provenance fields. */
+function renderMemoryProvenance(memory){
+  const box=$("#memory-provenance");if(!box)return;
+  if(!memory||memory.version==null){box.innerHTML="";return;}
+  box.innerHTML=`<p class="hint">Provenance: source `+
+   `${esc(memory.source||"user")} · v${esc(memory.version)}`+
+   (memory.relation?` · ${esc(memory.relation)} `+
+    `${esc(memory.related_id||"")}`:"")+
+   ` <button type="button" class="icon-btn" `+
+   `data-memory-why="${esc(memory.id)}" `+
+   `aria-label="Why is this remembered" `+
+   `data-tip="Why is this remembered (source, version, validity)">`+
+   `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.4 2.3c-.6.3-.9.7-.9 1.7"/><path d="M12 17h.01"/></svg>`+
+   `<span class="sr-only">Why</span></button></p>`+
+   `<div id="memory-why" aria-live="polite"></div>`;}
+document.addEventListener("click",async e=>{
+  const why=e.target.closest("[data-memory-why]");
+  if(why){
+    try{
+      const data=await api("/api/memory/explain",
+        {id:why.dataset.memoryWhy});
+      const m=data.memory,box=$("#memory-why");
+      if(box)box.innerHTML=`<p class="hint">`+
+       (m.provenance_recorded
+        ?`Recorded from ${esc(m.source)}, version `+
+         `${esc(m.version)}, valid from `+
+         `${esc(m.valid_from?new Date(m.valid_from*1000).toLocaleString():"unknown")}`+
+         (m.valid_until?` until `+
+          `${esc(new Date(m.valid_until*1000).toLocaleString())}`:"")+
+         (m.relation?`, ${esc(m.relation)} `+
+          `${esc(m.related_id||"")}`:"")+
+         `. Chain: `+(m.chain||[]).map(c=>
+          `${esc(c.id)} v${esc(c.version==null?"?":c.version)}`).join(" → ")
+        :`No provenance recorded for this memory `+
+         `(saved while the experimental feature was off).`)+
+       `</p>`;
+    }catch(err){toast("Memory not explained: "+err.message);}
+    return;}
+  const ann=e.target.closest("[data-plan-annotate]");
+  if(ann){
+    const card=ann.closest("[data-decision]")||
+      ann.closest("[data-review-item]");
+    const notes=card?$$("[data-plan-line]",card)
+      .filter(t=>t.value.trim())
+      .map(t=>({line:Number(t.dataset.planLine),
+        comment:t.value.trim()})):[];
+    if(!notes.length){toast(
+      "Write a comment on at least one plan line first.");
+      return;}
+    ann.disabled=true;
+    try{
+      const r=await api("/api/decisions/annotate",
+        {id:ann.dataset.planAnnotate,annotations:notes});
+      toast("Plan comments saved (plan v"+r.plan_version+
+        "); the card is still pending your verdict.");
+      await refreshApprovals();loadReview().catch(()=>{});
+    }catch(err){ann.disabled=false;
+      toast("Plan comments not saved: "+err.message);}
+    return;}});
+/* Review strip (one door in Proof): aggregates existing
+   approval cards, history and discuss handoffs from
+   GET /api/review. Approve/revise reuse the existing
+   single-use decision endpoint; plan revise annotates. */
+async function loadReview(){
+  const box=$("#review-strip");if(!box||!localConnected)return;
+  const data=await api("/api/review",null);
+  const items=Array.isArray(data.items)?data.items:[];
+  const head=`<div class="row" style="justify-content:space-between">`+
+   `<strong>Review</strong><span class="hint">`+
+   `${esc(data.pending_count||0)} pending · `+
+   `${items.length} item(s)`+
+   (data.workspace_diff_reason?` · diff: `+
+    `${esc(data.workspace_diff_reason)}`:"")+`</span>`+
+   `<button type="button" class="icon-btn" id="review-refresh" `+
+   `aria-label="Refresh review" data-tip="Refresh review">`+
+   `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg>`+
+   `<span class="sr-only">Refresh review</span></button></div>`;
+  box.innerHTML=head+(items.length?items.map(item=>{
+    const card=item.card||{};
+    const plan=card.plan;
+    return `<div class="setting" data-review-item="${esc(item.id)}">`+
+     `<div><strong>${esc(item.title)}</strong> `+
+     `<span class="badge">${esc(item.intent)} · `+
+     `${esc(item.status)}</span>`+
+     `<div class="hint">${esc(item.detail||"")}`+
+     ((item.commands||[]).length?` · cmd: `+
+      `${esc(item.commands.join("; "))}`:"")+
+     (item.test_evidence?` · evidence: `+
+      `${esc(typeof item.test_evidence==="string"
+        ?item.test_evidence.slice(0,160)
+        :JSON.stringify(item.test_evidence).slice(0,160))}`:"")+
+     ` · snapshot ${esc(String(item.snapshot_hash||"").slice(0,12))}`+
+     `</div>`+
+     (plan?`<div class="plan-lines">`+plan.lines.map((line,i)=>{
+       const note=(plan.annotations||[]).find(a=>a.line===i+1);
+       return `<div class="plan-line"><span>${i+1}. `+
+        `${esc(line)}</span>`+(item.status==="pending"
+        ?`<textarea data-plan-line="${i+1}" rows="1" `+
+         `maxlength="500" aria-label="Comment on plan line ${i+1}" `+
+         `placeholder="Comment on this line">${esc(note?note.comment:"")}</textarea>`
+        :(note?`<span class="hint"> — ${esc(note.comment)}</span>`:""))+
+        `</div>`;}).join("")+`</div>`:"")+
+     `</div>`+
+     (item.kind==="approval"&&item.status==="pending"
+      ?`<div class="row">`+
+       `<button type="button" class="icon-btn primary" `+
+       `data-review-approve="${esc(item.id)}" `+
+       `aria-label="Approve once" data-tip="Approve once (single-use card)">`+
+       `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12.5l5 5L20 6.5"/></svg>`+
+       `<span class="sr-only">Approve once</span></button>`+
+       (plan?`<button type="button" class="icon-btn" `+
+        `data-plan-annotate="${esc(item.id)}" `+
+        `aria-label="Revise plan" data-tip="Revise: save per-line comments, card stays pending">`+
+        `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>`+
+        `<span class="sr-only">Revise plan</span></button>`:"")+
+       `<button type="button" class="icon-btn danger" `+
+       `data-review-revise="${esc(item.id)}" `+
+       `aria-label="Send back" data-tip="Send back (reject this card)">`+
+       `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3"/></svg>`+
+       `<span class="sr-only">Send back</span></button></div>`
+      :"")+`</div>`;}).join("")
+   :`<p class="hint">Nothing to review yet. Approval cards `+
+    `and background handoffs will appear here.</p>`);
+  const refresh=$("#review-refresh",box);
+  if(refresh)refresh.addEventListener("click",()=>
+    loadReview().catch(err=>
+      toast("Review not loaded: "+err.message)));}
+document.addEventListener("click",async e=>{
+  const btn=e.target.closest(
+    "[data-review-approve],[data-review-revise]");
+  if(!btn)return;
+  const verdict=btn.dataset.reviewApprove?"approve":"reject";
+  const id=btn.dataset.reviewApprove||btn.dataset.reviewRevise;
+  btn.disabled=true;
+  try{
+    const r=await api("/api/decisions/resolve",
+      {id:id,verdict:verdict});
+    toast("Approval card "+r.status+" once.");
+    await refreshApprovals();await loadReview();
+  }catch(err){btn.disabled=false;
+    toast("Card not resolved: "+err.message);}});
 let voiceStatusCache=null,voiceRecorder=null,voiceChunks=[];
 let voiceStarting=false,voiceRec=null,voicePcmStop=null;
+/* AEC-first barge-in: the browser cancels its own TTS
+   echo before capture (echoCancellation + noiseSuppression
+   + autoGainControl), so the server EnergyVAD judges
+   cleaned audio and only needs its stricter while-speaking
+   threshold as the second guard. voiceTurnId is monotonic:
+   every spoken reply, capture and barge-in advances it,
+   VAD chunks and barge-in are tagged with it, and the
+   server drops frames from older turns. voiceSpoken is
+   the heard marker: how much of the reply actually played
+   before a barge-in cut it. */
+let voiceTurnId=0,voiceAecSettings=null;
+let voiceSpoken={turn_id:0,heard_chars:0,total_chars:0};
+function nextVoiceTurn(){return ++voiceTurnId;}
+function adoptVoiceTurn(id){
+  if(Number.isInteger(id)&&id>voiceTurnId)voiceTurnId=id;
+  return voiceTurnId;}
+async function openMicStreamAecFirst(){
+  let stream,fallback=false;
+  try{stream=await navigator.mediaDevices.getUserMedia(
+    {audio:{echoCancellation:true,
+            noiseSuppression:true,
+            autoGainControl:true}});}
+  catch(err){
+    /* Only a constraints rejection falls back to plain
+       audio; permission/hardware errors stay errors. */
+    if(!err||(err.name!=="OverconstrainedError"&&
+       err.name!=="ConstraintNotSatisfiedError"))
+      throw err;
+    stream=await navigator.mediaDevices
+      .getUserMedia({audio:true});
+    fallback=true;}
+  const track=stream.getAudioTracks&&
+    stream.getAudioTracks()[0];
+  const applied=(track&&track.getSettings)?
+    track.getSettings():{};
+  const pick=k=>(applied[k]===true||applied[k]===false)?
+    applied[k]:null;
+  voiceAecSettings={
+    requested:{echoCancellation:true,
+               noiseSuppression:true,
+               autoGainControl:true},
+    applied:{echoCancellation:pick("echoCancellation"),
+             noiseSuppression:pick("noiseSuppression"),
+             autoGainControl:pick("autoGainControl")},
+    fallback_plain_audio:fallback};
+  return stream;}
+function aecStatusText(){
+  if(!voiceAecSettings)
+    return "mic echo processing unknown";
+  const a=voiceAecSettings.applied;
+  const fmt=v=>v===true?"on":v===false?"off":"unknown";
+  return "echo cancellation "+fmt(a.echoCancellation)+
+    ", noise suppression "+fmt(a.noiseSuppression)+
+    ", auto gain "+fmt(a.autoGainControl)+
+    (voiceAecSettings.fallback_plain_audio?
+      " (browser rejected AEC constraints, plain audio "+
+      "fallback)":"");}
 function setVoiceBtn(on){const b=$("#voice-btn");if(!b)return;
   b.setAttribute("aria-pressed",on?"true":"false");
   b.classList.toggle("recording",!!on);}
@@ -2491,6 +2733,7 @@ async function startPcmCapture(stream){
   const session="vad-"+Date.now()+"-"+
     Math.random().toString(36).slice(2,10);
   const chunks=[];let total=0,pending=[],pendingN=0;
+  let turnId=nextVoiceTurn();
   let heard=false,vadOk=false,vadFails=0,first=true;
   let chain=Promise.resolve(),done=false;
   let carry=new Float32Array(0),phase=0;
@@ -2507,10 +2750,16 @@ async function startPcmCapture(stream){
         const data=await api("/api/voice/vad",
           {session_id:session,sample_rate:16000,
            speaking_tts:false,reset:reset,
+           turn_id:turnId,
            pcm16_base64:bytesToB64(
              new Uint8Array(merged.buffer))},
           null,10000);
         vadOk=true;
+        /* Server ahead (reload): resync the tag instead
+           of feeding stale-turn chunks forever. */
+        if(Number.isInteger(data.turn_id)&&
+           data.turn_id>turnId)
+          turnId=adoptVoiceTurn(data.turn_id);
         for(const ev of (data.events||[])){
           if(ev.event==="speech_start"||
              ev.event==="barge_in")heard=true;
@@ -2565,11 +2814,12 @@ async function startPcmCapture(stream){
   voicePcmStop=finish;
   toast("Recording for local keyless transcription; "+
     "pause to finish (local VAD) or tap the mic to "+
-    "stop. Audio stays on this machine.");
+    "stop. Audio stays on this machine. Mic: "+
+    aecStatusText()+".");
   return true;}
 async function startVoiceInput(){
   if(voiceAudio||("speechSynthesis" in window&&
-     speechSynthesis.speaking)){bargeInVoice();}
+     speechSynthesis.speaking))await bargeInVoice();
   const status=await loadVoiceStatus();
   const localStt=status&&status.stt&&status.stt.available;
   if(localStt&&navigator.mediaDevices&&
@@ -2577,8 +2827,7 @@ async function startVoiceInput(){
      (window.AudioContext||window.webkitAudioContext||
       window.MediaRecorder)){
     try{
-      const stream=await navigator.mediaDevices
-        .getUserMedia({audio:true});
+      const stream=await openMicStreamAecFirst();
       if(await startPcmCapture(stream))return;
       if(!window.MediaRecorder){
         stream.getTracks().forEach(t=>t.stop());
@@ -2601,7 +2850,7 @@ async function startVoiceInput(){
       voiceRecorder.start();
       toast("Recording for local keyless transcription; "+
         "tap the mic again to stop. Audio stays on this "+
-        "machine.");
+        "machine. Mic: "+aecStatusText()+".");
       return;
     }catch(err){toast("Microphone unavailable ("+
       err.message+"); trying browser speech fallback.");}}
@@ -3169,21 +3418,45 @@ function stopVoiceLocal(){
     voiceRecorder.stop();
   if(voiceRec){voiceRec.stop();voiceRec=null;}setVoiceBtn(false);}
 async function bargeInVoice(){
+  const interruptedTurn=voiceTurnId;
+  const heard=voiceSpoken.heard_chars;
+  const total=voiceSpoken.total_chars;
+  /* Flush the playback queue first (pause + cancel +
+     generation bump), then tell the server which turn
+     died and how much of it was heard; the turn advances
+     so late VAD frames from it drop as stale. */
   stopVoicePlayback();
-  try{await api("/api/voice/barge-in",{},null,10000);}
+  nextVoiceTurn();
+  voiceSpoken={turn_id:voiceTurnId,heard_chars:0,
+               total_chars:0};
+  try{
+    const data=await api("/api/voice/barge-in",
+      {turn_id:interruptedTurn,heard_chars:heard},
+      null,10000);
+    adoptVoiceTurn(data&&data.turn_id);}
   catch(e){}
-  toast("Barge-in: reply stopped, listening.");}
+  toast("Barge-in: reply stopped"+
+    (total?" after about "+heard+" of "+total+
+      " chars":"")+", listening.");}
 async function speakReply(text){
   if(!state.settings.experimental_voice_control||
      !state.settings.voice_replies)return;
   const clean=String(text||"").slice(0,2400);
   if(!clean.trim())return;
   const gen=++voiceGen;
+  voiceSpoken={turn_id:nextVoiceTurn(),heard_chars:0,
+               total_chars:clean.length};
   let playedAny=false;
   if(localConnected){
     try{
       const plan=await api("/api/voice/tts",
         {text:clean,plan:true},null,30000);
+      adoptVoiceTurn(plan.turn_id);
+      voiceSpoken.turn_id=voiceTurnId;
+      /* Server spoken marker joins chunks with one space;
+         count heard the same way. */
+      voiceSpoken.total_chars=plan.chunks.join(" ").length;
+      let heardBase=0;
       const synth=i=>api("/api/voice/tts",
         {text:plan.chunks[i],speaker:voiceSpeakerId()},
         null,120000);
@@ -3197,15 +3470,25 @@ async function speakReply(text){
             voiceProviderNamed=data.provider;
             toast("Speaking with "+data.provider+
               " (keyless, chunked; tap mic to barge in).");}}
+        const chunkLen=plan.chunks[i].length;
+        voiceSpoken.heard_chars=heardBase;
         await new Promise(res=>{
           voicePlayResolve=res;
           voiceAudio=new Audio(
             "data:audio/wav;base64,"+data.audio_base64);
           voiceAudio.onended=res;voiceAudio.onerror=res;
+          voiceAudio.ontimeupdate=()=>{
+            if(voiceAudio&&voiceAudio.duration>0)
+              voiceSpoken.heard_chars=heardBase+Math.floor(
+                chunkLen*Math.min(1,
+                  voiceAudio.currentTime/
+                  voiceAudio.duration));};
           playedAny=true;
           voiceAudio.play().catch(res);});
         voiceAudio=null;voicePlayResolve=null;
-        if(gen!==voiceGen)return;}
+        if(gen!==voiceGen)return;
+        heardBase+=chunkLen+(i+1<plan.chunks.length?1:0);
+        voiceSpoken.heard_chars=heardBase;}
       return;
     }catch(err){
       /* Browser fallback only when nothing was spoken yet:
@@ -3214,7 +3497,12 @@ async function speakReply(text){
       if(playedAny||gen!==voiceGen)return;}}
   if(!("speechSynthesis" in window))return;
   speechSynthesis.cancel();
-  speechSynthesis.speak(new SpeechSynthesisUtterance(clean));
+  const utter=new SpeechSynthesisUtterance(clean);
+  utter.onboundary=e=>{
+    if(Number.isInteger(e.charIndex))
+      voiceSpoken.heard_chars=Math.min(
+        clean.length,e.charIndex);};
+  speechSynthesis.speak(utter);
   if(voiceProviderNamed!=="browser"){
     voiceProviderNamed="browser";
     toast("Speaking with browser speechSynthesis "+
@@ -3222,9 +3510,22 @@ async function speakReply(text){
 /* Browser drawer: real loopback CDP via /api/browser.
    Manual driving only in takeover; agent actions pause
    during takeover; external actions return an approval
-   card that must be approved before the retry runs. */
+   card that must be approved before the retry runs.
+   Takeover human input: clicking the screenshot sends
+   0..1 ratios, the type box sends text/keys, all into the
+   same page/session. Human input content is never logged
+   or kept in the drawer after sending. */
 let browserState=null,pendingBrowserAction=null;
+let browserHumanBusy=false;
 function browserEl(id){return document.querySelector(id);}
+function placeHumanInputBox(){
+  /* Markup lives in app.html (#drawer-human); the drawer
+     itself is built by theme.js, so move the box under
+     the screenshot once it exists. */
+  const box=browserEl("#drawer-human");
+  const view=browserEl("#drawer-view");
+  if(!box||!view||box.dataset.placed)return;
+  view.after(box);box.dataset.placed="1";}
 function renderBrowser(){
   const badge=browserEl("#drawer-mode-badge");
   if(!badge)return;
@@ -3271,9 +3572,12 @@ function renderBrowser(){
      "take over to drive it yourself; Go, Click and Type "+
      "unlock after takeover."
     :!takeover?"Browser is running and the agent may drive "+
-     "it. Take over to use Go, Click and Type yourself."
-    :(browserState?browserState.label
-      :"You have taken over; agent actions are paused.");
+     "it. Take over to click the screenshot and type into "+
+     "the page yourself."
+    :"You are driving this page. Click the screenshot to "+
+     "click the page; type below to type into the focused "+
+     "field. Your input is not logged. The agent is paused "+
+     "until you resume, then continues on this same page.";
   const why=!localConnected?"Connect the local app first"
     :!on?"Enable browser control above first"
     :!running?"Start the browser first"
@@ -3302,6 +3606,18 @@ function renderBrowser(){
   const take=browserEl("#drawer-takeover");
   if(take)take.textContent=takeover
     ?"Resume agent":"Take over";
+  /* Human input box + screenshot clicking exist only in
+     takeover: one input owner, never both. */
+  placeHumanInputBox();
+  const human=browserEl("#drawer-human");
+  const humanOn=localConnected&&on&&running&&takeover;
+  if(human)human.hidden=!humanOn;
+  if(!humanOn){const field=browserEl("#drawer-human-text");
+    if(field)field.value="";}
+  const img=browserEl("#drawer-img");
+  if(img){img.style.cursor=humanOn?"pointer":"";
+    img.title=humanOn
+      ?"You are driving: click to click the page":"";}
   const status=browserEl("#drawer-status");
   if(status&&browserState)status.textContent=
     (browserState.title||"")+
@@ -3375,6 +3691,20 @@ async function browserShot(){
   if(cap)cap.textContent=(data.result.title||"")+" · "+
     data.result.url+" · "+data.result.bytes+" bytes · "+
     data.result.latency_ms+"ms";}
+async function humanBrowserAction(body){
+  /* Takeover-only human input. Refused client-side too so
+     a stale screenshot click can never race the agent;
+     the server/controller refuse it again. */
+  if(!(browserState&&browserState.takeover)){
+    toast("Take over first: the agent is driving.");
+    return null;}
+  if(browserHumanBusy)return null;
+  browserHumanBusy=true;
+  try{
+    const data=await browserAction(body,null);
+    if(data&&!data.needs_approval)await browserShot();
+    return data;
+  }finally{browserHumanBusy=false;}}
 function wireBrowserDrawer(){
   const on=(id,fn)=>{const el=browserEl(id);
     if(el)el.addEventListener("click",fn);};
@@ -3423,11 +3753,16 @@ function wireBrowserDrawer(){
     if(data)await browserShot();});
   on("#drawer-takeover",async ()=>{
     const takeover=browserState&&browserState.takeover;
-    await browserAction(
+    const data=await browserAction(
       {action:takeover?"resume":"takeover",
        source:"manual"},
-      takeover?"Agent resumed."
-        :"You have taken over; agent actions are paused.");});
+      takeover?"Agent resumed on the same page."
+        :"You are driving. Click the screenshot or type "+
+         "below; agent paused, input not logged.");
+    if(data&&browserState&&browserState.takeover){
+      await browserShot();
+      const field=browserEl("#drawer-human-text");
+      if(field)field.focus({preventScroll:true});}});
   on("#drawer-close-browser",async ()=>{
     await browserAction({action:"close",source:"manual"},
       "Browser closed.");
@@ -3484,6 +3819,49 @@ function wireBrowserDrawer(){
   if(addr)addr.addEventListener("keydown",e=>{
     if(e.key==="Enter"){e.preventDefault();
       browserEl("#drawer-go").click();}});
+  /* Screenshot click = human click, takeover only. Ratios
+     of the displayed image; the controller scales them to
+     the live viewport. */
+  const shot=browserEl("#drawer-img");
+  if(shot)shot.addEventListener("click",async e=>{
+    if(!(browserState&&browserState.takeover)){
+      toast("Take over first: the agent is driving.");
+      return;}
+    const rect=shot.getBoundingClientRect();
+    if(!rect.width||!rect.height)return;
+    const clamp=v=>Math.min(1,Math.max(0,v));
+    await humanBrowserAction({action:"human_click",
+      source:"manual",
+      x_ratio:clamp((e.clientX-rect.left)/rect.width),
+      y_ratio:clamp((e.clientY-rect.top)/rect.height)});});
+  const sendHumanText=async ()=>{
+    const field=browserEl("#drawer-human-text");
+    if(!field||!field.value){
+      toast("Type something first, or use Enter key.");
+      return;}
+    const text=field.value;
+    field.value="";  /* never keep human input around */
+    await humanBrowserAction({action:"human_type",
+      source:"manual",text:text});
+    field.focus({preventScroll:true});};
+  on("#drawer-human-send",sendHumanText);
+  const humanText=browserEl("#drawer-human-text");
+  if(humanText)humanText.addEventListener("keydown",e=>{
+    if(e.key==="Enter"){e.preventDefault();
+      sendHumanText();}});
+  [["#drawer-human-enter","Enter"],
+   ["#drawer-human-tab","Tab"],
+   ["#drawer-human-backspace","Backspace"]]
+   .forEach(([id,key])=>on(id,async ()=>{
+     await humanBrowserAction({action:"human_key",
+       source:"manual",key:key});
+     const field=browserEl("#drawer-human-text");
+     if(field)field.focus({preventScroll:true});}));
+  const showHuman=browserEl("#drawer-human-show");
+  if(showHuman)showHuman.addEventListener("change",()=>{
+    const field=browserEl("#drawer-human-text");
+    if(field)field.type=showHuman.checked
+      ?"text":"password";});
   renderBrowser();}
 document.addEventListener("DOMContentLoaded",
   wireBrowserDrawer);

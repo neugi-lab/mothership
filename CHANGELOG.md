@@ -1,5 +1,40 @@
 # Changelog
 
+## v0.9.9
+
+- Innovation batch, no race / no duplicate components
+  (20 Dec, Rangga): every item strengthens an existing
+  component with one owner.
+- Review surface one door in Proof: GET /api/review
+  aggregates existing approval cards, history and
+  discuss handoffs by intent with commands, test
+  evidence and a snapshot hash; approve/send-back reuse
+  the existing decision endpoint. Workspace diff stays
+  null with reason (no read-side helper; git is behind
+  the approval-gated terminal).
+- Browser takeover human input in the same drawer and
+  CDP session: screenshot click (ratio-scaled), type box
+  and allowlisted keys while takeover; input owner is
+  exclusive (agent refused during takeover, human
+  refused before it); human content is never logged
+  (counts only); resume continues the same page.
+- Barge-in AEC-first: getUserMedia echoCancellation /
+  noiseSuppression / autoGainControl with honest
+  applied-settings reporting and plain-audio fallback
+  only on overconstraint; monotonic turn_id tags VAD
+  chunks and barge-in, stale frames drop whole,
+  heard_chars marker records how much was heard.
+- Memory provenance (experimental, default OFF):
+  write-time source/version/validity/relation on the
+  existing MemoryFTS table, explain chain route; off
+  stores nothing extra and keeps the old shape.
+- Plan annotation (experimental, default OFF): approval
+  cards carrying a plan freeze lines + hash, per-line
+  comments return structured feedback with a new plan
+  version hash; approving records the annotation hash.
+- Label stays PARTIAL: physical Windows reaudit, mic /
+  ear gate, Mac, signing unproven.
+
 ## v0.9.8
 
 - Browser panel mechanism un-swapped (20 Dec, Rangga): the

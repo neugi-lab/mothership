@@ -24,7 +24,7 @@
   <h1 class="sr-only">NeuGI MotherShip</h1>
   <div class="hdr-meta">
     <span class="hdr-state" id="hdr-state" role="status">Preview</span>
-    <span class="hdr-version" id="hdr-version">v0.9.8</span>
+    <span class="hdr-version" id="hdr-version">v0.9.9</span>
   </div>
   <div class="header-actions">
     <button type="button" class="hdr-icon-btn" id="about-open"
@@ -50,7 +50,7 @@
       </button>
     </div>
     <p class="about-tagline">A proof-carrying mothership powered by
-    SubQ Savant + Snap reflex · <span id="about-version">v0.9.8</span></p>
+    SubQ Savant + Snap reflex · <span id="about-version">v0.9.9</span></p>
     <div class="status-line" id="status-line">
       <p class="about-status"><span class="status-dot" aria-hidden="true"></span><span id="demo-badge">Not connected, nothing here is stored, connected, or sent.</span></p>
       <p id="demo-detail">Opened as a file this page is a labelled preview. Run
@@ -507,6 +507,7 @@ Commands: help · status · roles · clear
              aria-label="Memory to save">
       <button type="submit" class="icon-btn" aria-label="Remember" data-tip="Save memory for recall"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-6-4-6 4z"/></svg><span class="sr-only">Remember</span></button>
     </form>
+    <div id="memory-provenance" aria-live="polite"></div>
     <p class="hint" id="memory-hint">Persona: <span
       id="persona-name">NeuGI MotherShip</span>. Saved memories
       are recalled automatically into chat context.</p>
@@ -627,6 +628,11 @@ Commands: help · status · roles · clear
       <a class="btn" id="proof-expand" href="index.html"
         data-tip="Open full page">Expand</a>
     </div>
+    <div id="review-strip" aria-live="polite">
+      <p class="hint">Review: pending approvals, history and
+      background handoffs in one place. Connect the local app
+      to load it.</p>
+    </div>
     <iframe class="ide-frame proof-frame" id="proof-frame"
       title="Proof surface" loading="lazy"></iframe>
   </div>
@@ -671,6 +677,30 @@ Commands: help · status · roles · clear
     </nav>
   </div>
 </nav>
+
+<!-- Browser drawer takeover input: mothership-app.js moves this
+     into the drawer (built by theme.js) under the screenshot and
+     shows it only while you have taken over. Human input goes to
+     the page only; it is counted, never logged. -->
+<div id="drawer-human" hidden>
+  <p class="hint" id="drawer-human-status" role="status">You are
+  driving this page. Click the screenshot to click the page, type
+  below to type into the focused field. Your input is not logged;
+  the agent is paused until you resume.</p>
+  <label class="drawer-url">Type into the page
+    <span class="drawer-url-row"><input type="password"
+      id="drawer-human-text" autocomplete="off" autocapitalize="off"
+      spellcheck="false"
+      placeholder="Hidden while typing; Enter sends"></span></label>
+  <div class="drawer-controls">
+    <button type="button" class="primary" id="drawer-human-send">Send to page</button>
+    <button type="button" id="drawer-human-enter">Enter key</button>
+    <button type="button" id="drawer-human-tab">Tab</button>
+    <button type="button" id="drawer-human-backspace" aria-label="Backspace key">Backspace</button>
+    <label class="drawer-check"><input type="checkbox"
+      id="drawer-human-show"> show</label>
+  </div>
+</div>
 
 <noscript><p class="card">This app page needs JavaScript. Without it nothing is stored or sent; enable JavaScript or read the overview page instead.</p></noscript>
 <script src="mothership-app.js"></script>

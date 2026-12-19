@@ -1,6 +1,6 @@
 # Threat Model
 
-Status: written against v0.9.8 (local, unreleased at time of
+Status: written against v0.9.9 (local, unreleased at time of
 writing). This document states what MotherShip defends, what it
 does not, and where the residual risk sits. A control is only
 listed as present if it exists in the code at that version;

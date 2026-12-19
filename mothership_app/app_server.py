@@ -56,7 +56,9 @@ from urllib.parse import parse_qs, unquote, urlparse
 from mothership_trust.authority import (
     AuthorityError, mint_human_stamp)
 from mothership_gateway.settings import (
-    ConnectorCatalog, SettingsError, SettingsStore, Vault)
+    SETTINGS_SCHEMA, ConnectorCatalog, SettingsError,
+    SettingsStore, Vault)
+
 from mothership_surfaces.persona import PersonaStore
 from mothership_workspace import (
     BreakpointSnapshot, ConfinedWorkspace, DebugAdapter,
@@ -126,6 +128,7 @@ _EVENT_ROLE = {
     "followthrough.offered": "Planner",
     "surface.changed": "Executor",
     "experimental.changed": "Planner",
+    "decision.annotated": "Reviewer",
     "browser.action": "Executor",
     "voice.action": "Executor",
     "fleet.wingman_created": "Planner",
@@ -621,12 +624,23 @@ class MotherShipApp:
         if not isinstance(body, dict):
             raise SettingsError("memory body must be an object")
         persona = self.persona_store.get()
+        enabled = bool(self.settings.get(
+            "experimental_memory_provenance"))
+        source = body.get("source")
         try:
             saved = self.chat_memory.remember(
                 body.get("text"),
                 scope=body.get("scope") or "personal",
-                source="user", persona=persona,
-                idempotency_key=body.get("idempotency_key"))
+                source=(source if isinstance(source, str)
+                        and source.strip() else "user"),
+                persona=persona,
+                idempotency_key=body.get("idempotency_key"),
+                provenance_enabled=enabled,
+                version=body.get("version"),
+                valid_from=body.get("valid_from"),
+                valid_until=body.get("valid_until"),
+                relation=body.get("relation"),
+                related_id=body.get("related_id"))
         except chat_transport.ChatError as exc:
             raise SettingsError(str(exc)) from None
         self._emit("memory.saved",
@@ -635,6 +649,14 @@ class MotherShipApp:
         return {"memory": saved, "saved": True,
                 "memories": self.chat_memory.count(
                     saved["scope"])}
+
+    def explain_memory(self, memory_id):
+        explained = self.chat_memory.explain(memory_id)
+        if explained is None:
+            raise SettingsError("unknown memory id")
+        return {"memory": explained,
+                "provenance_enabled": bool(self.settings.get(
+                    "experimental_memory_provenance"))}
 
     def chat_events(self, body, brain_override=None,
                     memory_scope=None):
@@ -973,9 +995,21 @@ class MotherShipApp:
             view["agent_result"] = record["agent_result"]
         for key in ("connector", "policy_action", "risk",
                     "always_allowable", "always_granted",
-                    "auto_approved"):
+                    "auto_approved",
+                    "approved_annotation_hash",
+                    "approved_plan_version_hash"):
             if record.get(key) is not None:
                 view[key] = record[key]
+        if record.get("plan") is not None:
+            plan = record["plan"]
+            view["plan"] = {
+                "lines": list(plan["lines"]),
+                "hash": plan["hash"],
+                "version": plan["version"],
+                "version_hash": plan["version_hash"],
+                "annotations": [dict(a) for a in
+                                plan["annotations"]],
+                "annotation_hash": plan["annotation_hash"]}
         return view
 
     def _policy(self):
@@ -1054,6 +1088,10 @@ class MotherShipApp:
                 "experimental_screen_watch")),
             "browser_control": bool(self.settings.get(
                 "experimental_browser_control")),
+            "memory_provenance": bool(self.settings.get(
+                "experimental_memory_provenance")),
+            "plan_annotation": bool(self.settings.get(
+                "experimental_plan_annotation")),
             "media_generation": bool(
                 self.settings.get("media_generation"))}
         state["byok"] = self.byok_status()
@@ -1097,9 +1135,34 @@ class MotherShipApp:
             self._emit("decision.expired",
                        f"Approval card expired unused: {action}")
 
+    @staticmethod
+    def _plan_lines(plan):
+        if isinstance(plan, str):
+            lines = [line.strip() for line in
+                     plan.splitlines() if line.strip()]
+        elif isinstance(plan, list) and all(
+                isinstance(line, str) for line in plan):
+            lines = [line.strip() for line in plan
+                     if line.strip()]
+        else:
+            raise SettingsError(
+                "plan must be text or a list of lines")
+        if not lines or len(lines) > 50 or any(
+                len(line) > 300 for line in lines):
+            raise SettingsError(
+                "plan needs 1..50 lines of at most 300 "
+                "chars each")
+        return lines
+
+    @staticmethod
+    def _hash_payload(payload):
+        return hashlib.sha256(json.dumps(
+            payload, sort_keys=True,
+            separators=(",", ":")).encode()).hexdigest()
+
     def create_decision(self, action, detail, scope,
                         connector=None, policy_action=None,
-                        risk=None, binding=None):
+                        risk=None, binding=None, plan=None):
         for label, value, cap in (("action", action, 120),
                                   ("detail", detail, 400),
                                   ("scope", scope, 120)):
@@ -1118,6 +1181,16 @@ class MotherShipApp:
                   "status": "pending",
                   "created_at": now,
                   "expires_at": now + DECISION_TTL_SECONDS}
+        if plan is not None and self.settings.get(
+                "experimental_plan_annotation"):
+            # Frozen at card creation: the hash pins exactly
+            # the lines the human will annotate/approve.
+            lines = self._plan_lines(plan)
+            plan_hash = self._hash_payload({"lines": lines})
+            record["plan"] = {
+                "lines": lines, "hash": plan_hash,
+                "version": 1, "version_hash": plan_hash,
+                "annotations": [], "annotation_hash": None}
         if binding is not None:
             # Internal action fingerprint (browser
             # external actions): approval only ever
@@ -1188,6 +1261,168 @@ class MotherShipApp:
                        f"(scope: {record['scope']})")
         return self._decision_view(record)
 
+    def annotate_decision(self, decision_id, annotations):
+        """Per-line comments on a frozen plan (experimental).
+
+        Stored on the existing decision record; returns
+        structured feedback plus the new plan version hash.
+        The card itself stays pending and single-use."""
+        if not self.settings.get(
+                "experimental_plan_annotation"):
+            raise SettingsError(
+                "plan annotation is experimental and OFF; "
+                "enable it in Settings first")
+        if isinstance(annotations, dict):
+            annotations = [{"line": key, "comment": value}
+                           for key, value in
+                           annotations.items()]
+        if not isinstance(annotations, list) \
+                or not annotations:
+            raise SettingsError(
+                "annotations must be a non-empty list of "
+                "{line, comment}")
+        self._expire_decisions()
+        with self._event_lock:
+            record = self._decisions.get(decision_id) \
+                if isinstance(decision_id, str) else None
+            if record is None:
+                raise SettingsError("unknown approval card")
+            if record["status"] != "pending":
+                raise AppServerError(
+                    f"approval card already "
+                    f"{record['status']}; cards work once")
+            plan = record.get("plan")
+            if plan is None:
+                raise SettingsError(
+                    "this card carries no frozen plan")
+            merged = {a["line"]: a["comment"]
+                      for a in plan["annotations"]}
+            for item in annotations:
+                if not isinstance(item, dict):
+                    raise SettingsError(
+                        "each annotation needs line + comment")
+                line, comment = (item.get("line"),
+                                 item.get("comment"))
+                if isinstance(line, str) and line.isdigit():
+                    line = int(line)
+                if not isinstance(line, int) \
+                        or isinstance(line, bool) \
+                        or not 1 <= line <= len(plan["lines"]):
+                    raise SettingsError(
+                        "annotation line out of range")
+                if not isinstance(comment, str) \
+                        or not comment.strip() \
+                        or len(comment.strip()) > 500:
+                    raise SettingsError(
+                        "annotation comment must be "
+                        "1..500 chars")
+                comment = comment.strip()
+                if chat_transport.scrub_chunk(comment) \
+                        != comment:
+                    raise SettingsError(
+                        "annotation refused: it looks like "
+                        "it contains a secret")
+                merged[line] = comment
+            plan["annotations"] = [
+                {"line": line, "comment": merged[line]}
+                for line in sorted(merged)]
+            plan["annotation_hash"] = self._hash_payload({
+                "plan_hash": plan["hash"],
+                "annotations": plan["annotations"]})
+            plan["version"] += 1
+            plan["version_hash"] = self._hash_payload({
+                "plan_hash": plan["hash"],
+                "annotation_hash": plan["annotation_hash"],
+                "version": plan["version"]})
+            feedback = {
+                "decision_id": record["id"],
+                "plan_hash": plan["hash"],
+                "plan_version": plan["version"],
+                "plan_version_hash": plan["version_hash"],
+                "annotation_hash": plan["annotation_hash"],
+                "annotations": [{
+                    "line": a["line"],
+                    "text": plan["lines"][a["line"] - 1],
+                    "comment": a["comment"]}
+                    for a in plan["annotations"]]}
+        self._emit(
+            "decision.annotated",
+            f"Plan annotated on card {feedback['decision_id']}"
+            f" (plan v{feedback['plan_version']}, "
+            f"{len(feedback['annotations'])} comment(s))")
+        return feedback
+
+    def review_state(self):
+        """One review door over EXISTING data only.
+
+        Aggregates pending approval cards, approval history
+        and discuss background tasks/handoffs; it creates no
+        second approval system and runs nothing. Workspace
+        diff: no existing helper exists (git diff lives
+        behind the approval-gated terminal), so it is
+        reported unavailable rather than executed here."""
+        self._expire_decisions()
+        with self._event_lock:
+            records = sorted(
+                self._decisions.values(),
+                key=lambda r: r["created_at"], reverse=True)
+            cards = [self._decision_view(r) for r in records]
+        items = []
+        for card in cards:
+            intent = card["scope"].split(":")[0] or "general"
+            commands = []
+            if "terminal" in card["scope"] or \
+                    card["scope"].startswith("workspace"):
+                commands = [card["detail"]]
+            evidence = card.get("agent_result")
+            item = {
+                "id": card["id"], "kind": "approval",
+                "intent": intent, "title": card["action"],
+                "detail": card["detail"],
+                "status": card["status"],
+                "created_at": card["created_at"],
+                "commands": commands,
+                "test_evidence": evidence,
+                "card": card}
+            item["snapshot_hash"] = self._hash_payload(item)
+            items.append(item)
+        try:
+            tasks = self.discuss_state().get("tasks") or []
+        except Exception:
+            tasks = []
+        for task in tasks:
+            evidence = task.get("result") or task.get("error")
+            item = {
+                "id": task.get("id"), "kind": "discuss_task",
+                "intent": task.get("topic") or "discuss",
+                "title": task.get("label") or "background task",
+                "detail": task.get("stage") or "",
+                "status": task.get("status"),
+                "created_at": task.get("created_at"),
+                "commands": [],
+                "test_evidence": evidence,
+                "handoff_id": task.get("handoff_id"),
+                "progress": task.get("progress")}
+            item["snapshot_hash"] = self._hash_payload(item)
+            items.append(item)
+        groups = {}
+        for item in items:
+            groups.setdefault(item["intent"], []).append(
+                item["id"])
+        return {
+            "items": items, "groups": groups,
+            "pending_count": sum(
+                1 for c in cards if c["status"] == "pending"),
+            "workspace_diff": None,
+            "workspace_diff_reason": (
+                "no workspace open" if self.workspace is None
+                else "no existing diff helper; git diff stays "
+                     "behind the approval-gated terminal"),
+            "label": "Review aggregates existing approval "
+                     "cards, history and discuss handoffs; "
+                     "approve/revise reuse the single-use "
+                     "approval endpoint."}
+
     def resolve_decision(self, decision_id, verdict):
         if not isinstance(decision_id, str) \
                 or verdict not in ("approve", "reject",
@@ -1239,6 +1474,13 @@ class MotherShipApp:
             record["status"] = ("approved" if verdict in
                                 ("approve", "always")
                                 else "rejected")
+            if record["status"] == "approved" \
+                    and record.get("plan") is not None \
+                    and record["plan"]["annotation_hash"]:
+                record["approved_annotation_hash"] = \
+                    record["plan"]["annotation_hash"]
+                record["approved_plan_version_hash"] = \
+                    record["plan"]["version_hash"]
             view = self._decision_view(record)
         self._emit(
             "decision.always" if verdict == "always"
@@ -1290,6 +1532,17 @@ class MotherShipApp:
             "Warning: experimental. Screen content is "
             "sensitive; secrets are redacted before model "
             "access. Turn off to stop immediately."),
+        "memory_provenance": (
+            "experimental_memory_provenance",
+            "Warning: experimental, default OFF. New "
+            "memories record source, version, validity and "
+            "relation at write time; turning it off stops "
+            "recording, old provenance stays readable."),
+        "plan_annotation": (
+            "experimental_plan_annotation",
+            "Warning: experimental, default OFF. Approval "
+            "cards carrying a plan freeze its lines and hash "
+            "for per-line comments before you approve."),
         "browser_control": (
             "experimental_browser_control",
             "Warning: experimental. The drawer drives a "
@@ -1464,13 +1717,37 @@ class MotherShipApp:
             browser.close(source=source)
             self._emit("browser.action", "Browser closed")
             return {"browser": self.browser_status()}
+        if action in ("human_click", "human_type",
+                      "human_key"):
+            # Human takeover input: the human's own hand in
+            # the same drawer/session. No approval gate, no
+            # fingerprint, no content in log/emit (counts
+            # only inside the controller).
+            if source != "manual":
+                raise AppServerError(
+                    "human input is manual-only", 403)
+            if browser.mode != "takeover":
+                raise AppServerError(
+                    "human input needs takeover first", 409)
+            if action == "human_click":
+                result = browser.human_click(
+                    body.get("x_ratio"), body.get("y_ratio"))
+            elif action == "human_type":
+                result = browser.human_type(body.get("text"))
+            else:
+                result = browser.human_key(body.get("key"))
+            self._emit("browser.action",
+                       f"Browser {action} by manual")
+            return {"browser": self.browser_status(),
+                    "result": result}
         if action not in ("navigate", "click", "type",
                           "screenshot", "back", "forward",
                           "reload"):
             raise AppServerError(
                 "action must be start, navigate, click, "
                 "type, screenshot, back, forward, reload, "
-                "takeover, resume, close or state", 400)
+                "takeover, resume, close, state, "
+                "human_click, human_type or human_key", 400)
         if browser.mode == "takeover" and source == "agent":
             raise AppServerError(
                 "you have taken over the browser; agent "
@@ -1600,11 +1877,15 @@ class MotherShipApp:
             body.get("pcm16_base64"),
             sample_rate=body.get("sample_rate") or 16000,
             speaking_tts=bool(body.get("speaking_tts")),
-            reset=bool(body.get("reset")))
+            reset=bool(body.get("reset")),
+            turn_id=body.get("turn_id"))
 
     def voice_barge_in(self, body):
         self._require_voice_on()
-        result = self._voice.barge_in()
+        body = body if isinstance(body, dict) else {}
+        result = self._voice.barge_in(
+            turn_id=body.get("turn_id"),
+            heard_chars=body.get("heard_chars"))
         self._emit("voice.action",
                    "Voice barge-in: TTS cancelled, listening")
         return result
@@ -1625,6 +1906,14 @@ class MotherShipApp:
                 "reason": "no screen-capture provider bundled "
                           "in this build"},
             "browser_control": self._browser_provider(),
+            "memory_provenance": {
+                "available": True, "provider": "local",
+                "reason": "provenance columns on the "
+                          "existing memory table"},
+            "plan_annotation": {
+                "available": True, "provider": "local",
+                "reason": "plan freeze on the existing "
+                          "approval-card record"},
         }
         features = {}
         for name, (key, warning) in self._EXPERIMENTAL.items():
@@ -2395,6 +2684,17 @@ def make_server(app, port=0):
                 if path == "/api/discuss":
                     return self._send(
                         200, app.discuss_state())
+                if path == "/api/review":
+                    return self._send(200, app.review_state())
+                if path == "/api/memory/explain":
+                    query = parse_qs(parsed.query)
+                    try:
+                        return self._send(
+                            200, app.explain_memory(
+                                (query.get("id") or [""])[0]))
+                    except SettingsError as exc:
+                        return self._send(
+                            404, {"error": str(exc)})
                 if path == "/api/fleet":
                     return self._send(
                         200, app.fleet_state())
@@ -2584,6 +2884,14 @@ def make_server(app, port=0):
                 if path == "/api/memory":
                     return self._send(200, app.remember_memory(
                         body))
+                if path == "/api/memory/explain":
+                    try:
+                        return self._send(
+                            200, app.explain_memory(
+                                body.get("id")))
+                    except SettingsError as exc:
+                        return self._send(
+                            404, {"error": str(exc)})
                 if path == "/api/settings":
                     return self._send(200, app.set_setting(
                         body.get("key"), body.get("value")))
@@ -2603,7 +2911,8 @@ def make_server(app, port=0):
                         body.get("scope"),
                         connector=body.get("connector"),
                         policy_action=body.get("policy_action"),
-                        risk=body.get("risk")))
+                        risk=body.get("risk"),
+                        plan=body.get("plan")))
                 if path.startswith("/api/ws/"):
                     try:
                         if path == "/api/ws/file":
@@ -2649,6 +2958,15 @@ def make_server(app, port=0):
                 if path == "/api/approvals/revoke":
                     return self._send(200, app.revoke_approval_rule(
                         body.get("rule_id")))
+                if path == "/api/decisions/annotate":
+                    try:
+                        return self._send(
+                            200, app.annotate_decision(
+                                body.get("id"),
+                                body.get("annotations")))
+                    except AppServerError as exc:
+                        return self._send(
+                            409, {"error": str(exc)})
                 if path == "/api/decisions/resolve":
                     try:
                         return self._send(200, app.resolve_decision(

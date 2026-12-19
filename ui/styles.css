@@ -875,7 +875,7 @@ body.app-shell .ide-launch .btn.primary{background:var(--accent);
   color:var(--accent-ink);border-color:var(--accent);font-weight:700}
 body.app-shell.ms-connected .demo-surface-card{display:none}
 
-/* Browser panel v0.9.8 (Rangga: mechanism was swapped).
+/* Browser panel v0.9.9 (Rangga: mechanism was swapped).
    Left floating rail = bridge/menu. Browser panel slides
    in from the right and PUSHES the chat area aside on
    desktop (no scrim, chat stays usable beside it),

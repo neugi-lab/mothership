@@ -758,22 +758,51 @@ RISKY = ("hapus", "delete", "kirim", "send", "bayar", "pay",
          "remove", "sell", "post")
 
 
+def _check_turn_value(name, value):
+    if isinstance(value, bool) or not isinstance(value, int) \
+            or not 0 <= value <= 2 ** 53 - 1:
+        raise ValueError(
+            f"{name} must be an int in 0..2**53-1")
+    return value
+
+
 class DuplexSession:
     """Generation-counter session: barge-in / cancel bumps
     the generation so stale TTS chunks are dropped, never
-    played. A final transcript never dispatches directly:
-    Savant context-check first, risky verbs also need
-    explicit human confirmation."""
+    played. A monotonic turn_id rides alongside: every new
+    spoken reply, capture turn, barge-in and cancel moves
+    it forward, so VAD frames tagged with an older turn
+    (in flight while the user barged in) are dropped as
+    stale instead of endpointing the wrong turn. AEC runs
+    in the browser before this VAD ever sees the audio;
+    the stricter EnergyVAD threshold while TTS speaks is
+    the second, server-side echo guard. A final transcript
+    never dispatches directly: Savant context-check first,
+    risky verbs also need explicit human confirmation."""
 
     def __init__(self):
         self._lock = threading.Lock()
         self.generation = 0
         self.state = "idle"  # idle|speaking|listening
         self.partial = ""
+        self.turn_id = 0
+        # Spoken-history marker for the current/last reply:
+        # there is no separate history structure to truncate,
+        # so barge-in records how much was actually heard.
+        self.spoken_text = ""
+        self.heard_chars = 0
+        self.dropped_stale_frames = 0
 
-    def begin_speaking(self):
+    def _new_turn_locked(self, text=None):
+        self.turn_id += 1
+        self.spoken_text = text or ""
+        self.heard_chars = 0
+        return self.turn_id
+
+    def begin_speaking(self, text=None):
         with self._lock:
             self.generation += 1
+            self._new_turn_locked(text)
             self.state = "speaking"
             return self.generation
 
@@ -782,22 +811,90 @@ class DuplexSession:
             return (generation == self.generation
                     and self.state == "speaking")
 
-    def barge_in(self):
+    def note_turn(self, turn_id):
+        """Adopt a client turn id if it is ahead (page
+        reload / client counter ahead of the server);
+        never move the turn backwards. Returns current."""
+        _check_turn_value("turn_id", turn_id)
         with self._lock:
+            self.turn_id = max(self.turn_id, turn_id)
+            return self.turn_id
+
+    def drop_stale_frames(self, turn_id, frames=1):
+        """Gate one VAD chunk by turn. Returns how many
+        frames were dropped as stale (0 = chunk is current
+        and must be fed to the VAD). A turn ahead of the
+        server is adopted, so a reloaded client resyncs
+        from the turn_id in the response instead of being
+        dropped forever."""
+        _check_turn_value("frames", frames)
+        if turn_id is None:
+            return 0
+        _check_turn_value("turn_id", turn_id)
+        with self._lock:
+            if turn_id < self.turn_id:
+                self.dropped_stale_frames += frames
+                return frames
+            self.turn_id = max(self.turn_id, turn_id)
+            return 0
+
+    def barge_in(self, turn_id=None, heard_chars=None):
+        """Cancel TTS, flush to listening, advance the turn
+        so late frames from the interrupted turn go stale.
+        A barge-in tagged with an already-superseded turn
+        must not cancel the newer turn: it is reported
+        stale and changes nothing. heard_chars (client
+        playback position) truncates the spoken marker to
+        what the user actually heard."""
+        if turn_id is not None:
+            _check_turn_value("turn_id", turn_id)
+        if heard_chars is not None:
+            _check_turn_value("heard_chars", heard_chars)
+        with self._lock:
+            if turn_id is not None and \
+                    turn_id < self.turn_id:
+                return {"state": self.state,
+                        "generation": self.generation,
+                        "turn_id": self.turn_id,
+                        "tts_cancelled": False,
+                        "stale": True,
+                        "heard_chars": self.heard_chars,
+                        "spoken_chars":
+                            len(self.spoken_text)}
+            interrupted = (self.turn_id if turn_id is None
+                           else turn_id)
+            self.turn_id = max(self.turn_id, interrupted)
+            if heard_chars is not None:
+                self.heard_chars = (
+                    min(heard_chars, len(self.spoken_text))
+                    if self.spoken_text else heard_chars)
             self.generation += 1
             self.state = "listening"
             self.partial = ""
+            heard = self.heard_chars
+            spoken = len(self.spoken_text)
+            self.turn_id += 1  # the listening turn
             return {"state": self.state,
                     "generation": self.generation,
-                    "tts_cancelled": True}
+                    "turn_id": self.turn_id,
+                    "interrupted_turn_id": interrupted,
+                    "tts_cancelled": True,
+                    "stale": False,
+                    "heard_chars": heard,
+                    "spoken_chars": spoken,
+                    "heard_text": self.spoken_text[:heard],
+                    "unheard_chars": max(0, spoken - heard)}
 
     def cancel(self):
         with self._lock:
             self.generation += 1
+            self.turn_id += 1
             self.state = "idle"
             self.partial = ""
             return {"state": self.state,
-                    "generation": self.generation}
+                    "generation": self.generation,
+                    "turn_id": self.turn_id,
+                    "heard_chars": self.heard_chars}
 
     def finish(self, generation):
         """Speaking session ended (or failed): back to idle,
@@ -808,20 +905,34 @@ class DuplexSession:
                     self.state == "speaking":
                 self.state = "idle"
             return {"state": self.state,
-                    "generation": self.generation}
+                    "generation": self.generation,
+                    "turn_id": self.turn_id}
 
-    def plan(self):
+    def plan(self, text=None):
         """Reserve a generation for a chunk plan without
         claiming to speak: planning is not speaking, and a
-        plan the client abandons must not stick the state."""
+        plan the client abandons must not stick the state.
+        Still a new turn: frames from the previous reply
+        are stale from here on."""
         with self._lock:
             self.generation += 1
+            self._new_turn_locked(text)
             return self.generation
 
     def on_partial(self, text):
         with self._lock:
             self.partial = text or ""
             return self.partial
+
+    def snapshot(self):
+        with self._lock:
+            return {"state": self.state,
+                    "generation": self.generation,
+                    "turn_id": self.turn_id,
+                    "heard_chars": self.heard_chars,
+                    "spoken_chars": len(self.spoken_text),
+                    "dropped_stale_frames":
+                        self.dropped_stale_frames}
 
     @staticmethod
     def gate_transcript(text):
@@ -833,7 +944,6 @@ class DuplexSession:
                 "human_confirmation_required": bool(risky),
                 "risky_verbs": risky,
                 "disclaimer": VOICE_DISCLAIMER}
-
 
 class IdleUnload:
     def __init__(self, idle_s=IDLE_UNLOAD_S):

@@ -16,14 +16,21 @@ real focus click, Page.captureScreenshot. Page content is
 untrusted data: evaluate results are returned as text/state,
 never executed by the app.
 
-Takeover: mode is "agent" or "takeover". In takeover the
-human drives (source=manual) and agent actions are refused
-by the app layer until resume. This module only tracks the
-mode; approval for external actions lives in app_server.
+Takeover: mode is "agent" or "takeover", one exclusive
+input owner at a time, enforced here (not only in the app
+layer): agent navigate/history/click/type are refused while
+the human has taken over, and manual driving is refused
+until takeover. Human input lands in the same page/session
+(human_click by screenshot ratio, human_type, human_key);
+its content is never written to the action log, only a
+running count per kind. Resume hands the same page back to
+the agent with no renavigation. Approval for external
+agent actions lives in app_server.
 """
 import base64
 import hashlib
 import json
+import math
 import os
 import platform
 import pathlib
@@ -39,6 +46,26 @@ from urllib.parse import urlparse
 
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 VIEWPORT = (1280, 800)
+# Keys a human may send as keys (not text): name ->
+# (CDP key, code, windowsVirtualKeyCode). Printable text
+# goes through human_type / Input.insertText instead, so
+# no arbitrary key chords can be smuggled through here.
+HUMAN_KEYS = {
+    "Enter": ("Enter", "Enter", 13),
+    "Tab": ("Tab", "Tab", 9),
+    "Escape": ("Escape", "Escape", 27),
+    "Backspace": ("Backspace", "Backspace", 8),
+    "Delete": ("Delete", "Delete", 46),
+    "ArrowUp": ("ArrowUp", "ArrowUp", 38),
+    "ArrowDown": ("ArrowDown", "ArrowDown", 40),
+    "ArrowLeft": ("ArrowLeft", "ArrowLeft", 37),
+    "ArrowRight": ("ArrowRight", "ArrowRight", 39),
+    "Home": ("Home", "Home", 36),
+    "End": ("End", "End", 35),
+    "PageUp": ("PageUp", "PageUp", 33),
+    "PageDown": ("PageDown", "PageDown", 34),
+    "Space": (" ", "Space", 32),
+}
 
 
 class BrowserError(ValueError):
@@ -410,6 +437,11 @@ class BrowserController:
         self._can_back = False
         self._can_forward = False
         self._log = []
+        # Human takeover input is counted, never recorded:
+        # no text, key name or click position enters the
+        # log, status or any return value.
+        self._human_input_counts = {
+            "click": 0, "type": 0, "key": 0}
         self._lock = threading.RLock()
 
     # -- lifecycle -------------------------------------------
@@ -475,11 +507,16 @@ class BrowserController:
             "can_forward": self._can_forward,
             "session_persistent": True,
             "external": is_external_url(self._url or ""),
+            "human_input_counts": dict(
+                self._human_input_counts),
             "log": list(self._log[-12:]),
             "label": (
                 "Browser is live over loopback CDP; "
-                + ("you have taken over: agent actions are "
-                   "paused until you resume."
+                + ("you have taken over: click the "
+                   "screenshot or type in the drawer to "
+                   "drive this page yourself; your input "
+                   "is counted, never logged, and agent "
+                   "actions are paused until you resume."
                    if self.mode == "takeover" else
                    "agent may navigate/click/type; external "
                    "actions ask approval first.")
@@ -685,11 +722,152 @@ class BrowserController:
             return self.status()
 
     def resume(self, source="manual"):
+        """Hand the same page/session back to the agent.
+        No renavigation, no new target: the agent continues
+        exactly where the human left the page."""
         with self._lock:
             self.mode = "agent"
             self._note(source, "resume",
                        "agent may act again")
             return self.status()
+
+    # -- exclusive input owner -------------------------------
+    def _require_input_owner(self, source):
+        """One driver at a time, enforced in the controller
+        so no caller can race human against agent. Caller
+        must hold _lock (every action does), which also
+        serialises the CDP input itself."""
+        if source not in ("agent", "manual"):
+            raise BrowserError(
+                "source must be agent or manual", 400)
+        if self.mode == "takeover" and source == "agent":
+            raise BrowserError(
+                "you have taken over the browser; agent "
+                "actions are paused until you resume", 409)
+        if self.mode != "takeover" and source == "manual":
+            raise BrowserError(
+                "manual driving needs takeover first, so "
+                "agent and human never fight over the "
+                "page", 409)
+
+    def _require_takeover(self):
+        if self.mode != "takeover":
+            raise BrowserError(
+                "human input needs takeover first; the "
+                "agent is driving until you take over", 409)
+
+    def _note_human_input(self, kind):
+        self._human_input_counts[kind] += 1
+        self._note("manual", "human_input",
+                   f"human input: {kind} "
+                   f"#{self._human_input_counts[kind]}")
+
+    def _viewport_size(self):
+        """Live CSS viewport for ratio scaling (attach mode
+        may not match the launch override); falls back to
+        the override size rather than failing the click."""
+        try:
+            size = self._evaluate(
+                "({w: innerWidth, h: innerHeight})",
+                timeout=3) or {}
+            width, height = size.get("w"), size.get("h")
+            if (isinstance(width, (int, float))
+                    and isinstance(height, (int, float))
+                    and not isinstance(width, bool)
+                    and not isinstance(height, bool)
+                    and 0 < width <= 100_000
+                    and 0 < height <= 100_000):
+                return float(width), float(height)
+        except BrowserError:
+            pass
+        return float(VIEWPORT[0]), float(VIEWPORT[1])
+
+    def human_click(self, x_ratio, y_ratio):
+        """Human click on the drawer screenshot, as ratios
+        0..1 of the displayed image, scaled to the live
+        viewport and sent as real CDP mouse input to the
+        same page the agent was driving."""
+        for ratio in (x_ratio, y_ratio):
+            if (isinstance(ratio, bool)
+                    or not isinstance(ratio, (int, float))
+                    or not math.isfinite(ratio)
+                    or not 0 <= ratio <= 1):
+                raise BrowserError(
+                    "human_click ratios must be numbers "
+                    "between 0 and 1", 400)
+        with self._lock:
+            self._require_takeover()
+            self._require()
+            started = time.monotonic()
+            width, height = self._viewport_size()
+            x, y = x_ratio * width, y_ratio * height
+            for kind in ("mouseMoved", "mousePressed",
+                         "mouseReleased"):
+                params = {"type": kind, "x": x, "y": y}
+                if kind != "mouseMoved":
+                    params.update({"button": "left",
+                                   "clickCount": 1})
+                self._cdp.call("Input.dispatchMouseEvent",
+                               params)
+            time.sleep(0.25)
+            self._wait_ready(timeout=4)
+            self._sync_history()
+            self._note_human_input("click")
+            return {"ok": True, "mode": self.mode,
+                    "latency_ms": round(
+                        (time.monotonic() - started) * 1000)}
+
+    def human_type(self, text):
+        """Human typing into the page's focused field.
+        The text goes to the page only: it is not logged,
+        not read back, and not returned."""
+        if not isinstance(text, str) or not text:
+            raise BrowserError("text must be non-empty")
+        if len(text) > 4000:
+            raise BrowserError("text is too long (max 4000)")
+        with self._lock:
+            self._require_takeover()
+            self._require()
+            started = time.monotonic()
+            self._cdp.call("Input.insertText",
+                           {"text": text})
+            self._note_human_input("type")
+            return {"ok": True, "mode": self.mode,
+                    "typed_chars": len(text),
+                    "latency_ms": round(
+                        (time.monotonic() - started) * 1000)}
+
+    def human_key(self, key):
+        """One allowlisted human key (Enter, Tab, arrows,
+        ...). Printable characters belong in human_type."""
+        if key == " ":
+            key = "Space"
+        spec = HUMAN_KEYS.get(key) if isinstance(
+            key, str) else None
+        if spec is None:
+            raise BrowserError(
+                "key must be one of: "
+                + ", ".join(sorted(HUMAN_KEYS)), 400)
+        cdp_key, code, vk = spec
+        with self._lock:
+            self._require_takeover()
+            self._require()
+            started = time.monotonic()
+            for kind in ("keyDown", "keyUp"):
+                self._cdp.call(
+                    "Input.dispatchKeyEvent",
+                    {"type": kind, "key": cdp_key,
+                     "code": code,
+                     "windowsVirtualKeyCode": vk,
+                     "nativeVirtualKeyCode": vk})
+            if key in ("Enter", "Space"):
+                time.sleep(0.25)
+                self._wait_ready(timeout=4)
+                self._sync_history()
+            self._note_human_input("key")
+            return {"ok": True, "mode": self.mode,
+                    "latency_ms": round(
+                        (time.monotonic() - started) * 1000)}
 
     # -- page state / actions --------------------------------
     def _reconnect(self):
@@ -800,6 +978,7 @@ class BrowserController:
     def navigate(self, url, source="agent"):
         url = validate_navigate_url(url)
         with self._lock:
+            self._require_input_owner(source)
             self._require()
             started = time.monotonic()
             loaded = self._cdp.expect_event(
@@ -828,6 +1007,7 @@ class BrowserController:
         """Back / forward / reload on the persistent
         session, same wait discipline as navigate."""
         with self._lock:
+            self._require_input_owner(source)
             self._require()
             started = time.monotonic()
             loaded = self._cdp.expect_event(
@@ -916,6 +1096,7 @@ class BrowserController:
     def click(self, selector=None, text=None, x=None, y=None,
               source="agent"):
         with self._lock:
+            self._require_input_owner(source)
             self._require()
             started = time.monotonic()
             point = self._point_for(selector, text, x, y)
@@ -946,6 +1127,7 @@ class BrowserController:
         if len(text) > 4000:
             raise BrowserError("text is too long (max 4000)")
         with self._lock:
+            self._require_input_owner(source)
             self._require()
             started = time.monotonic()
             if selector:

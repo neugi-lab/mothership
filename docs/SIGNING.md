@@ -194,7 +194,7 @@ are free and need no certificate:
 
 ## Immutable releases
 
-Policy, effective for every release from v0.9.8 onward:
+Policy, effective for every release from v0.9.9 onward:
 
 - A version tag, once pushed, never moves. A release asset,
   once published, is never replaced, renamed, or deleted to

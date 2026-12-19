@@ -321,6 +321,28 @@ SETTINGS_SCHEMA = {
                  "is probed when configured "
                  "(NEUGI_BROWSER_CDP_URL); without one the "
                  "drawer stays disabled with the reason"},
+    "experimental_memory_provenance": {
+        "label": "Experimental: memory provenance",
+        "kind": "toggle", "default": False,
+        "help": "Warning: experimental, default OFF. New "
+                "memories record source, version, validity "
+                "and relation at write time so recall can "
+                "explain where a fact came from. Off means "
+                "nothing extra is stored.",
+        "wired": "wired: gates provenance columns on the "
+                 "existing MemoryFTS table and the memory "
+                 "explain route"},
+    "experimental_plan_annotation": {
+        "label": "Experimental: plan annotation",
+        "kind": "toggle", "default": False,
+        "help": "Warning: experimental, default OFF. "
+                "Approval cards that carry a plan freeze "
+                "its lines and hash so you can comment per "
+                "line before approving. Off means plans "
+                "are not stored on cards.",
+        "wired": "wired: gates plan freeze + per-line "
+                 "annotation on the existing approval-card "
+                 "record"},
     "proactive_daemon": {
         "label": "Proactive daemon", "kind": "toggle",
         "default": True,

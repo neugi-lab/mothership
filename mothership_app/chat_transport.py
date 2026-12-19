@@ -423,6 +423,20 @@ class MemoryFTS:
                 self._conn.execute(
                     "ALTER TABLE memories ADD COLUMN "
                     "idempotency_key TEXT")
+            # Provenance (experimental, born OFF): migration-
+            # safe nullable columns on the existing table.
+            # Rows written while the feature is off keep NULLs,
+            # exactly the pre-provenance behaviour.
+            for column, kind in (
+                    ("version", "INTEGER"),
+                    ("valid_from", "REAL"),
+                    ("valid_until", "REAL"),
+                    ("relation", "TEXT"),
+                    ("related_id", "TEXT")):
+                if column not in columns:
+                    self._conn.execute(
+                        "ALTER TABLE memories ADD COLUMN "
+                        f"{column} {kind}")
             self._conn.execute(
                 "CREATE UNIQUE INDEX IF NOT EXISTS "
                 "memories_idempotency ON memories "
@@ -433,8 +447,45 @@ class MemoryFTS:
                 "USING fts5(text, scope, tokenize="
                 "'unicode61 remove_diacritics 2')")
 
+    _PROVENANCE_COLUMNS = ("version", "valid_from",
+                           "valid_until", "relation",
+                           "related_id")
+
+    @classmethod
+    def _provenance_view(cls, row):
+        return {key: row[key]
+                for key in cls._PROVENANCE_COLUMNS}
+
+    @staticmethod
+    def _check_provenance(persona, version, valid_from,
+                          valid_until, relation, related_id):
+        """Validate provenance fields (enabled path only)."""
+        if version is not None and (
+                not isinstance(version, int)
+                or isinstance(version, bool) or version < 1):
+            raise ChatError("generic", persona)
+        for stamp in (valid_from, valid_until):
+            if stamp is not None and (
+                    not isinstance(stamp, (int, float))
+                    or isinstance(stamp, bool)):
+                raise ChatError("generic", persona)
+        if valid_from is not None and valid_until is not None \
+                and valid_until <= valid_from:
+            raise ChatError("generic", persona)
+        for label in (relation, related_id):
+            if label is not None and (
+                    not isinstance(label, str)
+                    or not label.strip() or len(label) > 80):
+                raise ChatError("generic", persona)
+
     def remember(self, text, scope="personal", source="user",
-                 persona=None, idempotency_key=None):
+                 persona=None, idempotency_key=None,
+                 provenance_enabled=False, version=None,
+                 valid_from=None, valid_until=None,
+                 relation=None, related_id=None):
+        # Provenance is stored only when the caller passes the
+        # experimental flag; disabled writes NULLs and returns
+        # the exact pre-provenance shape.
         if not isinstance(text, str) or not text.strip():
             raise ChatError("memory_empty", persona)
         text = text.strip()
@@ -454,27 +505,47 @@ class MemoryFTS:
             raise ChatError("generic", persona)
         memory_id = "mem_" + uuid.uuid4().hex[:16]
         learned_at = time.time()
+        if provenance_enabled:
+            self._check_provenance(
+                persona, version, valid_from, valid_until,
+                relation, related_id)
+            provenance = (
+                version if version is not None else 1,
+                float(valid_from) if valid_from is not None
+                else learned_at,
+                float(valid_until) if valid_until is not None
+                else None,
+                relation.strip() if relation else None,
+                related_id.strip() if related_id else None)
+        else:
+            provenance = (None, None, None, None, None)
+        select = ("SELECT id, scope, text, source, status, "
+                  "learned_at, version, valid_from, "
+                  "valid_until, relation, related_id "
+                  "FROM memories WHERE scope = ? "
+                  "AND idempotency_key = ?")
         with self._lock:
             if idempotency_key is not None:
                 # Retry of the same save (double tap, lost
                 # response) returns the first memory instead
                 # of minting a duplicate fact.
                 row = self._conn.execute(
-                    "SELECT id, scope, text, source, status, "
-                    "learned_at FROM memories WHERE scope = ? "
-                    "AND idempotency_key = ?",
-                    (scope, idempotency_key)).fetchone()
+                    select, (scope, idempotency_key)).fetchone()
                 if row is not None:
-                    return {**dict(row), "deduplicated": True}
+                    return {**self._memory_view(row),
+                            "deduplicated": True}
             try:
                 with self._conn:
                     self._conn.execute(
                         "INSERT INTO memories (id, scope, text, "
                         "source, status, learned_at, "
-                        "idempotency_key) VALUES (?, ?, ?, ?, "
-                        "'current', ?, ?)",
+                        "idempotency_key, version, valid_from, "
+                        "valid_until, relation, related_id) "
+                        "VALUES (?, ?, ?, ?, 'current', ?, ?, "
+                        "?, ?, ?, ?, ?)",
                         (memory_id, scope, text, source[:80],
-                         learned_at, idempotency_key))
+                         learned_at, idempotency_key,
+                         *provenance))
                     self._conn.execute(
                         "INSERT INTO memories_fts (rowid, text, "
                         "scope) VALUES ((SELECT rowid FROM "
@@ -484,18 +555,32 @@ class MemoryFTS:
                 # Another process won the same idempotency key
                 # between the check and the insert.
                 row = self._conn.execute(
-                    "SELECT id, scope, text, source, status, "
-                    "learned_at FROM memories WHERE scope = ? "
-                    "AND idempotency_key = ?",
-                    (scope, idempotency_key)).fetchone()
+                    select, (scope, idempotency_key)).fetchone()
                 if row is None:
                     raise
-                return {**dict(row), "deduplicated": True}
-        return {"id": memory_id, "scope": scope, "text": text,
-                "source": source[:80], "status": "current",
-                "learned_at": learned_at}
+                return {**self._memory_view(row),
+                        "deduplicated": True}
+        result = {"id": memory_id, "scope": scope,
+                  "text": text, "source": source[:80],
+                  "status": "current",
+                  "learned_at": learned_at}
+        if provenance_enabled:
+            result.update(zip(self._PROVENANCE_COLUMNS,
+                              provenance))
+        return result
 
-    def supersede(self, old_id, text, persona=None):
+    @classmethod
+    def _memory_view(cls, row):
+        view = dict(row)
+        # Disabled-era rows carry NULL provenance; omit those
+        # keys so the disabled shape is unchanged.
+        for key in cls._PROVENANCE_COLUMNS:
+            if view.get(key) is None:
+                view.pop(key, None)
+        return view
+
+    def supersede(self, old_id, text, persona=None,
+                  provenance_enabled=False, source=None):
         # Atomic: race probe 18 Dec 2026 left 14 "current"
         # successors of one fact because check, insert and
         # update were three separate lock acquisitions. One
@@ -515,35 +600,70 @@ class MemoryFTS:
             try:
                 with self._conn:
                     row = self._conn.execute(
-                        "SELECT scope, status FROM memories "
-                        "WHERE id = ?", (old_id,)).fetchone()
+                        "SELECT scope, status, version "
+                        "FROM memories WHERE id = ?",
+                        (old_id,)).fetchone()
                     if row is None \
                             or row["status"] != "current":
                         raise ChatError("generic", persona)
                     scope = row["scope"]
+                    # Enabled: the successor records where it
+                    # came from (supersedes + related_id), the
+                    # next version, and validity starting now;
+                    # the old row's validity ends now. Disabled:
+                    # NULLs, byte-for-byte the old behaviour.
+                    if provenance_enabled:
+                        provenance = (
+                            (row["version"] or 1) + 1,
+                            learned_at, None, "supersedes",
+                            old_id)
+                    else:
+                        provenance = (None,) * 5
+                    new_source = (
+                        source.strip()[:80]
+                        if provenance_enabled
+                        and isinstance(source, str)
+                        and source.strip()
+                        else "user-supersede")
                     self._conn.execute(
                         "INSERT INTO memories (id, scope, text, "
-                        "source, status, learned_at) VALUES "
-                        "(?, ?, ?, 'user-supersede', "
-                        "'current', ?)",
-                        (memory_id, scope, text, learned_at))
+                        "source, status, learned_at, version, "
+                        "valid_from, valid_until, relation, "
+                        "related_id) VALUES (?, ?, ?, ?, "
+                        "'current', ?, ?, ?, ?, ?, ?)",
+                        (memory_id, scope, text, new_source,
+                         learned_at, *provenance))
                     self._conn.execute(
                         "INSERT INTO memories_fts (rowid, text, "
                         "scope) VALUES ((SELECT rowid FROM "
                         "memories WHERE id = ?), ?, ?)",
                         (memory_id, text, scope))
-                    cursor = self._conn.execute(
-                        "UPDATE memories SET status = "
-                        "'superseded', superseded_by = ? "
-                        "WHERE id = ? AND status = 'current'",
-                        (memory_id, old_id))
+                    if provenance_enabled:
+                        cursor = self._conn.execute(
+                            "UPDATE memories SET status = "
+                            "'superseded', superseded_by = ?, "
+                            "valid_until = ? WHERE id = ? "
+                            "AND status = 'current'",
+                            (memory_id, learned_at, old_id))
+                    else:
+                        cursor = self._conn.execute(
+                            "UPDATE memories SET status = "
+                            "'superseded', superseded_by = ? "
+                            "WHERE id = ? AND "
+                            "status = 'current'",
+                            (memory_id, old_id))
                     if cursor.rowcount != 1:
                         raise ChatError("generic", persona)
             except ChatError:
                 raise
-        return {"id": memory_id, "scope": scope, "text": text,
-                "source": "user-supersede", "status": "current",
-                "learned_at": learned_at}
+        result = {"id": memory_id, "scope": scope,
+                  "text": text, "source": new_source,
+                  "status": "current",
+                  "learned_at": learned_at}
+        if provenance_enabled:
+            result.update(zip(self._PROVENANCE_COLUMNS,
+                              provenance))
+        return result
 
     def recall(self, query, scope="personal", limit=RECALL_LIMIT):
         """BM25-ranked current memories for one scope.
@@ -560,17 +680,85 @@ class MemoryFTS:
         with self._lock:
             rows = self._conn.execute(
                 "SELECT m.id, m.scope, m.text, m.source, "
-                "m.learned_at, bm25(memories_fts) AS rank "
+                "m.learned_at, m.version, m.valid_from, "
+                "m.valid_until, m.relation, m.related_id, "
+                "bm25(memories_fts) AS rank "
                 "FROM memories_fts JOIN memories m "
                 "ON m.rowid = memories_fts.rowid "
                 "WHERE memories_fts MATCH ? AND m.scope = ? "
                 "AND m.status = 'current' "
                 "ORDER BY rank LIMIT ?",
                 (match, scope, limit)).fetchall()
+        # Provenance fields ride along (NULL for rows written
+        # while the experimental feature was off).
         return [{"id": row["id"], "scope": row["scope"],
                  "text": row["text"], "source": row["source"],
                  "learned_at": row["learned_at"],
-                 "rank": row["rank"]} for row in rows]
+                 "rank": row["rank"],
+                 **self._provenance_view(row)}
+                for row in rows]
+
+    def explain(self, memory_id):
+        """Why this memory exists: source/version/validity
+        plus the relation chain (ancestors via related_id,
+        successor via superseded_by). None when unknown.
+        Legacy rows honestly report provenance_recorded
+        False instead of inventing a history."""
+        if not isinstance(memory_id, str) \
+                or not memory_id.strip():
+            return None
+        columns = ("id, scope, text, source, status, "
+                   "superseded_by, learned_at, version, "
+                   "valid_from, valid_until, relation, "
+                   "related_id")
+        with self._lock:
+            def fetch(mid):
+                row = self._conn.execute(
+                    f"SELECT {columns} FROM memories "
+                    "WHERE id = ?", (mid,)).fetchone()
+                return dict(row) if row is not None else None
+            head = fetch(memory_id.strip())
+            if head is None:
+                return None
+            chain, seen, cursor = [], {head["id"]}, head
+            while cursor.get("related_id") \
+                    and cursor["related_id"] not in seen \
+                    and len(chain) < 50:
+                parent = fetch(cursor["related_id"])
+                if parent is None:
+                    break
+                chain.append(parent)
+                seen.add(parent["id"])
+                cursor = parent
+            chain.reverse()
+            chain.append(head)
+            cursor = head
+            while cursor.get("superseded_by") \
+                    and cursor["superseded_by"] not in seen \
+                    and len(chain) < 50:
+                nxt = fetch(cursor["superseded_by"])
+                if nxt is None:
+                    break
+                chain.append(nxt)
+                seen.add(nxt["id"])
+                cursor = nxt
+        return {
+            "id": head["id"], "scope": head["scope"],
+            "text": head["text"], "source": head["source"],
+            "status": head["status"],
+            "learned_at": head["learned_at"],
+            **{key: head[key]
+               for key in self._PROVENANCE_COLUMNS},
+            "provenance_recorded": any(
+                head[key] is not None
+                for key in self._PROVENANCE_COLUMNS),
+            "chain": [{
+                "id": item["id"], "source": item["source"],
+                "status": item["status"],
+                "learned_at": item["learned_at"],
+                **{key: item[key] for key in
+                   self._PROVENANCE_COLUMNS}}
+                for item in chain]}
 
     def count(self, scope="personal"):
         with self._lock:
