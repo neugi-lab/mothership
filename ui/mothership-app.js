@@ -499,7 +499,7 @@ document.addEventListener("click", async e=>{
       const field=cn.closest(".card")
         .querySelector("input[data-key-for]");
       if(!field || !field.value.trim()){
-        toast(Preview: paste a key first, Enable does nothing "+
+        toast("Preview: paste a key first, Enable does nothing "+
           "without one, and no key is stored in this preview.");
         if(field)field.focus();
         return;}
