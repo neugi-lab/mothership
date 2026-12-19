@@ -1,5 +1,26 @@
 # Changelog
 
+## v0.9.6
+
+Reaudit 0c098d2 follow-up, new immutable release; v0.9.5 tag
+and assets are not moved.
+
+- Embedded Workspace IDE actually displays: the app server
+  sends `X-Frame-Options: SAMEORIGIN` plus CSP
+  `frame-ancestors 'self'` instead of `DENY`, so the shell
+  can frame its own editor.html while other origins cannot.
+- No demo notification in the connected app: still-demo
+  badges hide once connected (recorded/sample surfaces keep
+  honest copy in their hint text); demo labels remain only
+  for the file-opened, not-connected state.
+- Theme picker parity: Settings in the app shell offers the
+  same five themes as the workspace dropdown.
+- Focus ring unified at 2px accent, 2px offset across app,
+  editor, workspace and inspector; Memory Inspector copy
+  drift fixed.
+- Still PARTIAL, not stable: physical mic/speaker, real-Mac
+  install and signing remain unverified residuals.
+
 ## v0.9.5
 
 - CI fix for v0.9.4, shipped as a new immutable release

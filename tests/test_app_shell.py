@@ -93,6 +93,46 @@ class AppShellTest(unittest.TestCase):
         cli = (ROOT / "neugi_cli.py").read_text(encoding="utf-8")
         self.assertIn('text in ("q", "quit", "exit", "/quit")', cli)
 
+    def test_embedded_ide_framing_headers(self):
+        # Reaudit 0c098d2 P1: DENY blocked the shell's own
+        # iframe. SAMEORIGIN + frame-ancestors 'self' lets the
+        # shell frame editor.html, nobody else.
+        server = (ROOT / "mothership_app" / "app_server.py"
+                  ).read_text(encoding="utf-8")
+        self.assertNotIn('"X-Frame-Options", "DENY"', server)
+        self.assertEqual(
+            server.count('"X-Frame-Options", "SAMEORIGIN"'), 2)
+        self.assertEqual(server.count("frame-ancestors 'self'"), 2)
+
+    def test_no_demo_badge_when_connected(self):
+        js = (UI / "mothership-app.js").read_text(encoding="utf-8")
+        html = (UI / "app.html").read_text(encoding="utf-8")
+        self.assertNotIn("still demo even when connected", js)
+        self.assertIn('el.style.display="none"', js)
+        self.assertIn(
+            "body.ms-connected [data-still-demo]{display:none}",
+            html)
+        # Chat badge keeps its honest dummy label connected.
+        self.assertIn('class="demo-badge" id="chat-mode-badge"',
+                      html)
+
+    def test_theme_picker_and_focus_ring_parity(self):
+        html = (UI / "app.html").read_text(encoding="utf-8")
+        theme = (UI / "theme.js").read_text(encoding="utf-8")
+        self.assertIn('id="theme-picker"', html)
+        for name in ("Hull Signal", "Graphite Deck",
+                     "Daylight Manifest", "Beacon Contrast",
+                     "Black Monogram"):
+            self.assertIn(name, html)
+        self.assertIn("#theme-picker", theme)
+        for page in ("app.html", "editor.html", "workspace.html",
+                     "inspector.html"):
+            text = (UI / page).read_text(encoding="utf-8")
+            self.assertNotIn("outline:3px solid", text, page)
+            self.assertNotIn("outline-offset:-2px", text, page)
+        memory = (UI / "memory.html").read_text(encoding="utf-8")
+        self.assertIn("<h2>Memory Inspector</h2>", memory)
+
 
 if __name__ == "__main__":
     unittest.main()

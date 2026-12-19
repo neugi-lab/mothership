@@ -846,8 +846,11 @@ function setConnectedLabels(version,keys){
     "reflex, persona, and memory recall run on this machine; "+
     "Savant answers on your own SubQ key when connected, "+
     "otherwise replies are labelled dummy and no model runs.";
+  /* Rangga 19 Des: no demo notification in the connected app.
+     Recorded/sample surfaces keep their honest copy in the
+     surrounding hint text, not a demo badge. */
   $$("[data-still-demo]").forEach(el=>{
-    el.textContent="Preview, still demo even when connected";});
+    el.style.display="none";});
   const chatBadge=$("#chat-mode-badge");
   if(chatBadge)chatBadge.textContent=
     "Chat wired: dummy until SubQ key connected";
@@ -918,7 +921,7 @@ function setDemoLabels(){
     "app and this chat streams for real: labelled dummy "+
     "until your SubQ key is connected.";
   $$("[data-still-demo]").forEach(el=>{
-    el.textContent="Demo preview";});}
+    el.style.display="";el.textContent="Demo preview";});}
 async function refreshConnectedState(){
   const health=await api("/api/health",null);
   const data=await api("/api/settings",null);

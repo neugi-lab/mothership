@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/neugi-lab/mothership/releases/tag/v0.9.5"><img alt="Release v0.9.5" src="https://img.shields.io/badge/release-v0.9.5-orange"></a>
+  <a href="https://github.com/neugi-lab/mothership/releases/tag/v0.9.6"><img alt="Release v0.9.6" src="https://img.shields.io/badge/release-v0.9.6-orange"></a>
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-blue"></a>
   <img alt="Linux, macOS, Windows" src="https://img.shields.io/badge/platform-Linux%20%7C%20macOS%20%7C%20Windows-lightgrey">
   <img alt="Python 3.10+" src="https://img.shields.io/badge/python-3.10%2B-yellow">
@@ -38,7 +38,7 @@ Windows (PowerShell):
 irm https://raw.githubusercontent.com/neugi-lab/mothership/main/get.ps1 | iex
 ```
 
-No administrator rights. The installer downloads the pinned v0.9.5
+No administrator rights. The installer downloads the pinned v0.9.6
 release archive, verifies its SHA-256 checksum, installs per-user,
 runs a health check, finishes with an offline smoke test, installs a
 desktop shortcut with the MotherShip icon (applications menu on Linux,
@@ -51,7 +51,7 @@ Re-running is safe: installs are idempotent, your data folder is
 never touched, and uninstall keeps your data unless you purge it.
 
 Prefer to inspect first? Download the archive and its `.sha256`
-sidecar from the [v0.9.5 release](https://github.com/neugi-lab/mothership/releases/tag/v0.9.5)
+sidecar from the [v0.9.6 release](https://github.com/neugi-lab/mothership/releases/tag/v0.9.6)
 and run the bundled installer yourself. Full details in
 [docs/INSTALL.md](docs/INSTALL.md).
 
@@ -192,9 +192,9 @@ matters: whole-project reasoning in a single pass.
 
 The full source is in this repository: the harness, Snap reflex
 layer, Wingman and Drone lanes, UI, installer, and examples.
-The same source ships in the v0.9.5 release archive
-(`mothership-v0.9.5.tar.xz` for Linux/macOS,
-`mothership-v0.9.5-windows.zip` for Windows), checksum-pinned and
+The same source ships in the v0.9.6 release archive
+(`mothership-v0.9.6.tar.xz` for Linux/macOS,
+`mothership-v0.9.6-windows.zip` for Windows), checksum-pinned and
 verified by the installer file by file.
 
 ## Repository layout

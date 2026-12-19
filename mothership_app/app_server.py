@@ -2263,7 +2263,9 @@ def make_server(app, port=0):
                 self.send_header("Cache-Control", "no-store")
                 self.send_header("X-Content-Type-Options", "nosniff")
                 self.send_header("Referrer-Policy", "no-referrer")
-                self.send_header("X-Frame-Options", "DENY")
+                self.send_header("X-Frame-Options", "SAMEORIGIN")
+                self.send_header("Content-Security-Policy",
+                                 "frame-ancestors 'self'")
                 self.end_headers()
                 if not head_only:
                     self.wfile.write(raw)
@@ -2290,7 +2292,9 @@ def make_server(app, port=0):
                 self.send_header("X-Content-Type-Options",
                                  "nosniff")
                 self.send_header("Referrer-Policy", "no-referrer")
-                self.send_header("X-Frame-Options", "DENY")
+                self.send_header("X-Frame-Options", "SAMEORIGIN")
+                self.send_header("Content-Security-Policy",
+                                 "frame-ancestors 'self'")
                 self.end_headers()
             except (BrokenPipeError, ConnectionResetError,
                     ConnectionAbortedError, OSError):

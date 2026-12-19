@@ -54,6 +54,16 @@
   apply(stored());
   document.addEventListener("DOMContentLoaded", function () {
     apply(stored());
+    /* Theme picker parity (reaudit D-2): any surface with a
+       #theme-picker select gets the same five themes the
+       workspace dropdown offers, persisted via MSTheme.set. */
+    var picker = document.querySelector("#theme-picker");
+    if (picker) {
+      picker.value = stored();
+      picker.addEventListener("change", function () {
+        set(picker.value);
+      });
+    }
   });
   window.MSTheme = { themes: THEMES.slice(), get: stored, set: set, apply: apply };
 })();

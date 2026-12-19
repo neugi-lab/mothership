@@ -34,7 +34,7 @@ section{background:var(--panel);border:1px solid var(--line);border-radius:12px;
 .filters button[aria-pressed="true"]{border-color:var(--hl);color:var(--hl)}
 .row{width:100%;text-align:left;background:none;border:1px solid var(--line);color:var(--text);border-radius:10px;padding:10px;margin-bottom:8px}
 .row[aria-pressed="true"]{border-color:var(--hl)}
-button:focus-visible{outline:3px solid var(--hl);outline-offset:2px}
+button:focus-visible{outline:2px solid var(--accent,var(--hl));outline-offset:2px}
 .evidence{white-space:pre-wrap;font-family:ui-monospace,monospace;font-size:13px;line-height:1.7}
 mark{background:var(--hl);color:#111;padding:0 2px;border-radius:3px}
 small{color:var(--muted)}.diff{display:grid;grid-template-columns:1fr 1fr;gap:10px}
@@ -175,12 +175,12 @@ html[data-theme="monogram"]{
 <a class="skip-link" href="#main">Skip to main content</a>
 <header>
   <div class="brand"><img class="header-logo" src="assets/mothership-header-64.png" srcset="assets/mothership-header-64.png 521w, assets/mothership-header-96.png 781w" sizes="(max-width:759px) 225px, 260px" alt="MotherShip" width="521" height="64" decoding="async"><div><h1 class="sr-only">NeuGI MotherShip</h1>
-  <p class="sub">a proof-carrying mothership powered by SubQ Savant + Snap reflex · v0.9.5</p></div></div>
+  <p class="sub">a proof-carrying mothership powered by SubQ Savant + Snap reflex · v0.9.6</p></div></div>
   <span class="badge" id="run-label">Run: loading…</span>
   <span class="badge" id="data-kind">Data: loading…</span>
   <span class="badge" id="consensus-label">Consensus: loading…</span>
   <details class="payload"><summary>Payload label: recorded run data</summary><span id="payload-label">loading…</span></details>
-  <span class="badge">v0.9.5</span>
+  <span class="badge">v0.9.6</span>
   <nav class="surfaces" aria-label="MotherShip surfaces">
     <a href="index.html">Overview</a><a href="app.html">App</a>
       <a href="feed.html">Feed</a>
@@ -220,7 +220,7 @@ html[data-theme="monogram"]{
     <div id="diffs"></div>
   </section>
 </main>
-<footer><p>NeuGI MotherShip v0.9.5, recorded data, honest labels.
+<footer><p>NeuGI MotherShip v0.9.6, recorded data, honest labels.
 Accepting a diff here applies nothing.</p></footer>
 <noscript><p style="padding:16px">This inspector needs JavaScript to show the recorded evidence. Nothing is sent anywhere.</p></noscript>
 <script src="data.js"></script>
