@@ -3,9 +3,13 @@ transcript gate. Pure stdlib, no model, no key, no network.
 
 Canonical labels live here so GUI, TUI/CLI (settings cards)
 and docs say the same thing. Models are never in the repo:
-SWARAI Nano TTS and Whisper tiny multilingual arrive as a
-separate voice pack / local install and are lazy-loaded,
-then unloaded after idle. Kroko ONNX is non-commercial and
+the SWARAI Duplex Nano System (SWARAI Nano TTS + SWARAI
+ASR Nano) arrives as a separate voice pack / local install
+and is lazy-loaded, then unloaded after idle. SWARAI ASR
+Nano is based on Whisper tiny by OpenAI (MIT), ggml
+conversion via whisper.cpp (MIT); NeuGI did not train the
+ASR weights, and every surface that names SWARAI ASR Nano
+carries that attribution. Kroko ONNX is non-commercial and
 is never bundled.
 
 Night lane 18 Dec 2026 (merge into revision only after
@@ -29,23 +33,37 @@ import time
 import wave
 import io
 
+VOICE_SYSTEM_NAME = "SWARAI Duplex Nano System"
+ASR_DISPLAY_NAME = "SWARAI ASR Nano"
+TTS_DISPLAY_NAME = "SWARAI Nano TTS"
+ASR_ATTRIBUTION = ("SWARAI ASR Nano is based on Whisper "
+                   "tiny by OpenAI (MIT), ggml conversion "
+                   "via whisper.cpp (MIT); NeuGI did not "
+                   "train the ASR weights.")
 VOICE_LABEL = ("Experimental: voice control (default OFF). "
-               "Local SWARAI Nano TTS + local Whisper tiny "
-               "multilingual ASR, keyless, audio stays on "
-               "this machine; browser speech is the "
-               "labelled fallback and may send audio to "
-               "the browser vendor.")
+               "SWARAI Duplex Nano System: local SWARAI "
+               "Nano TTS + local SWARAI ASR Nano (based "
+               "on Whisper tiny, MIT), keyless, "
+               "tap-to-talk half-duplex today, audio "
+               "stays on this machine; browser speech "
+               "is the labelled fallback and may send "
+               "audio to the browser vendor.")
 VOICE_DISCLAIMER = ("Indonesian accuracy is limited "
-                    "(Whisper tiny as-is); the transcript "
+                    "(SWARAI ASR Nano, based on Whisper "
+                    "tiny as-is); the transcript "
                     "is shown for review and context-"
                     "checked by Savant before any command "
                     "runs. Nothing is auto-sent.")
 VOICE_PACK_LABEL = ("Voice models are not in the repo and "
                     "never download silently: install the "
-                    "voice pack (SWARAI Nano + Whisper "
-                    "tiny multilingual) locally, models "
-                    "lazy-load on first use and unload "
-                    "after idle.")
+                    "voice pack (SWARAI Nano TTS + SWARAI "
+                    "ASR Nano, based on Whisper tiny, "
+                    "MIT) locally, models lazy-load on "
+                    "first use and unload after idle. "
+                    "SWARAI ASR Nano model, explicit "
+                    "action only: python -m "
+                    "mothership_app.voice_keyless "
+                    "download-swarai-asr-nano")
 IDLE_UNLOAD_S = 180
 
 # --- Indonesian number words (mirror of Nano g2p rules) -----

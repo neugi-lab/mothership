@@ -1160,8 +1160,9 @@ const SETTINGS=[
   help:"Built-in keyless research. No key, no cost."},
  {key:"voice_replies",label:"Voice replies",kind:"toggle",
   badge:"Keyless local voice, experimental-gated",
-  wired:"Wired keyless: replies are spoken by local "+
-   "SWARAI Nano when present on this machine, else "+
+  wired:"Wired keyless, SWARAI Duplex Nano System: "+
+   "replies are spoken by local SWARAI Nano TTS when "+
+   "present on this machine, else "+
    "browser/OS speechSynthesis, only while experimental "+
    "voice control is ON; the status card names the "+
    "provider that will speak.",
@@ -1177,11 +1178,15 @@ const SETTINGS=[
  {key:"experimental_voice_control",
   label:"Experimental: voice control",kind:"toggle",
   badge:"Experimental, default OFF, warning",
-  wired:"Wired keyless: local SWARAI Nano TTS + local "+
-   "Whisper tiny multilingual ASR when the voice "+
-   "pack is installed locally (audio stays on this "+
-   "machine, no key, models not in repo, never downloaded "+
-   "silently); browser speech is the labelled fallback. "+
+  wired:"Wired keyless, SWARAI Duplex Nano System: "+
+   "local SWARAI Nano TTS + local SWARAI ASR Nano "+
+   "(based on Whisper tiny, MIT) when the voice pack "+
+   "is installed locally (audio stays on this machine, "+
+   "no key, models not in repo, never downloaded "+
+   "silently; explicit install: python -m "+
+   "mothership_app.voice_keyless "+
+   "download-swarai-asr-nano); browser speech is the "+
+   "labelled fallback. Tap-to-talk half-duplex today, "+
    "Indonesian accuracy limited; transcript is context-"+
    "checked by Savant before any command, nothing auto-sent.",
   help:"Warning: experimental, default OFF; the browser "+

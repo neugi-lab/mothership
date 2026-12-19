@@ -376,6 +376,22 @@ class KeylessFallback(unittest.TestCase):
                       status["stt"]["label"])
         self.assertIn("default OFF", status["label"])
         self.assertFalse(status["duplex"]["auto_dispatch"])
+        # SWARAI Duplex Nano System rebrand + attribution +
+        # explicit install command, never auto-download
+        self.assertEqual(status["system"],
+                         "SWARAI Duplex Nano System")
+        self.assertIn("half-duplex", status["mode"])
+        self.assertIn("based on Whisper tiny",
+                      status["attribution"])
+        self.assertIn("MIT", status["attribution"])
+        self.assertIn("did not train",
+                      status["attribution"])
+        self.assertIn("SWARAI ASR Nano",
+                      status["stt"]["label"])
+        self.assertIn("download-swarai-asr-nano",
+                      status["stt"]["label"])
+        self.assertIn("never auto-downloaded",
+                      status["stt"]["label"])
 
     def test_synthesize_missing_nano_is_503(self):
         with self.assertRaises(VoiceError) as ctx:
@@ -435,9 +451,14 @@ class KeylessFallback(unittest.TestCase):
                               "/fake/model.bin")):
             status = self.voice.status(probe=False)
             self.assertTrue(status["stt"]["available"])
+            # internal provider id stable, display rebranded
             self.assertEqual(
                 status["stt"]["provider"],
                 "whisper-cpp-tiny-q5-local-keyless")
+            self.assertEqual(status["stt"]["display_name"],
+                             "SWARAI ASR Nano")
+            self.assertIn("based on Whisper tiny, MIT",
+                          status["stt"]["label"])
             # ggml-only + webm bytes: honest 503, never a
             # faster-whisper load that cannot succeed
             audio = base64.b64encode(
@@ -496,6 +517,130 @@ class WorkerProtocol(unittest.TestCase):
         self.assertIn("unknown speaker", replies[3]["error"])
 
 
+class SwaraiAsrNanoPack(unittest.TestCase):
+    """SWARAI ASR Nano discovery + explicit verified
+    download. Synthetic ggml fixture, injected fetch: no
+    network, no real model."""
+
+    def setUp(self):
+        self.pack = pathlib.Path(tempfile.mkdtemp())
+        (self.pack / "whisper-cli").write_bytes(b"cli")
+        env = {"NEUGI_VOICE_PACK_DIR": str(self.pack),
+               "NEUGI_WHISPER_CLI": "",
+               "NEUGI_WHISPER_MODEL": "",
+               "NEUGI_SWARAI_ASR_NANO_MODEL": ""}
+        patcher = mock.patch.dict(os.environ, env)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.fixture = b"lmgg" + b"\0" * 1020
+        import hashlib
+        self.known = ({
+            "sha256": hashlib.sha256(
+                self.fixture).hexdigest(),
+            "bytes": len(self.fixture),
+            "origin": "test fixture"},)
+
+    def test_discovery_prefers_swarai_name(self):
+        (self.pack / "ggml-tiny-q5_1.bin").write_bytes(b"x")
+        (self.pack / "swarai-asr-nano-ggml-q5_1.bin"
+         ).write_bytes(b"y")
+        cli, model = voice_keyless._ggml_stt()
+        self.assertTrue(model.endswith(
+            "swarai-asr-nano-ggml-q5_1.bin"))
+        self.assertTrue(cli.endswith("whisper-cli"))
+
+    def test_discovery_legacy_fallback(self):
+        (self.pack / "ggml-tiny-q5_1.bin").write_bytes(b"x")
+        _cli, model = voice_keyless._ggml_stt()
+        self.assertTrue(model.endswith("ggml-tiny-q5_1.bin"))
+
+    def test_discovery_env_override_wins(self):
+        (self.pack / "swarai-asr-nano-ggml-q5_1.bin"
+         ).write_bytes(b"y")
+        elsewhere = self.pack / "elsewhere.bin"
+        elsewhere.write_bytes(b"z")
+        with mock.patch.dict(os.environ, {
+                "NEUGI_SWARAI_ASR_NANO_MODEL":
+                str(elsewhere)}):
+            _cli, model = voice_keyless._ggml_stt()
+        self.assertEqual(model, str(elsewhere))
+
+    def test_discovery_missing_cli_is_none(self):
+        (self.pack / "whisper-cli").unlink()
+        (self.pack / "swarai-asr-nano-ggml-q5_1.bin"
+         ).write_bytes(b"y")
+        self.assertEqual(voice_keyless._ggml_stt(),
+                         (None, None))
+
+    def test_download_verifies_and_installs(self):
+        result = voice_keyless.download_swarai_asr_nano(
+            self.pack, known=self.known,
+            fetch=lambda url: [self.fixture[:100],
+                               self.fixture[100:]])
+        dest = (self.pack
+                / "swarai-asr-nano-ggml-q5_1.bin")
+        self.assertTrue(result["verified"])
+        self.assertFalse(result["already_present"])
+        self.assertEqual(dest.read_bytes(), self.fixture)
+        self.assertIn("based on Whisper tiny",
+                      result["attribution"])
+        # second call: verified file kept, no fetch
+        def boom(url):
+            raise AssertionError("must not fetch")
+        again = voice_keyless.download_swarai_asr_nano(
+            self.pack, known=self.known, fetch=boom)
+        self.assertTrue(again["already_present"])
+
+    def test_download_bad_hash_installs_nothing(self):
+        bad = b"lmgg" + b"\1" * 1020
+        with self.assertRaises(VoiceError):
+            voice_keyless.download_swarai_asr_nano(
+                self.pack, known=self.known,
+                fetch=lambda url: [bad])
+        self.assertFalse(
+            (self.pack
+             / "swarai-asr-nano-ggml-q5_1.bin").exists())
+        self.assertFalse(
+            (self.pack
+             / "swarai-asr-nano-ggml-q5_1.bin.part").exists())
+
+    def test_download_bad_magic_installs_nothing(self):
+        with self.assertRaises(VoiceError):
+            voice_keyless.download_swarai_asr_nano(
+                self.pack, known=self.known,
+                fetch=lambda url: [b"NOPE" + b"\0" * 1020])
+        self.assertFalse(
+            (self.pack
+             / "swarai-asr-nano-ggml-q5_1.bin").exists())
+
+    def test_download_refuses_unverified_overwrite(self):
+        dest = (self.pack
+                / "swarai-asr-nano-ggml-q5_1.bin")
+        dest.write_bytes(b"lmgg" + b"\2" * 100)
+        with self.assertRaises(VoiceError) as ctx:
+            voice_keyless.download_swarai_asr_nano(
+                self.pack, known=self.known,
+                fetch=lambda url: [self.fixture])
+        self.assertEqual(ctx.exception.status, 409)
+        result = voice_keyless.download_swarai_asr_nano(
+            self.pack, known=self.known, force=True,
+            fetch=lambda url: [self.fixture])
+        self.assertTrue(result["verified"])
+        self.assertEqual(dest.read_bytes(), self.fixture)
+
+    def test_pinned_known_artifacts_wellformed(self):
+        for entry in voice_keyless.SWARAI_ASR_NANO_KNOWN:
+            self.assertEqual(len(entry["sha256"]), 64)
+            int(entry["sha256"], 16)
+            self.assertGreater(entry["bytes"], 10_000_000)
+        self.assertIn(
+            "neugi-com/swarai-asr-nano",
+            voice_keyless.SWARAI_ASR_NANO_URL)
+        self.assertTrue(
+            voice_keyless.SWARAI_ASR_NANO_URL.endswith(
+                "swarai-asr-nano-ggml-q5_1.bin"))
+
+
 class SettingsDefaultOff(unittest.TestCase):
     def test_voice_born_off(self):
         from mothership_gateway.settings import SETTINGS_SCHEMA
@@ -504,6 +649,15 @@ class SettingsDefaultOff(unittest.TestCase):
             ["default"])
         self.assertFalse(
             SETTINGS_SCHEMA["voice_replies"]["default"])
+        voice = SETTINGS_SCHEMA["experimental_voice_control"]
+        copy = voice["help"] + voice["wired"]
+        self.assertIn("SWARAI Duplex Nano System", copy)
+        self.assertIn("SWARAI ASR Nano", copy)
+        self.assertIn("based on Whisper tiny", copy)
+        self.assertIn("MIT", copy)
+        self.assertIn("half-duplex", copy)
+        self.assertIn("download-swarai-asr-nano", copy)
+        self.assertNotIn("full-duplex", copy)
 
 
 class SeamStores(unittest.TestCase):

@@ -1,27 +1,48 @@
-"""Keyless voice: local SWARAI Nano TTS + local Whisper STT.
+"""Keyless voice: SWARAI Duplex Nano System.
 
-No key, no network, no bundled model. The app discovers what
-already exists on this machine and drives it through a
-persistent worker subprocess (voice_worker.py) running under
-a Python that has onnxruntime / faster-whisper:
+Local SWARAI Nano TTS + local SWARAI ASR Nano. SWARAI ASR
+Nano is based on Whisper tiny by OpenAI (MIT), ggml
+conversion via whisper.cpp (MIT); NeuGI did not train the
+ASR weights.
+
+No key, no bundled model, and no silent download: the app
+discovers what already exists on this machine and drives
+it through a persistent worker subprocess (voice_worker.py)
+running under a Python that has onnxruntime /
+faster-whisper. The one network action in this module,
+download_swarai_asr_nano(), runs only when the user
+explicitly invokes it (CLI: python -m
+mothership_app.voice_keyless download-swarai-asr-nano)
+and verifies SHA256 + size + ggml magic before installing
+into ~/.neugi/voice-pack.
 
 - TTS: SWARAI Nano install (NEUGI_SWARAI_NANO_DIR, else
   ~/workspace/swarai-nano when present) with its ONNX model
   and g2p code read in place.
-- STT: faster-whisper model already in the local Hugging
-  Face cache (NEUGI_STT_MODEL, else tiny > base > small >
-  medium (Whisper tiny multilingual as-is, owner
-  decision 18 Dec 2026; Indonesian accuracy limited,
-  transcript is context-checked before risky action)), loaded local_files_only so nothing downloads.
+- STT: SWARAI ASR Nano ggml voice pack
+  (~/.neugi/voice-pack/swarai-asr-nano-ggml-q5_1.bin, or
+  NEUGI_SWARAI_ASR_NANO_MODEL; legacy ggml-tiny-q5_1.bin
+  still accepted) driven by a whisper.cpp whisper-cli
+  binary, else a faster-whisper model already in the
+  local Hugging Face cache (NEUGI_STT_MODEL, else tiny >
+  base > small > medium; tiny is SWARAI ASR Nano, larger
+  sizes are plain Whisper and labelled as such).
+  Indonesian accuracy is limited (Whisper tiny as-is,
+  owner decision 18 Dec 2026; transcript is
+  context-checked before risky action). Cache loads are
+  local_files_only so nothing downloads.
 
 When a piece is missing the status says so plainly and the
 UI falls back to browser speechSynthesis / SpeechRecognition
 (keyless too, but recognition may send audio to the browser
 vendor in some browsers; labelled as such). Kilo keyless is
 a text/image sense fallback, not a voice provider, and is
-not used for voice.
+not used for voice. Current mode is tap-to-talk
+half-duplex; the founder ear gate is still pending.
 """
+import argparse
 import base64
+import hashlib
 import json
 import os
 import pathlib
@@ -30,11 +51,15 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.request
 import uuid
 
-from .voice_duplex import (DuplexSession, IdleUnload,
+from .voice_duplex import (ASR_ATTRIBUTION, ASR_DISPLAY_NAME,
+                           DuplexSession, IdleUnload,
+                           TTS_DISPLAY_NAME,
                            VOICE_DISCLAIMER, VOICE_LABEL,
-                           VOICE_PACK_LABEL, chunk_for_tts,
+                           VOICE_PACK_LABEL,
+                           VOICE_SYSTEM_NAME, chunk_for_tts,
                            hallucination_gate,
                            wav_energy_gate)
 
@@ -48,6 +73,37 @@ SPEAKERS = [
 ]
 MAX_TTS_CHARS = 2400  # chunked, see synthesize_chunks
 MAX_STT_BYTES = 6 * 1024 * 1024
+
+# SWARAI ASR Nano voice-pack artifact (based on Whisper
+# tiny, MIT; ggml via whisper.cpp, MIT). Internal provider
+# ids stay stable for compatibility; display names carry
+# the SWARAI branding plus attribution.
+SWARAI_ASR_NANO_FILENAME = "swarai-asr-nano-ggml-q5_1.bin"
+LEGACY_GGML_FILENAME = "ggml-tiny-q5_1.bin"
+SWARAI_ASR_NANO_URL = (
+    "https://huggingface.co/neugi-com/swarai-asr-nano"
+    "/resolve/main/" + SWARAI_ASR_NANO_FILENAME)
+SWARAI_ASR_NANO_INSTALL_COMMAND = (
+    "python -m mothership_app.voice_keyless "
+    "download-swarai-asr-nano")
+# Pinned SHA256 + size: upstream ggerganov/whisper.cpp
+# ggml-tiny-q5_1.bin (SHA1 2827a03e495b1ed3048ef28a6a462
+# 0537db4ee51 per the whisper.cpp models table; size and
+# SHA256 measured locally 19 Dec 2026 on a copy verified
+# against that SHA1, and on the artifact prepared for
+# neugi-com/swarai-asr-nano, which is byte-identical).
+# Anything else is refused: update this pin deliberately
+# when the published artifact changes, never silently.
+SWARAI_ASR_NANO_KNOWN = (
+    {"sha256": "818710568da3ca15689e31a743197b520"
+               "007872ff9576237bda97bd1b469c3d7",
+     "bytes": 32152673,
+     "origin": "ggerganov/whisper.cpp ggml-tiny-q5_1.bin "
+               "(Whisper tiny, MIT), republished as "
+               "neugi-com/swarai-asr-nano"},
+)
+_GGML_MAGIC = b"lmgg"  # GGML_FILE_MAGIC, little-endian
+_MAX_ASR_DOWNLOAD_BYTES = 64 * 1024 * 1024
 
 
 class VoiceError(ValueError):
@@ -115,24 +171,165 @@ def _stt_model():
                   "cache (nothing is downloaded silently)")
 
 
+def _voice_pack_dir():
+    env = (os.environ.get("NEUGI_VOICE_PACK_DIR")
+           or "").strip()
+    if env:
+        return pathlib.Path(env).expanduser()
+    return pathlib.Path.home() / ".neugi" / "voice-pack"
+
+
 def _ggml_stt():
-    """(cli, model) for whisper.cpp tiny q5_1 voice pack."""
-    cli = (os.environ.get("NEUGI_WHISPER_CLI") or "").strip()
-    model = (os.environ.get(
-        "NEUGI_WHISPER_MODEL") or "").strip()
-    pack = pathlib.Path.home() / ".neugi" / "voice-pack"
-    cands = [(cli, model),
-             (str(pack / "whisper-cli"),
-              str(pack / "ggml-tiny-q5_1.bin")),
-]  # dev ggml via NEUGI_WHISPER_CLI/MODEL env only;
-    # measured 6-8s/call process-per-utterance under load
-    # vs ~1s warm faster-whisper, so ggml is opt-in until
-    # the voice pack ships a persistent whisper server
-    for c, m in cands:
-        if c and m and pathlib.Path(c).is_file() and \
-                pathlib.Path(m).is_file():
-            return c, m
+    """(cli, model) for the SWARAI ASR Nano ggml pack.
+
+    Model precedence: NEUGI_SWARAI_ASR_NANO_MODEL, then
+    ~/.neugi/voice-pack/swarai-asr-nano-ggml-q5_1.bin,
+    then legacy NEUGI_WHISPER_MODEL, then legacy
+    ~/.neugi/voice-pack/ggml-tiny-q5_1.bin. CLI:
+    NEUGI_WHISPER_CLI, else whisper-cli(.exe) in the pack.
+    Process-per-utterance is slower than warm
+    faster-whisper (measured 6-8s/call under load vs ~1s),
+    so this path serves machines without the Python stack
+    until the pack ships a persistent whisper server."""
+    pack = _voice_pack_dir()
+    cli_env = (os.environ.get("NEUGI_WHISPER_CLI")
+               or "").strip()
+    clis = [cli_env,
+            str(pack / "whisper-cli"),
+            str(pack / "whisper-cli.exe")]
+    models = [
+        (os.environ.get("NEUGI_SWARAI_ASR_NANO_MODEL")
+         or "").strip(),
+        str(pack / SWARAI_ASR_NANO_FILENAME),
+        (os.environ.get("NEUGI_WHISPER_MODEL")
+         or "").strip(),
+        str(pack / LEGACY_GGML_FILENAME),
+    ]
+    cli = next((c for c in clis
+                if c and pathlib.Path(c).is_file()), None)
+    model = next((m for m in models
+                  if m and pathlib.Path(m).is_file()), None)
+    if cli and model:
+        return cli, model
     return None, None
+
+
+def _sha256_file(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024),
+                          b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _known_artifact(sha256, size, known):
+    for entry in known:
+        if entry["sha256"] == sha256 and \
+                entry["bytes"] == size:
+            return entry
+    return None
+
+
+def _fetch_url(url):
+    """Yield response chunks. HTTPS only; called solely
+    from the explicit download action, never discovery."""
+    if not url.startswith("https://"):
+        raise VoiceError(
+            "SWARAI ASR Nano download URL must be https")
+    request = urllib.request.Request(
+        url, headers={"User-Agent": "MotherShip voice-pack"})
+    with urllib.request.urlopen(request, timeout=60) \
+            as response:
+        while True:
+            chunk = response.read(1024 * 1024)
+            if not chunk:
+                break
+            yield chunk
+
+
+def download_swarai_asr_nano(dest_dir=None, *,
+                             url=SWARAI_ASR_NANO_URL,
+                             force=False, known=None,
+                             fetch=None):
+    """Explicitly download SWARAI ASR Nano into the voice
+    pack. Never called automatically: discovery and status
+    stay offline. Verifies ggml magic, exact size and
+    pinned SHA256 (SWARAI_ASR_NANO_KNOWN) before an atomic
+    install; a mismatch deletes the partial file and
+    installs nothing. An existing verified file is kept
+    without network; an existing unverified file is only
+    replaced with force=True, after verification."""
+    known = SWARAI_ASR_NANO_KNOWN if known is None else known
+    fetch = _fetch_url if fetch is None else fetch
+    dest_dir = (pathlib.Path(dest_dir).expanduser()
+                if dest_dir is not None
+                else _voice_pack_dir())
+    dest = dest_dir / SWARAI_ASR_NANO_FILENAME
+    if dest.is_file() and not force:
+        sha256 = _sha256_file(dest)
+        entry = _known_artifact(
+            sha256, dest.stat().st_size, known)
+        if entry is not None:
+            return {"path": str(dest),
+                    "bytes": dest.stat().st_size,
+                    "sha256": sha256, "verified": True,
+                    "already_present": True,
+                    "origin": entry["origin"],
+                    "attribution": ASR_ATTRIBUTION}
+        raise VoiceError(
+            f"{dest} exists but does not match the pinned "
+            "SWARAI ASR Nano SHA256; refusing to overwrite "
+            "without force", 409)
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    part = dest_dir / (SWARAI_ASR_NANO_FILENAME + ".part")
+    digest = hashlib.sha256()
+    size = 0
+    magic = b""
+    try:
+        with open(part, "wb") as handle:
+            for chunk in fetch(url):
+                if not chunk:
+                    continue
+                if len(magic) < 4:
+                    magic = (magic + chunk)[:4]
+                size += len(chunk)
+                if size > _MAX_ASR_DOWNLOAD_BYTES:
+                    raise VoiceError(
+                        "SWARAI ASR Nano download exceeds "
+                        f"{_MAX_ASR_DOWNLOAD_BYTES} bytes; "
+                        "aborted, nothing installed", 502)
+                digest.update(chunk)
+                handle.write(chunk)
+        if magic != _GGML_MAGIC:
+            raise VoiceError(
+                "downloaded file is not a ggml model "
+                "(bad magic); nothing installed", 502)
+        sha256 = digest.hexdigest()
+        entry = _known_artifact(sha256, size, known)
+        if entry is None:
+            raise VoiceError(
+                "downloaded SWARAI ASR Nano does not match "
+                "the pinned SHA256/size "
+                f"(got sha256={sha256} bytes={size}); "
+                "nothing installed. If the published "
+                "artifact changed deliberately, update "
+                "SWARAI_ASR_NANO_KNOWN in voice_keyless.py",
+                502)
+        os.replace(part, dest)
+    except BaseException:
+        part.unlink(missing_ok=True)
+        raise
+    return {"path": str(dest), "bytes": size,
+            "sha256": sha256, "verified": True,
+            "already_present": False,
+            "origin": entry["origin"],
+            "attribution": ASR_ATTRIBUTION,
+            "next_step": "place a whisper.cpp whisper-cli "
+                         "binary in the voice pack or set "
+                         "NEUGI_WHISPER_CLI; without it the "
+                         "faster-whisper cache path or "
+                         "browser fallback is used"}
 
 
 def _python_candidates():
@@ -257,16 +454,23 @@ class VoiceKeyless:
                 stt_python is not None or not probe))
         return {
             "keyless": True,
+            "system": VOICE_SYSTEM_NAME,
+            "attribution": ASR_ATTRIBUTION,
+            "mode": "tap-to-talk half-duplex "
+                    "(experimental, default OFF)",
             "tts": {
                 "available": bool(tts_ready),
                 "provider": ("swarai-nano-local-keyless"
                              if nano_dir is not None
                              else "browser-speechSynthesis"),
+                "display_name": (TTS_DISPLAY_NAME
+                                 if nano_dir is not None
+                                 else "Browser speechSynthesis"),
                 "model": (model_or_why.name
                           if nano_dir is not None else None),
                 "speakers": SPEAKERS,
                 "label": (
-                    "SWARAI Nano runs locally on this "
+                    "SWARAI Nano TTS runs locally on this "
                     "machine, keyless; the model is read in "
                     "place, not bundled. Synthetic anonymous "
                     "voices."
@@ -285,21 +489,44 @@ class VoiceKeyless:
             },
             "stt": {
                 "available": bool(stt_ready),
+                # Provider ids are stable internal ids;
+                # display_name carries the product name.
                 "provider": (
                     "whisper-cpp-tiny-q5-local-keyless"
                     if ggml_cli
                     else "faster-whisper-local-keyless"
                     if stt_name is not None
                     else "browser-SpeechRecognition"),
+                "display_name": (
+                    ASR_DISPLAY_NAME
+                    if ggml_cli or stt_name == "tiny"
+                    else f"Whisper {stt_name} "
+                         "(faster-whisper)"
+                    if stt_name is not None
+                    else "Browser SpeechRecognition"),
+                "attribution": ASR_ATTRIBUTION,
                 "model": "tiny-q5_1" if ggml_cli else stt_name,
+                "install_command":
+                    SWARAI_ASR_NANO_INSTALL_COMMAND,
                 "label": (
-                    "whisper.cpp tiny q5_1 voice pack runs "
-                    "locally, keyless, audio never leaves "
-                    "this machine (WAV input)."
+                    "SWARAI ASR Nano (based on Whisper "
+                    "tiny, MIT; ggml via whisper.cpp) "
+                    "voice pack runs locally, keyless, "
+                    "audio never leaves this machine "
+                    "(WAV input)."
                     if ggml_cli
-                    else f"faster-whisper '{stt_name}' runs "
-                    "locally from cache, keyless, audio "
-                    "never leaves this machine."
+                    else (
+                        "SWARAI ASR Nano (based on Whisper "
+                        "tiny, MIT) runs locally from the "
+                        "faster-whisper cache, keyless, "
+                        "audio never leaves this machine."
+                        if stt_name == "tiny" else
+                        f"Whisper '{stt_name}' (MIT) runs "
+                        "locally from the faster-whisper "
+                        "cache, keyless, audio never "
+                        "leaves this machine; larger than "
+                        "SWARAI ASR Nano, chosen via "
+                        "NEUGI_STT_MODEL.")
                     + ("" if probe else
                        " (file discovery only; Python stack "
                        "not probed)")
@@ -309,7 +536,13 @@ class VoiceKeyless:
                          "NEUGI_VOICE_PYTHON. Browser "
                          "SpeechRecognition is the fallback."
                     if stt_name is not None
-                    else f"{stt_why}; browser "
+                    else f"{stt_why}; install SWARAI ASR "
+                         "Nano explicitly (never "
+                         "auto-downloaded): "
+                         + SWARAI_ASR_NANO_INSTALL_COMMAND
+                         + " plus a whisper.cpp whisper-cli "
+                         "binary in ~/.neugi/voice-pack "
+                         "(or NEUGI_WHISPER_CLI). Browser "
                          "SpeechRecognition (keyless) is the "
                          "fallback and may send audio to the "
                          "browser vendor in some browsers."),
@@ -497,7 +730,7 @@ class VoiceKeyless:
             "model_load_ms": result["load_ms"],
             "latency_ms": round(
                 (time.monotonic() - started) * 1000),
-            "label": "Spoken by SWARAI Nano locally, "
+            "label": "Spoken by SWARAI Nano TTS locally, "
                      "keyless; synthetic anonymous voice.",
         }
 
@@ -519,7 +752,7 @@ class VoiceKeyless:
             raise VoiceError("language must be id, en or null")
         gate = wav_energy_gate(audio)
         if gate and gate["is_silence"]:
-            # Own energy VAD: silence never reaches Whisper
+            # Own energy VAD: silence never reaches ASR
             # (it hallucinates 'you' on pure silence).
             return {"provider": "energy-vad-local-keyless",
                     "keyless": True, "model": None,
@@ -531,7 +764,7 @@ class VoiceKeyless:
                     "segments": [],
                     "gate": DuplexSession.gate_transcript(""),
                     "label": "Silence gated by local energy "
-                             "VAD; Whisper was not run."}
+                             "VAD; SWARAI ASR Nano was not run."}
         ggml_cli, ggml_model = _ggml_stt()
         stt_name, stt_why = _stt_model()
         # ggml wants WAV: decide by content, not the claimed
@@ -604,9 +837,18 @@ class VoiceKeyless:
             "hallucination_gate": post,
             "gate": DuplexSession.gate_transcript(
                 result["text"]),
-            "label": "Transcribed locally, keyless; audio "
-                     "never left this machine and the temp "
-                     "file was deleted. " + VOICE_DISCLAIMER,
+            "display_name": (ASR_DISPLAY_NAME
+                             if ggml_cli
+                             or stt_name == "tiny"
+                             else f"Whisper {stt_name}"),
+            "attribution": ASR_ATTRIBUTION,
+            "label": "Transcribed locally by "
+                     + (ASR_DISPLAY_NAME
+                        if ggml_cli or stt_name == "tiny"
+                        else f"Whisper {stt_name}")
+                     + ", keyless; audio never left this "
+                     "machine and the temp file was "
+                     "deleted. " + VOICE_DISCLAIMER,
         }
 
 
@@ -657,7 +899,7 @@ class VoiceKeyless:
                 "first_audio_ms": first_audio_ms,
                 "latency_ms": round(
                     (time.monotonic() - started) * 1000),
-                "label": "Spoken by SWARAI Nano locally, "
+                "label": "Spoken by SWARAI Nano TTS locally, "
                          "keyless, chunked for low first-"
                          "audio latency; synthetic "
                          "anonymous voice."}
@@ -680,3 +922,44 @@ class VoiceKeyless:
         # whole plan+per-chunk-synth UI flow.
         return {"chunks": chunks,
                 "generation": self.duplex.plan()}
+
+
+def main(argv=None):
+    """Explicit voice-pack actions only. Nothing here runs
+    on import, discovery, or status: downloading the
+    SWARAI ASR Nano model is always a user action."""
+    parser = argparse.ArgumentParser(
+        prog="python -m mothership_app.voice_keyless",
+        description="SWARAI Duplex Nano System voice pack. "
+                    + ASR_ATTRIBUTION)
+    sub = parser.add_subparsers(dest="command",
+                                required=True)
+    download = sub.add_parser(
+        "download-swarai-asr-nano",
+        help="download SWARAI ASR Nano (based on Whisper "
+             "tiny, MIT) into ~/.neugi/voice-pack with "
+             "SHA256 verification")
+    download.add_argument(
+        "--dest", default=None,
+        help="voice-pack directory (default "
+             "~/.neugi/voice-pack)")
+    download.add_argument(
+        "--force", action="store_true",
+        help="replace an existing unverified model file "
+             "after the download verifies")
+    args = parser.parse_args(argv)
+    if args.command == "download-swarai-asr-nano":
+        try:
+            result = download_swarai_asr_nano(
+                args.dest, force=args.force)
+        except VoiceError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+        print(json.dumps(result, indent=2))
+        return 0
+    parser.error(f"unknown command {args.command!r}")
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

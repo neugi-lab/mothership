@@ -19,6 +19,13 @@
 
 ## Install in one line
 
+You need Python 3.10 or newer on your PATH first (check with
+`python3 --version`, or `py --version` on Windows). Everything
+else is handled by the installer. A SubQ API key powers the
+default Savant brain; without one, the app, doctor, demo, scan,
+and memory still run offline, and other providers plug in later
+through Settings (BYOK).
+
 Linux and macOS:
 
 ```sh
@@ -47,6 +54,32 @@ Prefer to inspect first? Download the archive and its `.sha256`
 sidecar from the [v0.9.3 release](https://github.com/neugi-lab/mothership/releases/tag/v0.9.3)
 and run the bundled installer yourself. Full details in
 [docs/INSTALL.md](docs/INSTALL.md).
+
+## Quick start
+
+The app window opens after install. Paste the one-time local
+token from the terminal into the connect step, add your SubQ key
+in Settings (or set `SUBQ_API_KEY` for CLI runs), and talk to
+MotherShip. Later launches: the desktop shortcut, or:
+
+```sh
+neugi-mothership desktop            # app window
+neugi-mothership desktop --workspace .   # app plus editor for this folder
+neugi-mothership doctor             # health check
+neugi-mothership scan --repo .      # prompt-injection scan, no model call
+neugi-mothership fix --repo . --task "Fix the failing test" \
+  --allow-prefix src/ --test-cmd "unit=python3 -m unittest discover -s tests"
+```
+
+`fix` shows the exact diff and waits for your approval before
+applying anything. Update by re-running the one-liner; it is
+idempotent and keeps your data. Full guide:
+[docs/USAGE.md](docs/USAGE.md) (first run, keys, commands,
+Wingmen and Drones, voice, update and uninstall),
+[docs/INSTALL.md](docs/INSTALL.md) (install, manual install,
+troubleshooting), [docs/DESKTOP.md](docs/DESKTOP.md) (shortcut,
+auto-open, Tauri shell status),
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Watch it work
 
@@ -115,9 +148,16 @@ drawer, so the main view stays clean on desktop and mobile alike.
   options when a decision is yours to make
 - Workspace files, terminal, and browser control behind the approval
   gate, with race-safe writes and idempotent dispatch
-- Voice in and out (experimental, off by default), tap-to-talk with
-  local speech models when a voice pack is installed, browser
-  fallback otherwise
+- Voice in and out (experimental, off by default): SWARAI Duplex
+  Nano System, local SWARAI Nano TTS + SWARAI ASR Nano, tap-to-talk
+  half-duplex today, browser fallback otherwise. SWARAI ASR Nano is
+  based on Whisper tiny by OpenAI (MIT), ggml conversion via
+  whisper.cpp (MIT); NeuGI did not train the ASR weights, and
+  Indonesian accuracy is limited. Models are not in the repo and
+  never download silently; install the ASR model explicitly with
+  `python -m mothership_app.voice_keyless download-swarai-asr-nano`
+  (SHA256-verified into `~/.neugi/voice-pack`, plus a whisper.cpp
+  `whisper-cli` binary there or `NEUGI_WHISPER_CLI`)
 - Per-lane model and key selection (BYOK), keys in a local vault
 - Secret redaction on everything that leaves the machine
 - Doctor, clean install, rollback checkpoint, and uninstall that

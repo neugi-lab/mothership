@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Keyless local voice worker (subprocess, JSON lines).
+"""SWARAI Duplex Nano System worker (subprocess, JSON lines).
 
 Run by a Python that has the local voice stack; the app
 itself stays stdlib-only. Nothing here needs a key or the
 network:
 
-- TTS: SWARAI Nano ONNX from a local install on this machine
+- TTS: SWARAI Nano TTS ONNX from a local install on this machine
   (model + g2p code are read in place, never bundled or
   copied into MotherShip). Locked inference config: fp16
   step-86000 model preferred, noise_scale_w 0.4, en_id
@@ -14,7 +14,10 @@ network:
   approved length_scale per voice (1.25 for voice 3, 1.0
   for the rest; unapproved tempo recommendations are NOT
   defaults).
-- STT: faster-whisper from the local model cache with
+- STT: SWARAI ASR Nano (based on Whisper tiny by OpenAI,
+  MIT; ggml conversion via whisper.cpp, MIT; NeuGI did
+  not train the ASR weights) via the ggml voice pack, or
+  faster-whisper from the local model cache with
   local_files_only=True, so it can never silently download.
 
 Protocol: one JSON object per stdin line
@@ -215,8 +218,9 @@ class VoiceWorker:
 
 
     def _stt_ggml(self, req):
-        """Whisper tiny multilingual q5_1 via whisper.cpp
-        (voice-pack binary+model, MIT). Process per call:
+        """SWARAI ASR Nano ggml q5_1 via whisper.cpp
+        (based on Whisper tiny, MIT; voice-pack
+        binary+model). Process per call:
         model reloads each utterance, labelled in load_ms."""
         import subprocess, tempfile, os
         started = time.monotonic()
@@ -248,7 +252,9 @@ class VoiceWorker:
                 "transcribe_ms": round(
                     (time.monotonic() - started) * 1000),
                 "load_ms": None, "segments": segs,
-                "engine": "whisper.cpp ggml tiny q5_1"}
+                "engine": "SWARAI ASR Nano (whisper.cpp "
+                          "ggml tiny q5_1, based on "
+                          "Whisper tiny, MIT)"}
 
 
 def main():

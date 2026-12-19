@@ -72,7 +72,70 @@ Add your SubQ key in settings, or bring another provider key.
 Keys are stored in the local vault and are only ever sent to the
 provider you configured.
 
+## Update and rollback
+
+Update by re-running the one-liner. It downloads the pinned
+release, verifies checksums, stages the new copy, and keeps a
+rollback checkpoint of the previous install. Your data folder
+(`~/.neugi-mothership`) is never touched by install or update.
+
+To restore the state before the last install, run the installer
+from the installed copy (paths below):
+
+```sh
+python3 installer.py status     # what is installed, and where
+python3 installer.py rollback
+```
+
 ## Uninstall
 
-Run the uninstaller from the installed copy (the installer prints
-the exact path). Your data is kept unless you pass `--purge-data`.
+Run the uninstaller from the installed copy. The installer
+prints the exact path at install time; typical locations are
+`~/.local/share/neugi-mothership/` (Linux),
+`~/Library/Application Support/NeuGI MotherShip/` (macOS), and
+`%LOCALAPPDATA%\NeuGI\MotherShip\` (Windows).
+
+```sh
+python3 installer.py uninstall --dry-run   # print the plan first
+python3 installer.py uninstall             # keeps your data
+python3 installer.py uninstall --purge-data  # also removes data
+```
+
+Your data is kept unless you pass `--purge-data`. Uninstall
+does not yet remove the desktop shortcut; delete the menu entry
+or `~/Applications/NeuGI MotherShip.app` by hand.
+
+## Troubleshooting
+
+- **`neugi-mothership: command not found`.** The launcher lands
+  in `~/.local/bin` (Linux/macOS). If that folder is not on your
+  PATH, the installer prints the exact line to add to your shell
+  profile; open a new terminal afterwards. On macOS with zsh,
+  `~/.local/bin` is not on the default PATH. You can always call
+  the launcher by its full path, which the installer prints.
+- **Python not found, or too old.** MotherShip needs Python
+  3.10+. Install it from python.org or your package manager
+  (`brew install python` on macOS), then re-run the one-liner.
+  On Windows, `python3` may be the Microsoft Store stub; use
+  `py --version` to check the real interpreter.
+- **Checksum mismatch.** The install aborts and installs
+  nothing. Re-run once (a truncated download is the usual
+  cause). If it persists, download the archive and `.sha256`
+  sidecar from the release page and compare by hand; do not
+  bypass the check.
+- **The app window did not open.** Auto-open is skipped in CI,
+  in non-terminal runs, and with `NEUGI_NO_OPEN=1`. Launch it
+  yourself with `neugi-mothership desktop`, or
+  `neugi-mothership app` for a plain loopback URL.
+- **SmartScreen or Gatekeeper warns.** The shortcut and the
+  Tauri shell are unsigned; signing and notarization are
+  deferred. The SHA-256 verification in the installer is the
+  integrity proof for the package. Do not disable SmartScreen
+  or Gatekeeper system-wide for this. See
+  [DESKTOP.md](DESKTOP.md).
+- **Doctor reports a warning.** Run `neugi-mothership doctor`
+  and read the plain-language output; it names the check and
+  the fix. A missing `SUBQ_API_KEY` is a warning, not a failed
+  install: offline paths work without a key.
+- **Anything else.** `neugi-mothership --help` lists every
+  command; [USAGE.md](USAGE.md) covers day-to-day use.

@@ -210,15 +210,17 @@ SETTINGS_SCHEMA = {
     "voice_replies": {"label": "Voice replies", "kind": "toggle",
                       "default": False,
                       "help": "Speak chat replies aloud.",
-                      "wired": "wired keyless: local SWARAI "
-                               "Nano TTS (chunked, barge-in "
-                               "cancels) when the voice pack "
-                               "is installed locally, else "
-                               "browser/OS speechSynthesis; "
-                               "only while experimental voice "
-                               "control is ON. Models are not "
-                               "in the repo and never "
-                               "download silently"},
+                      "wired": "wired keyless, SWARAI "
+                               "Duplex Nano System: local "
+                               "SWARAI Nano TTS (chunked, "
+                               "barge-in cancels) when the "
+                               "voice pack is installed "
+                               "locally, else browser/OS "
+                               "speechSynthesis; only while "
+                               "experimental voice control "
+                               "is ON. Models are not in the "
+                               "repo and never download "
+                               "silently"},
     # Generative media seam (owner 14 Dec 2026): optional
     # BYO-key connector plug only. Default OFF, never a
     # requirement for core/input multimodal, not live until
@@ -259,20 +261,26 @@ SETTINGS_SCHEMA = {
         "label": "Experimental: voice control", "kind": "toggle",
         "default": False,
         "help": "Speak to the agent and hear replies. "
-                "Warning: experimental, default OFF; local "
-                "SWARAI Nano TTS + Whisper tiny "
-                "multilingual ASR (Indonesian accuracy "
+                "Warning: experimental, default OFF; "
+                "SWARAI Duplex Nano System, local SWARAI "
+                "Nano TTS + SWARAI ASR Nano (based on "
+                "Whisper tiny by OpenAI, MIT; ggml via "
+                "whisper.cpp, MIT; NeuGI did not train "
+                "the ASR weights). Tap-to-talk "
+                "half-duplex today, Indonesian accuracy "
                 "limited, transcript context-checked by "
                 "Savant before any command, nothing "
-                "auto-sent); browser speech fallback may "
+                "auto-sent; browser speech fallback may "
                 "send audio to the browser vendor.",
-        "wired": "wired keyless full-duplex: chunked "
-                 "Nano TTS, energy-VAD gated Whisper tiny "
-                 "ASR, barge-in/cancel, lazy load + idle "
+        "wired": "wired keyless: chunked SWARAI Nano "
+                 "TTS, energy-VAD gated SWARAI ASR Nano, "
+                 "barge-in/cancel, lazy load + idle "
                  "unload; voice pack installed locally, "
                  "models not in repo, never downloaded "
-                 "silently; browser speech labelled "
-                 "fallback"},
+                 "silently (explicit install: python -m "
+                 "mothership_app.voice_keyless "
+                 "download-swarai-asr-nano); browser "
+                 "speech labelled fallback"},
     "experimental_screen_watch": {
         "label": "Experimental: screen watch", "kind": "toggle",
         "default": False,
