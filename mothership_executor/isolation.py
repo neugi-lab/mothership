@@ -34,16 +34,54 @@ scope. Where bubblewrap or user namespaces are unavailable the
 probe says so and callers must label the run policy-only (the
 same-uid residual applies in full) or refuse, per policy --
 never silently claim isolation.
+
+This module is the single owner of the per-OS sandbox backends
+for executed code (no parallel copies in workspace/git paths;
+they reuse it):
+
+- Linux: bubblewrap namespaces (above).
+- macOS: ``sandbox-exec`` with a deny-default SBPL profile
+  (sandbox dirs read-write, system dirs read-only, network
+  denied). Same user, but the kernel refuses file access
+  outside the profile. PARTIAL: profile + probe are wired and
+  the probe gates use at runtime, but this profile has not
+  been proven on physical macOS hardware in this build.
+- Windows: a Job Object (kill-on-close, active-process and
+  per-process memory limits) via ctypes. This is resource /
+  process-tree containment ONLY: it is NOT AppContainer, the
+  code still runs as the same Windows user with the host
+  filesystem open, and assignment happens just after spawn
+  (a child spawned in that window can escape the job).
+  PARTIAL: not proven on physical Windows in this build.
+- Egress: ``check_egress_host`` is the fail-closed allowlist
+  decision for sandboxed-code egress. It is not a proxy: the
+  caller must still connect to a validated address (DNS can
+  rebind between check and connect). The web-research and
+  gateway validators remain the owners for their own egress;
+  this helper adds the allowlist contract they do not take.
+
+A required backend that is unavailable on the host/platform
+must refuse to run (fail closed), never downgrade silently;
+``auto`` may fall back only to a labelled policy-only run.
 """
 from __future__ import annotations
 
+import ctypes
+import ipaddress
 import os
+import re
 import shutil
+import socket
 import subprocess
+import sys
+import tempfile
 from pathlib import Path
 
-ISOLATION_MODES = ("auto", "bwrap", "none")
+ISOLATION_MODES = ("auto", "bwrap", "sandbox-exec",
+                   "job-object", "none")
 _PROBE_CACHE = None
+_SANDBOX_EXEC_PROBE_CACHE = None
+_JOB_PROBE_CACHE = None
 
 
 def _base_argv(bwrap):
@@ -149,3 +187,426 @@ def build_bwrap_argv(argv, repo, home, tmp, env, extra_ro_binds=()):
     wrapped += ["--chdir", str(Path(repo).resolve()), "--"]
     wrapped += list(argv)
     return wrapped
+
+
+# ------------------------------------------------------------------
+# Backend selection (one owner; callers label from this, honestly)
+# ------------------------------------------------------------------
+
+_PLATFORM_BACKEND = {"darwin": "sandbox-exec", "win32": "job-object"}
+
+
+def _real_probes():
+    return {"bwrap": bwrap_available,
+            "sandbox-exec": sandbox_exec_available,
+            "job-object": job_object_available}
+
+
+def select_backend(mode, platform=None, probes=None):
+    """Backend that will actually run for ``mode``, or None.
+
+    ``auto`` picks the platform backend only when its real
+    probe passes; a specific mode (``bwrap``/``sandbox-exec``/
+    ``job-object``) returns itself only on its own platform
+    with a passing probe. None means: required mode must
+    refuse (fail closed), ``auto``/``none`` run labelled
+    policy-only. ``probes`` is injectable for tests.
+    """
+    if mode not in ISOLATION_MODES:
+        raise ValueError(f"unknown isolation mode: {mode!r}")
+    if mode == "none":
+        return None
+    platform = sys.platform if platform is None else platform
+    probes = _real_probes() if probes is None else probes
+    candidate = _PLATFORM_BACKEND.get(platform, "bwrap") \
+        if mode == "auto" else mode
+    # A backend only exists on its platform: requiring
+    # sandbox-exec on Linux (or bwrap on macOS) is
+    # unavailable, not a silent substitute.
+    if candidate == "sandbox-exec" and platform != "darwin":
+        return None
+    if candidate == "job-object" and platform != "win32":
+        return None
+    if candidate == "bwrap" and platform in _PLATFORM_BACKEND:
+        return None
+    probe = probes.get(candidate)
+    return candidate if probe is not None and probe() else None
+
+
+def backend_label(backend):
+    """Honest result label for a backend (never overclaims)."""
+    return {
+        "bwrap": "bwrap",
+        "sandbox-exec": "sandbox-exec (deny-default profile, "
+                        "no network; same user)",
+        "job-object": "job-object (not AppContainer; "
+                      "same-user filesystem residual)",
+    }[backend]
+
+
+# ------------------------------------------------------------------
+# macOS sandbox-exec (deny-default SBPL profile)
+# ------------------------------------------------------------------
+
+def _sbpl_path(path):
+    text = str(Path(path).resolve())
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7f for ch in text):
+        raise ValueError(f"control character in sandbox path: {path!r}")
+    return '"' + text.replace("\\", "\\\\").replace(
+        '"', '\\"') + '"'
+
+
+# Read-only system roots a stock interpreter needs to exec at
+# all (dyld, frameworks, CLT python). Deliberately NOT the
+# operator's home, /private/var (beyond the dyld cache), or
+# /Library wholesale.
+_SANDBOX_EXEC_RO = ("/usr", "/System", "/bin", "/sbin",
+                    "/Library/Frameworks",
+                    "/Library/Developer/CommandLineTools",
+                    "/private/var/db/dyld", "/dev")
+
+
+def build_sandbox_profile(argv, repo, home, tmp,
+                          extra_ro_binds=()):
+    """Deny-default SBPL: sandbox dirs RW, system RO, no net."""
+    rw = [repo, home, tmp]
+    ro = list(_SANDBOX_EXEC_RO) + list(extra_ro_binds)
+    # An absolute argv[0] outside the RO roots (homebrew/venv
+    # interpreter) cannot exec unless its prefix is readable;
+    # same opt-in widening as the bwrap prefix bind.
+    if argv:
+        exe = Path(str(argv[0]))
+        if exe.is_absolute() and not any(
+                str(exe).startswith(root + "/")
+                for root in _SANDBOX_EXEC_RO):
+            prefix = exe.parent.parent \
+                if exe.parent.name == "bin" else exe.parent
+            if prefix != Path("/"):
+                ro.append(str(prefix))
+    lines = [
+        "(version 1)",
+        "(deny default)",
+        "(deny network*)",
+        "(allow process-exec)",
+        "(allow process-fork)",
+        "(allow signal (target self))",
+        "(allow sysctl-read)",
+        "(allow file-read* "
+        + " ".join(f"(subpath {_sbpl_path(p)})" for p in ro)
+        + ' (literal "/etc/localtime")'
+        + ' (literal "/private/etc/localtime"))',
+        "(allow file-read* file-write* "
+        + " ".join(f"(subpath {_sbpl_path(p)})" for p in rw)
+        + ' (literal "/dev/null"))',
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def build_sandbox_exec_argv(argv, repo, home, tmp,
+                            extra_ro_binds=(), _exe=None):
+    exe = _exe or shutil.which("sandbox-exec")
+    if not exe:
+        raise RuntimeError("sandbox-exec not found on PATH")
+    profile = build_sandbox_profile(
+        argv, repo, home, tmp, extra_ro_binds=extra_ro_binds)
+    return [exe, "-p", profile, *list(argv)]
+
+
+def sandbox_exec_available():
+    """Probe once: profile must allow inside, deny outside.
+
+    A present binary is not proof (profile syntax drift, SIP
+    policy), so the probe runs the real builder: touching a
+    file inside the sandbox dir must succeed and touching one
+    outside it must fail. Non-macOS hosts return False
+    without probing. PARTIAL until proven on physical macOS:
+    the runtime probe is what gates ``auto`` there.
+    """
+    global _SANDBOX_EXEC_PROBE_CACHE
+    if _SANDBOX_EXEC_PROBE_CACHE is not None:
+        return _SANDBOX_EXEC_PROBE_CACHE
+    ok = False
+    exe = shutil.which("sandbox-exec") \
+        if sys.platform == "darwin" else None
+    if exe and Path("/usr/bin/touch").exists():
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                inside = Path(td) / "inside"
+                inside.mkdir()
+                outside = Path(td) / "outside-marker"
+                argv = build_sandbox_exec_argv(
+                    ["/usr/bin/touch", str(inside / "ok")],
+                    inside, inside, inside, _exe=exe)
+                good = subprocess.run(
+                    argv, capture_output=True, timeout=10)
+                argv = build_sandbox_exec_argv(
+                    ["/usr/bin/touch", str(outside)],
+                    inside, inside, inside, _exe=exe)
+                bad = subprocess.run(
+                    argv, capture_output=True, timeout=10)
+                ok = good.returncode == 0 \
+                    and (inside / "ok").exists() \
+                    and bad.returncode != 0 \
+                    and not outside.exists()
+        except Exception:
+            ok = False
+    _SANDBOX_EXEC_PROBE_CACHE = ok
+    return ok
+
+
+# ------------------------------------------------------------------
+# Windows Job Object (resource/process-tree containment only;
+# NOT AppContainer, same-user filesystem stays open)
+# ------------------------------------------------------------------
+
+JOB_OBJECT_LIMIT_ACTIVE_PROCESS = 0x00000008
+JOB_OBJECT_LIMIT_PROCESS_MEMORY = 0x00000100
+JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000
+_JOB_OBJECT_EXTENDED_LIMIT_INFORMATION = 9
+_JOB_TERMINATE_EXIT_CODE = 0xC000013A  # STATUS_CONTROL_C_EXIT
+
+
+class _IoCounters(ctypes.Structure):
+    _fields_ = [(name, ctypes.c_uint64) for name in (
+        "ReadOperationCount", "WriteOperationCount",
+        "OtherOperationCount", "ReadTransferCount",
+        "WriteTransferCount", "OtherTransferCount")]
+
+
+class _JobBasicLimitInformation(ctypes.Structure):
+    _fields_ = [
+        ("PerProcessUserTimeLimit", ctypes.c_int64),
+        ("PerJobUserTimeLimit", ctypes.c_int64),
+        ("LimitFlags", ctypes.c_uint32),
+        ("MinimumWorkingSetSize", ctypes.c_size_t),
+        ("MaximumWorkingSetSize", ctypes.c_size_t),
+        ("ActiveProcessLimit", ctypes.c_uint32),
+        ("Affinity", ctypes.c_size_t),
+        ("PriorityClass", ctypes.c_uint32),
+        ("SchedulingClass", ctypes.c_uint32),
+    ]
+
+
+class _JobExtendedLimitInformation(ctypes.Structure):
+    _fields_ = [
+        ("BasicLimitInformation", _JobBasicLimitInformation),
+        ("IoInfo", _IoCounters),
+        ("ProcessMemoryLimit", ctypes.c_size_t),
+        ("JobMemoryLimit", ctypes.c_size_t),
+        ("PeakProcessMemoryUsed", ctypes.c_size_t),
+        ("PeakJobMemoryUsed", ctypes.c_size_t),
+    ]
+
+
+def _job_limit_struct(max_processes, process_memory_bytes):
+    if not (isinstance(max_processes, int)
+            and not isinstance(max_processes, bool)
+            and max_processes > 0):
+        raise ValueError("max_processes must be a positive int")
+    if not (isinstance(process_memory_bytes, int)
+            and not isinstance(process_memory_bytes, bool)
+            and process_memory_bytes > 0):
+        raise ValueError(
+            "process_memory_bytes must be a positive int")
+    info = _JobExtendedLimitInformation()
+    info.BasicLimitInformation.LimitFlags = (
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        | JOB_OBJECT_LIMIT_ACTIVE_PROCESS
+        | JOB_OBJECT_LIMIT_PROCESS_MEMORY)
+    info.BasicLimitInformation.ActiveProcessLimit = max_processes
+    info.ProcessMemoryLimit = process_memory_bytes
+    return info
+
+
+def _kernel32():
+    if os.name != "nt":
+        raise RuntimeError(
+            "Windows Job Objects are unavailable on this host")
+    return ctypes.WinDLL("kernel32", use_last_error=True)
+
+
+class WindowsJobObject:
+    """Kill-on-close job with process/memory limits.
+
+    ``assign(proc)`` takes a ``subprocess.Popen`` (its Windows
+    process handle). Assignment is immediately after spawn, so
+    a child spawned in that window can escape the job; that
+    race is part of the honest label, not hidden. Closing the
+    job (or the harness dying) terminates everything still in
+    it, which is the process-tree fence Windows lacked.
+    """
+
+    def __init__(self, max_processes=64,
+                 process_memory_bytes=1 << 30):
+        kernel32 = _kernel32()
+        info = _job_limit_struct(max_processes,
+                                 process_memory_bytes)
+        handle = kernel32.CreateJobObjectW(None, None)
+        if not handle:
+            raise OSError(ctypes.get_last_error(),
+                          "CreateJobObjectW failed")
+        self._kernel32 = kernel32
+        self._handle = handle
+        if not kernel32.SetInformationJobObject(
+                handle, _JOB_OBJECT_EXTENDED_LIMIT_INFORMATION,
+                ctypes.byref(info), ctypes.sizeof(info)):
+            error = ctypes.get_last_error()
+            self.close()
+            raise OSError(error, "SetInformationJobObject failed")
+
+    def assign(self, proc):
+        handle = getattr(proc, "_handle", None)
+        if handle is None:
+            raise RuntimeError(
+                "process has no Windows handle to assign")
+        if not self._kernel32.AssignProcessToJobObject(
+                self._handle, int(handle)):
+            raise OSError(ctypes.get_last_error(),
+                          "AssignProcessToJobObject failed")
+
+    def terminate(self):
+        if self._handle:
+            self._kernel32.TerminateJobObject(
+                self._handle, _JOB_TERMINATE_EXIT_CODE)
+
+    def close(self):
+        if getattr(self, "_handle", None):
+            self._kernel32.CloseHandle(self._handle)
+            self._handle = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+        return False
+
+
+def job_object_available():
+    """Probe once: create + limit + close a real job.
+
+    Never assigns the harness process (kill-on-close would
+    then kill the harness). Non-Windows returns False.
+    PARTIAL until proven on physical Windows.
+    """
+    global _JOB_PROBE_CACHE
+    if _JOB_PROBE_CACHE is not None:
+        return _JOB_PROBE_CACHE
+    ok = False
+    if os.name == "nt":
+        try:
+            with WindowsJobObject(max_processes=1,
+                                  process_memory_bytes=1 << 28):
+                ok = True
+        except Exception:
+            ok = False
+    _JOB_PROBE_CACHE = ok
+    return ok
+
+
+# ------------------------------------------------------------------
+# Egress allowlist decision for sandboxed code (fail closed;
+# a decision helper, not a proxy -- caller pins the address)
+# ------------------------------------------------------------------
+
+_HOST_LABEL_RE = re.compile(r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?$")
+
+
+def _normalise_host(host):
+    if not isinstance(host, str) or not host \
+            or len(host) > 253:
+        return None
+    host = host.strip().lower().rstrip(".")
+    if not host or any(ch in host for ch in
+                       " \t\r\n\x00/@:%_[]*?#\\"):
+        return None
+    try:
+        return host.encode("idna").decode("ascii")
+    except (UnicodeError, ValueError):
+        return None
+
+
+def check_egress_host(host, allowlist, allow_private=False,
+                      resolver=None):
+    """Return ``(allowed, reason)``; deny is the default.
+
+    ``allowlist`` entries are exact hosts or ``*.domain``
+    (subdomains only). Empty/malformed allowlist denies
+    everything. Literal IPs and every DNS answer must be
+    global addresses unless ``allow_private`` is explicitly
+    True AND the host is allowlisted (loopback/private/
+    link-local/reserved/metadata answers are refused, so a
+    rebinding answer poisons the whole lookup). Numeric
+    address spellings (``2130706433``, ``0x7f000001``) are
+    refused. ``resolver(host) -> iterable of IP strings`` is
+    injectable; the default is ``getaddrinfo``. Residual:
+    check-then-connect can still rebind -- connect to a
+    validated address with SNI/Host pinned, as the existing
+    web/gateway egress paths do.
+    """
+    normalised = _normalise_host(host)
+    if normalised is None:
+        return False, f"malformed egress host: {host!r}"
+    if isinstance(allowlist, (str, bytes)) or not allowlist:
+        return False, "egress allowlist is empty (deny all)"
+    matched = False
+    for entry in allowlist:
+        if not isinstance(entry, str):
+            continue
+        wildcard = entry.startswith("*.")
+        bare = _normalise_host(entry[2:] if wildcard else entry)
+        if bare is None:
+            continue
+        if wildcard:
+            matched = normalised != bare and \
+                normalised.endswith("." + bare)
+        else:
+            matched = normalised == bare
+        if matched:
+            break
+    if not matched:
+        return False, f"host {normalised!r} not in egress allowlist"
+    labels = normalised.split(".")
+    if all(re.fullmatch(r"0[xX][0-9a-fA-F]+|[0-9]+", label)
+           for label in labels):
+        try:
+            literal = ipaddress.ip_address(normalised)
+        except ValueError:
+            return False, ("numeric address spelling refused: "
+                           f"{normalised!r}")
+        addresses = [literal]
+    else:
+        if any(not _HOST_LABEL_RE.match(label)
+               for label in labels):
+            return False, f"malformed egress host: {host!r}"
+        try:
+            if resolver is not None:
+                answers = list(resolver(normalised))
+            else:
+                answers = [info[4][0] for info in
+                           socket.getaddrinfo(
+                               normalised, 443,
+                               type=socket.SOCK_STREAM)]
+            addresses = [ipaddress.ip_address(str(a))
+                         for a in answers]
+        except Exception as exc:
+            return False, f"egress host does not resolve: {exc}"
+        if not addresses:
+            return False, "egress host does not resolve"
+    for ip in addresses:
+        embedded = None
+        if isinstance(ip, ipaddress.IPv6Address):
+            embedded = ip.ipv4_mapped or ip.teredo \
+                or ip.sixtofour
+            if isinstance(embedded, tuple):
+                embedded = embedded[1]
+        for candidate in (ip, embedded):
+            if candidate is None:
+                continue
+            if not candidate.is_global and not allow_private:
+                return False, (
+                    f"egress host {normalised!r} resolves to "
+                    f"non-public address {candidate}; refused")
+    return True, f"host {normalised!r} allowlisted, addresses public" \
+        if not allow_private else \
+        f"host {normalised!r} allowlisted (private explicitly allowed)"

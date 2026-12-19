@@ -3,8 +3,10 @@
 Status first, no varnish: **nothing MotherShip ships today is
 code-signed or notarized.** There is no Windows code-signing
 certificate, no Apple Developer ID certificate, no notarization
-credential, no updater signing key, and no build-provenance
-attestation in this repository or its CI. SmartScreen on Windows
+credential, and no updater signing key. CI now does produce a
+checked SBOM artifact and a build-provenance attestation for
+desktop bundles (below); neither is a code signature, and no
+published release carries them yet. SmartScreen on Windows
 and Gatekeeper on macOS will warn, and the docs say so wherever
 a download is offered (docs/DESKTOP.md). This page records what
 integrity protection exists now, exactly what is missing, and
@@ -24,10 +26,15 @@ build as signed, notarized, or verified by the OS.
    per-user copy, keeps a rollback checkpoint, and runs the
    offline demo as a smoke test.
 3. CI (`.github/workflows/desktop.yml`) builds the Tauri shell
-   unsigned on Linux, macOS (universal), and Windows and uploads
+   unsigned on Linux, macOS (universal), and Windows, attests
+   build provenance for the bundles it produced, and uploads
    workflow artifacts only. Nothing publishes a release
    automatically; `TAURI_SIGNING_PRIVATE_KEY` is explicitly
    empty in that workflow.
+4. CI (`.github/workflows/test.yml`, `provenance` job) generates
+   the CycloneDX SBOM from the exact tree, validates it with
+   `tools/sbom.py --check`, and uploads it as a workflow
+   artifact on `main` pushes, pull requests, and `v*` tags.
 
 Honest limit: the `.sha256` sidecar comes from the same origin
 as the archive, so it proves the download is intact, not who
@@ -43,9 +50,9 @@ attestation proves origin. That is the gap signing closes.
 | Apple notarization credentials | None | `APPLE_ID`, app-specific `APPLE_PASSWORD`, `APPLE_TEAM_ID` CI secrets |
 | Signing config in Tauri | Absent: no `certificateThumbprint`, no `signingIdentity`, no hardened-runtime entitlements file | `src-tauri/tauri.conf.json`, `src-tauri/entitlements.plist` |
 | Tauri updater plugin + keypair | Not installed; no updater endpoint, no public key in config | `tauri-plugin-updater`, keypair held offline/CI secret |
-| Build provenance attestation (SLSA / GitHub attestations) | No step; workflow permissions are `contents: read` only | `.github/workflows/desktop.yml` (needs `id-token: write`, `attestations: write`) |
+| Build provenance attestation (SLSA / GitHub attestations) | Wired in CI for desktop bundles; not yet proven by a completed run or attached to a published release | `.github/workflows/desktop.yml` (job-scoped `id-token: write`, `attestations: write`) |
 | Signature over `SHA256SUMS` / release archive | None | Release assets (`.minisig` or Sigstore bundle) |
-| SBOM in release assets | Generator now exists (`tools/sbom.py`), not yet attached to any release | Release asset `mothership-vX.Y.Z.sbom.cdx.json` |
+| SBOM in release assets | Generated, `--check`-validated, and uploaded as a CI artifact per push/PR/tag; attaching it to the GitHub release is still a manual step, not yet done for any release | Release asset `mothership-vX.Y.Z.sbom.cdx.json` |
 | Immutable release enforcement | Policy below; not yet enforced by repo settings we can verify from here | GitHub release settings + tag protection |
 
 ## Windows: Authenticode, step by step
@@ -150,7 +157,8 @@ a Linux "signing" claim beyond that.
 ## Provenance and SBOM
 
 Two artifacts should ride with every release from now on; both
-are free and need no certificate:
+are free and need no certificate, and both are now produced by
+CI. Neither has ridden with a published release yet:
 
 1. **SBOM.** `python3 tools/sbom.py --out
    mothership-vX.Y.Z.sbom.cdx.json` emits a deterministic
@@ -158,30 +166,32 @@ are free and need no certificate:
    the declared Tauri/npm libraries; the Python package is
    standard-library only). Generate it from the exact tagged
    tree being released, attach it to the release, and validate
-   with `python3 tools/sbom.py --check <file>`. An SBOM is an
-   inventory, not a vulnerability scan or a license audit.
-2. **Build provenance.** Add GitHub artifact attestations to
-   the desktop workflow so each bundle carries a signed SLSA
-   provenance statement tying it to the workflow, commit, and
-   builder. Sketch, not yet applied (workflow edits are a
-   separate change):
-
-   ```yaml
-   permissions:
-     contents: read
-     id-token: write
-     attestations: write
-   steps:
-     # ... existing build steps ...
-     - uses: actions/attest-build-provenance@v2
-       with:
-         subject-path: "src-tauri/target/**/bundle/**/*"
-   ```
-
+   with `python3 tools/sbom.py --check <file>`. The `provenance`
+   job in `.github/workflows/test.yml` already generates,
+   checks, and uploads it as the `mothership-sbom` workflow
+   artifact (including on `v*` tags); copying that artifact
+   onto the GitHub release remains part of the manual,
+   immutable-release publish step, deliberately not automated
+   so CI can never race or replace a published asset. An SBOM
+   is an inventory, not a vulnerability scan or a license
+   audit.
+2. **Build provenance.** `.github/workflows/desktop.yml` now
+   grants the build job `id-token: write` and
+   `attestations: write` (job-scoped; top level stays
+   `contents: read`, so CI still cannot publish a release)
+   and runs `actions/attest-build-provenance@v2` over the
+   bundle files, guarded by a find step so a platform that
+   produced no bundle skips attestation instead of failing.
+   Each attested bundle carries a signed SLSA provenance
+   statement tying it to the workflow, commit, and builder.
    Users verify with `gh attestation verify <file> --repo
-   neugi-lab/mothership`. Until that step exists and a release
-   actually carries attestations, do not claim provenance
-   beyond "built by the public workflow from the public tree".
+   neugi-lab/mothership`. Honest limits: an attestation
+   proves workflow origin only. It does not prove the code
+   is safe, it is not Authenticode or notarization, and
+   SmartScreen/Gatekeeper ignore it. Until a run completes
+   and a release actually carries attested bundles, do not
+   claim provenance beyond "built by the public workflow
+   from the public tree".
 
 3. **Signed checksums.** Sign `SHA256SUMS` (and the archive
    hash) with minisign or Sigstore cosign, publish the public
@@ -256,10 +266,12 @@ these hold:
 
 ## Order of work
 
-1. SBOM attached to releases (generator ready now).
+1. SBOM attached to releases (CI artifact exists; manual
+   attach at publish time is the remaining step).
 2. Signed `SHA256SUMS` + installer verification (free, biggest
    origin-proof gain).
-3. GitHub provenance attestations in the desktop workflow.
+3. Provenance attestation proven by a completed desktop run
+   whose bundles ride with a release (wiring is in CI now).
 4. Immutable releases + tag protection in repo settings.
 5. Windows Authenticode and Apple notarization when the owner
    buys the identities; verify on real hardware; only then

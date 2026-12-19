@@ -38,7 +38,18 @@ from .firewall import (
     is_sensitive_path,
 )
 from .ledger import LedgerError, OutcomeLedger
-from .isolation import build_bwrap_argv, bwrap_available
+from .isolation import (
+    WindowsJobObject,
+    backend_label,
+    build_bwrap_argv,
+    build_sandbox_exec_argv,
+    build_sandbox_profile,
+    bwrap_available,
+    check_egress_host,
+    job_object_available,
+    sandbox_exec_available,
+    select_backend,
+)
 from .treehash import execution_state_sha256, tree_sha256
 
 __all__ = [
@@ -52,5 +63,9 @@ __all__ = [
     "LedgerError", "OutcomeLedger", "tree_sha256",
     "execution_state_sha256",
     "build_bwrap_argv", "bwrap_available",
+    "build_sandbox_exec_argv", "build_sandbox_profile",
+    "sandbox_exec_available", "WindowsJobObject",
+    "job_object_available", "select_backend", "backend_label",
+    "check_egress_host",
 ]
 __version__ = "0.5.0"

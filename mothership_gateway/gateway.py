@@ -394,6 +394,28 @@ def action_risk_floor(name, detail=None):
     if combo is not None and (floor is None or
             _SEVERITY[combo] > _SEVERITY[floor]):
         floor = combo
+    # Highest non-public contribution: the public downgrades
+    # below may only remove the public tier, never launder a
+    # delete/send verb riding beside it (read_delete_posting
+    # floored read, delete_post_message floored send; lane B
+    # property tests, same fix as mothership_trust.approvals).
+    non_public = None
+    for risk, markers in _NAME_FLOOR:
+        if risk != "public" and markers.intersection(variants) \
+                and (non_public is None or _SEVERITY[risk]
+                     > _SEVERITY[non_public]):
+            non_public = risk
+    if combo is not None and combo != "public" and (
+            non_public is None
+            or _SEVERITY[combo] > _SEVERITY[non_public]):
+        non_public = combo
+
+    def _downgrade(target):
+        if non_public is not None and \
+                _SEVERITY[non_public] > _SEVERITY[target]:
+            return non_public
+        return target
+
     # Benign read guard (v0.7.1 lane A): read_posting /
     # list_iklan / get_public stay read; a conjunction
     # re-opens verb position, display verbs are not leads.
@@ -404,14 +426,14 @@ def action_risk_floor(name, detail=None):
             "baca", "lihat", "cari", "cek", "daftar",
             "periksa", "unduh") and not variants & {
             "and", "dan", "then", "lalu", "or", "atau"}:
-        floor = "read"
+        floor = _downgrade("read")
     if floor == "public" and "post" in tokens and not (
             variants & {"publish", "broadcast", "announce",
                         "siarkan", "umumkan", "terbitkan",
                         "tayangkan", "publikasikan"}) and (
             variants & {"message", "chat", "email", "mail",
                         "dm", "pesan"}):
-        floor = "send"
+        floor = _downgrade("send")
     if _detail_has_exec_key(detail):
         floor = "irreversible"
     return floor or "write"

@@ -14,7 +14,13 @@ real Chromium:
 4. the Workspace IDE embeds in the shell (editor.html iframe
    loads same-origin, framed by the shell);
 5. one approval card is created and approved once, and the
-   card leaves the pending list (single-use, live held).
+   card leaves the pending list (single-use, live held);
+6. the Settings MCP card lists the built-in evidence server,
+   and Test shows per-tool descriptor hash + scope without
+   calling a tool;
+7. a stale fragment token (server restarted) lands in honest
+   Not connected preview, scrubbed from URL and page text,
+   never a Connected badge over 401s.
 
 Skip honesty: without Playwright or a browser binary this
 skips locally with the reason. CI sets MOTHERSHIP_E2E_REQUIRED=1
@@ -234,6 +240,40 @@ class BrowserSmokeTest(unittest.TestCase):
         page.wait_for_selector(
             "#decision-list [data-decision-approve]",
             state="detached", timeout=15000)
+        self.assertEqual(problems, [])
+
+    def test_mcp_card_lists_builtin_and_tool_hash_scope(self):
+        page, problems = self._connected_page()
+        page.click('[data-view-link="settings"]')
+        page.wait_for_selector(
+            "#mcp-list:has-text('MotherShip Evidence')",
+            timeout=15000)
+        # Test = initialize + tools/list only; the card then
+        # shows each tool's descriptor hash, pin status, and
+        # least-privilege scope toggle.
+        page.click("#mcp-list [data-mcp-action='test']")
+        page.wait_for_selector(
+            "#mcp-list:has-text('sha256:')", timeout=30000)
+        card = page.text_content("#mcp-list")
+        self.assertIn("unpinned", card)
+        self.assertIn("scope on", card)  # read tools default on
+        self.assertGreater(
+            page.locator("#mcp-list [data-mcp-scope]").count(), 0)
+        self.assertNotIn(self.app.token,
+                         page.text_content("body"))
+        self.assertEqual(problems, [])
+
+    def test_stale_token_lands_not_connected(self):
+        page, problems = self._page()
+        stale = "stale-token-0123456789abcdef"
+        page.goto(f"{self.base}/app.html#token={stale}")
+        page.wait_for_selector(
+            "#wizard-connect-state:has-text('Not connected')",
+            timeout=15000)
+        self.assertNotIn(stale, page.url)
+        self.assertNotIn(stale, page.text_content("body"))
+        connected = page.locator("body.ms-connected").count()
+        self.assertEqual(connected, 0)
         self.assertEqual(problems, [])
 
 

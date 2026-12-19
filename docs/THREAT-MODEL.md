@@ -244,21 +244,39 @@ still runs as somebody. Honest per-OS state:
 |---|---|---|
 | Linux with bubblewrap + userns | user/pid/net/ipc/uts/cgroup namespaces, uid 65534 inside, caps dropped, only sandbox dirs bind-mounted, empty `/proc`, cleared env, no network | `bwrap` (probed, not assumed) |
 | Linux without bubblewrap | network namespace via `unshare` when that probe passes; otherwise env scrub + rlimits + argv policy only | `policy-only` (same-uid residual in full) |
-| macOS | no `sandbox-exec` profile wired; env scrub + rlimits + argv policy only | `policy-only` |
-| Windows | no AppContainer / Job Object isolation wired; env scrub + argv policy only | `policy-only` |
+| macOS | `sandbox-exec` deny-default profile (sandbox dirs read-write, system dirs read-only, network denied), gated by a runtime probe that must allow a write inside and refuse one outside; env scrub + rlimits + argv policy also apply | `sandbox-exec (deny-default profile, no network; same user)` when the probe passes, else `policy-only` |
+| Windows | Job Object via ctypes (kill-on-close, active-process and per-process memory limits; timeout terminates the whole tree). NOT AppContainer: same Windows user, host filesystem open, assignment just after spawn | `job-object (not AppContainer; same-user filesystem residual)` when the probe passes, else `policy-only` |
 
 - The bubblewrap probe runs a real minimal sandbox and checks the
-  uid inside; a present binary is not treated as proof. Where
-  isolation is unavailable the run is labelled policy-only or
-  refused per policy, never silently claimed isolated.
+  uid inside; a present binary is not treated as proof. The
+  sandbox-exec and Job Object backends are likewise probe-gated.
+  Where isolation is unavailable the run is labelled policy-only
+  or refused per policy, never silently claimed isolated. A
+  required backend (`isolation=bwrap|sandbox-exec|job-object`)
+  on the wrong platform or with a failing probe refuses to run
+  (fail closed); it never substitutes another backend silently.
+- **PARTIAL (macOS/Windows)**: the sandbox-exec profile and the
+  Job Object wiring are implemented and unit-tested (profile
+  shape, limit struct, selection, fail-closed refusal), and the
+  runtime probes gate `auto` on the real host, but neither has
+  been proven on physical macOS/Windows hardware in this build.
+  Treat both as unproven until a physical run passes.
 - **Residuals**: policy-only execution is same-uid execution: the
   command can read mode-0600 files (vault key on POSIX, authority
   key), write outside the repo, and signal same-uid processes.
   Bubblewrap is namespace isolation on a shared kernel, not a VM;
-  a kernel or bubblewrap escape is out of scope. macOS and
-  Windows sandboxing (sandbox-exec profiles, AppContainer) is
-  planned, not present; on those OSes, approving a test command
-  is approving same-user code execution.
+  a kernel or bubblewrap escape is out of scope. On macOS the
+  profile still runs as the same user (kernel file/network
+  refusal outside the profile, not a separate uid). On Windows
+  a Job Object is resource/process-tree containment only:
+  approving a test command there is still approving same-user
+  code execution with the filesystem open; AppContainer remains
+  planned, not present. Egress from sandboxed code is denied by
+  the backends above; where a caller explicitly allows egress,
+  `check_egress_host` is the fail-closed allowlist decision
+  (private/loopback answers refused unless explicitly allowed
+  and allowlisted) and the caller must pin the validated
+  address, since check-then-connect can rebind.
 
 ## Privacy audit (what leaves the machine)
 

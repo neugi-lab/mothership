@@ -29,8 +29,14 @@ ExecPolicy.isolation controls the same-uid fence: "auto" (default)
 uses bubblewrap namespace isolation (user/pid/net/mount namespaces,
 uid nobody, only the repo, home and tmp bind-mounted; see isolation.py) when a
 real probe proves it works on this host, and otherwise falls back to
-the labelled policy-only mode; "bwrap" requires that isolation and
-refuses to run without it (fail closed); "none" is the explicit
+the labelled policy-only mode; on macOS "auto" uses the
+sandbox-exec deny-default profile and on Windows a Job Object
+(kill-on-close + process/memory limits, NOT AppContainer:
+same-user filesystem residual) when their probes pass (see
+isolation.py; both PARTIAL until proven on physical hardware).
+A specific mode ("bwrap"/"sandbox-exec"/"job-object") requires
+that backend on its platform and refuses to run without it
+(fail closed); "none" is the explicit
 residual mode where code runs as the harness uid with the host
 filesystem open (write outside the repo, read same-uid files incl.
 mode-600 credentials, inspect /proc of the parent). Every result
@@ -76,7 +82,14 @@ except ImportError:  # Windows: no rlimits, no preexec_fn
 
 from mothership_portable_lock import ConfinedDir
 
-from .isolation import ISOLATION_MODES, build_bwrap_argv, bwrap_available
+from .isolation import (
+    ISOLATION_MODES,
+    WindowsJobObject,
+    backend_label,
+    build_bwrap_argv,
+    build_sandbox_exec_argv,
+    select_backend,
+)
 from .treehash import execution_state_sha256, tree_sha256
 from .firewall import (
     COMMIT,
@@ -119,9 +132,10 @@ class ExecPolicy:
     # opts in per task for trusted code / real FS isolation only.
     allow_code_execution: bool = False
     # Same-uid fence for executed code (see isolation.py):
-    # "auto" = bubblewrap when a probe proves it works, else
-    # labelled policy-only; "bwrap" = require bubblewrap,
-    # refuse without it; "none" = explicit same-uid residual.
+    # "auto" = platform backend (bwrap/sandbox-exec/job-object)
+    # when a probe proves it works, else labelled policy-only;
+    # a specific backend = require it, refuse without it;
+    # "none" = explicit same-uid residual.
     isolation: str = "auto"
     # Extra host paths bind-mounted read-only inside the
     # bubblewrap sandbox (operator opt-in, e.g. a toolchain
@@ -306,12 +320,14 @@ class GitSandbox:
             d.mkdir(parents=True, exist_ok=True)
         self._netns = _unshare_net_available()
         self.network_isolation = "netns" if self._netns else "policy-only"
+        backend = select_backend(self.policy.isolation)
         if self.policy.isolation == "none":
             self.isolation_label = "none (same-uid residual)"
-        elif bwrap_available():
-            self.isolation_label = "bwrap"
-        elif self.policy.isolation == "bwrap":
-            self.isolation_label = "bwrap-required-unavailable"
+        elif backend is not None:
+            self.isolation_label = backend_label(backend)
+        elif self.policy.isolation != "auto":
+            self.isolation_label = (
+                f"{self.policy.isolation}-required-unavailable")
         else:
             self.isolation_label = "policy-only (same-uid residual)"
         self._setup_repo(source)
@@ -722,8 +738,9 @@ class GitSandbox:
         # wrappers need /dev/fd, which the empty-/proc sandbox
         # deliberately does not provide.
         is_code = Path(argv[0]).name not in self._NON_CODE_PROGRAMS
-        if is_code and self.policy.isolation != "none" \
-                and bwrap_available():
+        backend = select_backend(self.policy.isolation) \
+            if is_code else None
+        if backend == "bwrap":
             try:
                 cmd = build_bwrap_argv(
                     argv, self.repo, self.home, self.tmp, run_env,
@@ -736,22 +753,50 @@ class GitSandbox:
                     isolation="bwrap-required-unavailable",
                     duration_ms=int(
                         (time.monotonic() - start) * 1000))
-            isolation = "bwrap"
+            isolation = backend_label("bwrap")
             network_isolation = "bwrap-netns"
             # Environment is rebuilt inside the namespace from
             # the whitelist; the outer process needs only PATH
             # to find bwrap itself.
             run_env = {"PATH": "/usr/local/bin:/usr/bin:/bin"}
-        elif is_code and self.policy.isolation == "bwrap":
+        elif backend == "sandbox-exec":
+            # sandbox-exec execs argv[0] itself; resolve a bare
+            # name against PATH first so the profile's
+            # interpreter-prefix read rule sees the real path.
+            resolved = argv[0] if "/" in argv[0] else \
+                shutil.which(argv[0]) or argv[0]
+            try:
+                cmd = build_sandbox_exec_argv(
+                    [resolved, *argv[1:]], self.repo, self.home,
+                    self.tmp,
+                    extra_ro_binds=self.policy.isolation_ro_binds)
+            except (RuntimeError, ValueError) as e:
+                return ExecResult(
+                    ok=False, argv=argv,
+                    rejected=f"isolation unavailable: {e}",
+                    network_isolation=self.network_isolation,
+                    isolation="sandbox-exec-required-unavailable",
+                    duration_ms=int(
+                        (time.monotonic() - start) * 1000))
+            isolation = backend_label("sandbox-exec")
+            network_isolation = "sandbox-exec-deny"
+        elif backend == "job-object":
+            # Containment is applied to the spawned process
+            # below; filesystem/network stay same-user and the
+            # labels say so.
+            isolation = backend_label("job-object")
+        elif is_code and self.policy.isolation not in ("auto", "none"):
             return ExecResult(
                 ok=False, argv=argv,
                 rejected="code isolation required "
-                         "(ExecPolicy.isolation='bwrap') but "
-                         "bubblewrap/user namespaces are "
-                         "unavailable on this host; refusing "
-                         "to run same-uid (fail closed)",
+                         f"(ExecPolicy.isolation="
+                         f"{self.policy.isolation!r}) but that "
+                         "backend is unavailable on this "
+                         "host/platform; refusing to run "
+                         "same-uid (fail closed)",
                 network_isolation=self.network_isolation,
-                isolation="bwrap-required-unavailable",
+                isolation=f"{self.policy.isolation}"
+                          "-required-unavailable",
                 duration_ms=int((time.monotonic() - start) * 1000))
         elif not is_code:
             isolation = "not-applicable (non-code, confined)"
@@ -776,6 +821,8 @@ class GitSandbox:
                 pass
 
         timed_out = False
+        job = None
+        job_rejected = None
         with open(out_path, "wb") as out_f, open(err_path, "wb") as err_f:
             proc = subprocess.Popen(
                 cmd, cwd=self.repo, env=run_env, stdin=subprocess.DEVNULL,
@@ -784,23 +831,57 @@ class GitSandbox:
                 # Windows); without resource there are no
                 # rlimits to install anyway.
                 preexec_fn=limits if resource is not None else None)
-            try:
-                exit_code = proc.wait(timeout=timeout)
-            except subprocess.TimeoutExpired:
-                timed_out = True
-                # os.killpg/signal.SIGKILL do not exist on
-                # Windows; there proc.kill() ends the leader
-                # (children it spawned are a labelled
-                # residual, no job-object fence yet).
-                if hasattr(os, "killpg") and hasattr(
-                        signal, "SIGKILL"):
-                    try:
-                        os.killpg(proc.pid, signal.SIGKILL)
-                    except (ProcessLookupError, PermissionError):
+            if backend == "job-object":
+                try:
+                    job = WindowsJobObject()
+                    job.assign(proc)
+                except Exception as e:
+                    if job is not None:
+                        job.close()
+                        job = None
+                    if self.policy.isolation == "job-object":
+                        # Required containment could not be
+                        # applied: kill, do not run uncontained.
                         proc.kill()
-                else:
-                    proc.kill()
-                exit_code = proc.wait()
+                        proc.wait()
+                        job_rejected = (
+                            "job-object containment required "
+                            f"but could not be applied: {e}")
+                    else:
+                        isolation = \
+                            "policy-only (same-uid residual)"
+            if job_rejected is not None:
+                exit_code = proc.returncode
+            else:
+                try:
+                    exit_code = proc.wait(timeout=timeout)
+                except subprocess.TimeoutExpired:
+                    timed_out = True
+                    # os.killpg/signal.SIGKILL do not exist on
+                    # Windows; there the job object terminates
+                    # the whole tree, else proc.kill() ends the
+                    # leader only (labelled residual).
+                    if job is not None:
+                        job.terminate()
+                    elif hasattr(os, "killpg") and hasattr(
+                            signal, "SIGKILL"):
+                        try:
+                            os.killpg(proc.pid, signal.SIGKILL)
+                        except (ProcessLookupError, PermissionError):
+                            proc.kill()
+                    else:
+                        proc.kill()
+                    exit_code = proc.wait()
+            if job is not None:
+                # Kill-on-close reaps any children the command
+                # left behind; the leader has already exited.
+                job.close()
+        if job_rejected is not None:
+            return ExecResult(
+                ok=False, argv=argv, rejected=job_rejected,
+                network_isolation=network_isolation,
+                isolation="job-object-required-unavailable",
+                duration_ms=int((time.monotonic() - start) * 1000))
         cap = self.policy.max_output_bytes
         stdout_b = out_path.read_bytes()[:cap]
         stderr_b = err_path.read_bytes()[:cap]

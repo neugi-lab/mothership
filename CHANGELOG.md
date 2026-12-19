@@ -1,5 +1,38 @@
 # Changelog
 
+## v0.10.2
+
+Label stays PARTIAL. Reaudit v0.10.0 fix batch: OS sandbox,
+MCP least privilege, signing provenance, E2E and property
+tests. Residual, unproven on hardware: physical Windows and
+Mac reaudit, mic and speaker ear gate, Gatekeeper,
+SmartScreen and code signing (no certificate exists),
+browser Go and takeover, AppContainer.
+
+- Executed code isolation, one owner: Linux bubblewrap,
+  macOS sandbox-exec deny-default profile with runtime probe,
+  Windows Job Object limits (kill on close, process and
+  memory caps, honestly not AppContainer). Required mode
+  fails closed; labels say what actually ran. Egress
+  allowlist check is fail-closed and denies private or
+  loopback resolution unless explicitly allowed.
+- MCP least privilege: every tool shows its descriptor hash
+  and pin status; a changed descriptor becomes
+  needs_reapprove, auto-disables the server, clears scopes,
+  and blocks toggle and tool-call authorization until the
+  human re-approves. Per-tool scope persists, write tools
+  stay off until enabled. Test and authorization quotas,
+  plus a bounded secret-free central audit log.
+- Signing and provenance: desktop bundles get GitHub build
+  provenance attestation in CI; every tag builds and checks
+  an SBOM artifact. Still unsigned and not notarized;
+  attestation proves workflow origin, not safety.
+- Minor: splash viewport, settings spacing on the token
+  scale, except-pass lint policy with a frozen baseline that
+  only moves down. Property tests for path confinement and
+  the approval parser; browser E2E covers the MCP card and
+  stale-token handling.
+
 ## v0.10.1
 
 Label stays PARTIAL. Deep recursive audit fix-all: one shell,

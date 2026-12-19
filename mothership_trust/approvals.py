@@ -943,6 +943,29 @@ def action_risk_floor(action):
     if combo is not None and (floor is None or
             _CANON_SEVERITY[combo] > _CANON_SEVERITY[floor]):
         floor = combo
+    # Highest non-public contribution: the two public
+    # downgrades below may only remove the public tier, never
+    # launder a delete/send/spending verb riding beside it
+    # (read_delete_posting floored read and
+    # delete_post_message floored send before this guard;
+    # property tests, lane B).
+    non_public = None
+    for risk, words in _FLOOR_WORDS:
+        if risk != "public" and words.intersection(variants) \
+                and (non_public is None or _SEVERITY[risk]
+                     > _SEVERITY[non_public]):
+            non_public = risk
+    if combo is not None and combo != "public" and (
+            non_public is None
+            or _SEVERITY[combo] > _SEVERITY[non_public]):
+        non_public = combo
+
+    def _downgrade(target):
+        if non_public is not None and \
+                _SEVERITY[non_public] > _SEVERITY[target]:
+            return non_public
+        return target
+
     # Benign read guard (v0.7.1 lane A): a noun-read lead
     # keeps a public-surface noun read (read_posting,
     # list_iklan, get_public, read_publik). A conjunction
@@ -952,7 +975,7 @@ def action_risk_floor(action):
     if floor == "public" and tokens and \
             _token_variants(tokens[0]) & _NOUN_READ_LEAD \
             and not variants & CONTACT_CONJUNCTIONS:
-        floor = "read"
+        floor = _downgrade("read")
     # post_message/chat/email reaches a person (send), not the
     # public square; post_berita/publish_post stay public.
     if floor == "public" and "post" in tokens and not (
@@ -961,7 +984,7 @@ def action_risk_floor(action):
                         "tayangkan", "publikasikan"}) and (
             variants & {"message", "chat", "email", "mail",
                         "dm", "pesan"}):
-        floor = "send"
+        floor = _downgrade("send")
     return floor or "write"
 
 

@@ -9,6 +9,7 @@
   --shell-zoom:.8;
   --ctl-h:38px;--ctl-h-sm:32px;--ctl-pad:7px 11px;
   --card-pad:13px;--card-gap:10px;--radius:10px;
+  --space-sm:8px;
   --sidebar-w:212px;--sidebar-w-collapsed:60px;
   --shell-ease:cubic-bezier(.2,.7,.2,1);
 }
@@ -39,7 +40,8 @@ body.app-shell .decision-form input{min-height:var(--ctl-h);
   padding:7px 10px;width:100%}
 body.app-shell .composer{gap:7px}
 body.app-shell .composer input{min-height:var(--ctl-h);padding:7px 10px}
-body.app-shell .setting{padding:8px 0;gap:10px}
+body.app-shell .setting{padding:var(--space-sm) 0;gap:var(--card-gap)}
+body.app-shell #view-settings.active{gap:var(--card-gap)}
 body.app-shell .toggle{width:46px;height:28px}
 body.app-shell .toggle span::after{width:20px;height:20px}
 body.app-shell .toggle input:checked+span::after{transform:translateX(18px)}

@@ -26,7 +26,8 @@ from mothership_trust.authority import mint_human_stamp
 
 SERVER_KEYS = {"id", "name", "kind", "transport", "target",
                "enabled", "status", "tools"}
-TOOL_KEYS = {"name", "description", "risk"}
+TOOL_KEYS = {"name", "description", "risk",
+             "descriptor_hash", "pin_status", "scope_enabled"}
 
 
 def stamp(scope, payload, target):
@@ -238,16 +239,51 @@ class RegistryTest(unittest.TestCase):
                     "read echo", "delete everything")
         path.write_text(json.dumps(data), encoding="utf-8")
         tested = self.registry.test_server(server["id"], stamp)
+        self.assertIn("needs_reapprove", tested["status"])
         self.assertIn("descriptor changed since pin",
                       tested["status"])
-        # Toggle off/on is the explicit human re-pin.
-        self.registry.toggle_server(
-            server["id"], {"enabled": False}, stamp)
+        # Changed descriptor: auto-disabled, scope cleared,
+        # toggle-on and call authorization both refuse.
+        self.assertFalse(tested["enabled"])
+        tool = tested["tools"][0]
+        self.assertEqual(tool["pin_status"], "needs_reapprove")
+        self.assertFalse(tool["scope_enabled"])
+        self.assertEqual(len(tool["descriptor_hash"]), 64)
+        with self.assertRaises(McpRegistryError) as ctx:
+            self.registry.toggle_server(
+                server["id"], {"enabled": True}, stamp)
+        self.assertEqual(ctx.exception.status, 409)
+        self.assertIn("needs_reapprove", str(ctx.exception))
+        with self.assertRaises(McpRegistryError):
+            self.registry.authorize_tool_call(
+                server["id"], "read_echo")
+        # Only the explicit re-approve act re-pins, and the
+        # server stays disabled until a separate toggle-on.
+        approved = self.registry.reapprove_server(
+            server["id"], stamp)
+        self.assertFalse(approved["enabled"])
+        self.assertEqual(approved["status"], "ok")
+        self.assertEqual(approved["tools"][0]["pin_status"],
+                         "pinned")
+        # The new description ("delete everything") raises the
+        # risk floor, so the reset scope stays off.
+        self.assertIn(approved["tools"][0]["risk"],
+                      ("delete", "irreversible"))
+        self.assertFalse(approved["tools"][0]["scope_enabled"])
         self.registry.toggle_server(
             server["id"], {"enabled": True}, stamp)
         self.assertEqual(
             self.registry.test_server(
                 server["id"], stamp)["status"], "ok")
+        with self.assertRaises(McpRegistryError):
+            self.registry.authorize_tool_call(
+                server["id"], "read_echo")
+        self.registry.set_tool_scope(
+            server["id"],
+            {"tool": "read_echo", "enabled": True})
+        auth = self.registry.authorize_tool_call(
+            server["id"], "read_echo")
+        self.assertEqual(auth["pin_status"], "pinned")
 
     def test_toggle_refuses_if_tools_change_while_pinning(self):
         server, _, _ = self.add_fake()
@@ -393,6 +429,136 @@ class RegistryTest(unittest.TestCase):
         self.assertEqual(
             len(self.registry.list_servers()["servers"]), 1)
 
+
+    # -- least-privilege scope / quota / audit -----------------------
+    def add_fake_two_tools(self, name="TwoTools"):
+        script = self.home / "fake_two.py"
+        two = FAKE_SERVER.replace(
+            '"annotations": {"readOnlyHint": True}}]}',
+            '"annotations": {"readOnlyHint": True}}, {'
+            '"name": "write_file",'
+            '"description": "write a file",'
+            '"inputSchema": {"type": "object",'
+            '"properties": {}}}]}')
+        assert two != FAKE_SERVER
+        script.write_text(two, encoding="utf-8")
+        log = self.home / "methods2.log"
+        command = (f'"{sys.executable}" "{script}" "{log}" '
+                   f'"read echo"')
+        return self.registry.add_server(
+            {"name": name, "transport": "stdio",
+             "command": command})
+
+    def test_view_hash_pin_scope_and_write_default_off(self):
+        server = self.add_fake_two_tools()
+        tested = self.registry.test_server(server["id"], stamp)
+        by_name = {t["name"]: t for t in tested["tools"]}
+        self.assertEqual(set(by_name),
+                         {"read_echo", "write_file"})
+        for tool in by_name.values():
+            self.assertEqual(set(tool), TOOL_KEYS)
+            self.assertEqual(len(tool["descriptor_hash"]), 64)
+            self.assertEqual(tool["pin_status"], "unpinned")
+        self.assertTrue(by_name["read_echo"]["scope_enabled"])
+        self.assertEqual(by_name["write_file"]["risk"], "write")
+        self.assertFalse(by_name["write_file"]["scope_enabled"])
+        with self.assertRaises(McpRegistryError) as ctx:
+            self.registry.set_tool_scope(
+                server["id"],
+                {"tool": "write_file", "enabled": True})
+        self.assertEqual(ctx.exception.status, 409)
+        self.assertIn("unpinned", str(ctx.exception))
+        on = self.registry.toggle_server(
+            server["id"], {"enabled": True}, stamp)
+        by_name = {t["name"]: t for t in on["tools"]}
+        self.assertEqual(by_name["write_file"]["pin_status"],
+                         "pinned")
+        self.assertFalse(by_name["write_file"]["scope_enabled"])
+        with self.assertRaises(McpRegistryError) as ctx:
+            self.registry.authorize_tool_call(
+                server["id"], "write_file")
+        self.assertIn("scoped off", str(ctx.exception))
+        self.assertTrue(self.registry.authorize_tool_call(
+            server["id"], "read_echo")["scope_enabled"])
+        scoped = self.registry.set_tool_scope(
+            server["id"],
+            {"tool": "write_file", "enabled": True})
+        self.assertTrue({t["name"]: t for t in scoped["tools"]}
+                        ["write_file"]["scope_enabled"])
+        again = McpRegistry(self.home).list_servers()["servers"]
+        persisted = {t["name"]: t for t in
+                     [sv for sv in again
+                      if sv["id"] == server["id"]][0]["tools"]}
+        self.assertTrue(persisted["write_file"]["scope_enabled"])
+        self.assertTrue(self.registry.authorize_tool_call(
+            server["id"], "write_file")["scope_enabled"])
+        self.registry.set_tool_scope(
+            server["id"],
+            {"tool": "write_file", "enabled": False})
+        with self.assertRaises(McpRegistryError):
+            self.registry.authorize_tool_call(
+                server["id"], "write_file")
+        with self.assertRaises(McpRegistryError) as ctx:
+            self.registry.set_tool_scope(
+                server["id"],
+                {"tool": "nope", "enabled": True})
+        self.assertEqual(ctx.exception.status, 404)
+        with self.assertRaises(McpRegistryError):
+            self.registry.set_tool_scope(
+                server["id"], {"tool": "write_file"})
+
+    def test_test_and_call_quotas_are_429(self):
+        server, _, _ = self.add_fake()
+        with mock.patch.object(mcp_registry, "TEST_QUOTA", 2):
+            self.registry.test_server(server["id"], stamp)
+            self.registry.test_server(server["id"], stamp)
+            with self.assertRaises(McpRegistryError) as ctx:
+                self.registry.test_server(server["id"], stamp)
+            self.assertEqual(ctx.exception.status, 429)
+        self.registry.toggle_server(
+            server["id"], {"enabled": True}, stamp)
+        with mock.patch.object(mcp_registry, "CALL_QUOTA", 2):
+            self.registry.authorize_tool_call(
+                server["id"], "read_echo")
+            self.registry.authorize_tool_call(
+                server["id"], "read_echo")
+            with self.assertRaises(McpRegistryError) as ctx:
+                self.registry.authorize_tool_call(
+                    server["id"], "read_echo")
+            self.assertEqual(ctx.exception.status, 429)
+
+    def test_audit_log_secret_free_and_bounded(self):
+        server, script, _ = self.add_fake()
+        self.registry.test_server(server["id"], stamp)
+        self.registry.toggle_server(
+            server["id"], {"enabled": True}, stamp)
+        self.registry.authorize_tool_call(
+            server["id"], "read_echo")
+        audit = self.home / "mcp-audit.jsonl"
+        text = audit.read_text(encoding="utf-8")
+        events = [json.loads(line)["event"]
+                  for line in text.splitlines()]
+        for expected in ("server_added", "server_tested",
+                         "server_toggled",
+                         "tool_call_authorized"):
+            self.assertIn(expected, events)
+        self.assertNotIn(str(script), text)
+        self.assertNotIn("read echo", text)
+        self.assertNotIn(sys.executable, text)
+        with open(audit, "a", encoding="utf-8") as fh:
+            fh.write("x" * 300000 + "\n")
+        self.registry.toggle_server(
+            server["id"], {"enabled": False}, stamp)
+        self.assertTrue(
+            (self.home / "mcp-audit.jsonl.1").exists())
+        self.assertLess(audit.stat().st_size, 4096)
+
+    def test_reapprove_without_test_is_409(self):
+        server, _, _ = self.add_fake()
+        with self.assertRaises(McpRegistryError) as ctx:
+            self.registry.reapprove_server(server["id"], stamp)
+        self.assertEqual(ctx.exception.status, 409)
+
     # -- persistence discipline ---------------------------------------
     def test_corrupt_registry_fails_closed_unoverwritten(self):
         path = self.home / "mcp-servers.json"
@@ -453,15 +619,16 @@ class HttpApiTest(unittest.TestCase):
             pass
         self.tmp.cleanup()
 
-    def call(self, method, path, body=None, token=True):
+    def call(self, method, path, body=None, token=True,
+             presented=None):
         req = urllib.request.Request(
             f"http://127.0.0.1:{self.port}{path}",
             method=method,
             data=(json.dumps(body).encode()
                   if body is not None else None),
             headers={
-                **({"X-Neugi-Token": self.app.token}
-                   if token else {}),
+                **({"X-Neugi-Token": presented
+                    or self.app.token} if token else {}),
                 "Content-Type": "application/json"})
         try:
             with urllib.request.urlopen(req, timeout=10) as resp:
@@ -472,6 +639,12 @@ class HttpApiTest(unittest.TestCase):
     def test_routes_follow_contract_and_token_auth(self):
         status, _ = self.call(
             "GET", "/api/mcp/servers", token=False)
+        self.assertEqual(status, 401)
+        # Stale token (server restarted) is a clean 401 too.
+        status, _ = self.call(
+            "GET", "/api/mcp/servers",
+            presented="-".join(
+                ["stale", "from", "previous", "run"]))
         self.assertEqual(status, 401)
 
         status, payload = self.call("GET", "/api/mcp/servers")
@@ -519,6 +692,32 @@ class HttpApiTest(unittest.TestCase):
         status, _ = self.call(
             "POST", "/api/mcp/servers/mcp_nope/test", {})
         self.assertEqual(status, 404)
+
+        # Re-approve + per-tool scope routes: scope-on needs a
+        # pin, scope-off is always allowed.
+        status, tested = self.call(
+            "POST", f"/api/mcp/servers/{DEFAULT_ID}/test", {})
+        self.assertEqual(status, 200)
+        tool = tested["tools"][0]
+        self.assertEqual(set(tool), TOOL_KEYS)
+        self.assertEqual(len(tool["descriptor_hash"]), 64)
+        status, payload = self.call(
+            "POST",
+            f"/api/mcp/servers/{DEFAULT_ID}/tool-scope",
+            {"tool": tool["name"], "enabled": True})
+        self.assertEqual(status, 409)  # unpinned yet
+        status, approved = self.call(
+            "POST", f"/api/mcp/servers/{DEFAULT_ID}/reapprove",
+            {})
+        self.assertEqual(status, 200)
+        self.assertEqual(approved["tools"][0]["pin_status"],
+                         "pinned")
+        status, scoped = self.call(
+            "POST",
+            f"/api/mcp/servers/{DEFAULT_ID}/tool-scope",
+            {"tool": tool["name"], "enabled": False})
+        self.assertEqual(status, 200)
+        self.assertFalse(scoped["tools"][0]["scope_enabled"])
 
 
 if __name__ == "__main__":

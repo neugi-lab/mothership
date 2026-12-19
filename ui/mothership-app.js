@@ -2786,7 +2786,9 @@ const MCP_ICONS={
          "M16 4.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z",
          "M10 14.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z"],
  remove:["M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13",
-         "M10 11v6M14 11v6"]};
+         "M10 11v6M14 11v6"],
+ reapprove:["M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z",
+         "M9 12l2 2 4-4"]};
 function svgIcon(paths){
   const svg=document.createElementNS(
     "http://www.w3.org/2000/svg","svg");
@@ -2861,7 +2863,7 @@ function renderMcpServers(servers){
     const tools=status==="untested"?null:mcpToolCount(s);
     const row=mcpEl("div","mcp-row");
     const dot=mcpEl("span","mcp-status-dot"+
-      (/error|fail|down/i.test(status)?" error"
+      (/error|fail|down|needs_reapprove/i.test(status)?" error"
         :enabled?" on":""));
     dot.setAttribute("aria-hidden","true");
     row.appendChild(dot);
@@ -2880,6 +2882,37 @@ function renderMcpServers(servers){
         .filter(Boolean).join(" · "));
     if(target)meta.title=target;
     main.appendChild(meta);
+    for(const t of (Array.isArray(s.tools)?s.tools:[])){
+      const hash=typeof t.descriptor_hash==="string"
+        ?t.descriptor_hash.slice(0,12):"no-hash";
+      const pin=String(t.pin_status||"unpinned");
+      const line=mcpEl("div","mcp-meta",
+        [String(t.name||"tool"),String(t.risk||"write"),
+         "sha256:"+hash,pin,
+         t.scope_enabled?"scope on":"scope off"]
+          .join(" \u00b7 "));
+      if(pin==="needs_reapprove")
+        line.dataset.tip="Descriptor changed since its pin. "+
+          "Review the hash, then re-approve; calls and "+
+          "enabling stay blocked until then.";
+      const scopeBtn=mcpEl("button","badge",
+        t.scope_enabled?"Scope on":"Scope off");
+      scopeBtn.type="button";
+      scopeBtn.dataset.mcpScope="1";
+      scopeBtn.dataset.mcpId=String(s.id);
+      scopeBtn.dataset.mcpTool=String(t.name||"");
+      scopeBtn.dataset.mcpScopeOn=t.scope_enabled?"1":"0";
+      scopeBtn.setAttribute("aria-pressed",
+        t.scope_enabled?"true":"false");
+      scopeBtn.setAttribute("aria-label",
+        (t.scope_enabled?"Disable scope for "
+          :"Enable scope for ")+String(t.name||"tool"));
+      scopeBtn.dataset.tip=pin!=="pinned"&&!t.scope_enabled
+        ?"Pin the descriptor first (enable or re-approve)"
+        :"Least-privilege scope for this one tool";
+      line.appendChild(document.createTextNode(" "));
+      line.appendChild(scopeBtn);
+      main.appendChild(line);}
     row.appendChild(main);
     {const actions=mcpEl("div","mcp-actions");
       actions.appendChild(mcpIconButton("test",s,
@@ -2891,6 +2924,13 @@ function renderMcpServers(servers){
         enabled);
       toggleBtn.dataset.mcpEnabled=enabled?"1":"0";
       actions.appendChild(toggleBtn);
+      if(/needs_reapprove/.test(status)||
+          (Array.isArray(s.tools)&&s.tools.some(
+            t=>t.pin_status==="needs_reapprove")))
+        actions.appendChild(mcpIconButton("reapprove",s,
+          "Re-approve changed descriptors for "+(s.name||s.id),
+          "Re-approve: pin the reviewed descriptor hashes; "+
+          "server stays disabled until you enable it"));
       if(!builtin)actions.appendChild(mcpIconButton("remove",s,
         "Remove "+(s.name||s.id),
         "Remove this custom server"));
@@ -2924,13 +2964,37 @@ async function mcpAction(action,id,btn){
           ". Review, then enable. No tool was called.");}}
     else toast(action==="remove"
       ?"Custom MCP server removed."
+      :action==="reapprove"
+      ?"Descriptors re-approved and pinned. Tool scopes "+
+       "reset to least privilege; enable the server when ready."
       :"MCP server "+(body.enabled?"enabled":"disabled")+".");
     await loadMcpServers();
   }catch(err){
     if(btn)btn.disabled=false;
     toast("MCP "+action+" failed: "+err.message);}}
 const mcpListEl=$("#mcp-list");
-if(mcpListEl)mcpListEl.addEventListener("click",e=>{
+if(mcpListEl)mcpListEl.addEventListener("click",async e=>{
+  const scopeBtn=e.target.closest("[data-mcp-scope]");
+  if(scopeBtn){
+    if(scopeBtn.disabled)return;
+    if(!localConnected){toast(
+      "Preview: connect the local app first; nothing ran.");
+      return;}
+    scopeBtn.disabled=true;
+    try{
+      await api("/api/mcp/servers/"+
+        encodeURIComponent(scopeBtn.dataset.mcpId)+
+        "/tool-scope",
+        {tool:scopeBtn.dataset.mcpTool,
+         enabled:scopeBtn.dataset.mcpScopeOn!=="1"},
+        null,15000);
+      toast("Tool scope updated for "+
+        scopeBtn.dataset.mcpTool+".");
+      await loadMcpServers();
+    }catch(err){
+      scopeBtn.disabled=false;
+      toast("Tool scope not changed: "+err.message);}
+    return;}
   const btn=e.target.closest("[data-mcp-action]");
   if(!btn||btn.disabled)return;
   if(!localConnected){toast(

@@ -3,6 +3,10 @@ name: test
 on:
   push:
     branches: [main]
+    # Tags too, so every release tag gets a checked SBOM
+    # artifact from the exact tagged tree (docs/SIGNING.md).
+    # This workflow never publishes a release.
+    tags: ["v*"]
   pull_request:
 
 concurrency:
@@ -162,3 +166,33 @@ jobs:
           "@
           if ($LASTEXITCODE -ne 0) {
             throw "exclusive bind check failed" }
+
+  provenance:
+    # Free integrity artifacts, no signing identity needed:
+    # a CycloneDX SBOM generated from this exact tree and
+    # validated with tools/sbom.py --check, uploaded as a
+    # workflow artifact (attaching it to the GitHub release
+    # stays a manual step of the immutable-release process),
+    # plus the except-pass lint gate for core surfaces.
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Generate and check SBOM
+        run: |
+          python tools/sbom.py \
+            --out mothership.sbom.cdx.json
+          python tools/sbom.py \
+            --check mothership.sbom.cdx.json
+      - name: Upload SBOM artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: mothership-sbom
+          if-no-files-found: error
+          path: mothership.sbom.cdx.json
+      - name: Except-pass lint (core surfaces)
+        run: python tools/lint_except_pass.py --report

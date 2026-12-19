@@ -1,4 +1,4 @@
-"""v0.10.1 lane B UI guards: MCP card, companion chips,
+"""v0.10.2 lane B UI guards: MCP card, companion chips,
 browser co-pilot ask, voice pill, Proof badge. Static only;
 backend MCP endpoints are the backend lane's contract."""
 import pathlib, unittest
@@ -124,7 +124,7 @@ class ProofBadge(unittest.TestCase):
 class NoRegressions(unittest.TestCase):
     def test_version_and_logo_untouched(self):
         html = read("ui/app.html")
-        self.assertIn('id="hdr-version">v0.10.1<', html)
+        self.assertIn('id="hdr-version">v0.10.2<', html)
         self.assertIn("mothership-header-dot-pixel.webm", html)
     def test_composer_still_fixed(self):
         css = read("ui/app-shell.css")

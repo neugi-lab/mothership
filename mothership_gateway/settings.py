@@ -2333,6 +2333,27 @@ def _scope_floor(name, path, method=None):
                     _name_token_set.add(_t[:-1])
             if not (tokens & _public_triggers) - \
                     _name_token_set:
+                # Downgrade removes only the public tier:
+                # a delete-class candidate riding beside it
+                # must survive (read_delete_posting floored
+                # read; lane B property tests, same fix as
+                # approvals/gateway). Send/write candidates
+                # derived from the public noun itself (post
+                # is a send word) do not count; an explicit
+                # send/write verb beside it does.
+                kept = [c for c in candidates
+                        if _SCOPE_RANK[c]
+                        > _SCOPE_RANK["send"]
+                        and c != "public"]
+                explicit = tokens - _public_triggers - {
+                    "posting", "postingan"}
+                if explicit & _SEND_WORDS:
+                    kept.append("send")
+                elif explicit & _WRITE_WORDS:
+                    kept.append("write")
+                if kept:
+                    return max(
+                        kept, key=_SCOPE_RANK.__getitem__)
                 return "read"
         return best
     # Unknown verb = write, like the gateway floor: read must

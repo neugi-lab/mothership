@@ -143,6 +143,8 @@ _EVENT_ROLE = {
     "mcp.server_tested": "Executor",
     "mcp.server_toggled": "Executor",
     "mcp.server_removed": "Executor",
+    "mcp.server_reapproved": "Executor",
+    "mcp.tool_scope_changed": "Executor",
 }
 _STATIC_EXT = {".html", ".js", ".css", ".webp", ".png", ".ico",
                ".webmanifest", ".svg", ".woff2", ".webm"}
@@ -1006,6 +1008,24 @@ class MotherShipApp:
         self._emit("mcp.server_toggled",
                    f"MCP server {server['name']} "
                    f"{'enabled' if server['enabled'] else 'disabled'}")
+        return server
+
+    def mcp_reapprove_server(self, server_id):
+        server = self.mcp_registry.reapprove_server(
+            server_id, self._mcp_stamp)
+        self._emit("mcp.server_reapproved",
+                   f"MCP descriptors re-approved: "
+                   f"{server['name']} (stays disabled until "
+                   f"enabled)")
+        return server
+
+    def mcp_tool_scope(self, server_id, body):
+        server = self.mcp_registry.set_tool_scope(
+            server_id, body)
+        self._emit("mcp.tool_scope_changed",
+                   f"MCP tool scope changed on "
+                   f"{server['name']}: {body.get('tool')} "
+                   f"{'on' if body.get('enabled') else 'off'}")
         return server
 
     def mcp_remove_server(self, server_id):
@@ -2946,7 +2966,8 @@ def make_server(app, port=0):
                                 201, app.mcp_add_server(body))
                         parts = path.split("/")
                         if len(parts) != 6 or parts[5] not in (
-                                "test", "toggle", "remove"):
+                                "test", "toggle", "remove",
+                                "reapprove", "tool-scope"):
                             return self._send(
                                 404, {"error": "unknown api"})
                         server_id = unquote(parts[4])
@@ -2965,6 +2986,14 @@ def make_server(app, port=0):
                         if action == "toggle":
                             return self._send(
                                 200, app.mcp_toggle_server(
+                                    server_id, body))
+                        if action == "reapprove":
+                            return self._send(
+                                200, app.mcp_reapprove_server(
+                                    server_id))
+                        if action == "tool-scope":
+                            return self._send(
+                                200, app.mcp_tool_scope(
                                     server_id, body))
                         return self._send(
                             200, app.mcp_remove_server(server_id))

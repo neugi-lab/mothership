@@ -23,10 +23,28 @@ Flow is deliberately staged so no step silently grants the next:
   stored for review; a descriptor that no longer matches its
   pin is reported, never silently re-pinned.
 - toggle on: the human act after reviewing the tested tools.
-  That is when descriptors are pinned into PinStore (one bound
-  human stamp per descriptor). Toggling on before any test is
-  allowed but pins nothing; a future tool-call lane still fails
-  closed on the mandatory PinStore check.
+  That is when unpinned descriptors are pinned into PinStore
+  (one bound human stamp per descriptor). Toggling on before
+  any test is allowed but pins nothing; a future tool-call lane
+  still fails closed on the mandatory PinStore check.
+- needs_reapprove: a descriptor that no longer matches its pin
+  is never re-pinned by test or toggle. The server is
+  auto-disabled, its tool scopes are cleared, toggle-on and
+  tool-call authorization refuse with needs_reapprove, and
+  only the explicit reapprove act (after reviewing the new
+  descriptor hash shown per tool) records the new pin. The
+  server stays disabled until a separate toggle-on.
+- per-tool scope: persisted least-privilege enablement per
+  tool. Read-risk tools default on, every other risk defaults
+  off until the human enables that tool, and enabling a scope
+  requires a pinned descriptor. A descriptor change resets
+  scopes to the defaults (all off while needs_reapprove).
+- quota + audit: tests and tool-call authorizations are
+  rate-limited per server over a rolling window (persisted
+  event stamps, bounded), and every registry act appends one
+  secret-free line to mcp-audit.jsonl under the home (bounded:
+  one rotated generation). Targets, commands, URLs, and tool
+  descriptions never enter the audit log.
 - remove: custom servers only. The default evidence server can
   be toggled but never removed.
 
@@ -73,6 +91,12 @@ MAX_TOOLS = 200
 MAX_DESCRIPTION = 500
 MAX_DESCRIPTOR_BYTES = 64 * 1024
 TEST_TIMEOUT = 5  # per JSON-RPC request; initialize + list only
+AUDIT_FILE = "mcp-audit.jsonl"
+AUDIT_MAX_BYTES = 256 * 1024  # plus one rotated generation
+TEST_QUOTA = 10   # tests per server per TEST_WINDOW seconds
+TEST_WINDOW = 60
+CALL_QUOTA = 60   # authorized calls per server per window
+CALL_WINDOW = 60
 
 _CREATE_FIELDS = {"name", "transport", "command", "url"}
 # argv shapes that would smuggle a secret into the stored target.
@@ -272,6 +296,26 @@ class McpRegistry:
                     raise McpRegistryError(
                         "MCP registry file has malformed "
                         f"{key}; refusing to guess", status=500)
+        for entry in servers:
+            scope = entry.get("tool_scope")
+            if scope is not None and (
+                    not isinstance(scope, dict) or not all(
+                        isinstance(k, str)
+                        and isinstance(v, bool)
+                        for k, v in scope.items())):
+                raise McpRegistryError(
+                    "MCP registry file has malformed "
+                    "tool_scope; refusing to guess", status=500)
+            for key in ("test_events", "call_events"):
+                value = entry.get(key)
+                if value is not None and (
+                        not isinstance(value, list) or not all(
+                            isinstance(v, (int, float))
+                            and not isinstance(v, bool)
+                            for v in value)):
+                    raise McpRegistryError(
+                        "MCP registry file has malformed "
+                        f"{key}; refusing to guess", status=500)
         if DEFAULT_ID not in ids:
             servers.insert(0, self._default_entry())
         return {"version": 1, "servers": servers}
@@ -329,9 +373,81 @@ class McpRegistry:
         with self._lock:
             return self._load()
 
-    # -- views ------------------------------------------------------
+    # -- central audit log: append-only, bounded, secret-free ------
+    def _audit(self, event, server_id=None, tool=None,
+               descriptor=None, detail=None):
+        """One JSON line per registry act. Only fixed-vocabulary
+        fields: never target/command/url/description/secret."""
+        record = {"ts": round(time.time(), 3), "event": event}
+        if server_id is not None:
+            record["server_id"] = str(server_id)[:80]
+        if tool is not None:
+            record["tool"] = str(tool)[:80]
+        if descriptor:
+            record["descriptor_hash"] = str(descriptor)[:16]
+        if detail is not None:
+            record["detail"] = str(detail)[:80]
+        line = json.dumps(record, sort_keys=True) + "\n"
+        path = self.home / AUDIT_FILE
+        with self._lock:
+            self.home.mkdir(parents=True, exist_ok=True)
+            try:
+                if path.exists() and path.stat().st_size \
+                        > AUDIT_MAX_BYTES:
+                    os.replace(path, path.with_name(
+                        AUDIT_FILE + ".1"))
+                fd = os.open(
+                    path, os.O_WRONLY | os.O_CREAT | os.O_APPEND
+                    | getattr(os, "O_NOFOLLOW", 0), 0o600)
+                try:
+                    os.write(fd, line.encode())
+                    os.fsync(fd)
+                finally:
+                    os.close(fd)
+            except OSError as exc:
+                raise McpRegistryError(
+                    f"MCP audit log could not be written "
+                    f"({_clean_error(exc)})",
+                    status=500) from None
+
+    def _pin_status(self, server_id, descriptor):
+        """pinned | unpinned | needs_reapprove for one descriptor.
+        An unreadable pin store fails closed as needs_reapprove."""
+        if descriptor is None:
+            return "unpinned"
+        try:
+            state = PinStore(self.pin_path).status(
+                server_id, descriptor)
+        except Exception:
+            return "needs_reapprove"
+        return {"pinned": "pinned", "new": "unpinned"}.get(
+            state, "needs_reapprove")
+
     @staticmethod
-    def _view(entry):
+    def _default_scope(tool, pin_status):
+        return pin_status != "needs_reapprove" \
+            and tool.get("risk") == "read"
+
+    # -- views ------------------------------------------------------
+    def _view(self, entry):
+        descriptors = {d["name"]: d for d in
+                       entry.get("descriptors") or []}
+        scope = entry.get("tool_scope") or {}
+        tools = []
+        for tool in entry.get("tools") or []:
+            descriptor = descriptors.get(tool["name"])
+            pin_status = self._pin_status(
+                entry["id"], descriptor)
+            tools.append({
+                "name": tool["name"],
+                "description": tool.get("description", ""),
+                "risk": tool.get("risk", "write"),
+                "descriptor_hash": descriptor_hash(descriptor)
+                if descriptor is not None else None,
+                "pin_status": pin_status,
+                "scope_enabled": bool(scope[tool["name"]])
+                if tool["name"] in scope
+                else self._default_scope(tool, pin_status)})
         return {
             "id": entry["id"], "name": entry["name"],
             "kind": entry.get("kind", "custom"),
@@ -339,7 +455,7 @@ class McpRegistry:
             "target": entry.get("target", ""),
             "enabled": bool(entry.get("enabled")),
             "status": entry.get("status", "untested"),
-            "tools": [dict(t) for t in entry.get("tools") or []]}
+            "tools": tools}
 
     @staticmethod
     def _find(data, server_id):
@@ -397,7 +513,10 @@ class McpRegistry:
                 "tools": [], "descriptors": []}
             data["servers"].append(entry)
             return self._view(entry)
-        return self._mutate(fn)
+        view = self._mutate(fn)
+        self._audit("server_added", view["id"],
+                    detail=view["transport"])
+        return view
 
     def toggle_server(self, server_id, body, stamp_factory):
         if not isinstance(body, dict) \
@@ -407,6 +526,21 @@ class McpRegistry:
                 "toggle needs exactly {enabled: true|false}")
         enabled = body["enabled"]
         entry = self._find(self._read(), server_id)
+        if enabled:
+            changed = [
+                tool for tool in entry.get("descriptors") or []
+                if self._pin_status(server_id, tool)
+                == "needs_reapprove"]
+            if changed:
+                self._audit(
+                    "toggle_blocked_needs_reapprove", server_id,
+                    tool=changed[0]["name"],
+                    descriptor=descriptor_hash(changed[0]))
+                raise McpRegistryError(
+                    "needs_reapprove: a tool descriptor "
+                    "changed since its pin; review the new "
+                    "descriptor hash and re-approve explicitly "
+                    "before enabling", status=409)
         manifest = None
         if enabled and entry.get("descriptors"):
             # Enabling after a test is the human review act:
@@ -451,8 +585,188 @@ class McpRegistry:
                     and not str(current.get("status", "")
                                 ).startswith("error"):
                 current["status"] = "ok"
+                # Persist least-privilege defaults for tools
+                # the human has not scoped explicitly: read
+                # on, write and above off.
+                scope = dict(current.get("tool_scope") or {})
+                for tool in current.get("tools") or []:
+                    scope.setdefault(
+                        tool["name"],
+                        tool.get("risk") == "read")
+                current["tool_scope"] = scope
             return self._view(current)
-        return self._mutate(fn)
+        view = self._mutate(fn)
+        self._audit("server_toggled", server_id,
+                    detail="enabled" if enabled else "disabled")
+        return view
+
+    def reapprove_server(self, server_id, stamp_factory):
+        """Explicit human re-pin after descriptor review.
+
+        The only path that replaces a pin. Resets tool scopes
+        to least-privilege defaults and leaves the server
+        disabled; enabling is a separate toggle act."""
+        entry = self._find(self._read(), server_id)
+        descriptors = entry.get("descriptors") or []
+        if not descriptors:
+            raise McpRegistryError(
+                "nothing to re-approve: test the server first "
+                "so its tools are listed", status=409)
+        manifest = {tool["name"]: descriptor_hash(tool)
+                    for tool in descriptors}
+        pins = PinStore(self.pin_path)
+        try:
+            for tool in descriptors:
+                pins.pin(
+                    server_id, tool, pinned_by="local-ui",
+                    provenance=stamp_factory(
+                        "mcp_pin",
+                        pin_stamp_payload(
+                            server_id, tool["name"],
+                            descriptor_hash(tool)),
+                        f"{server_id}::{tool['name']}"))
+        except McpRegistryError:
+            raise
+        except Exception as exc:
+            raise McpRegistryError(
+                f"could not re-pin tool descriptors: "
+                f"{_clean_error(exc)}", status=409) from None
+
+        def fn(data):
+            current = self._find(data, server_id)
+            if manifest != {
+                    tool["name"]: descriptor_hash(tool)
+                    for tool in current.get("descriptors")
+                    or []}:
+                raise McpRegistryError(
+                    "tools changed while re-approving; review "
+                    "the new list and re-approve again",
+                    status=409)
+            current["status"] = "ok"
+            current["tool_scope"] = {
+                tool["name"]: tool.get("risk") == "read"
+                for tool in current.get("tools") or []}
+            return self._view(current)
+        view = self._mutate(fn)
+        for tool in view["tools"]:
+            self._audit("descriptor_reapproved", server_id,
+                        tool=tool["name"],
+                        descriptor=tool["descriptor_hash"])
+        return view
+
+    def set_tool_scope(self, server_id, body):
+        """Persist one tool's scope. Enabling requires a pinned
+        descriptor; disabling is always allowed."""
+        if not isinstance(body, dict) \
+                or set(body) != {"tool", "enabled"} \
+                or not isinstance(body["tool"], str) \
+                or not body["tool"] \
+                or not isinstance(body["enabled"], bool):
+            raise McpRegistryError(
+                "tool scope needs exactly "
+                "{tool: name, enabled: true|false}")
+        tool_name, enabled = body["tool"], body["enabled"]
+
+        def fn(data):
+            current = self._find(data, server_id)
+            tools = {t["name"]: t
+                     for t in current.get("tools") or []}
+            if tool_name not in tools:
+                raise McpRegistryError(
+                    f"unknown tool {tool_name!r} on this "
+                    "server; test it first", status=404)
+            descriptor = next(
+                (d for d in current.get("descriptors") or []
+                 if d["name"] == tool_name), None)
+            pin_status = self._pin_status(
+                server_id, descriptor)
+            if enabled and pin_status != "pinned":
+                raise McpRegistryError(
+                    f"{pin_status}: tool {tool_name!r} cannot "
+                    "be scoped on until its descriptor is "
+                    "pinned by an explicit human act",
+                    status=409)
+            scope = dict(current.get("tool_scope") or {})
+            scope[tool_name] = enabled
+            current["tool_scope"] = scope
+            return self._view(current), descriptor
+        view, descriptor = self._mutate(fn)
+        self._audit("tool_scope_changed", server_id,
+                    tool=tool_name,
+                    descriptor=descriptor_hash(descriptor)
+                    if descriptor is not None else None,
+                    detail="enabled" if enabled else "disabled")
+        return view
+
+    def authorize_tool_call(self, server_id, tool_name):
+        """Gate a future tools/call lane must pass: server
+        enabled, tool known, scope on, descriptor pinned, and
+        inside the per-server call quota. Executes nothing."""
+        if not isinstance(tool_name, str) or not tool_name:
+            raise McpRegistryError("tool name is required")
+        now = time.time()
+
+        def fn(data):
+            current = self._find(data, server_id)
+            if not current.get("enabled"):
+                raise McpRegistryError(
+                    "server is disabled; tool calls are "
+                    "refused", status=409)
+            tools = {t["name"]: t
+                     for t in current.get("tools") or []}
+            if tool_name not in tools:
+                raise McpRegistryError(
+                    f"unknown tool {tool_name!r}", status=404)
+            descriptor = next(
+                (d for d in current.get("descriptors") or []
+                 if d["name"] == tool_name), None)
+            pin_status = self._pin_status(
+                server_id, descriptor)
+            if pin_status != "pinned":
+                raise McpRegistryError(
+                    f"{pin_status}: descriptor is not pinned "
+                    "as reviewed; tool call refused",
+                    status=409)
+            scope = current.get("tool_scope") or {}
+            scoped = bool(scope[tool_name]) \
+                if tool_name in scope else \
+                tools[tool_name].get("risk") == "read"
+            if not scoped:
+                raise McpRegistryError(
+                    f"tool {tool_name!r} is scoped off; a "
+                    "human must enable its scope first",
+                    status=409)
+            events = [t for t in
+                      current.get("call_events") or []
+                      if now - t < CALL_WINDOW]
+            if len(events) >= CALL_QUOTA:
+                current["call_events"] = events
+                raise McpRegistryError(
+                    f"call quota exceeded ({CALL_QUOTA} per "
+                    f"{CALL_WINDOW}s for this server)",
+                    status=429)
+            events.append(now)
+            current["call_events"] = events[-CALL_QUOTA:]
+            return {
+                "server_id": server_id, "tool": tool_name,
+                "risk": tools[tool_name].get("risk", "write"),
+                "descriptor_hash": descriptor_hash(descriptor),
+                "pin_status": pin_status,
+                "scope_enabled": True}
+        try:
+            result = self._mutate(fn)
+        except McpRegistryError as exc:
+            try:
+                self._audit("tool_call_denied", server_id,
+                            tool=tool_name,
+                            detail=f"status_{exc.status}")
+            except McpRegistryError:
+                pass  # denial stands even if the log failed
+            raise
+        self._audit("tool_call_authorized", server_id,
+                    tool=tool_name,
+                    descriptor=result["descriptor_hash"])
+        return result
 
     def remove_server(self, server_id):
         def fn(data):
@@ -466,11 +780,38 @@ class McpRegistry:
                 s for s in data["servers"]
                 if s["id"] != server_id]
             return {"removed": server_id}
-        return self._mutate(fn)
+        result = self._mutate(fn)
+        self._audit("server_removed", server_id)
+        return result
 
     # -- test: initialize + tools/list only --------------------------
     def test_server(self, server_id, stamp_factory):
         snapshot = dict(self._find(self._read(), server_id))
+        now = time.time()
+
+        def quota_fn(data):
+            current = self._find(data, server_id)
+            events = [t for t in
+                      current.get("test_events") or []
+                      if now - t < TEST_WINDOW]
+            if len(events) >= TEST_QUOTA:
+                current["test_events"] = events
+                raise McpRegistryError(
+                    f"test quota exceeded ({TEST_QUOTA} per "
+                    f"{TEST_WINDOW}s for this server)",
+                    status=429)
+            events.append(now)
+            current["test_events"] = events[-TEST_QUOTA:]
+        try:
+            self._mutate(quota_fn)
+        except McpRegistryError as exc:
+            if exc.status == 429:
+                try:
+                    self._audit("test_quota_exceeded",
+                                server_id)
+                except McpRegistryError:
+                    pass  # quota refusal stands even if log failed
+            raise
         with self._lock:
             if server_id in self._testing:
                 raise McpRegistryError(
@@ -497,11 +838,40 @@ class McpRegistry:
                     "test it again", status=409)
             current["status"] = status
             if tools is not None:
+                prev_hashes = {
+                    d["name"]: descriptor_hash(d)
+                    for d in current.get("descriptors") or []}
+                prev_scope = current.get("tool_scope") or {}
+                scope = {}
+                for tool, descriptor in zip(tools, descriptors):
+                    pin_status = self._pin_status(
+                        server_id, descriptor)
+                    if pin_status == "needs_reapprove":
+                        scope[tool["name"]] = False
+                    elif prev_hashes.get(tool["name"]) == \
+                            descriptor_hash(descriptor) \
+                            and tool["name"] in prev_scope:
+                        scope[tool["name"]] = bool(
+                            prev_scope[tool["name"]])
+                    else:
+                        scope[tool["name"]] = \
+                            tool.get("risk") == "read"
                 current["tools"] = tools
                 current["descriptors"] = descriptors
+                current["tool_scope"] = scope
                 current["tested_at"] = time.time()
+                if status.startswith("needs_reapprove"):
+                    # A changed descriptor revokes the enable
+                    # until a human re-approves the new hash.
+                    current["enabled"] = False
             return self._view(current)
-        return self._mutate(fn)
+        view = self._mutate(fn)
+        detail = ("needs_reapprove"
+                  if status.startswith("needs_reapprove")
+                  else "error" if status.startswith("error")
+                  else "ok")
+        self._audit("server_tested", server_id, detail=detail)
+        return view
 
     def _probe(self, entry, stamp_factory):
         server_id = entry["id"]
@@ -570,9 +940,9 @@ class McpRegistry:
                 )[:MAX_DESCRIPTION],
                 "risk": risk})
         if "mismatch" in pin_states:
-            status = ("descriptor changed since pin; "
-                      "review the tools, then toggle off/on "
-                      "to re-pin")
+            status = ("needs_reapprove: descriptor changed "
+                      "since pin; review the new descriptor "
+                      "hash and re-approve explicitly")
         elif pin_states and all(
                 s == "pinned" for s in pin_states):
             status = "ok"

@@ -5,8 +5,11 @@
 # signing and no Apple notarization yet (deferred; see
 # docs/DESKTOP.md), so SmartScreen/Gatekeeper will warn, and
 # nothing here publishes a release: artifacts only, even on a
-# tag. The shell spawns the installed Python app server at
-# runtime; it does not embed Python.
+# tag. Bundles do get a GitHub build-provenance attestation
+# (SLSA): that proves which workflow/commit built them, not
+# that they are signed, notarized, or safe. See
+# docs/SIGNING.md. The shell spawns the installed Python app
+# server at runtime; it does not embed Python.
 name: desktop
 
 on:
@@ -35,6 +38,13 @@ jobs:
           - os: windows-latest
             args: ""
     runs-on: ${{ matrix.os }}
+    # Job-scoped: provenance attestation needs an OIDC token
+    # and write access to the attestations store. Nothing here
+    # can publish a release (contents stays read-only).
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v4
 
@@ -73,6 +83,37 @@ jobs:
         with:
           projectPath: src-tauri
           args: ${{ matrix.args }}
+
+      # attest-build-provenance fails when its glob matches
+      # nothing, so check first and attest only real bundles.
+      - name: Find bundles to attest
+        id: bundles
+        shell: bash
+        run: |
+          shopt -s globstar nullglob
+          files=(src-tauri/target/**/bundle/**/*.AppImage \
+                 src-tauri/target/**/bundle/**/*.deb \
+                 src-tauri/target/**/bundle/**/*.dmg \
+                 src-tauri/target/**/bundle/**/*.msi \
+                 src-tauri/target/**/bundle/**/*-setup.exe)
+          if [ "${#files[@]}" -gt 0 ]; then
+            printf '%s\n' "${files[@]}"
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "no bundle files; skipping attestation"
+            echo "found=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Attest build provenance
+        if: steps.bundles.outputs.found == 'true'
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            src-tauri/target/**/bundle/**/*.AppImage
+            src-tauri/target/**/bundle/**/*.deb
+            src-tauri/target/**/bundle/**/*.dmg
+            src-tauri/target/**/bundle/**/*.msi
+            src-tauri/target/**/bundle/**/*-setup.exe
 
       - name: Upload bundles (belt and braces)
         if: always()
