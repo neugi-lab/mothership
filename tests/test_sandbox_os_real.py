@@ -32,6 +32,43 @@ class SandboxExecReal(unittest.TestCase):
             timeout=30, encoding="utf-8", errors="replace")
 
     def test_probe_agrees_with_platform(self):
+        if not isolation.sandbox_exec_available():
+            # Diagnostic ladder: which widening lets a
+            # trivial process start at all on this host?
+            import shutil
+            exe = shutil.which("sandbox-exec")
+            base = isolation.build_sandbox_profile(
+                ["/usr/bin/true"], "/tmp", "/tmp", "/tmp")
+            variants = {
+                "current": base,
+                "allow-default":
+                    "(version 1)\n(allow default)\n",
+                "plus-file-read-all":
+                    base + "(allow file-read*)\n",
+                "plus-system-iokit":
+                    base + "(allow system*)\n"
+                    "(allow iokit*)\n"
+                    "(allow distributed-notification*)\n",
+                "plus-network":
+                    base + "(allow network*)\n",
+                "deny-default-only":
+                    "(version 1)\n(deny default)\n"
+                    "(allow process-exec*)\n"
+                    "(allow file-read*)\n"
+                    "(allow mach*)\n",
+            }
+            results = {}
+            for name, profile in variants.items():
+                for cmd in (["/usr/bin/true"],
+                            [sys.executable, "-c", "pass"]):
+                    r = subprocess.run(
+                        [exe, "-p", profile, *cmd],
+                        capture_output=True, text=True,
+                        timeout=30)
+                    results[f"{name}:{cmd[0]}"] = (
+                        r.returncode, r.stderr[:200])
+            self.fail(f"sandbox-exec probe false; "
+                      f"ladder={results}")
         self.assertTrue(isolation.sandbox_exec_available())
 
     def test_write_inside_ok_outside_denied_network_denied(self):
