@@ -24,8 +24,9 @@ from mothership_app.mcp_registry import (
 from mothership_mcp.client import PinStore
 from mothership_trust.authority import mint_human_stamp
 
+# bearer_env is the env-var NAME only, never a token value.
 SERVER_KEYS = {"id", "name", "kind", "transport", "target",
-               "enabled", "status", "tools"}
+               "bearer_env", "enabled", "status", "tools"}
 TOOL_KEYS = {"name", "description", "risk",
              "descriptor_hash", "pin_status", "scope_enabled"}
 

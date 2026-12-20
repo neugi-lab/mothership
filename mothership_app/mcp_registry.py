@@ -10,11 +10,17 @@ risk tier, and PinStore/descriptor_hash for anti-poisoning pins.
 
 Flow is deliberately staged so no step silently grants the next:
 
-- add: a custom server is born disabled and untested. No env,
-  header, or secret field is accepted at all, and a target that
-  carries a secret shape (URL credentials/query, --api-key style
-  argv) is refused, so the registry file and the API view never
-  hold a secret.
+- add: a custom server is born disabled and untested. No secret
+  value, header, or env-value field is accepted at all, and a
+  target that carries a secret shape (URL credentials/query,
+  --api-key style argv) is refused, so the registry file and the
+  API view never hold a secret. An HTTP server may name one
+  ``bearer_env``: the NAME of an environment variable holding
+  its bearer token. Only the name is stored; the value is read
+  from the process environment at connect time by the existing
+  HttpTransport (which refuses to call when it is unset, sends
+  it only as the Authorization header to that server's URL, and
+  keeps the existing https/egress/DNS-pin policy).
 - test: initialize + tools/list only, never tools/call. A stdio
   test spawns exactly the command the human typed, one shot:
   the launch needs a human stamp bound to the exact launch
@@ -110,7 +116,10 @@ TEST_WINDOW = 60
 CALL_QUOTA = 60   # authorized calls per server per window
 CALL_WINDOW = 60
 
-_CREATE_FIELDS = {"name", "transport", "command", "url"}
+_CREATE_FIELDS = {"name", "transport", "command", "url",
+                  "bearer_env"}
+# An env-var NAME only (never a value): letters/digits/underscore.
+_BEARER_ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
 # argv shapes that would smuggle a secret into the stored target.
 _SECRET_ARGV = re.compile(
     r"(?i)^--?(api[-_]?key|token|secret|password|passwd|auth|"
@@ -247,10 +256,13 @@ class _InProcessTransport:
 
 class _BoundedHttpTransport(HttpTransport):
     """HttpTransport.send hardcodes a 30s notification post; the
-    registry test keeps every request inside TEST_TIMEOUT."""
+    registry keeps every request (notification included) inside
+    the caller's per-request timeout."""
+
+    send_timeout = TEST_TIMEOUT
 
     def send(self, message):
-        self._post(message, timeout=TEST_TIMEOUT)
+        self._post(message, timeout=self.send_timeout)
 
 
 class McpRegistry:
@@ -319,6 +331,15 @@ class McpRegistry:
                     raise McpRegistryError(
                         "MCP registry file has malformed "
                         f"{key}; refusing to guess", status=500)
+        for entry in servers:
+            bearer_env = entry.get("bearer_env")
+            if bearer_env is not None and (
+                    entry.get("transport") != "http"
+                    or not isinstance(bearer_env, str)
+                    or not _BEARER_ENV_NAME.match(bearer_env)):
+                raise McpRegistryError(
+                    "MCP registry file has a malformed "
+                    "bearer_env; refusing to guess", status=500)
         for entry in servers:
             scope = entry.get("tool_scope")
             if scope is not None and (
@@ -476,6 +497,8 @@ class McpRegistry:
             "kind": entry.get("kind", "custom"),
             "transport": entry.get("transport", "stdio"),
             "target": entry.get("target", ""),
+            # Env-var NAME only, never a value (see add_server).
+            "bearer_env": entry.get("bearer_env"),
             "enabled": bool(entry.get("enabled")),
             "status": entry.get("status", "untested"),
             "tools": tools}
@@ -501,13 +524,26 @@ class McpRegistry:
         if unknown:
             raise McpRegistryError(
                 "unsupported field(s): " + ", ".join(unknown)
-                + "; env/secret fields are never accepted")
+                + "; secret values are never accepted "
+                  "(bearer_env names an env var only)")
         name = _validate_name(body.get("name"))
+        bearer_env = body.get("bearer_env")
+        if bearer_env is not None and (
+                not isinstance(bearer_env, str)
+                or not _BEARER_ENV_NAME.match(bearer_env)):
+            raise McpRegistryError(
+                "bearer_env must be an environment variable "
+                "NAME (letters, digits, underscore), never "
+                "the token value itself")
         transport = body.get("transport")
         if transport not in ("stdio", "http"):
             raise McpRegistryError(
                 "transport must be 'stdio' or 'http'")
         if transport == "stdio":
+            if bearer_env is not None:
+                raise McpRegistryError(
+                    "bearer_env is for http transport only; "
+                    "a stdio server reads its own environment")
             if body.get("url") is not None:
                 raise McpRegistryError(
                     "stdio transport takes command, not url")
@@ -532,6 +568,7 @@ class McpRegistry:
                 "id": "mcp_" + secrets.token_hex(6),
                 "name": name, "kind": "custom",
                 "transport": transport, "target": target,
+                "bearer_env": bearer_env,
                 "enabled": False, "status": "untested",
                 "tools": [], "descriptors": []}
             data["servers"].append(entry)
@@ -992,7 +1029,9 @@ class McpRegistry:
             current = self._find(data, server_id)
             if current.get("transport") != snapshot.get(
                     "transport") or current.get(
-                    "target") != snapshot.get("target"):
+                    "target") != snapshot.get("target") \
+                    or current.get("bearer_env") != snapshot.get(
+                        "bearer_env"):
                 raise McpRegistryError(
                     "server changed during the test; "
                     "test it again", status=409)
@@ -1048,7 +1087,14 @@ class McpRegistry:
                 **evidence_paths_from_home(self.home))
             transport = _InProcessTransport(server)
         elif entry.get("transport") == "http":
-            transport = _BoundedHttpTransport(entry["target"])
+            # Auth rides the existing HttpTransport bearer_env
+            # lane: value from the process env at connect time,
+            # unset means refuse, egress/https/DNS-pin policy
+            # unchanged. Only the env-var name is stored.
+            transport = _BoundedHttpTransport(
+                entry["target"],
+                bearer_env=entry.get("bearer_env"))
+            transport.send_timeout = timeout
         else:
             argv = split_command(entry["target"])
             descriptor = server_descriptor(server_id, argv)

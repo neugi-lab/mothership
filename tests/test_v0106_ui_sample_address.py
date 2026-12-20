@@ -57,7 +57,8 @@ def drawer_markup():
 class SampleAddressStaticTest(unittest.TestCase):
     def test_sample_line_is_still_demo_and_css_hides_it(self):
         self.assertIn(
-            '<div class="proof" data-still-demo>Sample line, '
+            '<div class="proof" data-still-demo '
+            'data-i18n="sampleProofLine">Sample line, '
             "proof-carrying memory is not live in this preview"
             "</div>", APP_HTML)
         self.assertIn(
@@ -80,7 +81,9 @@ class SampleAddressStaticTest(unittest.TestCase):
         # Chat badge returns to Preview on disconnect: no
         # connected claim left in the preview chat header.
         self.assertIn('$("#chat-mode-badge")', body)
-        self.assertIn('chatBadge.textContent="Preview"', body)
+        self.assertIn('chatBadgeKey="chatBadgeDemo"', body)
+        self.assertIn(
+            "chatBadge.textContent=uiText(chatBadgeKey)", body)
 
     def test_wizard_badges_survive_hint_text_swap(self):
         # Badges are siblings of the hint paragraphs (step 1
@@ -91,7 +94,8 @@ class SampleAddressStaticTest(unittest.TestCase):
                 r'id="wizard-%s-hint"><span' % step)
             self.assertIn(
                 '<p><span class="demo-badge" '
-                'data-still-demo>Preview</span></p>\n'
+                'data-still-demo data-i18n="preview">'
+                'Preview</span></p>\n'
                 '      <p class="hint" id="wizard-%s-hint">'
                 % step, APP_HTML)
 
@@ -177,11 +181,17 @@ function $$(sel) {
 function browserEl(id) { return $(id); }
 function placeHumanInputBox() {}
 const state = { settings:
-  { experimental_browser_control: true } };
+  { experimental_browser_control: true,
+    language: "English" } };
 let localConnected = false;
+let connectedVersion = "";
+let stateLabelsApplied = false;
+let chatBadgeKey = "chatBadgeDemo";
 let browserState = null;
 function load(code, name) {
   eval(code + "\nglobalThis." + name + "=" + name + ";"); }
+load(spec.i18n, "I18N");
+load(spec.uiText, "uiText");
 load(spec.setLabel, "setLabel");
 load(spec.setConnectedLabels, "setConnectedLabels");
 load(spec.setDemoLabels, "setDemoLabels");
@@ -251,7 +261,7 @@ class SampleAddressLogicTest(unittest.TestCase):
         node = shutil.which("node")
         if not node:
             self.skipTest("node not available")
-        still = re.findall(r"data-still-demo>([^<]+)<", APP_HTML)
+        still = re.findall(r"data-still-demo[^>]*>([^<]+)<", APP_HTML)
         # Lane F2 removed the custom-connector demo
         # badge together with its button: 8 -> 7.
         self.assertGreaterEqual(len(still), 7)
@@ -280,6 +290,12 @@ class SampleAddressLogicTest(unittest.TestCase):
         spec = {
             "stillDemo": still,
             "drawer": drawer,
+            "i18n": slice_fn(
+                APP_JS, "const I18N={",
+                "/* One lookup for dynamic strings"),
+            "uiText": slice_fn(
+                APP_JS, "function uiText(",
+                "/* Re-render connected/demo"),
             "setLabel": slice_fn(
                 APP_JS, "function setLabel(",
                 "const state ="),

@@ -1,0 +1,486 @@
+"""i18n coverage gate (residual lane, base v0.10.13).
+
+One owner only: the I18N dictionary + applyLanguage/uiText in
+ui/mothership-app.js. This gate counts coverage honestly:
+
+* static app-shell strings in ui/app.html (visible text plus
+  placeholder/aria-label/data-tip/title attributes, excluding
+  brand/version/code/sample-file content and stored-value
+  <option>s without a value attribute),
+* tagged strings (data-i18n / -aria / -placeholder / -tip /
+  -title) must exist, non-empty, in BOTH languages,
+* Settings labels/badges/help/wired detail and choice display
+  labels must cover every SETTINGS key/choice,
+* dynamic common messages (msg/state) must be at parity and
+  every uiText("key") call must resolve in both languages.
+
+Explicitly NOT covered (do not overclaim "full"): contents of
+the Proof/Editor/Workspace/inspector/memory/meter/feed/index/
+v050 iframes, server-rendered lists and cards (connectors,
+MCP/egress/skills rows, approval/discuss/fleet/role/blackboard/
+event/goal/idea/feed rows), chat replies, sample file/terminal
+content, theme names, technical model-chain detail paragraphs,
+rollup labels, proactive/feed status paragraphs, evidence
+panel placeholder, and the remaining literal toast() strings
+(voice/browser/MCP/egress/skills specifics, server err.message
+suffixes). The toast-literal ceiling below locks that count so
+it can only shrink.
+"""
+import json
+import pathlib
+import re
+import unittest
+from html.parser import HTMLParser
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+HTML = (ROOT / "ui/app.html").read_text(encoding="utf-8")
+JS = (ROOT / "ui/mothership-app.js").read_text(encoding="utf-8")
+
+# --- minimal JS object-literal parser (strings, numbers,
+# arrays, nested objects, identifier/quoted keys, comments) ---
+class _P:
+    def __init__(self, s, i):
+        self.s, self.i = s, i
+
+    def ws(self):
+        while self.i < len(self.s):
+            if self.s[self.i] in " \t\r\n":
+                self.i += 1
+            elif self.s.startswith("/*", self.i):
+                self.i = self.s.index("*/", self.i) + 2
+            elif self.s.startswith("//", self.i):
+                self.i = self.s.index("\n", self.i)
+            else:
+                break
+
+    def peek(self):
+        self.ws()
+        return self.s[self.i]
+
+    def string(self):
+        assert self.peek() == '"'
+        j = self.i + 1
+        while True:
+            if self.s[j] == "\\":
+                j += 2
+            elif self.s[j] == '"':
+                break
+            else:
+                j += 1
+        raw = self.s[self.i:j + 1]
+        self.i = j + 1
+        return json.loads(raw)
+
+    def value(self):
+        c = self.peek()
+        if c == "{":
+            return self.obj()
+        if c == "[":
+            self.i += 1
+            out = []
+            while self.peek() != "]":
+                out.append(self.value())
+                if self.peek() == ",":
+                    self.i += 1
+            self.i += 1
+            return out
+        if c == '"':
+            out = self.string()
+            while self.peek() == "+":
+                self.i += 1
+                out += self.string()
+            return out
+        m = re.match(r"-?\d+(\.\d+)?|true|false|null", self.s[self.i:])
+        assert m, self.s[self.i:self.i + 40]
+        self.i += len(m.group(0))
+        return json.loads(m.group(0))
+
+    def obj(self):
+        assert self.peek() == "{"
+        self.i += 1
+        out = {}
+        while self.peek() != "}":
+            if self.peek() == '"':
+                key = self.string()
+            else:
+                m = re.match(r"[A-Za-z_$][\w$]*|\d+", self.s[self.i:])
+                assert m, self.s[self.i:self.i + 40]
+                key = m.group(0)
+                self.i += len(key)
+            assert self.peek() == ":"
+            self.i += 1
+            out[key] = self.value()
+            if self.peek() == ",":
+                self.i += 1
+        self.i += 1
+        return out
+
+
+def i18n():
+    start = JS.index("const I18N={") + len("const I18N=")
+    return _P(JS, start).value()
+
+
+I18N = i18n()
+ID = I18N["Bahasa Indonesia"]
+EN = I18N["English"]
+IDENTICAL_OK = {"detailLabel", "modelLabel", "modeLabel",
+                "editorAria", "tabKey", "backspace", "videoTitle"}
+PROPER_CHOICES = {"English", "Bahasa Indonesia", "SubQ Savant",
+                  "Telegram", "WhatsApp", "Slack"}
+
+
+class DictionaryParity(unittest.TestCase):
+    def test_one_owner_default_english_logo_intact(self):
+        self.assertEqual(JS.count("const I18N={"), 1)
+        self.assertEqual(JS.count("function applyLanguage(){"), 1)
+        self.assertEqual(JS.count("function uiText("), 1)
+        self.assertIn('settings:{language:"English"', JS)
+        self.assertIn("header-logo-video", HTML)
+        self.assertIn("header-logo-static", HTML)
+        self.assertIn('alt="MotherShip"', HTML)
+
+    def test_headings_parity_and_tagged_keys_resolve(self):
+        self.assertEqual(set(ID["headings"]), set(EN["headings"]))
+        self.assertGreaterEqual(len(ID["headings"]), 240)
+        tagged = re.findall(r'data-i18n(?:-[a-z]+)?="(\w+)"', HTML)
+        self.assertGreaterEqual(len(tagged), 290)
+        self.assertGreaterEqual(len(set(tagged)), 240)
+        for key in set(tagged):
+            self.assertIn(key, ID["headings"], key)
+            self.assertIn(key, EN["headings"], key)
+        for key, text in ID["headings"].items():
+            self.assertTrue(text.strip(), key)
+            self.assertTrue(EN["headings"][key].strip(), key)
+            if key not in IDENTICAL_OK:
+                self.assertNotEqual(text, EN["headings"][key], key)
+        # No orphan headings except the editor-state key, which
+        # is applied via data-state-key + uiText, not data-i18n.
+        orphans = set(ID["headings"]) - set(tagged)
+        self.assertLessEqual(orphans, {"editorStateUnmodified"})
+        self.assertIn('data-state-key="editorStateUnmodified"', HTML)
+
+    def test_dictionary_orientation_not_swapped(self):
+        # Regression (integrator, 21 Dec 2026): the lane
+        # transform wrote (English, Indonesian) tuples into
+        # the ID/EN blocks swapped, so headings/msg/state/ide
+        # showed English under Bahasa Indonesia and Indonesian
+        # under English while parity still passed. Anchors pin
+        # orientation per section, and every tagged static
+        # string must equal its English headings entry exactly
+        # (the authored shell copy is English).
+        self.assertEqual(ID["headings"]["chatTitle"], "Obrolan")
+        self.assertEqual(EN["headings"]["chatTitle"], "Chat")
+        self.assertEqual(ID["headings"]["previewSetup"],
+                         "Penyiapan pratinjau")
+        self.assertEqual(EN["headings"]["previewSetup"],
+                         "Preview setup")
+        self.assertTrue(ID["msg"]["savedMachine"]
+                        .startswith("Tersimpan"))
+        self.assertTrue(EN["msg"]["savedMachine"]
+                        .startswith("Saved"))
+        self.assertEqual(ID["state"]["wizReconnect"],
+                         "Sambungkan lagi")
+        self.assertEqual(EN["state"]["wizReconnect"],
+                         "Reconnect")
+        self.assertTrue(ID["ide"]["files"]["title"]
+                        .startswith("Berkas"))
+        self.assertTrue(EN["ide"]["files"]["title"]
+                        .startswith("Files"))
+        src = re.sub(r"<style.*?</style>", "", HTML, flags=re.S)
+        src = re.sub(r"<script.*?</script>", "", src, flags=re.S)
+        src = re.sub(r"<!--.*?-->", "", src, flags=re.S)
+        rows = []
+
+        class P(HTMLParser):
+            def __init__(self):
+                super().__init__(convert_charrefs=True)
+                self.stack = []
+
+            def handle_starttag(self, tag, attrs):
+                el = [tag, dict(attrs), ""]
+                if tag in ("br", "input", "img", "link",
+                           "meta", "source", "hr"):
+                    rows.append(el)
+                else:
+                    self.stack.append(el)
+
+            def handle_endtag(self, tag):
+                for i in range(len(self.stack) - 1, -1, -1):
+                    if self.stack[i][0] == tag:
+                        rows.append(self.stack[i])
+                        del self.stack[i:]
+                        break
+
+            def handle_data(self, data):
+                if self.stack:
+                    self.stack[-1][2] += data
+
+        P().feed(src)
+        attr_map = {"data-i18n": None,
+                    "data-i18n-aria": "aria-label",
+                    "data-i18n-placeholder": "placeholder",
+                    "data-i18n-tip": "data-tip",
+                    "data-i18n-title": "title"}
+        checked = 0
+        for _tag, attrs, text in rows:
+            for data_attr, attr in attr_map.items():
+                if data_attr not in attrs:
+                    continue
+                key = attrs[data_attr]
+                value = " ".join(
+                    (text if attr is None
+                     else attrs.get(attr, "")).split())
+                self.assertEqual(
+                    value,
+                    " ".join(EN["headings"][key].split()), key)
+                checked += 1
+        self.assertGreaterEqual(checked, 300)
+
+    def test_apply_language_handles_all_tag_kinds(self):
+        body = JS.split("function applyLanguage(){", 1)[1]
+        body = body.split("const SETTINGS=[", 1)[0]
+        for sel in ("[data-i18n]", "[data-i18n-aria]",
+                    "[data-i18n-placeholder]", "[data-i18n-tip]",
+                    "[data-i18n-title]"):
+            self.assertIn(sel, body)
+        self.assertIn("applyStateLabels();", body)
+        self.assertIn("renderSettings();", body)
+
+    def test_no_tagged_parent_with_element_children(self):
+        # applyLanguage sets textContent on [data-i18n]; a tagged
+        # parent with element children would destroy nested
+        # controls/badges on language switch.
+        bad = []
+
+        class P(HTMLParser):
+            def __init__(self):
+                super().__init__()
+                self.stack = []
+
+            def handle_starttag(self, tag, attrs):
+                if self.stack:
+                    self.stack[-1][2] += 1
+                if tag not in ("br", "input", "img", "link",
+                               "meta", "source", "hr"):
+                    self.stack.append([tag, dict(attrs), 0])
+
+            def handle_endtag(self, tag):
+                for i in range(len(self.stack) - 1, -1, -1):
+                    if self.stack[i][0] == tag:
+                        el = self.stack[i]
+                        del self.stack[i:]
+                        if "data-i18n" in el[1] and el[2]:
+                            bad.append(el[1]["data-i18n"])
+                        break
+
+        P().feed(HTML)
+        self.assertEqual(bad, [])
+
+
+class SettingsCoverage(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        block = JS.split("const SETTINGS=[", 1)[1]
+        cls.block = block.split("function renderSettings()", 1)[0]
+        cls.keys = re.findall(r'\{key:"(\w+)"', cls.block)
+        cls.choices = []
+        for group in re.findall(r"choices:\[([^\]]+)\]", cls.block):
+            cls.choices += re.findall(r'"([^"]+)"', group)
+
+    def test_wired_detail_covers_every_setting(self):
+        self.assertGreaterEqual(len(self.keys), 17)
+        self.assertEqual(set(ID["wired"]), set(self.keys))
+        for key in self.keys:
+            self.assertGreater(len(ID["wired"][key]), 40, key)
+            for section in ("labels", "badges", "help"):
+                self.assertIn(key, ID[section], (section, key))
+                self.assertTrue(ID[section][key].strip())
+        # The old honesty claim must be gone now that wired
+        # detail is translated.
+        self.assertNotIn("stays in English. It does not change",
+                         self.block)
+        self.assertIn("dict.wired", JS)
+
+    def test_choice_labels_cover_choices_values_unchanged(self):
+        for choice in self.choices:
+            if choice not in PROPER_CHOICES:
+                self.assertIn(choice, ID["choices"], choice)
+        self.assertLessEqual(set(ID["choices"]), set(self.choices))
+        # Display label translates, stored value does not.
+        self.assertIn('value="${esc(c)}"', JS)
+        self.assertIn("dict.choices", JS)
+
+
+class DynamicCoverage(unittest.TestCase):
+    def test_msg_state_ide_parity_and_calls_resolve(self):
+        for section in ("msg", "state"):
+            self.assertEqual(set(ID[section]), set(EN[section]),
+                             section)
+            self.assertGreaterEqual(len(ID[section]), 40, section)
+            for key, text in ID[section].items():
+                self.assertTrue(text.strip(), (section, key))
+                self.assertTrue(EN[section][key].strip(),
+                                (section, key))
+        self.assertEqual(set(ID["ide"]), {"files", "editor",
+                                          "terminal"})
+        self.assertEqual(set(ID["ide"]), set(EN["ide"]))
+        for mode in ID["ide"]:
+            for field in ("title", "hint"):
+                self.assertTrue(ID["ide"][mode][field].strip())
+                self.assertNotEqual(ID["ide"][mode][field],
+                                    EN["ide"][mode][field])
+        known = set(ID["msg"]) | set(ID["state"]) | \
+            set(ID["headings"])
+        called = set(re.findall(r'uiText\("(\w+)"\s*[,)]', JS))
+        self.assertGreaterEqual(len(called), 120)
+        self.assertLessEqual(called, known)
+        # Every msg/state key is reachable: literal uiText /
+        # state-label / badge-key reference, except voice-pill
+        # labels built as "voice"+State in syncVoicePill.
+        dynamic = {"voiceOff", "voiceListening", "voiceSpeaking",
+                   "voiceThinking"}
+        for section in ("msg", "state"):
+            for key in ID[section]:
+                if key in dynamic:
+                    continue
+                self.assertGreaterEqual(
+                    JS.count(f'"{key}"'), 1, (section, key))
+        self.assertIn('"voice"+stateName', JS)
+
+    def test_toast_literal_ceiling_only_shrinks(self):
+        literal = len(re.findall(r'\btoast\("', JS))
+        via_dict = len(re.findall(r'\btoast\(uiText\(', JS))
+        self.assertGreaterEqual(via_dict, 50)
+        # 83 at this lane; remaining literals are voice/browser/
+        # MCP/egress/skills specifics and server-text suffixes.
+        self.assertLessEqual(literal, 83)
+
+
+CHROME_IDS = {"skip-link", "hdr-state", "about-open",
+              "drawer-open", "about-title", "about-close",
+              "wizard-progress", "welcome-title",
+              "wizard-2-title", "wizard-3-title",
+              "settings-title", "proof-title", "proof-hint",
+              "proof-expand", "proof-loading-text",
+              "app-footer-text", "sidebar-toggle",
+              "sidebar-toggle-text", "nav-more"}
+# Status paragraphs re-rendered by applyStateLabels / uiText
+# dynamic owners in mothership-app.js.
+STATE_IDS = {"demo-badge", "demo-detail", "wizard-1-copy",
+             "wizard-2-hint", "wizard-3-hint", "wizard-connect",
+             "wizard-connect-state", "decision-expiry",
+             "decision-mode", "chat-mode-badge", "chat-hint",
+             "voice-pill", "voice-pill-text", "fleet-label",
+             "ide-title", "ide-hint", "editor-state",
+             "artifacts-badge", "artifacts-hint", "roles-badge",
+             "live-state", "run-state", "settings-mode",
+             "connect-state", "persona-state", "connectors-hint",
+             "mcp-mode", "egress-mode", "egress-status",
+             "skills-mode", "channels-hint", "raw-config-hint",
+             "memory-hint"}
+
+
+class StaticCoverageCount(unittest.TestCase):
+    def test_static_shell_coverage_floor(self):
+        src = re.sub(r"<style.*?</style>", "", HTML, flags=re.S)
+        src = re.sub(r"<script.*?</script>", "", src, flags=re.S)
+        src = re.sub(r"<!--.*?-->", "", src, flags=re.S)
+        rows = []
+
+        class P(HTMLParser):
+            def __init__(self):
+                super().__init__(convert_charrefs=True)
+                self.stack = []
+
+            def handle_starttag(self, tag, attrs):
+                d = dict(attrs)
+                el = {"tag": tag, "attrs": d,
+                      "parent": self.stack[-1] if self.stack
+                      else None}
+                if tag not in ("br", "input", "img", "link",
+                               "meta", "source", "hr"):
+                    self.stack.append(el)
+                for attr in ("placeholder", "aria-label", "title",
+                             "data-tip"):
+                    if d.get(attr, "").strip():
+                        rows.append((el, attr, d[attr].strip()))
+
+            def handle_endtag(self, tag):
+                for i in range(len(self.stack) - 1, -1, -1):
+                    if self.stack[i]["tag"] == tag:
+                        del self.stack[i:]
+                        break
+
+            def handle_data(self, data):
+                text = " ".join(data.split())
+                if text and self.stack:
+                    rows.append((self.stack[-1], "text", text))
+
+        P().feed(src)
+
+        def chain(el):
+            while el:
+                yield el
+                el = el["parent"]
+
+        def excluded(el, kind, text):
+            tags = [e["tag"] for e in chain(el)]
+            if any(t in ("script", "style", "code", "pre",
+                         "title", "svg", "noscript")
+                   for t in tags):
+                return True
+            if kind == "text" and "textarea" in tags:
+                return True
+            if el["tag"] == "option" and \
+                    "value" not in el["attrs"]:
+                return True
+            if text in ("NeuGI MotherShip", "MotherShip"):
+                return True
+            if re.fullmatch(r"v\d+\.\d+\.\d+", text):
+                return True
+            return not re.search(r"[A-Za-z]{2,}", text)
+
+        tag_attr = {"text": "data-i18n",
+                    "placeholder": "data-i18n-placeholder",
+                    "aria-label": "data-i18n-aria",
+                    "data-tip": "data-i18n-tip",
+                    "title": "data-i18n-title"}
+
+        def covered(el, kind):
+            if tag_attr[kind] in el["attrs"]:
+                return True
+            for e in chain(el):
+                if e["attrs"].get("id") in CHROME_IDS | STATE_IDS:
+                    return True
+                if e["attrs"].get("id") == "thumb":
+                    return True
+                if "surfaces" in e["attrs"].get(
+                        "class", "").split():
+                    return True
+                if "about-tagline" in e["attrs"].get(
+                        "class", "").split():
+                    return True
+                if "data-nav-label" in e["attrs"] or \
+                        "data-proof" in e["attrs"]:
+                    return True
+                if e["attrs"].get("id") == "view-welcome" and (
+                        "data-wizard" in el["attrs"] or
+                        "data-view-link" in el["attrs"]):
+                    return True
+            return False
+
+        candidates = [r for r in rows if not excluded(*r)]
+        hit = [r for r in candidates if covered(r[0], r[1])]
+        # Measured at this lane: 403/435 = 92.6% (before: tagged
+        # 17 + chrome/nav/proof/wizard 68 = 85/435 = 19.5%).
+        self.assertGreaterEqual(len(candidates), 430)
+        self.assertGreaterEqual(len(hit), 400)
+        self.assertGreaterEqual(len(hit) / len(candidates), 0.92)
+        # State/dynamic ids counted above must have a JS owner.
+        for sid in STATE_IDS:
+            self.assertIn(f'"#{sid}"', JS, sid)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -711,13 +711,16 @@ def _setting(args, key, default):
 def _model_provider_gate(args, live):
     """model_provider setting, wired as a safety gate.
 
-    The only live core brain today is SubQ Savant. If the user
-    saved Kilo keyless / Local model / Other API, a default live
-    run must refuse instead of silently sending their workspace
-    to Savant under a false privacy belief. Explicit choices win
-    and are labelled: --live, --routing-config, --mock-plan and
-    --dry-run are deliberate per-run acts. Returns an exit code
-    to stop with, or None to proceed."""
+    The only live core brain for CLI runs today is SubQ
+    Savant. Local model and Other API drive app chat (local
+    loopback / BYOK allowlist), not CLI fix/assist runs. If
+    the user saved Kilo keyless / Local model / Other API, a
+    default live CLI run must refuse instead of silently
+    sending their workspace to Savant under a false privacy
+    belief. Explicit choices win and are labelled: --live,
+    --routing-config, --mock-plan and --dry-run are deliberate
+    per-run acts. Returns an exit code to stop with, or None
+    to proceed."""
     value, error = _setting(args, "model_provider", "SubQ Savant")
     if error is not None:
         if live:
@@ -736,8 +739,12 @@ def _model_provider_gate(args, live):
             "offline run calls no model, so nothing was sent "
             "anywhere.")
         return None
+    where = ("that brain drives app chat only, not CLI "
+             "live runs" if value in ("Local model",
+                                      "Other API")
+             else "that brain is not wired yet")
     say(f"Sorry: settings model_provider is {value!r}, and "
-        "that brain is not wired yet. The only live core brain "
+        f"{where}. The only live core brain for CLI runs "
         "today is SubQ Savant, so MotherShip refused instead "
         "of silently sending your workspace to Savant. No "
         "model was called and nothing was changed.")

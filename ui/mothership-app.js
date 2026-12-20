@@ -19,19 +19,32 @@ const state = {settings:{language:"English",
   experimental_browser_control:false,
   experimental_memory_provenance:false,
   experimental_plan_annotation:false,
-  proactive_daemon:true,byok_base_url:"",byok_model:""},
+  proactive_daemon:true,byok_base_url:"",byok_model:"",
+  telegram_chat_allowlist:"",
+  local_model_enabled:false,
+  local_model_base_url:"http://127.0.0.1:11434/v1",
+  local_model_model:""},
   channels:{Telegram:false, WhatsApp:false, Slack:false},
   connectors:{}};
 /* Connected-mode state (declared early: card renders run before
    the connect code below). connectorServer/vaultKeys mirror the
    loopback API; in demo mode they stay empty and cards are demo. */
 let localConnected=false;
+/* Last connected version + whether connected/demo status
+   paragraphs were already rewritten once, so a language
+   switch can re-render them in the new language without
+   normalising the authored preview copy on first load. */
+let connectedVersion="";
+let stateLabelsApplied=false;
+let chatBadgeKey="chatBadgeDemo";
+let lastProjectView=null;
 let proofBadgeCount=0;
 /* Rail wording for the active language, set by applyLanguage
    (I18N is declared further down; setSidebar runs at load). */
 let navDict=null;
 let connectorServer={};
 let vaultKeys=[];
+let channelStatus=null;
 let toastTimer=null;
 function hideToast(){$("#toast").style.display="none";
   document.body.classList.remove("toast-open");}
@@ -74,8 +87,11 @@ function show(view){
     if(host){host.dataset.panel=meta.panel;
       host.dataset.ideMode=ideMode;}
     const title=$("#ide-title"),hint=$("#ide-hint");
-    if(title)title.textContent=meta.title;
-    if(hint)hint.textContent=meta.hint;
+    let ideText=meta;
+    try{const d=I18N[state.settings.language]||I18N.English;
+      if(d.ide&&d.ide[ideMode])ideText=d.ide[ideMode];}catch(e){}
+    if(title)title.textContent=ideText.title;
+    if(hint)hint.textContent=ideText.hint;
     $$("[data-ide-demo]").forEach(d=>{
       d.hidden=d.dataset.ideDemo!==ideMode;});}
   $$(".view").forEach(v=>v.classList.toggle(
@@ -333,6 +349,29 @@ const CONNECTORS=[
    "when Other API is chosen as the brain, setup is complete, "+
    "and the provider is on the approved list (allowlisted "+
    "hosts only)."},
+ {name:"telegram",label:"Telegram bot (your bot token)",
+  needsKey:true,vaultKey:"telegram_bot_token",scopes:["send"],
+  hosts:["api.telegram.org"],
+  setup:["Create a bot with @BotFather and paste its token once; it goes into the locked key store (vault) and is never shown again",
+   "Tick the send permission and tap Enable (a bot token can send, so there is no read-only grant)",
+   "Then tick Telegram under Chat channels and put your numeric chat id in the Telegram chat allowlist; empty allowlist means nobody can talk to it"],
+  help:"The one wired chat channel, starts OFF. Long-polling "+
+   "runs only while Telegram is ticked, the allowlist names "+
+   "your chat id, and this connector is enabled. Replies are "+
+   "text only; risky actions still need an approval card."},
+ {name:"local_model",
+  label:"Local model on this machine (optional key)",
+  needsKey:false,vaultKey:"local_model_api_key",
+  scopes:["read"],hosts:["127.0.0.1","localhost"],
+  setup:["No key is required: Ollama and LM Studio usually "+
+   "need none, and chat drives keyless without this connector",
+   "Only if your local server wants a key: paste it once "+
+   "into the locked key store (vault), tick read, tap Enable",
+   "The key is only ever sent to 127.0.0.1 or localhost "+
+   "on this machine"],
+  help:"Optional key for a model server on this machine "+
+   "only (loopback). Starts off; the local model itself is "+
+   "turned on in Settings below and needs no key by default."},
  {name:"media_generation",
   label:"Media generation (optional, not connected yet)",
   needsKey:false,placeholder:true,
@@ -387,9 +426,12 @@ function scopeOptIns(c,srv){
    `only)</label>`
   ).join("");}
 function channelCard(name){
-  /* Dead control: no transport, backend refuses saves,
-     so disabled in both states. */
-  return `<article class="conn-row"><div class="conn-main"><h3>${esc(name)}
+  /* Telegram is the one wired channel (born OFF, allowlist
+     + vault/env token required); WhatsApp and Slack have no
+     transport, backend refuses saves, disabled in both
+     states and labelled as such. */
+  if(name!=="Telegram")
+    return `<article class="conn-row"><div class="conn-main"><h3>${esc(name)}
    <span class="badge">not built yet</span></h3>
    <p class="hint">Not built yet: MotherShip cannot send or
    receive ${esc(name)} messages yet (no transport), so this
@@ -397,8 +439,25 @@ function channelCard(name){
    <div class="conn-side"><button type="button" data-channel="${esc(name)}"
    aria-disabled="true"
    aria-label="${esc(name)} channel not available yet"
-   data-tip="Not wired yet: no chat transport exists">
+   data-tip="Not wired yet: no ${esc(name)} transport exists">
    Not available yet</button></div></article>`;
+  const on=!!state.channels.Telegram;
+  const st=localConnected&&channelStatus
+    ?channelStatus.telegram:null;
+  const status=st&&typeof st.label==="string"?st.label
+    :(on?"Enabled in this page; connect the local app for "+
+      "the real polling status."
+      :"OFF (starts disabled): enable, add your chat id to "+
+      "the allowlist, and store the bot token to poll.");
+  return `<article class="conn-row"><div class="conn-main"><h3>Telegram
+   <span class="badge ${on?"on":""}">${on?"enabled":"off"}</span>
+   ${st&&st.running?`<span class="badge on">polling</span>`:""}</h3>
+   <p class="hint">${esc(status)} Text replies only; risky
+   actions still need an approval card in this app.</p></div>
+   <div class="conn-side"><button type="button" data-channel="Telegram"
+   aria-label="${on?"Disable":"Enable"} Telegram channel"
+   data-tip="${on?"Stop Telegram polling":"Enable Telegram (allowlist + bot token still required)"}">
+   ${on?"Disable":"Enable"}</button></div></article>`;
 }
 function connectorCard(c){
   if(localConnected){
@@ -526,13 +585,10 @@ function renderCards(clearKeyFor){
 document.addEventListener("click", async e=>{
   const ch=e.target.closest("[data-channel]");
   if(ch){if(ch.getAttribute("aria-disabled")==="true"){
-      toast("Not built yet: MotherShip cannot chat through "+
-      "this channel yet (no transport), so this cannot be "+
-      "saved or connected.");return;}
+      toast(uiText("channelNotBuilt"));return;}
     const n=ch.dataset.channel;
     if(settingsSaveInFlight.has("channels_enabled")){
-      toast("Still saving the previous change; "+
-        "this one was not applied.");return;}
+      toast(uiText("stillSaving"));return;}
     settingsSaveInFlight.add("channels_enabled");
     const prevChannels=[...state.settings.channels_enabled];
     state.channels[n]=!state.channels[n];
@@ -542,9 +598,9 @@ document.addEventListener("click", async e=>{
     if(localConnected){
       const r=await persistSetting("channels_enabled");
       settingsSaveInFlight.delete("channels_enabled");
-      if(r==="saved")toast("Channel choice cleared. "+
-        n+" is not connected and no live channel was started "+
-        "(not built yet, cannot be saved).");
+      if(r==="saved"){toast(uiText(state.channels[n]
+        ?"channelEnabled":"channelDisabled",{name:n}));
+        refreshConnectedState().catch(()=>{});}
       else if(r==="failed"){
         // The card must not keep showing an unsaved value.
         state.settings.channels_enabled=prevChannels;
@@ -553,9 +609,9 @@ document.addEventListener("click", async e=>{
         renderCards();renderSettings();
         refreshConnectedState().catch(()=>{});}}
     else{settingsSaveInFlight.delete("channels_enabled");
-      toast("Preview: "+n+" was not "+
-      (state.channels[n]?"connected":"disconnected")+
-      ". Nothing changed outside this page.");}
+      toast(uiText("previewChannel",{name:n,
+        state:uiText(state.channels[n]?"connectedWord"
+          :"disconnectedWord")}));}
     return;}
   const vr=e.target.closest("[data-vault-revoke]");
   if(vr&&localConnected){
@@ -567,8 +623,8 @@ document.addEventListener("click", async e=>{
       if(!r||r.revoked!==true)
         throw new Error("the app did not confirm the key was removed");
       await refreshConnectedState();
-      toast(spec.label+" key removed from the locked key store (vault).");
-    }catch(err){toast("Key not removed: "+err.message);
+      toast(uiText("keyRemoved",{label:spec.label}));
+    }catch(err){toast(uiText("keyNotRemoved",{error:err.message}));
       renderCards();}
     return;}
   const cn=e.target.closest("[data-connector]");
@@ -592,8 +648,7 @@ document.addEventListener("click", async e=>{
           if(!r||r.enabled!==false)
             throw new Error("the app did not confirm turn-off");
           await refreshConnectedState();
-          toast(spec.label+" turned off on this machine. "+
-            "Any saved key stays in the locked store until you remove it.");
+          toast(uiText("connectorOff",{label:spec.label}));
         }else{
           if(spec.needsKey&&typed){
             const put=await api("/api/vault/put",
@@ -602,8 +657,7 @@ document.addEventListener("click", async e=>{
               throw new Error("the app did not confirm the key was stored");
           }else if(spec.needsKey&&!srv.key_stored&&
               !vaultKeys.includes(spec.vaultKey)){
-            toast("Paste a key first. Enable stores it locked "+
-              "away on this computer (encrypted vault) and never shows it.");
+            toast(uiText("pasteKeyFirst"));
             renderCards();
             const f=document.querySelector(
               "input[data-key-for='"+CSS.escape(n)+"']");
@@ -633,25 +687,21 @@ document.addEventListener("click", async e=>{
                "Savant call per approval on your key."
              : ". No live provider is called yet; this only "+
                "records your permission on this computer (live held)."));}
-      }catch(err){toast("Not changed: "+err.message);
+      }catch(err){toast(uiText("notChanged",{error:err.message}));
         renderCards();}
       return;}
     if(!state.connectors[n] && spec && spec.needsKey){
       const field=cn.closest(".card")
         .querySelector("input[data-key-for]");
       if(!field || !field.value.trim()){
-        toast("Preview: paste a key first, Enable does nothing "+
-          "without one, and no key is stored in this preview.");
+        toast(uiText("previewPasteKey"));
         if(field)field.focus();
         return;}
       field.value="";}
     state.connectors[n]=!state.connectors[n];
     renderCards(n);
-    toast(state.connectors[n]
-      ? "Preview: nothing was enabled and no key was stored. "+
-        "The key field was cleared."
-      : "Preview: turned off on this page only. No key was "+
-        "removed from any vault.");}
+    toast(uiText(state.connectors[n]
+      ?"previewNothingEnabled":"previewTurnedOff"));}
 });
 /* Settings: visual controls only. The non-English strings in
    I18N below are localization data for the language choice,
@@ -744,12 +794,855 @@ const I18N={
    theme:"Tema",logoMotion:"Animasi logo",
    manualToken:"Fallback token manual",connect:"Sambungkan",
    customConnector:"Lanjutan: tambah konektor sendiri (konektor kustom)",
-   egressDecisions:"Keputusan terakhir soal kontak situs (keputusan egress)"},
+   egressDecisions:"Keputusan terakhir soal kontak situs (keputusan egress)",
+   previewSetup:"Penyiapan pratinjau",
+   preview:"Pratinjau",
+   localToken:"Token lokal",
+   manualFallbackOnly:"Hanya cadangan manual",
+   wizardChannelsTitle:"Kanal obrolan",
+   wizardChannelsHint:"Telegram terhubung dan mulai MATI (daftar izin plus token bot wajib). WhatsApp dan Slack belum dibangun: kontrol mati, tidak bisa disimpan, tidak menyambungkan apa pun.",
+   chatTitle:"Obrolan",
+   exampleApprovalCard:"Contoh kartu persetujuan",
+   exampleApprovalHint:"Kamu tidak meminta ini, ini hanya contoh. Di aplikasi " +
+    "asli, kartu persetujuan hanya muncul untuk tindakan " +
+    "yang kamu minta, menunjukkan detail persisnya, " +
+    "bekerja sekali, lalu kedaluwarsa.",
+   exampleAction:"Tindakan: kirim email",
+   exampleTo:"Ke: team@example.com (detail contoh)",
+   exampleSubject:"Subjek: Ringkasan",
+   approveSample:"Setujui (contoh)",
+   denySample:"Tolak (contoh)",
+   approvalCards:"Kartu persetujuan",
+   decisionLiveHint:"Minta kartu persetujuan untuk sebuah tindakan. Kartu " +
+    "menunjukkan cakupan persisnya, bekerja sekali, dan " +
+    "kedaluwarsa dalam lima menit. Saat tersambung, " +
+    "menyetujui menjalankan tindakan yang ditahan itu " +
+    "sekali di mesin ini dan mencatat hasilnya; menolak " +
+    "tidak menjalankan apa pun. Di mode pratinjau kartu " +
+    "ini simulasi lokal dan tidak ada yang keluar dari " +
+    "halaman ini.",
+   actionLabel:"Tindakan",
+   detailLabel:"Detail",
+   scopeLabel:"Cakupan",
+   decisionActionPh:"mis. Kirim email",
+   decisionDetailPh:"mis. Ke team@example.com, Ringkasan",
+   decisionScopePh:"mis. email:send",
+   requestApprovalCard:"Minta kartu persetujuan",
+   requestApprovalCardTip:"Minta kartu persetujuan (sekali pakai, kedaluwarsa)",
+   discussTitle:"Diskusi dulu, lalu pilih yang dijalankan",
+   discussHint:"Diskusikan ide di sini; tidak ada yang berjalan " +
+    "selama kamu berdiskusi. Saat opsi muncul, Pilih ini " +
+    "hanya mencatat pilihanmu. Jalankan di latar (Gas) " +
+    "memulai opsi itu sebagai tugas latar, dengan aturan " +
+    "persetujuan yang sama seperti obrolan. Kemajuan dan " +
+    "laporan akhir kembali ke kartu ini dan ke obrolan.",
+   discussPlaceholder:"Topik brainstorm, mis. rencanakan minggu peluncuran " +
+    "saya",
+   discussionTopic:"Topik diskusi",
+   discuss:"Diskusi",
+   discussTip:"Diskusi (tidak menjalankan apa pun)",
+   conversation:"Percakapan",
+   suggestedMessages:"Pesan yang disarankan",
+   chatGreeting:"Halo. Tanya apa saja, saat saya menyebut fakta, saya " +
+    "tunjukkan baris persis sumbernya.",
+   sampleProofLine:"Baris contoh, memori ber-bukti belum hidup di " +
+    "pratinjau ini",
+   attachTextFiles:"Lampirkan berkas teks",
+   attachTip:"Lampirkan berkas teks (maks 5)",
+   attach:"Lampirkan",
+   attachHint:"Maks 5 berkas teks, dikirim sebagai data berpagar. " +
+    "Lampiran PDF/gambar belum terhubung: piksel mentah " +
+    "melewati penyamar teks, jadi tangkapan layar rahasia " +
+    "butuh transkrip plus penyamaran atau persetujuan " +
+    "eksplisit.",
+   composerPlaceholder:"Ketik pesan…",
+   messageLabel:"Pesan",
+   composerKeysHint:"Enter mengirim, Ctrl+Enter membangun dengan " +
+    "persetujuan, Shift+Enter menambah baris baru.",
+   voiceNote:"Catatan suara",
+   voiceNoteTip:"Catatan suara (ketuk untuk bicara)",
+   send:"Kirim",
+   typeMessageFirst:"Ketik pesan dulu",
+   stop:"Berhenti",
+   modelLabel:"Model",
+   modelTip:"Model dari kunci yang tersambung",
+   effortLabel:"Usaha",
+   effortTip:"Anggaran berpikir",
+   modeLabel:"Mode",
+   modeTip:"Enter diskusi, Ctrl+Enter bangun dengan persetujuan",
+   fleetTitle:"Armada: MotherShip, Drone, Wingman",
+   fleetMotherShipSeg:"kapten, otak Savant, satu pintu.",
+   fleetDroneSeg:"tugas latar, otomatis, sekali jalan, menyerahkan " +
+    "hasil lalu selesai.",
+   fleetWingmanSeg:"jalur tetap yang kamu buat, hanya bila kamu ingin " +
+    "tim.",
+   wingmanName:"Nama Wingman",
+   wingmanRolePh:"Peran (opsional)",
+   wingmanRole:"Peran Wingman",
+   wingmanPin:"Pin kunci Wingman",
+   captainKey:"Kunci kapten",
+   byokPin:"Pin BYOK",
+   createWingman:"Buat Wingman",
+   createWingmanTip:"Buat Wingman (jalur tetap)",
+   fleetPromptPh:"Tugas untuk Drone, atau pilih Wingman di bawah",
+   fleetPromptAria:"Tugas Drone atau Wingman",
+   runDrone:"Jalankan Drone",
+   runDroneTip:"Jalankan Drone (tugas latar sekali jalan)",
+   globalStop:"Berhenti global",
+   globalStopTip:"Berhenti global: hentikan jalur Drone dan Wingman",
+   resume:"Lanjutkan",
+   resumeTip:"Lanjutkan jalur armada",
+   alwaysAllowTitle:"Aturan selalu-izinkan",
+   alwaysAllowHint:"Aturan yang kamu berikan lewat \"Selalu izinkan\" di " +
+    "kartu persetujuan. Aturan itu menetap di mesin ini " +
+    "sampai kamu cabut di sini; tindakan yang tidak bisa " +
+    "dibatalkan, belanja, dan publik tidak pernah bisa " +
+    "selalu-diizinkan.",
+   alwaysAllowConnect:"Sambungkan aplikasi lokal untuk melihat dan mencabut " +
+    "aturan selalu-izinkan.",
+   refreshRules:"Muat ulang aturan",
+   approvalHistoryTitle:"Riwayat persetujuan",
+   approvalHistoryHint:"Semua kartu persetujuan di mesin ini, menunggu dan " +
+    "selesai, terbaru dulu. Sekali pakai: kartu yang " +
+    "selesai tidak pernah bisa menyetujui tindakan lain.",
+   approvalHistoryConnect:"Sambungkan aplikasi lokal untuk melihat riwayat " +
+    "persetujuan.",
+   refreshHistory:"Muat ulang riwayat",
+   ideFrameHint:"IDE Workspace berjalan di dalam MotherShip; obrolan, " +
+    "status, dan token tetap hidup.",
+   expand:"Perluas",
+   openFullPage:"Buka halaman penuh",
+   recorded:"Terekam",
+   ideFrameTitle:"IDE Workspace",
+   filesTitle:"Berkas",
+   previewNotConnected:"Pratinjau, tidak tersambung",
+   filesSampleHint:"Berkas contoh, hanya pratinjau: kartu ini sembunyi " +
+    "saat tersambung, saat berkas asli ada di IDE " +
+    "Workspace di atas. Ketuk berkas untuk membukanya di " +
+    "editor contoh.",
+   editorStateUnmodified:"berkas contoh, belum diubah",
+   demoPreview:"Pratinjau demo",
+   editorSampleHint:"Editor contoh, hanya pratinjau: kartu ini sembunyi " +
+    "saat tersambung. Usulkan perubahan menampilkan diff " +
+    "lokal. Tidak ada yang ditulis atau disimpan di mana " +
+    "pun.",
+   editorAria:"Editor",
+   proposeChange:"Usulkan perubahan",
+   proposeChangeTip:"Usulkan perubahan (persetujuan dulu)",
+   revert:"Kembalikan",
+   revertTip:"Kembalikan isi editor",
+   terminalTitle:"Terminal (lanjutan)",
+   terminalSampleHint:"Terminal contoh, hanya pratinjau: kartu ini sembunyi " +
+    "saat tersambung, dan perintah di sini tidak " +
+    "menjalankan apa pun. Untuk pengguna mahir; semua yang " +
+    "asli juga tersedia sebagai tombol di tempat lain.",
+   terminalOutput:"Keluaran terminal",
+   terminalCommand:"Perintah terminal",
+   runCommand:"Jalankan perintah",
+   run:"Jalankan",
+   artifactsTitle:"Artefak",
+   titleLabel:"Judul",
+   artifactPathLabel:"Jalur berkas di mesin ini",
+   registerArtifact:"Daftarkan artefak (pin hash)",
+   registerArtifactTip:"Daftarkan artefak (pin hash, terverifikasi byte demi " +
+    "byte)",
+   rolesTitle:"Peran dan papan tulis",
+   liveStateTitle:"Keadaan langsung",
+   demoRun:"Jalankan simulasi lokal",
+   demoRunTip:"Jalankan simulasi lokal (hanya contoh)",
+   recordedNotSteps:"Terekam, bukan langkah.",
+   proactiveTitle:"Daemon proaktif",
+   tickNow:"Tick sekarang",
+   tickNowTip:"Tick daemon proaktif sekarang",
+   refreshSurfaces:"Muat ulang permukaan",
+   goalsTitle:"Tujuan dan pelacakan",
+   goalsConnect:"Sambungkan aplikasi lokal: GoalStore asli, kemajuan " +
+    "dan penyelesaian butuh bukti persis kata.",
+   goalTitleLabel:"Judul tujuan",
+   evidenceSourceLabel:"Teks sumber bukti (kamu pin sendiri)",
+   verbatimQuoteLabel:"Kutipan persis dari sumber itu",
+   createGoal:"Buat tujuan dengan bukti",
+   createGoalTip:"Buat tujuan dengan bukti (bukti persis kata)",
+   ideasTitle:"Ide",
+   ideasConnect:"Sambungkan aplikasi lokal: IdeaStore asli. Menyimpan " +
+    "tidak menjalankan apa pun; bertindak/menolak adalah " +
+    "ketukanmu.",
+   ideaTitleLabel:"Judul ide",
+   summaryLabel:"Ringkasan",
+   saveIdea:"Simpan ide",
+   saveIdeaTip:"Simpan ide (tidak menjalankan apa pun)",
+   feedTitle:"Umpan",
+   feedPromptLabel:"Prompt umpan",
+   topicsLabel:"Topik (pisah koma)",
+   saveFeedPrompt:"Simpan prompt umpan (harian)",
+   unitTitleLabel:"Judul unit",
+   unitBodyLabel:"Isi unit",
+   verbatimQuoteUnitLabel:"Kutipan persis yang mendukung judul dan isi",
+   publishUnit:"Terbitkan unit dengan kutipan",
+   publishUnitTip:"Terbitkan unit dengan kutipan (sumber persis kata)",
+   blackboardTitle:"Papan tulis",
+   blackboardHint:"Memori bersama. Ketuk entri untuk melihat bukti " +
+    "persisnya.",
+   verbatimEvidenceTitle:"Bukti persis kata",
+   eventStreamTitle:"Aliran peristiwa",
+   eventHint:"Hanya peristiwa server asli (pengaturan, persetujuan " +
+    "konektor, nama vault, kartu persetujuan), berurutan. " +
+    "Tidak ada kemajuan simulasi di sini.",
+   recordedEvents:"Peristiwa server terekam",
+   newEvents:"↓ peristiwa baru",
+   previewSettings:"Pengaturan pratinjau",
+   manualTokenHint:"Biasanya kamu tidak pernah butuh ini. Ini cara " +
+    "cadangan menyambungkan halaman ini ke aplikasi di " +
+    "komputer ini dengan menempel kode (token lokal) " +
+    "manual.",
+   logoAuto:"Otomatis (ikuti sistem)",
+   logoOn:"Hidup (selalu beranimasi)",
+   logoOff:"Mati (logo statis)",
+   logoMotionHint:"Otomatis mengikuti pengaturan kurangi-gerakan " +
+    "sistemmu. Hidup selalu menganimasikan logo header, " +
+    "bahkan saat efek animasi sistem mati.",
+   memoryHintStatic:"Memori yang kamu simpan di sini dimunculkan lagi " +
+    "otomatis saat kamu mengobrol. Memori itu tinggal di " +
+    "sini, di luar kotak obrolan.",
+   memoryPlaceholder:"Simpan memori untuk diingat…",
+   memoryAria:"Memori untuk disimpan",
+   remember:"Ingat",
+   rememberTip:"Simpan memori untuk diingat",
+   memoryRecallTail:". Memori tersimpan dimunculkan lagi otomatis saat " +
+    "kamu mengobrol.",
+   editPersona:"Ubah persona",
+   nameLabel:"Nama",
+   vibeLabel:"Suasana",
+   toneLabel:"Nada",
+   languageLabel:"Bahasa",
+   personaLangPlaceholder:"en atau id",
+   savePersona:"Simpan persona",
+   savePersonaTip:"Simpan persona di mesin ini",
+   experimentalHint:"Semua ini mulai MATI. Menyalakan satu di atas " +
+    "mencatat pilihanmu, tetapi ia hanya benar-benar " +
+    "berjalan bila ada penyedia asli di belakangnya " +
+    "(keadaan efektifnya). Mematikan saklar " +
+    "menghentikannya seketika. Peringatan lengkap ada di " +
+    "docs/EXPERIMENTAL-FEATURES.md.",
+   experimentalPreview:"Buka MotherShip di komputer ini untuk melihat mana " +
+    "yang benar-benar bisa berjalan. Di pratinjau semua " +
+    "fitur eksperimental MATI dan tidak ada yang berjalan.",
+   demoConnectors:"Konektor demo",
+   customConnectorHint:"Tidak ada tombol bangun di sini dan tidak ada " +
+    "pembangun konektor baris perintah (tidak ada CLI " +
+    "connector builder) hari ini: konektormu sendiri " +
+    "dibangun hanya lewat API library. Buat drafnya, lolos " +
+    "cek keamanan (karantina), lolos tes latihan (mock " +
+    "test), lalu persetujuanmu. Setelah aktif di komputer " +
+    "ini, konektormu muncul di daftar di atas dan bisa " +
+    "dimatikan di sini.",
+   mcpRefresh:"Muat ulang daftar alat tambahan (server MCP)",
+   mcpHint:"Ini alat tambahan yang bisa dipakai MotherShip " +
+    "(server MCP). Yang bawaan tidak bisa diubah. Punyamu " +
+    "sendiri (kustom) bisa dites, dinyalakan atau " +
+    "dimatikan, atau dihapus di sini. Tes menjalankan " +
+    "perintah yang kamu pilih di komputer ini dan hanya " +
+    "mendaftar kemampuan alat itu; tes tidak memakai " +
+    "alatnya. Alat itu sendiri hanya berjalan saat kamu " +
+    "minta di obrolan (atau lewat jalur panggilan " +
+    "registry), setelah kamu menyetujui kartu persetujuan " +
+    "sekali pakai yang terikat ke alat dan permintaan " +
+    "persis itu (nama alat dan hash argumen), dan tanda " +
+    "terimanya masuk ke Bukti.",
+   mcpPreview:"Pratinjau: buka MotherShip di komputer ini untuk " +
+    "melihat alat tambahan bawaan dan punyamu sendiri " +
+    "(server MCP). Tidak ada yang didaftar, dites, atau " +
+    "disimpan di sini.",
+   mcpNameAria:"Nama alat tambahanmu (server MCP kustom)",
+   mcpTransportAria:"Cara alat tambahan tersambung (transport server MCP " +
+    "kustom)",
+   mcpTargetPlaceholder:"Program untuk dijalankan, atau alamat web (perintah " +
+    "untuk stdio, URL untuk http)",
+   mcpTargetAria:"Program untuk dijalankan atau alamat web alat " +
+    "tambahanmu (perintah atau URL server MCP kustom)",
+   mcpBearerPlaceholder:"Opsional, http saja: nama variabel environment yang memegang tokennya (tidak pernah tokennya sendiri)",
+   mcpBearerAria:"Opsional untuk http: nama variabel environment yang memegang token, tidak pernah tokennya sendiri (bearer_env)",
+   projectActive:"Proyek aktif",
+   projectSwitchTip:"Ganti proyek: berkas, editor, terminal, dan kartu persetujuan mengikuti proyek aktif",
+   projectNone:"Tidak ada proyek",
+   projectAdd:"Tambah proyek",
+   projectAddTip:"Tambah folder proyek",
+   projectRemoveAria:"Hapus proyek aktif dari pengalih",
+   projectRemoveTip:"Hapus proyek aktif (berkas tetap di disk)",
+   projectCloseAria:"Tutup tambah proyek",
+   closeTip:"Tutup",
+   projectHint:"Proyek adalah satu folder di mesin ini. Berkas, editor, dan terminal tetap terbatas di dalam folder proyek aktif; berganti proyek tidak pernah memulai ulang MotherShip dan proyek aktif diingat lintas muat ulang dan mulai ulang.",
+   projectFolderPath:"Jalur folder",
+   projectPathPlaceholder:"jalur/ke/aplikasiku",
+   projectPathAria:"Jalur folder proyek",
+   projectNameLabel:"Nama (opsional)",
+   projectNamePlaceholder:"Bawaannya nama folder",
+   projectNameAria:"Nama proyek",
+   projectAddAria:"Tambah folder proyek ini",
+   mcpAdd:"Tambah alat tambahanmu sendiri (server MCP kustom)",
+   egressRefresh:"Muat ulang aturan situs (kebijakan egress browser)",
+   egressRefreshTip:"Muat ulang aturan situs (aturan egress)",
+   egressHint:"Saat agen memakai browser, aturan ini memutuskan per " +
+    "situs (host) dan jenis tindakan (method): izinkan " +
+    "berarti boleh jalan tanpa bertanya padamu untuk situs " +
+    "dan tindakan itu, tolak berarti ditolak bahkan bila " +
+    "kamu akan menyetujui, dan bawaannya adalah bertanya " +
+    "padamu dulu. Saat kamu mengambil alih browser " +
+    "sendiri, itu dicatat, tidak pernah diblokir.",
+   egressDefaultLabel:"Bawaan saat agen ingin menghubungi situs",
+   egressDefaultAria:"Bawaan kontak situs (bawaan egress)",
+   egressAskOption:"tanya saya dulu (persetujuan)",
+   egressDenyOption:"tolak (deny)",
+   pageEgressTitle:"Periksa juga permintaan yang dibuat halaman itu " +
+    "sendiri (intersep egress halaman)",
+   pageEgressHint:"Eksperimental, mulai MATI. Saat hidup, aturan tolakmu " +
+    "dan penjaga alamat privat juga memblokir permintaan " +
+    "yang dibuat halaman web sendiri (berkas tambahan yang " +
+    "dimuatnya, panggilan data, kiriman formulir, " +
+    "pengalihan, panggilan worker latar: subresources, " +
+    "fetch, form posts, redirects, worker fetches) sebelum " +
+    "sampai ke jaringan. Bawaan di atas tidak diterapkan " +
+    "ke permintaan halaman itu (subresources). Batas " +
+    "jujurnya: lalu lintas WebSocket, service-worker, dan " +
+    "WebRTC tidak diintersep (egress), dan jawaban DNS " +
+    "tidak dipin ke alamat yang pertama dicek, jadi " +
+    "hostname yang belakangan menunjuk alamat privat " +
+    "(rebinding) dinilai dari namanya saja.",
+   egressEffectAria:"Apa yang dilakukan aturan (efek aturan)",
+   egressDenyRule:"tolak (deny)",
+   egressAllowRule:"izinkan (lewatkan)",
+   egressHostPlaceholder:"situs, mis. example.com atau *.example.com (pola " +
+    "host)",
+   egressHostAria:"Situs tempat aturan berlaku (pola host)",
+   egressGetLabel:"GET (hanya lihat)",
+   egressInteractLabel:"INTERACT (klik, ketik, kirim)",
+   egressAdd:"Tambah aturan situs (aturan egress)",
+   skillsRefresh:"Muat ulang rutinitas browser tersimpan (skill " +
+    "browser)",
+   skillsRefreshTip:"Muat ulang daftar rutinitas (daftar skill)",
+   skillsHint:"Skill adalah daftar langkah browser tersimpan, " +
+    "seperti resep yang bisa diulang MotherShip. Skill " +
+    "baru mulai mati (born disabled): menyalakannya " +
+    "mengunci sidik jari persis yang kamu setujui (hash " +
+    "descriptor), dan mengubah skill mematikannya lagi " +
+    "sampai kamu menyetujuinya ulang. Setiap langkah tetap " +
+    "lewat pemeriksaan yang sama seperti tindakan agen " +
+    "langsung (ambil-alihmu, kartu persetujuan, dan aturan " +
+    "situs di atas), jadi skill tidak bisa melewatinya. " +
+    "Menjalankannya juga butuh kendali browser " +
+    "eksperimental HIDUP.",
+   skillsPreview:"Pratinjau: buka MotherShip di komputer ini untuk " +
+    "melihat rutinitas browser tersimpan (skill browser). " +
+    "Tidak ada yang didaftar, dijalankan, atau disimpan di " +
+    "sini.",
+   skillNamePlaceholder:"nama, mis. cek-pesanan",
+   skillNameAria:"Nama skill",
+   skillDescPlaceholder:"Apa yang dilakukan rutinitas ini",
+   skillDescAria:"Deskripsi skill",
+   skillHostsPlaceholder:"Situs yang boleh dipakai, pisah koma, kosong = tidak " +
+    "ada (host cakupan)",
+   skillHostsAria:"Situs yang boleh dipakai rutinitas ini (host cakupan " +
+    "skill)",
+   skillStepsAria:"Langkah skill sebagai JSON",
+   skillAdd:"Tambah rutinitas browser tersimpan (skill browser)",
+   skillAddTip:"Tambah skill browser (mulai mati)",
+   notBuiltYet:"Telegram mulai MATI; WhatsApp/Slack belum dibangun",
+   sensesHint:"Saat kamu mengirim gambar, model utama (Savant) " +
+    "membaca teks dan gambar sendiri, terukur 18 Des 2026. " +
+    "Bila tidak bisa, model cadangan gratis (Kilo, tanpa " +
+    "kunci) boleh masuk. Pergantian itu tidak pernah " +
+    "diam-diam dan tidak pernah ke model berbayar: " +
+    "hasilnya menyebut model yang benar-benar menjawab. " +
+    "Audio juga memakai model cadangan gratis, tanpa " +
+    "kunci. Model gratis mungkin melatih diri dari yang " +
+    "kamu kirim, jadi anggap gambar dan audio tanpa kunci " +
+    "tidak privat.",
+   secretsTitle:"Rahasia di gambar:",
+   secretsHint:"gambar dikirim sebagai gambar, jadi penyamar rahasia " +
+    "teks (redactor) tidak bisa membersihkannya. Bila " +
+    "tangkapan layar mungkin berisi rahasia, kirim " +
+    "transkrip tertulis dengan rahasia dibuang, atau " +
+    "setujui pengiriman gambarnya secara eksplisit, " +
+    "sebelum piksel apa pun keluar.",
+   costTitle:"Biaya dan berhenti:",
+   costHint:"cadangan gratis ini harus berbiaya 0; bila harga " +
+    "muncul, rantainya berhenti. Bila penyedia bilang " +
+    "pelan-pelan (HTTP 429), MotherShip berhenti dan tidak " +
+    "mencoba lagi atau beralih ke yang lain. Bila semua " +
+    "model gagal, ia bilang inderanya tidak tersedia, " +
+    "bukan memalsukan jawaban (fail closed).",
+   scopeTitle:"Cakupan:",
+   scopeHint:"ini soal memahami yang kamu kirim (teks, gambar, " +
+    "audio, bingkai video, berkas). Membuat media baru " +
+    "(gambar, suara, video) bukan bagian inti; itu hanya " +
+    "slot placeholder opsional (seam: hanya saklar " +
+    "pengaturan, tidak ada Enable, dan tidak ada kunci " +
+    "diminta atau disimpan), mulai MATI, belum hidup " +
+    "sampai penyedia asli tersambung, tidak pernah wajib, " +
+    "dan setiap langkah pembuatan, kirim, atau terbit " +
+    "bertanya persetujuanmu dulu, karena pembuatan " +
+    "menghabiskan uang. Masukan berkas dan PDF belum " +
+    "terverifikasi sampai diprobe; hanya satu model gratis " +
+    "(nano-omni) yang mengklaimnya.",
+   videoTitle:"Video:",
+   videoHint:"bingkai diambil di komputer ini (ffmpeg) dan tiap " +
+    "bingkai dilihat sebagai gambar dengan cap waktunya " +
+    "berlabel; model tidak menonton videonya secara " +
+    "native. Satu penyedia tambahan (NIM) adalah opt-in " +
+    "terpisah dengan kuncimu sendiri dan tidak pernah " +
+    "dimasuki setelah berhenti karena pelan-pelan (429).",
+   techDetails:"Detail teknis: rantai model persisnya",
+   visionChainTitle:"Rantai penglihatan:",
+   audioChainTitle:"Rantai audio:",
+   rawSettings:"Lanjutan: teks pengaturan mentah (tersembunyi secara " +
+    "bawaan)",
+   reviewHint:"Tinjauan: persetujuan menunggu, riwayat, dan " +
+    "serah-terima latar di satu tempat. Sambungkan " +
+    "aplikasi lokal untuk memuatnya.",
+   proofFrameTitle:"Permukaan bukti",
+   drawerHumanStatus:"Kamu yang mengemudikan halaman ini. Klik tangkapan " +
+    "layar untuk mengklik halaman, ketik di bawah untuk " +
+    "mengetik ke kolom fokus. Masukanmu tidak dicatat; " +
+    "agen dijeda sampai kamu melanjutkan.",
+   typeIntoPage:"Ketik ke halaman",
+   drawerHumanPlaceholder:"Tersembunyi saat mengetik; Enter mengirim",
+   sendToPage:"Kirim ke halaman",
+   enterKey:"Tombol Enter",
+   tabKey:"Tab",
+   backspaceKey:"Tombol Backspace",
+   backspace:"Backspace",
+   showLabel:"tampilkan",
+   dismissMessage:"Tutup pesan",
+   dismiss:"Tutup"},
+  /* Settings wired detail + choice display labels:
+     Indonesian here, English falls back to SETTINGS
+     (one English owner, stored values never change). */
+  wired:{
+   language:"Mengubah label di halaman ini saja (menu, judul dan " +
+    "label Pengaturan, langkah wizard, chip, permukaan " +
+    "utama obrolan dan pengaturan, pesan umum), seketika, " +
+    "tanpa muat ulang. Isi halaman Bukti/Editor di dalam " +
+    "iframe dan teks dari server tetap Bahasa Inggris. Ini " +
+    "tidak mengubah bahasa balasan, atau ke mana run " +
+    "langsung mengirim workspace-mu.",
+   model_provider:"Bawaannya SubQ Savant (membaca teks dan gambar " +
+    "sendiri). Pilihan ini bekerja sebagai saklar keamanan " +
+    "di CLI fix/assist: Kilo dan Lokal belum terhubung " +
+    "sebagai otak langsung. Other API menggerakkan obrolan " +
+    "dengan kuncimu sendiri (BYOK) bila penyiapan penyedia " +
+    "yang disetujui (konfigurasi allowlist) lengkap; kalau " +
+    "tidak, ia memblokir run langsung bawaan, bukan " +
+    "diam-diam mengirim workspace-mu ke Savant. Ini TIDAK " +
+    "menjaga kode tetap di mesin ini. --live menimpa.",
+   byok_base_url:"Bawaannya SubQ Savant. Dengan Other API sebagai otak, " +
+    "penyedia yang disetujui (host allowlist: OpenAI, xAI, " +
+    "DeepSeek, Gemini, Groq, OpenRouter, Mistral, atau " +
+    "Together) plus model, kuncimu di penyimpanan terkunci " +
+    "(kunci vault), dan izin belanja (scope) menggerakkan " +
+    "obrolan. Alamat ketikan di luar daftar yang disetujui " +
+    "(allowlist) tidak pernah menerima kunci, dan " +
+    "penyiapan yang tidak lengkap memblokir Savant, bukan " +
+    "diam-diam memakainya.",
+   byok_model:"Nama model yang dikirim ke penyediamu sendiri saat " +
+    "Other API menggerakkan obrolan; lihat alamat penyedia " +
+    "di atas (URL dasar BYOK).",
+   approval_mode:"Bekerja di CLI fix: tanya setiap kali berarti per " +
+    "ubahan; tanya untuk hal berisiko bertanya sekali " +
+    "untuk perubahan persisnya plus tes; hanya-baca " +
+    "berhenti sebelum menerapkan apa pun. --approve " +
+    "menimpa satu run. Mengirim, menghapus, belanja, dan " +
+    "menerbitkan selalu bertanya.",
+   channels_enabled:"Belum dibangun: MotherShip belum bisa mengobrol lewat " +
+    "kanal ini (tidak ada transport), jadi penyimpanan " +
+    "ditolak. Kotak dimatikan; ini tidak menyambungkan apa " +
+    "pun dan tidak memulai apa pun.",
+   web_search:"Bekerja: mengendalikan riset web bawaan; mati berarti " +
+    "tidak ada permintaan web keluar (tidak ada egress).",
+   voice_replies:"Bekerja tanpa kunci (SWARAI Duplex Nano System): " +
+    "balasan dibacakan suara browser atau sistemmu " +
+    "(speechSynthesis), yang merupakan jalur publik hari " +
+    "ini. Paket suara SWARAI Nano lokal belum " +
+    "didistribusikan dan tidak punya perintah unduh; suara " +
+    "lokal (TTS) hanya bekerja di tempat paket itu " +
+    "dipasang manual. Hanya saat kendali suara " +
+    "eksperimental HIDUP; kartu status menyebut suara yang " +
+    "akan bicara.",
+   voice_speaker:"Bekerja tanpa kunci, hanya paket suara lokal: pilihan " +
+    "ini dikirim sebagai pembicara ke suara SWARAI Nano " +
+    "lokal (TTS) hanya di tempat paket itu dipasang manual " +
+    "(belum didistribusikan dan tidak punya perintah " +
+    "unduh). Suara cadangan browser atau sistem, jalur " +
+    "publik hari ini, mengabaikan pilihan ini.",
+   experimental_computer_use:"Opt-in-mu dicatat di komputer ini. Tidak ada penyedia " +
+    "kendali komputer yang disertakan, jadi ia tetap " +
+    "benar-benar MATI; alasannya ada di kartu status di " +
+    "bawah.",
+   experimental_voice_control:"Bekerja tanpa kunci (SWARAI Duplex Nano System): " +
+    "mendengarkan adalah SWARAI ASR Nano lokal (berbasis " +
+    "Whisper tiny, MIT; satu-satunya unduhan suara, " +
+    "dipasang eksplisit: python -m " +
+    "mothership_app.voice_keyless " +
+    "download-swarai-asr-nano; model tidak ada di repo dan " +
+    "tidak pernah diunduh diam-diam). Balasan memakai " +
+    "suara browser atau sistemmu hari ini: paket suara " +
+    "SWARAI Nano lokal (TTS) belum didistribusikan dan " +
+    "tidak punya perintah unduh, jadi suara lokal hanya " +
+    "bekerja di tempat ia dipasang manual. " +
+    "Ketuk-untuk-bicara, satu sisi bergantian " +
+    "(half-duplex); akurasi Bahasa Indonesia terbatas. " +
+    "Transkrip dicek konteksnya oleh Savant sebelum " +
+    "perintah apa pun, dan tidak ada yang terkirim " +
+    "otomatis.",
+   experimental_screen_watch:"Opt-in-mu dicatat. Tidak ada penyedia tangkap layar " +
+    "yang disertakan, jadi ia tetap benar-benar MATI, " +
+    "dengan alasannya ditampilkan.",
+   experimental_browser_control:"Bekerja: laci Browser menggerakkan browser Chromium " +
+    "asli di komputer ini, di jendela yang tidak kamu " +
+    "lihat (headless, lewat CDP loopback; atau tempel " +
+    "dengan NEUGI_BROWSER_CDP_URL): navigasi, klik, ketik, " +
+    "tangkapan layar, ambil alih. Tindakan di situs luar " +
+    "bertanya persetujuanmu.",
+   experimental_memory_provenance:"Bekerja: memori baru mencatat sumber, versi, masa " +
+    "berlaku, dan relasinya saat disimpan, jadi kartu " +
+    "Memori bisa menjelaskan asal sebuah fakta " +
+    "(provenance). Mati tidak menyimpan apa-apa lagi.",
+   experimental_plan_annotation:"Bekerja: kartu persetujuan yang membawa rencana " +
+    "membekukan baris dan sidik jarinya (hash) jadi kamu " +
+    "bisa berkomentar baris demi baris sebelum menyetujui. " +
+    "Mati tidak menyimpan rencana di kartu.",
+   proactive_daemon:"Bekerja: aplikasi di komputer ini berkala memeriksa " +
+    "hal yang layak dimunculkan (perubahan heartbeat, " +
+    "jadwal, sinyal tujuan, digest), hanya saat ada yang " +
+    "berubah dan dalam batas anti-spam. Ia tidak mengirim " +
+    "apa pun ke mana pun sendiri. Statusnya ada di " +
+    "tampilan Peran.",
+   media_generation:"Bekerja hanya sebagai saklar keamanan opt-in; " +
+    "pembuatan belum dibangun. Saklarnya saja tidak " +
+    "mengaktifkan apa pun dan tidak melakukan panggilan; " +
+    "konektornya slot placeholder kosong (seam: tidak ada " +
+    "Enable, tidak ada kunci disimpan) sampai penyedia " +
+    "asli tersambung, dan tiap pembuatan tetap butuh " +
+    "persetujuanmu (izin belanja).",
+   local_model_enabled:"Mati secara bawaan. Menyala berarti obrolan aplikasi bisa digerakkan model di mesin ini sendiri saat Otak dipilih Model lokal; mati berarti tidak ada yang dihubungi, loopback pun tidak, dan Model lokal tetap dummy berlabel.",
+   local_model_base_url:"Alamat server model lokal di mesin ini saja (loopback: 127.0.0.1, localhost, atau ::1). Alamat publik, LAN, dan bentuk terkode ditolak saat simpan dan saat panggil; pengalihan ditolak dan proxy environment diabaikan.",
+   local_model_model:"Nama model persis seperti daftar model server lokalmu. Kosong berarti Model lokal belum siap dan obrolan tetap dummy berlabel, tidak pernah jatuh diam-diam ke Savant.",
+   telegram_chat_allowlist:"Terhubung: pesan Telegram dari ID chat yang tidak ada di daftar ini ditolak tanpa balasan dan teksnya tidak disimpan. Kosong berarti tidak ada yang boleh, jadi polling tidak pernah mulai; maks 20 ID numerik."},
+  choices:{
+   "Kilo keyless (no key)":"Kilo tanpa kunci (no key)",
+   "Local model":"Model lokal",
+   "Other API":"API lain (Other API)",
+   "Ask me every time":"Tanya saya setiap kali",
+   "Ask for risky things":"Tanya untuk hal berisiko",
+   "Read-only without asking":"Hanya-baca tanpa bertanya",
+   "Synthetic voice 1 (female)":"Suara sintetik 1 (perempuan)",
+   "Synthetic voice 2 (female)":"Suara sintetik 2 (perempuan)",
+   "Synthetic voice 3 (female)":"Suara sintetik 3 (perempuan)",
+   "Synthetic voice 4 (male)":"Suara sintetik 4 (laki-laki)",
+   "Synthetic voice 5 (male)":"Suara sintetik 5 (laki-laki)",
+   "Synthetic voice 6 (male)":"Suara sintetik 6 (laki-laki)"},
+  /* Dynamic common messages / IDE shell / connected-
+     demo status text, same one I18N owner. */
+  msg:{
+   savedMachine:"Tersimpan di mesin ini.",
+   notSaved:"Tidak tersimpan: {error}",
+   stillSaving:"Masih menyimpan perubahan sebelumnya; yang ini tidak " +
+    "diterapkan.",
+   previewNotSaved:"Pratinjau: tidak tersimpan, pengaturan reset saat " +
+    "muat ulang. Sambungkan aplikasi lokal agar menetap.",
+   safetyGateSaved:"Gerbang keamanan tersimpan: run langsung bawaan " +
+    "diblokir, bukan diam-diam mengirim workspace ke " +
+    "Savant; kode tidak tinggal di mesin ini; --live " +
+    "menimpa.",
+   notConnectedYet:"Belum tersambung. Jalankan MotherShip dari " +
+    "shortcut-nya, atau pakai fallback token manual di " +
+    "Pengaturan.",
+   connectedToast:"Tersambung. Pengaturan, penyimpanan kunci terkunci, izinmu, obrolan, permukaan, dan pembantu latar asli di komputer ini; kanal Telegram mulai MATI dan fitur eksperimental mulai MATI.",
+   localProbeTitle:"Periksa model lokal",
+   localProbeHint:"Menanyakan daftar model ke server lokal di mesin ini (loopback saja). Butuh opt-in di atas menyala; saat mati, tidak ada yang dihubungi.",
+   projectFolderMissing:" (folder hilang)",
+   projectActiveName:"Proyek aktif: {name}",
+   projectActiveNone:"Proyek aktif: tidak ada",
+   projectSwitchTipName:"Ganti proyek: berkas, editor, terminal, dan kartu persetujuan mengikuti {name} ({path})",
+   projectAddTipEmpty:"Tambah folder proyek untuk membuka berkas, editor, dan terminal",
+   projectError:"Proyek: {error}",
+   projectSwitched:"Proyek: {name}. Berkas, editor, dan terminal sekarang mengikutinya.",
+   projectSwitchFailed:"Ganti proyek gagal: {error}",
+   projectAdded:"Proyek ditambah. Ganti ke proyek itu di pengalih proyek header kapan pun; proyek aktif diingat lintas mulai ulang.",
+   projectAddFailed:"Tambah proyek gagal: {error}",
+   projectRemoved:"Proyek dihapus dari pengalih; berkas di disk tidak disentuh.",
+   projectRemoveFailed:"Hapus gagal: {error}",
+   projectRemoveConfirm:"Hapus proyek \"{name}\" dari pengalih? Berkas di disk tetap tidak disentuh.",
+   connectFailed:"Sambungan gagal: {error}",
+   connectCodeRefused:"Kode sambungan ditolak: {error}",
+   notChanged:"Tidak berubah: {error}",
+   keyNotRemoved:"Kunci tidak terhapus: {error}",
+   channelNotBuilt:"Belum dibangun: MotherShip belum bisa mengobrol lewat " +
+    "kanal ini (tidak ada transport), jadi ini tidak bisa " +
+    "disimpan atau disambungkan.",
+   channelEnabled:"{name} dinyalakan. Polling hanya mulai dengan token bot (vault atau environment) dan daftar izin chat tidak kosong; cek status di kartu.",
+   channelDisabled:"{name} dimatikan. Polling berhenti; tidak ada yang tersambung.",
+   previewChannel:"Pratinjau: {name} tidak {state}. Tidak ada yang " +
+    "berubah di luar halaman ini.",
+   connectedWord:"tersambung",
+   disconnectedWord:"terputus",
+   keyRemoved:"Kunci {label} dihapus dari penyimpanan kunci terkunci " +
+    "(vault).",
+   connectorOff:"{label} dimatikan di mesin ini. Kunci tersimpan apa " +
+    "pun tetap di penyimpanan terkunci sampai kamu " +
+    "menghapusnya.",
+   pasteKeyFirst:"Tempel kunci dulu. Enable menyimpannya terkunci di " +
+    "komputer ini (vault terenkripsi) dan tidak pernah " +
+    "menampilkannya.",
+   previewPasteKey:"Pratinjau: tempel kunci dulu, Enable tidak melakukan " +
+    "apa pun tanpanya, dan tidak ada kunci disimpan di " +
+    "pratinjau ini.",
+   previewNothingEnabled:"Pratinjau: tidak ada yang diaktifkan dan tidak ada " +
+    "kunci disimpan. Kolom kunci dibersihkan.",
+   previewTurnedOff:"Pratinjau: dimatikan hanya di halaman ini. Tidak ada " +
+    "kunci dihapus dari vault mana pun.",
+   cardNotResolved:"Kartu tidak terselesaikan: {error}",
+   cardNotCreated:"Kartu tidak dibuat: {error}",
+   fillApprovalFirst:"Isi tindakan, detail, dan cakupan dulu, kartu " +
+    "menunjukkan persis yang akan disetujui.",
+   approvalCardCreated:"Kartu persetujuan dibuat di mesin ini: {action} " +
+    "(cakupan {scope}). Ia bekerja sekali.",
+   sampleCardCreated:"Kartu simulasi contoh dibuat lokal. Sambungkan " +
+    "aplikasi lokal untuk kartu sekali pakai asli.",
+   rulesRefreshed:"Aturan dimuat ulang.",
+   rulesNotLoaded:"Aturan tidak termuat: {error}",
+   historyRefreshed:"Riwayat dimuat ulang.",
+   historyNotLoaded:"Riwayat tidak termuat: {error}",
+   previewLoadRules:"Pratinjau: sambungkan aplikasi lokal untuk memuat " +
+    "aturan selalu-izinkan.",
+   previewLoadHistory:"Pratinjau: sambungkan aplikasi lokal untuk memuat " +
+    "riwayat persetujuan.",
+   noAlwaysAllow:"Tidak ada aturan selalu-izinkan. Setiap kartu " +
+    "persetujuan bertanya padamu, setiap kali.",
+   noApprovalCards:"Belum ada kartu persetujuan. Tindakan berisiko akan " +
+    "bertanya di sini dulu.",
+   ruleRevoked:"Aturan selalu-izinkan dicabut. Tindakan itu bertanya " +
+    "lagi.",
+   ruleNotRevoked:"Aturan tidak tercabut: {error}",
+   notReconciled:"Tidak terekonsiliasi: {error}",
+   personaPreview:"Pratinjau: buka MotherShip di komputer ini untuk " +
+    "menyimpan persona.",
+   personaFillFirst:"Isi setidaknya satu kolom persona dulu.",
+   personaSaved:"Persona tersimpan.",
+   personaSavedState:"Persona tersimpan di mesin ini; obrolan memakainya di " +
+    "pesan berikutnya.",
+   personaNotSaved:"Persona tidak tersimpan: {error}",
+   personaLoaded:"Persona dimuat dari mesin ini. Simpan menulisnya " +
+    "kembali; obrolan memakainya di pesan berikutnya.",
+   personaStateInitial:"Buka MotherShip di komputer ini untuk memuat dan " +
+    "menyimpan persona ini di sini.",
+   memoryPreview:"Pratinjau: buka MotherShip di komputer ini untuk " +
+    "menyimpan memori.",
+   memorySaved:"Memori tersimpan untuk diingat.",
+   memorySavedHint:"Memori tersimpan ({id}), {count} tersimpan. Persona:",
+   discussPreview:"Pratinjau: sambungkan aplikasi lokal untuk diskusi " +
+    "asli; tidak ada yang dijalankan.",
+   discussFailed:"Diskusi gagal: {error}",
+   fleetPreview:"Pratinjau: sambungkan aplikasi lokal untuk memakai " +
+    "armada; tidak ada yang berjalan.",
+   fleetRefused:"Armada menolak: {error}",
+   fleetTypeFirst:"Ketik tugasnya di prompt armada dulu.",
+   fleetLabelPreview:"Nol Wingman secara bawaan. Buat jalur tetap hanya " +
+    "bila kamu ingin tim; Drone adalah tugas sekali jalan. " +
+    "Jalur menjalankan satu giliran laporan terbatas " +
+    "dengan kunci kapten atau pin BYOK, menyerahkan hasil " +
+    "ke sini, dan tidak bisa menyetujui tindakan " +
+    "berisikonya sendiri atau mengubah berkas/menjalankan " +
+    "shell. Sambungkan aplikasi lokal untuk memakai " +
+    "armada.",
+   attachMax:"Lampiran ditolak: maks 5 berkas per pesan.",
+   surfacesRefreshed:"Permukaan dimuat ulang.",
+   surfacesNotLoaded:"Permukaan tidak termuat: {error}",
+   previewLoadSurfaces:"Pratinjau: sambungkan aplikasi lokal untuk memuat " +
+    "permukaan asli.",
+   previewSaveSurface:"Pratinjau: sambungkan aplikasi lokal; tidak ada yang " +
+    "tersimpan.",
+   tickFailed:"Tick gagal: {error}",
+   previewTick:"Pratinjau: sambungkan aplikasi lokal untuk men-tick " +
+    "daemon.",
+   editorUnsaved:"perubahan contoh belum tersimpan",
+   editorNoChanges:"Tidak ada perubahan untuk diusulkan.",
+   editorDiffPreview:"Pratinjau: diff lokal ditampilkan di atas. Tidak ada " +
+    "yang ditulis, disimpan, atau dikirim untuk " +
+    "persetujuan.",
+   artifactsBadgePreview:"Pratinjau",
+   artifactsBadgeReal:"Registry asli",
+   artifactsHintPreview:"Artefak contoh sampai tersambung. Tersambung: " +
+    "registry pin-hash asli di mesin ini, terverifikasi " +
+    "byte demi byte.",
+   artifactsHintReal:"Ter-pin hash di mesin ini; terverifikasi berarti " +
+    "berkasnya masih cocok dengan pin-nya.",
+   mcpModePreview:"Pratinjau",
+   connectedThisMachine:"Tersambung · mesin ini",
+   egressPreviewStatus:"Pratinjau: buka MotherShip di komputer ini untuk " +
+    "melihat aturan situs ini (aturan egress). Tidak ada " +
+    "yang didaftar atau disimpan di sini.",
+   egressNoDecisionsPreview:"Tidak ada keputusan untuk ditampilkan di pratinjau.",
+   voiceOff:"Mati",
+   voiceListening:"Mendengarkan",
+   voiceSpeaking:"Bicara",
+   voiceThinking:"Berpikir",
+   voiceStateAria:"Keadaan suara: {state}",
+   decisionExpired:"Kedaluwarsa",
+   decisionExpiredAria:"Kartu contoh ini sudah kedaluwarsa",
+   decisionExpiresIn:"Kedaluwarsa dalam {time}",
+   decisionExpiresAria:"Kartu contoh ini kedaluwarsa dalam {minutes} menit " +
+    "{seconds} detik",
+   decisionApprovedPreview:"Pratinjau: disetujui sekali hanya di halaman ini. " +
+    "Tidak ada yang terkirim.",
+   decisionDeniedPreview:"Pratinjau: ditolak. Tidak ada yang terkirim.",
+   decisionExpiredPreview:"Pratinjau: kartu contoh ini kedaluwarsa. Tidak ada " +
+    "yang terkirim.",
+   reviewNotLoaded:"Tinjauan tidak termuat: {error}",
+   notConnectedPlain:"Tidak tersambung.",
+   notConnectedError:"Tidak tersambung: {error}",
+   notConnectedPreviewError:"Tidak tersambung, mode pratinjau. {error}",
+   tokenStaleState:"Tidak tersambung: server lokal restart dan token tab " +
+    "ini basi. Jalankan ulang MotherShip dari shortcut-nya " +
+    "untuk menyambung lagi.",
+   tokenStaleToast:"Token lokal basi setelah server restart; jalankan " +
+    "ulang MotherShip untuk menyambung lagi.",
+   reconnectingState:"Menyambung lagi dengan token lokal tersimpan tab ini…",
+   reconnectingBadge:"Menyambung lagi ke MotherShip lokal dengan token " +
+    "tersimpan tab ini…",
+   livePollingStopped:"Pemeriksaan langsung berhenti: token lokal ditolak " +
+    "(401). Sambungkan lagi di Pengaturan.",
+   livePollingInterrupted:"Pemeriksaan langsung terganggu ({error}); mencoba " +
+    "lagi dalam {seconds} detik. Keadaan terakhir yang " +
+    "diketahui tetap di layar, itu tidak langsung saat " +
+    "ini.",
+   liveStateFailed:"Tersambung untuk pengaturan, tetapi keadaan langsung " +
+    "gagal: {error}",
+   runStateConnected:"Run: {status}. {detail} Status peran hanya berubah " +
+    "dari peristiwa server asli di bawah.",
+   wizardConnectedState:"Tersambung, pengaturan, persetujuan, keadaan " +
+    "langsung, dan kartu persetujuan asli di mesin ini " +
+    "(terbukti loopback; live ditahan).",
+   wizardCheckToken:"Tidak tersambung, mode pratinjau. Periksa token dan " +
+    "coba lagi."},
+  ide:{
+   files:{title:"Berkas: workspace asli",
+    hint:"Berkas asli ada di IDE Workspace di bawah, di dalam " +
+     "aplikasi ini: folder terbatas, simpan, terminal, LSP. " +
+     "Token lokalmu terbawa hanya di sesi tab ini. " +
+     "Workspace terekam adalah permukaan berlabel terpisah, " +
+     "bukan editor asli."},
+   editor:{title:"Editor: workspace asli",
+    hint:"Editor asli adalah IDE Workspace di bawah, di dalam " +
+     "aplikasi ini: buka, ubah, dan simpan berkas teks asli " +
+     "di satu folder terbatas, dengan terminal dan LSP " +
+     "Python. Token lokalmu terbawa hanya di sesi tab ini."},
+   terminal:{title:"Terminal: workspace asli",
+    hint:"Terminal allowlist asli ada di IDE Workspace di " +
+     "bawah, di dalam aplikasi ini, di samping berkas dan " +
+     "editor asli. Menjalankan kode workspace di sana " +
+     "meminta persetujuan sekali pakai. Token lokalmu " +
+     "terbawa hanya di sesi tab ini."}},
+  state:{
+   wizConnected:"Tersambung ke MotherShip lokal v{version} di mesin " +
+    "ini. Memuat ulang tab ini menyambung lagi otomatis " +
+    "selama tokennya berlaku.",
+   wizReconnect:"Sambungkan lagi",
+   wizConnect:"Sambungkan",
+   demoBadgeConnected:"Tersambung lokal, hanya loopback. Pengaturan, vault, " +
+    "dan persetujuan asli di mesin ini.",
+   demoDetailConnected:"Asli di sini: pengaturan, vault, persetujuan konektor, keadaan langsung dan peristiwa, bukti papan tulis, dan kartu persetujuan sekali pakai (terbukti loopback, live ditahan). Obrolan, kontrol composer, persona, dan aturan selalu-izinkan juga terhubung. Berkas, editor, dan terminal asli ada di IDE Workspace (editor.html), terhubung dari tab Berkas, Editor, dan Terminal; workspace terekam hanya data terekam. Kanal Telegram terhubung, mulai MATI; WhatsApp/Slack belum dibangun. Laci browser dan suara tanpa kunci eksperimental, lahir MATI, terhubung saat kamu menyalakannya.",
+   settingsModeConnected:"Tersambung: pengaturan tersimpan di komputer ini. Kanal Telegram mulai MATI dan butuh daftar izin + token bot; WhatsApp/Slack belum dibangun. Kunci masuk penyimpanan kunci terkunci (vault terenkripsi) dan tidak pernah ditampilkan. Persetujuan bekerja di CLI fix; Otak adalah saklar keamanan; pembuatan media hanya saklar keamanan.",
+   connectorsHintConnected:"Tersambung: Enable menyimpan kunci di penyimpanan " +
+    "kunci terkunci di komputer ini (vault terenkripsi, " +
+    "tidak pernah ditampilkan, bisa dihapus kapan pun) dan " +
+    "mencatat izinmu (persetujuan konektor) di sini. " +
+    "Konektor yang penyedianya belum tersambung adalah " +
+    "slot placeholder (seam): tidak ada Enable, dan tidak " +
+    "ada kunci diminta atau disimpan.",
+   channelsHintConnected:"Telegram terhubung dan mulai MATI: nyalakan, simpan token bot (konektor telegram), dan masukkan ID chat numerikmu ke daftar izin. WhatsApp dan Slack belum dibangun dan tidak bisa disimpan.",
+   rawHintConnected:"Ini hanya mencerminkan keadaan halaman; pengaturan " +
+    "tersimpanmu ada di komputer ini, bukan di teks ini. " +
+    "Kamu tidak pernah perlu mengubah ini.",
+   wiz1Connected:"Tersambung ke MotherShip lokal: pengaturan, vault, " +
+    "dan persetujuan konektor asli di mesin ini. Transport " +
+    "obrolan terhubung (berlabel dummy sampai kunci " +
+    "SubQ-mu tersambung); berkas, editor, dan terminal " +
+    "asli ada di IDE Workspace (editor.html); artefak " +
+    "adalah registry asli.",
+   wiz2Connected:"Tersambung: tiap baris menunjukkan cakupan yang " +
+    "ditawarkan dan host penyedia sebelum Enable. Enable " +
+    "memberi hanya-baca secara bawaan, menyimpan kunci di " +
+    "vault terenkripsi, dan mencatat persetujuan; konektor " +
+    "host-placeholder hanya seam, tanpa Enable dan tanpa " +
+    "kunci disimpan.",
+   wiz3Connected:"Tersambung: cakupan yang diberikan di bawah berasal dari payload server. Telegram mulai MATI dan butuh daftar izin + token bot; WhatsApp/Slack belum dibangun.",
+   chatHintConnected:"Transport obrolan terhubung: refleks Snap, persona, " +
+    "dan ingatan memori berjalan di mesin ini; Savant " +
+    "menjawab dengan kunci SubQ-mu sendiri saat " +
+    "tersambung, kalau tidak balasan berlabel dummy dan " +
+    "tidak ada model berjalan.",
+   chatBadgeDummy:"Obrolan terhubung: dummy sampai kunci SubQ tersambung",
+   chatBadgeLive:"Obrolan langsung: Savant dengan kuncimu",
+   chatBadgeDrone:"Drone berjalan di latar",
+   connectStateConnected:"Tersambung ke NeuGI MotherShip v{version} di komputer ini. Pengaturan tersimpan di sini; kunci di penyimpanan terkunci (vault): {keys}. Keadaan langsung, peristiwa, papan tulis, dan kartu persetujuan diperbarui dari aplikasi di komputer ini; obrolan bekerja (berlabel dummy sampai kunci SubQ-mu tersambung); berkas, editor, dan terminal asli ada di IDE Workspace (editor.html); kanal Telegram mulai MATI, WhatsApp/Slack belum dibangun; browser dan suara tanpa kunci eksperimental dan mulai MATI.",
+   keysNone:"tidak ada",
+   wizDemo:"Tidak tersambung, mode pratinjau.",
+   demoBadgeDemo:"Pratinjau: tidak tersambung, tidak ada di sini yang " +
+    "disimpan, disambungkan, atau dikirim.",
+   demoDetailFile:"Dibuka sebagai berkas, halaman ini pratinjau " +
+    "berlabel.",
+   demoDetailServer:"Belum tersambung ke server lokal.",
+   demoDetailDemo:"Jalankan MotherShip dari shortcut-nya atau jalankan neugi-mothership desktop; ia menyambung otomatis. Tempel token manual di Pengaturan hanya cadangan. Tersambung, pengaturan, vault, persetujuan konektor, keadaan langsung dan peristiwa, bukti papan tulis, dan kartu persetujuan sekali pakai asli di mesin ini (hanya loopback). Obrolan terhubung setelah tersambung (berlabel dummy sampai kunci SubQ-mu tersambung); berkas, editor, dan terminal asli ada di IDE Workspace (editor.html); artefak adalah registry asli setelah tersambung; kanal Telegram mulai MATI, WhatsApp/Slack belum dibangun.",
+   settingsModeDemo:"Pengaturan pratinjau: perubahan tidak tersimpan dan kunci tidak disimpan. Jalankan MotherShip dari shortcut-nya, atau jalankan neugi-mothership desktop, untuk menyambung otomatis. Kanal Telegram mulai MATI setelah tersambung; WhatsApp/Slack belum dibangun.",
+   connectorsHintDemo:"Konektor pratinjau: tidak ada yang dinyalakan dan " +
+    "tidak ada kunci disimpan.",
+   channelsHintDemo:"Pratinjau: Telegram terhubung di aplikasi tersambung dan mulai MATI (daftar izin + token bot wajib). WhatsApp dan Slack belum dibangun.",
+   rawHintDemo:"Hanya pratinjau; ini bukan konfigurasi tersimpanmu. " +
+    "Kamu tidak pernah perlu mengubah ini.",
+   wiz1Demo:"Wizard ini pratinjau: dibuka sebagai berkas ia tidak " +
+    "menyambungkan apa pun. Untuk menyambung asli, " +
+    "jalankan MotherShip dari shortcut-nya atau jalankan " +
+    "neugi-mothership desktop; ia menyambung otomatis.",
+   wiz2Demo:"Pratinjau: cakupan dan host ditampilkan untuk " +
+    "ditinjau; tidak ada yang diaktifkan dan kunci yang " +
+    "diketik di sini tidak disimpan di mana pun di mode " +
+    "pratinjau.",
+   wiz3Demo:"Pratinjau: cakupan yang diberikan, tidak ada. Telegram mulai MATI setelah tersambung; WhatsApp/Slack belum dibangun; tidak ada kanal langsung yang disambungkan halaman ini.",
+   chatHintDemo:"Pratinjau: balasan di sini pratinjau lokal dan tidak " +
+    "ada yang terkirim. Sambungkan aplikasi lokal dan " +
+    "obrolan ini mengalir asli: berlabel dummy sampai " +
+    "kunci SubQ-mu tersambung.",
+   chatBadgeDemo:"Pratinjau",
+   decisionModeConnected:"Tersambung, sekali pakai, terbukti loopback; live " +
+    "ditahan",
+   decisionModeDemo:"Simulasi contoh, tidak tersambung",
+   rolesBadgeConnected:"Tersambung, peran dan papan tulis di bawah berasal " +
+    "dari server lokal (terbukti loopback; live ditahan)",
+   rolesBadgeDemo:"Pratinjau, peran dan papan tulis adalah data contoh; " +
+    "sambungkan aplikasi lokal untuk keadaan asli",
+   liveStateConnected:"Tersambung, memeriksa server lokal tiap 2 detik. " +
+    "Terbukti loopback; live ditahan: pengaturan, " +
+    "persetujuan, nama vault, peristiwa, dan kartu " +
+    "persetujuan asli di mesin ini; tidak ada penyedia, " +
+    "model, atau kanal langsung yang dipanggil.",
+   liveStateDemo:"Mode pratinjau, tidak ada keadaan server. Sambungkan " +
+    "di Pengaturan (atau wizard penyiapan) dan panel ini " +
+    "memeriksa server lokal untuk peristiwa asli: terbukti " +
+    "loopback, live ditahan.",
+   runStateDemo:"Run: diam (contoh). Tidak ada run berjalan; tombol " +
+    "simulasi di bawah lokal dan berlabel, tidak pernah " +
+    "run asli.",
+   eventStreamDemo:"Mode pratinjau, tidak ada peristiwa server. " +
+    "Sambungkan untuk mengalirkan peristiwa asli di sini."},
   notWired:"Belum terhubung, tidak bisa disimpan",
   labels:{language:"Bahasa",model_provider:"Otak (AI mana yang berpikir)",
    byok_base_url:"Alamat penyedia lain (URL dasar BYOK)",
    byok_model:"Nama model penyedia lain (model BYOK)",
+   local_model_enabled:"Model lokal di mesin ini (opt-in)",
+   local_model_base_url:"Alamat model lokal (loopback saja)",
+   local_model_model:"Nama model lokal",
    approval_mode:"Persetujuan",channels_enabled:"Kanal obrolan",
+   telegram_chat_allowlist:"Daftar izin chat Telegram",
    web_search:"Pencarian web",voice_replies:"Balasan suara",
    voice_speaker:"Suara pembicara",
    experimental_computer_use:"Eksperimental: kendali komputer",
@@ -764,8 +1657,12 @@ const I18N={
    model_provider:"Terhubung sebagai gerbang keamanan",
    byok_base_url:"Menggerakkan obrolan via Other API",
    byok_model:"Menggerakkan obrolan via Other API",
+   local_model_enabled:"Default MATI, opt-in",
+   local_model_base_url:"Menggerakkan obrolan via Local model",
+   local_model_model:"Menggerakkan obrolan via Local model",
    approval_mode:"Terhubung di CLI fix",
-   channels_enabled:"Belum terhubung, tidak bisa disimpan",
+   channels_enabled:"Telegram terhubung, mulai MATI; WhatsApp/Slack belum dibangun",
+   telegram_chat_allowlist:"Wajib: kosong berarti tidak ada yang boleh",
    web_search:"Terhubung, tanpa kunci",
    voice_replies:"Suara lokal tanpa kunci, gerbang eksperimental",
    voice_speaker:"Suara sintetik SWARAI Nano 1-6",
@@ -778,16 +1675,29 @@ const I18N={
    proactive_daemon:"Terhubung, loop tick lokal",
    media_generation:"Gerbang saja, pembuatan belum terhubung"},
   help:{language:"Bahasa menu dan label halaman ini; langsung "+
-    "berubah tanpa muat ulang. Detail teknis panjang di bawah "+
-    "tiap pengaturan tetap Bahasa Inggris.",
+    "berubah tanpa muat ulang. Detail teknis di bawah tiap "+
+    "pengaturan ikut berubah; isi iframe Bukti/Editor dan "+
+    "teks server tetap Bahasa Inggris.",
    model_provider:"Tempat proses berpikir terjadi.",
    byok_base_url:"URL dasar https penyedia Anda sendiri. "+
     "Kunci masuk vault konektor BYOK, tidak pernah di sini.",
    byok_model:"Nama model di penyedia BYOK Anda.",
+   local_model_enabled:"Default mati. Menyala berarti "+
+    "obrolan boleh memakai server model di komputer ini "+
+    "saja (Ollama, LM Studio) bila otak di atas Local model.",
+   local_model_base_url:"Alamat server model lokal di mesin "+
+    "ini saja: 127.0.0.1, localhost, atau ::1. Default "+
+    "Ollama; LM Studio biasanya http://127.0.0.1:1234/v1.",
+   local_model_model:"Nama model persis seperti daftar "+
+    "server lokal Anda. Tanpa kunci; kunci opsional masuk "+
+    "vault sebagai local_model_api_key.",
    approval_mode:"Mengirim, menghapus, belanja, menerbitkan "+
     "selalu bertanya.",
-   channels_enabled:"Ngobrol dengan MotherShip setelah "+
-    "transport ada.",
+   channels_enabled:"Ngobrol dengan MotherShip lewat Telegram. "+
+    "WhatsApp dan Slack belum dibangun.",
+   telegram_chat_allowlist:"ID chat Telegram numerik yang boleh "+
+    "ngobrol dengan MotherShip, pisah koma. Kosong berarti "+
+    "tidak ada yang boleh.",
    web_search:"Riset bawaan tanpa kunci. Tanpa kunci, tanpa biaya.",
    voice_replies:"Bacakan balasan obrolan dengan suara.",
    voice_speaker:"Suara sintetik mana yang membacakan balasan suara.",
@@ -928,7 +1838,679 @@ const I18N={
    theme:"Theme",logoMotion:"Logo animation",
    manualToken:"Manual token fallback",connect:"Connect",
    customConnector:"Advanced: add your own connector (custom connector)",
-   egressDecisions:"Recent decisions about website contact (egress decisions)"},
+   egressDecisions:"Recent decisions about website contact (egress decisions)",
+   previewSetup:"Preview setup",
+   preview:"Preview",
+   localToken:"Local token",
+   manualFallbackOnly:"Manual fallback only",
+   wizardChannelsTitle:"Chat channels",
+   wizardChannelsHint:"Telegram is wired and starts OFF (allowlist plus bot token required). WhatsApp and Slack are not built yet: controls disabled, cannot be saved, connects nothing.",
+   chatTitle:"Chat",
+   exampleApprovalCard:"Example approval card",
+   exampleApprovalHint:"You did not ask for this, it is only an example. In " +
+    "the live app, approval cards appear only for actions " +
+    "you requested, show the exact detail, work once, and " +
+    "expire.",
+   exampleAction:"Action: send email",
+   exampleTo:"To: team@example.com (sample detail)",
+   exampleSubject:"Subject: Summary",
+   approveSample:"Approve (sample)",
+   denySample:"Deny (sample)",
+   approvalCards:"Approval cards",
+   decisionLiveHint:"Request an approval card for an action. Cards show " +
+    "the exact scope, work once, and expire in five " +
+    "minutes. Connected, approving runs the exact held " +
+    "action once on this machine and records the outcome; " +
+    "rejecting runs nothing. In preview mode the card is a " +
+    "local simulation and nothing leaves this page.",
+   actionLabel:"Action",
+   detailLabel:"Detail",
+   scopeLabel:"Scope",
+   decisionActionPh:"e.g. Send email",
+   decisionDetailPh:"e.g. To team@example.com, Summary",
+   decisionScopePh:"e.g. email:send",
+   requestApprovalCard:"Request approval card",
+   requestApprovalCardTip:"Request approval card (single-use, expiring)",
+   discussTitle:"Discuss first, then choose what runs",
+   discussHint:"Chat through an idea here; nothing runs while you " +
+    "discuss. When options appear, Prefer this only " +
+    "records your choice. Run in background (Gas) starts " +
+    "that option as a background task, with the same " +
+    "approval rules as chat. Progress and the final report " +
+    "come back to this card and to chat.",
+   discussPlaceholder:"Brainstorm topic, e.g. plan my launch week",
+   discussionTopic:"Discussion topic",
+   discuss:"Discuss",
+   discussTip:"Discuss (executes nothing)",
+   conversation:"Conversation",
+   suggestedMessages:"Suggested messages",
+   chatGreeting:"Hello. Ask me anything, when I state a fact, I show " +
+    "the exact line it came from.",
+   sampleProofLine:"Sample line, proof-carrying memory is not live in " +
+    "this preview",
+   attachTextFiles:"Attach text files",
+   attachTip:"Attach text files (max 5)",
+   attach:"Attach",
+   attachHint:"Max 5 text files, sent as fenced data. PDF/image " +
+    "attach is not wired: raw pixels bypass the text " +
+    "redactor, so secret screenshots need transcript plus " +
+    "redaction or explicit approval.",
+   composerPlaceholder:"Type a message…",
+   messageLabel:"Message",
+   composerKeysHint:"Enter sends, Ctrl+Enter builds with approval, " +
+    "Shift+Enter adds a new line.",
+   voiceNote:"Voice note",
+   voiceNoteTip:"Voice note (tap to talk)",
+   send:"Send",
+   typeMessageFirst:"Type a message first",
+   stop:"Stop",
+   modelLabel:"Model",
+   modelTip:"Model from connected key",
+   effortLabel:"Effort",
+   effortTip:"Thinking budget",
+   modeLabel:"Mode",
+   modeTip:"Enter discuss, Ctrl+Enter build with approval",
+   fleetTitle:"Fleet: MotherShip, Drone, Wingman",
+   fleetMotherShipSeg:"captain, Savant brain, one door.",
+   fleetDroneSeg:"background task, automatic, one-shot, hands back and " +
+    "is gone.",
+   fleetWingmanSeg:"persistent lane you create, only if you want a team.",
+   wingmanName:"Wingman name",
+   wingmanRolePh:"Role (optional)",
+   wingmanRole:"Wingman role",
+   wingmanPin:"Wingman key pin",
+   captainKey:"Captain key",
+   byokPin:"BYOK pin",
+   createWingman:"Create Wingman",
+   createWingmanTip:"Create Wingman (persistent lane)",
+   fleetPromptPh:"Task for a Drone, or pick a Wingman below",
+   fleetPromptAria:"Drone or Wingman task",
+   runDrone:"Run Drone",
+   runDroneTip:"Run Drone (one-shot background task)",
+   globalStop:"Global stop",
+   globalStopTip:"Global stop: halt Drone and Wingman lanes",
+   resume:"Resume",
+   resumeTip:"Resume fleet lanes",
+   alwaysAllowTitle:"Always-allow rules",
+   alwaysAllowHint:"Rules you granted with \"Always allow\" on an approval " +
+    "card. They persist on this machine until you revoke " +
+    "them here; irreversible, spending, and public actions " +
+    "can never be always-allowed.",
+   alwaysAllowConnect:"Connect the local app to see and revoke always-allow " +
+    "rules.",
+   refreshRules:"Refresh rules",
+   approvalHistoryTitle:"Approval history",
+   approvalHistoryHint:"Every approval card on this machine, pending and " +
+    "resolved, newest first. Single-use: a resolved card " +
+    "can never approve a different action.",
+   approvalHistoryConnect:"Connect the local app to see approval history.",
+   refreshHistory:"Refresh history",
+   ideFrameHint:"Workspace IDE runs inside MotherShip; chat, status " +
+    "and token stay alive.",
+   expand:"Expand",
+   openFullPage:"Open full page",
+   recorded:"Recorded",
+   ideFrameTitle:"Workspace IDE",
+   filesTitle:"Files",
+   previewNotConnected:"Preview, not connected",
+   filesSampleHint:"Sample files, preview only: this card hides once " +
+    "connected, when real files live in the Workspace IDE " +
+    "above. Tap a file to open it in the sample editor.",
+   editorStateUnmodified:"sample file, unmodified",
+   demoPreview:"Demo preview",
+   editorSampleHint:"Sample editor, preview only: this card hides once " +
+    "connected. Propose change shows a local diff. Nothing " +
+    "is written or saved anywhere.",
+   editorAria:"Editor",
+   proposeChange:"Propose change",
+   proposeChangeTip:"Propose change (approval first)",
+   revert:"Revert",
+   revertTip:"Revert editor buffer",
+   terminalTitle:"Terminal (advanced)",
+   terminalSampleHint:"Sample terminal, preview only: this card hides once " +
+    "connected, and commands here run nothing. For power " +
+    "users; everything real is also available as buttons " +
+    "elsewhere.",
+   terminalOutput:"Terminal output",
+   terminalCommand:"Terminal command",
+   runCommand:"Run command",
+   run:"Run",
+   artifactsTitle:"Artifacts",
+   titleLabel:"Title",
+   artifactPathLabel:"File path on this machine",
+   registerArtifact:"Register artifact (hash-pin)",
+   registerArtifactTip:"Register artifact (hash-pin, verified byte-for-byte)",
+   rolesTitle:"Roles and blackboard",
+   liveStateTitle:"Live state",
+   demoRun:"Run local simulation",
+   demoRunTip:"Run local simulation (sample only)",
+   recordedNotSteps:"Recorded, not steps.",
+   proactiveTitle:"Proactive daemon",
+   tickNow:"Tick now",
+   tickNowTip:"Tick proactive daemon now",
+   refreshSurfaces:"Refresh surfaces",
+   goalsTitle:"Goals and tracking",
+   goalsConnect:"Connect the local app: real GoalStore, progress and " +
+    "completion need verbatim evidence.",
+   goalTitleLabel:"Goal title",
+   evidenceSourceLabel:"Evidence source text (pinned by you)",
+   verbatimQuoteLabel:"Verbatim quote from that source",
+   createGoal:"Create goal with proof",
+   createGoalTip:"Create goal with proof (verbatim evidence)",
+   ideasTitle:"Ideas",
+   ideasConnect:"Connect the local app: real IdeaStore. Saving " +
+    "executes nothing; act/dismiss is your tap.",
+   ideaTitleLabel:"Idea title",
+   summaryLabel:"Summary",
+   saveIdea:"Save idea",
+   saveIdeaTip:"Save idea (executes nothing)",
+   feedTitle:"Feed",
+   feedPromptLabel:"Feed prompt",
+   topicsLabel:"Topics (comma separated)",
+   saveFeedPrompt:"Save feed prompt (daily)",
+   unitTitleLabel:"Unit title",
+   unitBodyLabel:"Unit body",
+   verbatimQuoteUnitLabel:"Verbatim quote supporting title and body",
+   publishUnit:"Publish unit with citation",
+   publishUnitTip:"Publish unit with citation (verbatim source)",
+   blackboardTitle:"Blackboard",
+   blackboardHint:"Shared memory. Tap an entry to see its verbatim " +
+    "evidence.",
+   verbatimEvidenceTitle:"Verbatim evidence",
+   eventStreamTitle:"Event stream",
+   eventHint:"Real server events only (settings, connector consent, " +
+    "vault names, approval cards), in order. Nothing here " +
+    "is simulated progress.",
+   recordedEvents:"Recorded server events",
+   newEvents:"↓ new events",
+   previewSettings:"Preview settings",
+   manualTokenHint:"You normally never need this. It is a backup way to " +
+    "connect this page to the app on this computer by " +
+    "pasting a code (a local token) by hand.",
+   logoAuto:"Auto (follow system)",
+   logoOn:"On (always animate)",
+   logoOff:"Off (static logo)",
+   logoMotionHint:"Auto follows your system reduced-motion setting. On " +
+    "always animates the header logo, even when system " +
+    "animation effects are off.",
+   memoryHintStatic:"Memories you save here are brought back automatically " +
+    "when you chat. They live here, out of the chatbox.",
+   memoryPlaceholder:"Save a memory for recall…",
+   memoryAria:"Memory to save",
+   remember:"Remember",
+   rememberTip:"Save memory for recall",
+   memoryRecallTail:". Saved memories are brought back automatically when " +
+    "you chat.",
+   editPersona:"Edit persona",
+   nameLabel:"Name",
+   vibeLabel:"Vibe",
+   toneLabel:"Tone",
+   languageLabel:"Language",
+   personaLangPlaceholder:"en or id",
+   savePersona:"Save persona",
+   savePersonaTip:"Save persona on this machine",
+   experimentalHint:"These start switched OFF. Turning one on above " +
+    "records your choice, but it only actually runs when a " +
+    "real provider behind it exists (its effective state). " +
+    "Turning a switch off stops it immediately. Full " +
+    "warnings are in docs/EXPERIMENTAL-FEATURES.md.",
+   experimentalPreview:"Open MotherShip on this computer to see which of " +
+    "these can really run. In preview every experimental " +
+    "feature is OFF and nothing runs.",
+   demoConnectors:"Demo connectors",
+   customConnectorHint:"There is no build button here and no command-line " +
+    "builder for connectors (no CLI connector builder) " +
+    "today: your own connectors are built through the " +
+    "library API only. Draft it, pass a safety check " +
+    "(quarantine), pass a practice test (mock test), then " +
+    "your approval. Once active on this computer, your " +
+    "connector appears in the list above and can be turned " +
+    "off here.",
+   mcpRefresh:"Refresh extra tools list (MCP servers)",
+   mcpHint:"These are extra tools MotherShip can use (MCP " +
+    "servers). The built-in ones cannot be changed. Your " +
+    "own (custom) ones can be tested, switched on or off, " +
+    "or removed here. Test runs the command you chose on " +
+    "this computer and only lists what the tool can do; it " +
+    "does not use the tool. A tool itself runs only when " +
+    "you ask in chat (or through the registry call route), " +
+    "after you approve a one-time approval card tied to " +
+    "that exact tool and request (the tool name and " +
+    "argument hash), and the receipt lands in Proof.",
+   mcpPreview:"Preview: open MotherShip on this computer to see the " +
+    "built-in extra tools and your own (MCP servers). " +
+    "Nothing is listed, tested, or stored here.",
+   mcpNameAria:"Name for your extra tool (custom MCP server)",
+   mcpTransportAria:"How the extra tool connects (custom MCP server " +
+    "transport)",
+   mcpTargetPlaceholder:"Program to run, or web address (command for stdio, " +
+    "URL for http)",
+   mcpTargetAria:"Program to run or web address for your extra tool " +
+    "(custom MCP server command or URL)",
+   mcpBearerPlaceholder:"Optional, http only: name of the environment variable holding its token (never the token itself)",
+   mcpBearerAria:"Optional for http: name of the environment variable holding the token, never the token itself (bearer_env)",
+   projectActive:"Active project",
+   projectSwitchTip:"Switch project: files, editor, terminal and approval cards follow the active project",
+   projectNone:"No project",
+   projectAdd:"Add project",
+   projectAddTip:"Add project folder",
+   projectRemoveAria:"Remove active project from switcher",
+   projectRemoveTip:"Remove active project (files stay on disk)",
+   projectCloseAria:"Close add project",
+   closeTip:"Close",
+   projectHint:"A project is one folder on this machine. Files, editor and terminal stay confined inside the active project folder; switching never restarts MotherShip and the active project is remembered across reloads and restarts.",
+   projectFolderPath:"Folder path",
+   projectPathPlaceholder:"path/to/my-app",
+   projectPathAria:"Project folder path",
+   projectNameLabel:"Name (optional)",
+   projectNamePlaceholder:"Defaults to the folder name",
+   projectNameAria:"Project name",
+   projectAddAria:"Add this project folder",
+   mcpAdd:"Add your own extra tool (custom MCP server)",
+   egressRefresh:"Refresh website rules (browser egress policy)",
+   egressRefreshTip:"Refresh website rules (egress rules)",
+   egressHint:"When the agent uses the browser, these rules decide " +
+    "per website (host) and action type (method): allow " +
+    "means it may go ahead without asking you for that " +
+    "website and action, deny means it is refused even if " +
+    "you would approve, and the default is to ask you " +
+    "first. When you take over the browser yourself, that " +
+    "is recorded, never blocked.",
+   egressDefaultLabel:"Default when the agent wants to contact a website",
+   egressDefaultAria:"Default for website contact (egress default)",
+   egressAskOption:"ask me first (approval)",
+   egressDenyOption:"refuse (deny)",
+   pageEgressTitle:"Also check requests the page itself makes (page " +
+    "egress interception)",
+   pageEgressHint:"Experimental, starts switched OFF. When on, your deny " +
+    "rules and the private-address guard also block " +
+    "requests a web page makes on its own (extra files it " +
+    "loads, data calls, form posts, redirects, background " +
+    "worker calls: subresources, fetch, form posts, " +
+    "redirects, worker fetches) before they reach the " +
+    "network. The default above is not applied to those " +
+    "page requests (subresources). Honest limits: " +
+    "WebSocket, service-worker and WebRTC traffic is not " +
+    "intercepted (egress), and DNS answers are not pinned " +
+    "to the address first checked, so a hostname that " +
+    "later points to a private address (rebinding) is " +
+    "judged by its name only.",
+   egressEffectAria:"What the rule does (rule effect)",
+   egressDenyRule:"deny (refuse)",
+   egressAllowRule:"allow (let through)",
+   egressHostPlaceholder:"website, e.g. example.com or *.example.com (host " +
+    "pattern)",
+   egressHostAria:"Website the rule applies to (host pattern)",
+   egressGetLabel:"GET (just look)",
+   egressInteractLabel:"INTERACT (click, type, send)",
+   egressAdd:"Add website rule (egress rule)",
+   skillsRefresh:"Refresh saved browser routines (browser skills)",
+   skillsRefreshTip:"Refresh routine list (skill list)",
+   skillsHint:"A skill is a saved list of browser steps, like a " +
+    "recipe MotherShip can repeat. New skills start " +
+    "switched off (born disabled): switching one on locks " +
+    "in a fingerprint of exactly what you approved (the " +
+    "descriptor hash), and editing a skill switches it off " +
+    "again until you re-approve it. Every step still goes " +
+    "through the same checks as a direct agent action " +
+    "(your takeover, approval cards, and the website rules " +
+    "above), so a skill cannot bypass them. Running one " +
+    "also needs experimental browser control switched ON.",
+   skillsPreview:"Preview: open MotherShip on this computer to see " +
+    "saved browser routines (browser skills). Nothing is " +
+    "listed, run, or stored here.",
+   skillNamePlaceholder:"name, e.g. check-orders",
+   skillNameAria:"Skill name",
+   skillDescPlaceholder:"What this routine does",
+   skillDescAria:"Skill description",
+   skillHostsPlaceholder:"Websites it may use, comma separated, empty = none " +
+    "(scope hosts)",
+   skillHostsAria:"Websites this routine may use (skill scope hosts)",
+   skillStepsAria:"Skill steps as JSON",
+   skillAdd:"Add saved browser routine (browser skill)",
+   skillAddTip:"Add browser skill (starts switched off)",
+   notBuiltYet:"Telegram starts OFF; WhatsApp/Slack not built",
+   sensesHint:"When you send an image, the main model (Savant) reads " +
+    "text and images itself, measured 18 Dec 2026. If it " +
+    "cannot, a free backup model (Kilo, no key needed) may " +
+    "step in. That switch is never silent and never to a " +
+    "paid model: the result names the model that actually " +
+    "answered. Audio uses a free backup model too, with no " +
+    "key. Free models may train on what you send, so treat " +
+    "keyless image and audio as not private.",
+   secretsTitle:"Secrets in pictures:",
+   secretsHint:"images are sent as pictures, so the text secret-hider " +
+    "(redactor) cannot clean them. If a screenshot might " +
+    "contain a secret, send a written transcript with " +
+    "secrets removed, or approve sending the picture " +
+    "explicitly, before any pixels go out.",
+   costTitle:"Cost and stopping:",
+   costHint:"these free backups must cost 0; if a price appears, " +
+    "the chain stops. If a provider says slow down (HTTP " +
+    "429), MotherShip stops and does not retry or cascade " +
+    "to others. If every model fails, it says the sense is " +
+    "unavailable instead of faking an answer (fail " +
+    "closed).",
+   scopeTitle:"Scope:",
+   scopeHint:"this is about understanding what you send (text, " +
+    "image, audio, video frames, files). Making new media " +
+    "(images, speech, video) is not part of the core; it " +
+    "is only an optional placeholder slot (seam: a " +
+    "settings switch only, no Enable, and no key asked for " +
+    "or stored), starts OFF, is not live until a real " +
+    "provider is connected, is never required, and every " +
+    "generation, send, or publish step asks your approval " +
+    "first, because generation spends money. File and PDF " +
+    "input is unverified until probed; only one free model " +
+    "(nano-omni) claims it.",
+   videoTitle:"Video:",
+   videoHint:"frames are pulled out on this computer (ffmpeg) and " +
+    "each frame is looked at as an image with its " +
+    "timestamp labelled; the model does not watch the " +
+    "video natively. One extra provider (NIM) is a " +
+    "separate opt-in with your own key and is never " +
+    "entered after a slow-down (429) stop.",
+   techDetails:"Technical details: exact model chain",
+   visionChainTitle:"Vision chain:",
+   audioChainTitle:"Audio chain:",
+   rawSettings:"Advanced: raw settings text (hidden by default)",
+   reviewHint:"Review: pending approvals, history and background " +
+    "handoffs in one place. Connect the local app to load " +
+    "it.",
+   proofFrameTitle:"Proof surface",
+   drawerHumanStatus:"You are driving this page. Click the screenshot to " +
+    "click the page, type below to type into the focused " +
+    "field. Your input is not logged; the agent is paused " +
+    "until you resume.",
+   typeIntoPage:"Type into the page",
+   drawerHumanPlaceholder:"Hidden while typing; Enter sends",
+   sendToPage:"Send to page",
+   enterKey:"Enter key",
+   tabKey:"Tab",
+   backspaceKey:"Backspace key",
+   backspace:"Backspace",
+   showLabel:"show",
+   dismissMessage:"Dismiss message",
+   dismiss:"Dismiss"},
+  /* Settings wired detail + choice display labels:
+     Indonesian here, English falls back to SETTINGS
+     (one English owner, stored values never change). */
+  wired:{},
+  choices:{},
+  /* Dynamic common messages / IDE shell / connected-
+     demo status text, same one I18N owner. */
+  msg:{
+   savedMachine:"Saved on this machine.",
+   notSaved:"Not saved: {error}",
+   stillSaving:"Still saving the previous change; this one was not " +
+    "applied.",
+   previewNotSaved:"Preview: not saved, settings reset on reload. Connect " +
+    "the local app to persist.",
+   safetyGateSaved:"Safety gate saved: default live runs blocked instead " +
+    "of silently sending workspace to Savant; code does " +
+    "not stay on this machine; --live overrides.",
+   notConnectedYet:"Not connected yet. Launch MotherShip from its " +
+    "shortcut, or use the manual token fallback in " +
+    "Settings.",
+   connectedToast:"Connected. Settings, locked key store, your permissions, chat, surfaces, and the background helper are real on this computer; Telegram channel starts OFF and experimental features start OFF.",
+   localProbeTitle:"Check local model",
+   localProbeHint:"Asks the local server on this machine for its model list (loopback only). Needs the opt-in above on; while it is off, nothing is contacted.",
+   projectFolderMissing:" (folder missing)",
+   projectActiveName:"Active project: {name}",
+   projectActiveNone:"Active project: none",
+   projectSwitchTipName:"Switch project: files, editor, terminal and approval cards follow {name} ({path})",
+   projectAddTipEmpty:"Add a project folder to open files, editor and terminal",
+   projectError:"Projects: {error}",
+   projectSwitched:"Project: {name}. Files, editor and terminal now follow it.",
+   projectSwitchFailed:"Switch failed: {error}",
+   projectAdded:"Project added. Switch to it in the header project switcher any time; the active project is remembered across restarts.",
+   projectAddFailed:"Add project failed: {error}",
+   projectRemoved:"Project removed from the switcher; files on disk were not touched.",
+   projectRemoveFailed:"Remove failed: {error}",
+   projectRemoveConfirm:"Remove project \"{name}\" from the switcher? Files on disk stay untouched.",
+   connectFailed:"Connect failed: {error}",
+   connectCodeRefused:"Connect code refused: {error}",
+   notChanged:"Not changed: {error}",
+   keyNotRemoved:"Key not removed: {error}",
+   channelNotBuilt:"Not built yet: MotherShip cannot chat through this " +
+    "channel yet (no transport), so this cannot be saved " +
+    "or connected.",
+   channelEnabled:"{name} enabled. Polling starts only with a bot token (vault or environment) and a non-empty chat allowlist; check the status on the card.",
+   channelDisabled:"{name} disabled. Polling stops; nothing is connected.",
+   previewChannel:"Preview: {name} was not {state}. Nothing changed " +
+    "outside this page.",
+   connectedWord:"connected",
+   disconnectedWord:"disconnected",
+   keyRemoved:"{label} key removed from the locked key store " +
+    "(vault).",
+   connectorOff:"{label} turned off on this machine. Any saved key " +
+    "stays in the locked store until you remove it.",
+   pasteKeyFirst:"Paste a key first. Enable stores it locked away on " +
+    "this computer (encrypted vault) and never shows it.",
+   previewPasteKey:"Preview: paste a key first, Enable does nothing " +
+    "without one, and no key is stored in this preview.",
+   previewNothingEnabled:"Preview: nothing was enabled and no key was stored. " +
+    "The key field was cleared.",
+   previewTurnedOff:"Preview: turned off on this page only. No key was " +
+    "removed from any vault.",
+   cardNotResolved:"Card not resolved: {error}",
+   cardNotCreated:"Card not created: {error}",
+   fillApprovalFirst:"Fill action, detail, and scope first, the card shows " +
+    "exactly what would be approved.",
+   approvalCardCreated:"Approval card created on this machine: {action} " +
+    "(scope {scope}). It works once.",
+   sampleCardCreated:"Sample simulation card created locally. Connect the " +
+    "local app for a real single-use card.",
+   rulesRefreshed:"Rules refreshed.",
+   rulesNotLoaded:"Rules not loaded: {error}",
+   historyRefreshed:"History refreshed.",
+   historyNotLoaded:"History not loaded: {error}",
+   previewLoadRules:"Preview: connect the local app to load always-allow " +
+    "rules.",
+   previewLoadHistory:"Preview: connect the local app to load approval " +
+    "history.",
+   noAlwaysAllow:"No always-allow rules. Every approval card asks you, " +
+    "every time.",
+   noApprovalCards:"No approval cards yet. Risky actions will ask here " +
+    "first.",
+   ruleRevoked:"Always-allow rule revoked. That action asks again.",
+   ruleNotRevoked:"Rule not revoked: {error}",
+   notReconciled:"Not reconciled: {error}",
+   personaPreview:"Preview: open MotherShip on this computer to save the " +
+    "persona.",
+   personaFillFirst:"Fill at least one persona field first.",
+   personaSaved:"Persona saved.",
+   personaSavedState:"Persona saved on this machine; chat uses it next " +
+    "message.",
+   personaNotSaved:"Persona not saved: {error}",
+   personaLoaded:"Persona loaded from this machine. Save writes it " +
+    "back; chat uses it on the next message.",
+   personaStateInitial:"Open MotherShip on this computer to load and save " +
+    "this persona here.",
+   memoryPreview:"Preview: open MotherShip on this computer to save " +
+    "memories.",
+   memorySaved:"Memory saved for recall.",
+   memorySavedHint:"Memory saved ({id}), {count} stored. Persona:",
+   discussPreview:"Preview: connect the local app to discuss for real; " +
+    "nothing was executed.",
+   discussFailed:"Discuss failed: {error}",
+   fleetPreview:"Preview: connect the local app to use the fleet; " +
+    "nothing ran.",
+   fleetRefused:"Fleet refused: {error}",
+   fleetTypeFirst:"Type the task in the fleet prompt first.",
+   fleetLabelPreview:"Zero Wingmen by default. Create a persistent lane " +
+    "only if you want a team; a Drone is a one-shot task. " +
+    "Lanes run one capped report turn on the captain key " +
+    "or a BYOK pin, hand back here, and cannot approve " +
+    "their own risky actions or edit files/run shell. " +
+    "Connect the local app to use the fleet.",
+   attachMax:"Attach refused: max 5 files per message.",
+   surfacesRefreshed:"Surfaces refreshed.",
+   surfacesNotLoaded:"Surfaces not loaded: {error}",
+   previewLoadSurfaces:"Preview: connect the local app to load real surfaces.",
+   previewSaveSurface:"Preview: connect the local app; nothing was saved.",
+   tickFailed:"Tick failed: {error}",
+   previewTick:"Preview: connect the local app to tick the daemon.",
+   editorUnsaved:"unsaved sample changes",
+   editorNoChanges:"No changes to propose.",
+   editorDiffPreview:"Preview: local diff shown above. Nothing was written, " +
+    "saved, or sent for approval.",
+   artifactsBadgePreview:"Preview",
+   artifactsBadgeReal:"Real registry",
+   artifactsHintPreview:"Sample artifacts until connected. Connected: the real " +
+    "hash-pinned registry on this machine, verified " +
+    "byte-for-byte.",
+   artifactsHintReal:"Hash-pinned on this machine; verified means the file " +
+    "still matches its pin.",
+   mcpModePreview:"Preview",
+   connectedThisMachine:"Connected · this machine",
+   egressPreviewStatus:"Preview: open MotherShip on this computer to see " +
+    "these website rules (egress rules). Nothing is listed " +
+    "or stored here.",
+   egressNoDecisionsPreview:"No decisions to show in preview.",
+   voiceOff:"Off",
+   voiceListening:"Listening",
+   voiceSpeaking:"Speaking",
+   voiceThinking:"Thinking",
+   voiceStateAria:"Voice state: {state}",
+   decisionExpired:"Expired",
+   decisionExpiredAria:"This example card has expired",
+   decisionExpiresIn:"Expires in {time}",
+   decisionExpiresAria:"This example card expires in {minutes} minutes " +
+    "{seconds} seconds",
+   decisionApprovedPreview:"Preview: approved once on this page only. Nothing was " +
+    "sent.",
+   decisionDeniedPreview:"Preview: denied. Nothing was sent.",
+   decisionExpiredPreview:"Preview: this example card expired. Nothing was sent.",
+   reviewNotLoaded:"Review not loaded: {error}",
+   notConnectedPlain:"Not connected.",
+   notConnectedError:"Not connected: {error}",
+   notConnectedPreviewError:"Not connected, preview mode. {error}",
+   tokenStaleState:"Not connected: the local server restarted and this " +
+    "tab's token is stale. Relaunch MotherShip from its " +
+    "shortcut to reconnect.",
+   tokenStaleToast:"Local token stale after server restart; relaunch " +
+    "MotherShip to reconnect.",
+   reconnectingState:"Reconnecting with this tab's saved local token…",
+   reconnectingBadge:"Reconnecting to the local MotherShip with this tab's " +
+    "saved token…",
+   livePollingStopped:"Live polling stopped: the local token was refused " +
+    "(401). Reconnect in Settings.",
+   livePollingInterrupted:"Live polling interrupted ({error}); retrying in " +
+    "{seconds} seconds. Last known state stays on screen, " +
+    "it is not live right now.",
+   liveStateFailed:"Connected for settings, but live state failed: " +
+    "{error}",
+   runStateConnected:"Run: {status}. {detail} Role status changes only from " +
+    "real server events below.",
+   wizardConnectedState:"Connected, settings, consent, live state, and " +
+    "approval cards are real on this machine " +
+    "(loopback-proven; live held).",
+   wizardCheckToken:"Not connected, preview mode. Check the token and " +
+    "retry."},
+  ide:{
+   files:{title:"Files: real workspace",
+    hint:"Real files live in the Workspace IDE below, inside " +
+     "this app: confined folder, save, terminal, LSP. Your " +
+     "local token carries over in this tab session only. " +
+     "The recorded workspace is a separate labelled " +
+     "surface, not the real editor."},
+   editor:{title:"Editor: real workspace",
+    hint:"The real editor is the Workspace IDE below, inside " +
+     "this app: open, edit and save real text files in one " +
+     "confined folder, with terminal and Python LSP. Your " +
+     "local token carries over in this tab session only."},
+   terminal:{title:"Terminal: real workspace",
+    hint:"The real allowlisted terminal lives in the Workspace " +
+     "IDE below, inside this app, beside the real files and " +
+     "editor. Running workspace code there asks a " +
+     "single-use approval. Your local token carries over in " +
+     "this tab session only."}},
+  state:{
+   wizConnected:"Connected to the local MotherShip v{version} on this " +
+    "machine. Reloading this tab reconnects automatically " +
+    "while the token is valid.",
+   wizReconnect:"Reconnect",
+   wizConnect:"Connect",
+   demoBadgeConnected:"Connected locally, loopback only. Settings, vault, " +
+    "and consent are real on this machine.",
+   demoDetailConnected:"Real here: settings, vault, connector consent, live state and events, blackboard evidence, and single-use approval cards (loopback-proven, live held). Chat, composer controls, persona, and always-allow rules are wired too. Real files, editor and terminal live in the Workspace IDE (editor.html), linked from the Files, Editor and Terminal tabs; the recorded workspace is recorded data only. Telegram channel wired, starts OFF; WhatsApp/Slack not built. Browser drawer and keyless voice are experimental, born OFF, wired when you turn them on.",
+   settingsModeConnected:"Connected: settings save on this computer. Telegram channel starts OFF and needs an allowlist + bot token; WhatsApp/Slack not built. Keys go to the locked key store (encrypted vault) and are never shown. Approvals work in CLI fix; Brain is a safety switch; media generation is a safety switch only.",
+   connectorsHintConnected:"Connected: Enable stores the key in the locked key " +
+    "store on this computer (encrypted vault, never shown, " +
+    "removable any time) and records your permission " +
+    "(connector consent) here. Connectors whose provider " +
+    "is not connected yet are placeholder slots (seams): " +
+    "no Enable, and no key asked for or stored.",
+   channelsHintConnected:"Telegram is wired and starts OFF: enable it, store the bot token (telegram connector), and put your numeric chat id in the allowlist. WhatsApp and Slack are not built yet and cannot be saved.",
+   rawHintConnected:"This only mirrors the page state; your saved settings " +
+    "live on this computer, not in this text. You never " +
+    "need to edit this.",
+   wiz1Connected:"Connected to the local MotherShip: settings, vault, " +
+    "and connector consent are real on this machine. Chat " +
+    "transport is wired (dummy labelled until your SubQ " +
+    "key is connected); real files, editor and terminal " +
+    "are in the Workspace IDE (editor.html); artifacts are " +
+    "a real registry.",
+   wiz2Connected:"Connected: each row shows scopes offered and provider " +
+    "hosts before Enable. Enable grants read-only by " +
+    "default, stores keys in the encrypted vault, and " +
+    "records consent; placeholder-host connectors are " +
+    "seams only, with no Enable and no key stored.",
+   wiz3Connected:"Connected: granted scopes below come from the server payload. Telegram starts OFF and needs an allowlist + bot token; WhatsApp/Slack not built.",
+   chatHintConnected:"Chat transport is wired: Snap reflex, persona, and " +
+    "memory recall run on this machine; Savant answers on " +
+    "your own SubQ key when connected, otherwise replies " +
+    "are labelled dummy and no model runs.",
+   chatBadgeDummy:"Chat wired: dummy until SubQ key connected",
+   chatBadgeLive:"Chat live: Savant on your key",
+   chatBadgeDrone:"Drone running in background",
+   connectStateConnected:"Connected to NeuGI MotherShip v{version} on this computer. Settings are saved here; keys in the locked store (vault): {keys}. Live state, events, blackboard, and approval cards update from the app on this computer; chat works (labelled dummy until your SubQ key is connected); real files, editor, and terminal are in the Workspace IDE (editor.html); Telegram channel starts OFF, WhatsApp/Slack not built; browser and keyless voice are experimental and start OFF.",
+   keysNone:"none",
+   wizDemo:"Not connected, preview mode.",
+   demoBadgeDemo:"Preview: not connected, nothing here is stored, " +
+    "connected, or sent.",
+   demoDetailFile:"Opened as a file this page is a labelled preview.",
+   demoDetailServer:"Not connected to the local server yet.",
+   demoDetailDemo:"Launch MotherShip from its shortcut or run neugi-mothership desktop; it connects automatically. Manual token paste in Settings is only a fallback. Connected, settings, vault, connector consent, live state and events, blackboard evidence, and single-use approval cards real on this machine (loopback only). Chat is wired once connected (labelled dummy until your SubQ key is connected); real files, editor and terminal are in the Workspace IDE (editor.html); artifacts are a real registry once connected; Telegram channel starts OFF, WhatsApp/Slack not built.",
+   settingsModeDemo:"Preview settings: changes are not saved and keys are not stored. Launch MotherShip from its shortcut, or run neugi-mothership desktop, to connect automatically. Telegram channel starts OFF once connected; WhatsApp/Slack not built.",
+   connectorsHintDemo:"Preview connectors: nothing is turned on and no key " +
+    "is stored.",
+   channelsHintDemo:"Preview: Telegram is wired in the connected app and starts OFF (allowlist + bot token required). WhatsApp and Slack are not built yet.",
+   rawHintDemo:"Preview only; this is not your saved configuration. " +
+    "You never need to edit this.",
+   wiz1Demo:"This wizard is a preview: opened as a file it " +
+    "connects nothing. To connect for real, run MotherShip " +
+    "from its shortcut or run neugi-mothership desktop; it " +
+    "connects automatically.",
+   wiz2Demo:"Preview: scopes and hosts are shown for review; " +
+    "nothing is enabled and keys typed here are not stored " +
+    "anywhere in preview mode.",
+   wiz3Demo:"Preview: granted scopes, none. Telegram starts OFF once connected; WhatsApp/Slack not built; no live channel is connected by this page.",
+   chatHintDemo:"Preview: replies here are local previews and nothing " +
+    "is sent. Connect the local app and this chat streams " +
+    "for real: labelled dummy until your SubQ key is " +
+    "connected.",
+   chatBadgeDemo:"Preview",
+   decisionModeConnected:"Connected, single-use, loopback-proven; live held",
+   decisionModeDemo:"Sample simulation, not connected",
+   rolesBadgeConnected:"Connected, roles and blackboard below come from the " +
+    "local server (loopback-proven; live held)",
+   rolesBadgeDemo:"Preview, roles and blackboard are sample data; " +
+    "connect the local app for real state",
+   liveStateConnected:"Connected, polling the local server every 2 seconds. " +
+    "Loopback-proven; live held: settings, consent, vault " +
+    "names, events, and approval cards are real on this " +
+    "machine; no live provider, model, or channel is " +
+    "called.",
+   liveStateDemo:"Preview mode, no server state. Connect in Settings " +
+    "(or the setup wizard) and this panel polls the local " +
+    "server for real events: loopback-proven, live held.",
+   runStateDemo:"Run: idle (sample). No run is in progress; the " +
+    "simulation button below is local and labelled, never " +
+    "a real run.",
+   eventStreamDemo:"Preview mode, no server events. Connect to stream " +
+    "real events here."},
   notWired:"Not wired yet, cannot be saved",
   labels:{},badges:{},help:{},
   chips:{fillLabel:"Fill composer: ",
@@ -961,6 +2543,77 @@ const I18N={
     {label:"Run it as a Drone",action:"drone",
      fill:"Run it as a Drone: work on your last answer in "+
       "the background and report back to this chat."}]}}};
+/* One lookup for dynamic strings in the same I18N owner:
+   msg (toast/status), headings (static shell), state
+   (connected/demo paragraphs). {var} slots fill from vars;
+   server error text rides in {error} untranslated, labelled
+   as the server's own words in the coverage report. */
+function uiText(key,vars){
+  const dict=I18N[state.settings.language]||I18N.English;
+  let text=(dict.msg&&dict.msg[key])||
+    (dict.headings&&dict.headings[key])||
+    (dict.state&&dict.state[key])||key;
+  if(vars)for(const[name,value]of Object.entries(vars))
+    text=text.split("{"+name+"}").join(String(value));
+  return text;}
+/* Re-render connected/demo status paragraphs in the active
+   language. Only when Indonesian is chosen or the paragraphs
+   were already rewritten by setConnectedLabels/setDemoLabels,
+   so the authored English preview copy (with its badges)
+   survives untouched until then. */
+function applyStateLabels(){
+  const lang=state.settings.language;
+  if(lang!=="Bahasa Indonesia"&&!stateLabelsApplied)return;
+  const set=(sel,key,vars)=>{const el=$(sel);
+    if(el)el.textContent=uiText(key,vars);};
+  if(localConnected){
+    const vars={version:connectedVersion,
+      keys:vaultKeys.join(", ")||uiText("keysNone")};
+    set("#wizard-connect-state","wizConnected",vars);
+    set("#wizard-connect","wizReconnect");
+    set("#demo-badge","demoBadgeConnected");
+    set("#demo-detail","demoDetailConnected");
+    set("#settings-mode","settingsModeConnected");
+    set("#connectors-hint","connectorsHintConnected");
+    set("#channels-hint","channelsHintConnected");
+    set("#raw-config-hint","rawHintConnected");
+    set("#wizard-1-copy","wiz1Connected");
+    set("#wizard-2-hint","wiz2Connected");
+    set("#wizard-3-hint","wiz3Connected");
+    set("#chat-hint","chatHintConnected");
+    set("#connect-state","connectStateConnected",vars);
+    set("#decision-mode","decisionModeConnected");
+    set("#roles-badge","rolesBadgeConnected");
+    set("#live-state","liveStateConnected");
+  }else{
+    set("#wizard-connect-state","wizDemo");
+    set("#wizard-connect","wizConnect");
+    set("#demo-badge","demoBadgeDemo");
+    const det=$("#demo-detail");
+    if(det)det.textContent=uiText(location.protocol==="file:"
+      ?"demoDetailFile":"demoDetailServer")+uiText("demoDetailDemo");
+    set("#settings-mode","settingsModeDemo");
+    set("#connectors-hint","connectorsHintDemo");
+    set("#channels-hint","channelsHintDemo");
+    set("#raw-config-hint","rawHintDemo");
+    set("#wizard-1-copy","wiz1Demo");
+    set("#wizard-2-hint","wiz2Demo");
+    set("#wizard-3-hint","wiz3Demo");
+    set("#chat-hint","chatHintDemo");
+    set("#decision-mode","decisionModeDemo");
+    set("#roles-badge","rolesBadgeDemo");
+    set("#live-state","liveStateDemo");
+    set("#run-state","runStateDemo");
+    const stream=$("#event-stream");
+    if(stream)stream.innerHTML=
+      `<li class="hint">${esc(uiText("eventStreamDemo"))}</li>`;
+    const cs=$("#connect-state");
+    if(cs&&/^(Not connected\.|Tidak tersambung\.)$/
+        .test(cs.textContent.trim()))
+      cs.textContent=uiText("notConnectedPlain");
+  }
+  set("#chat-mode-badge",chatBadgeKey);
+}
 function applyLanguage(){
   // The language choice actually changes the UI (C-21): nav,
   // wizard steps, settings labels, and the document language.
@@ -1016,6 +2669,18 @@ function applyLanguage(){
   if(dict.headings)$$("[data-i18n-aria]").forEach(el=>{
     const label=dict.headings[el.dataset.i18nAria];
     if(label)el.setAttribute("aria-label",label);});
+  /* Same headings dictionary, other human-facing attributes:
+     placeholder, tooltip (data-tip) and iframe title move
+     with the visible text, never one stale. */
+  if(dict.headings)$$("[data-i18n-placeholder]").forEach(el=>{
+    const label=dict.headings[el.dataset.i18nPlaceholder];
+    if(label)el.setAttribute("placeholder",label);});
+  if(dict.headings)$$("[data-i18n-tip]").forEach(el=>{
+    const label=dict.headings[el.dataset.i18nTip];
+    if(label)el.dataset.tip=label;});
+  if(dict.headings)$$("[data-i18n-title]").forEach(el=>{
+    const label=dict.headings[el.dataset.i18nTitle];
+    if(label)el.setAttribute("title",label);});
   /* Re-render the settings list here so every caller gets the
      no-reload switch (labels/help/badges), not only the change
      handler. All applyLanguage callers run after SETTINGS is
@@ -1077,7 +2742,45 @@ function applyLanguage(){
     document.dispatchEvent(new CustomEvent("ms-language",
       {detail:{lang:lang,nav:dict.nav,chrome:c,
         proof:dict.proof}}));}
+  /* Dynamic main surfaces follow too: connected/demo status
+     paragraphs, IDE mode title/hint, preview renderers,
+     artifacts badge/hint, composer + voice labels, persona
+     and editor state. Server-rendered lists and iframe
+     contents stay as they are (labelled boundary). */
+  applyStateLabels();
+  const ideHost=$("#view-ide");
+  const ideMode=(ideHost&&ideHost.dataset.ideMode)||"files";
+  if(dict.ide&&dict.ide[ideMode]){
+    const it=$("#ide-title"),ih=$("#ide-hint");
+    if(it)it.textContent=dict.ide[ideMode].title;
+    if(ih)ih.textContent=dict.ide[ideMode].hint;}
+  if(!localConnected){
+    if(typeof renderMcpPreview==="function")renderMcpPreview();
+    if(typeof renderEgressPreview==="function")
+      renderEgressPreview();
+    if(typeof renderSkillsPreview==="function")
+      renderSkillsPreview();
+    const fleetLabel=$("#fleet-label");
+    if(fleetLabel)fleetLabel.textContent=
+      uiText("fleetLabelPreview");}
+  if(typeof renderArtifacts==="function")renderArtifacts();
+  if(typeof refreshComposer==="function")refreshComposer();
+  if(typeof syncVoicePill==="function")syncVoicePill(true);
+  const personaState=$("#persona-state");
+  if(personaState)personaState.textContent=uiText(
+    personaState.dataset.stateKey||"personaStateInitial");
+  const editorState=$("#editor-state");
+  if(editorState&&editorState.dataset.stateKey)
+    editorState.textContent=uiText(editorState.dataset.stateKey);
+  const memoryHint=$("#memory-hint");
+  if(memoryHint&&memoryHint.dataset.savedId&&
+     memoryHint.firstChild)
+    memoryHint.firstChild.textContent=uiText("memorySavedHint",
+      {id:memoryHint.dataset.savedId,
+       count:memoryHint.dataset.savedCount});
   renderWizard();
+  if(typeof renderProjects==="function")
+    renderProjects(lastProjectView);
   if(typeof setProofBadge==="function")
     setProofBadge(proofBadgeCount);
 }
@@ -1122,19 +2825,22 @@ const SETTINGS=[
  {key:"language",label:"Language",badge:"Page menus only",
   help:"App menu language only.",
   wired:"Changes labels on this page only (menus, Settings "+
-   "headings and labels, wizard steps, chips), immediately, "+
-   "no reload. The long detail text under each setting "+
-   "stays in English. It does not change the language "+
-   "replies come in, or where live runs send your "+
-   "workspace.",
+   "headings, labels and detail text, wizard steps, chips, "+
+   "main chat/settings surfaces, common messages), "+
+   "immediately, no reload. Proof/Editor iframe contents "+
+   "and server text stay in English. It does not change "+
+   "the language replies come in, or where live runs send "+
+   "your workspace.",
   kind:"choice",choices:["English","Bahasa Indonesia"]},
  {key:"model_provider",label:"Brain (which AI model thinks)",
   help:"Where the thinking happens.",kind:"choice",
   badge:"Works as a safety switch",
   wired:"Default is SubQ Savant (reads text and images "+
    "itself). This choice works as a safety switch in CLI "+
-   "fix/assist: Kilo and Local are not wired yet as a live "+
-   "brain. Other API drives chat with your own key (BYOK) "+
+   "fix/assist: Kilo is not wired yet as a live brain. "+
+   "Local model drives app chat to a model server on this "+
+   "machine only (loopback) when its opt-in below is on. "+
+   "Other API drives chat with your own key (BYOK) "+
    "when its approved provider setup (allowlisted config) "+
    "is complete; otherwise it blocks default live runs "+
    "instead of silently sending your workspace to Savant. "+
@@ -1158,6 +2864,37 @@ const SETTINGS=[
    "API drives chat; see the provider address above (BYOK "+
    "base URL).",
   help:"Model name at your own provider (BYOK)."},
+ {key:"local_model_enabled",
+  label:"Local model on this machine (opt-in)",kind:"toggle",
+  badge:"Off by default, opt-in",
+  wired:"Drives app chat when the brain is Local model, "+
+   "this opt-in is on, the loopback address below is valid, "+
+   "and a model name is set. Otherwise Local model blocks "+
+   "Savant instead of silently using it. CLI live runs "+
+   "still block: the local brain is chat-only today.",
+  help:"Off by default. On lets chat use a model server "+
+   "running on this computer only (Ollama, LM Studio, or "+
+   "similar) when the brain above is Local model. Nothing "+
+   "is contacted while this is off."},
+ {key:"local_model_base_url",
+  label:"Local model address (loopback only)",kind:"text",
+  badge:"Used when Local model is the brain",
+  wired:"The loopback endpoint chat calls when Local model "+
+   "drives chat; validated loopback-only at save time and "+
+   "again at call time, redirects refused, proxy "+
+   "environment ignored. Any non-loopback host is refused.",
+  help:"OpenAI-compatible address on this machine only: "+
+   "127.0.0.1, localhost, or ::1. Default is Ollama; "+
+   "LM Studio is usually http://127.0.0.1:1234/v1."},
+ {key:"local_model_model",label:"Local model name",
+  kind:"text",badge:"Used when Local model is the brain",
+  wired:"Model name sent to your local server when Local "+
+   "model drives chat; see the local model address above. "+
+   "Use Check local model below to see what the server "+
+   "lists.",
+  help:"Model name exactly as your local server lists it "+
+   "(for example llama3.1). No key is required; an "+
+   "optional key goes in the vault as local_model_api_key."},
  {key:"approval_mode",label:"Approvals",
   help:"Sending, deleting, spending, publishing always ask.",
   badge:"Works in CLI fix",
@@ -1169,13 +2906,28 @@ const SETTINGS=[
   kind:"choice",choices:["Ask me every time",
   "Ask for risky things","Read-only without asking"]},
  {key:"channels_enabled",label:"Chat channels",kind:"multi",
-  choices:["Telegram","WhatsApp","Slack"],disabled:true,
-  badge:"Not built yet, cannot be saved",
-  wired:"Not built yet: MotherShip cannot chat through "+
-   "these channels yet (no transport), so saving is "+
-   "refused. Boxes are switched off; this connects nothing "+
-   "and starts nothing.",
-  help:"Talk to MotherShip through chat apps, once that exists."},
+  choices:["Telegram","WhatsApp","Slack"],
+  disabledChoices:["WhatsApp","Slack"],
+  badge:"Telegram wired, starts OFF; WhatsApp/Slack not built",
+  wired:"Telegram is wired and starts OFF: ticking it starts "+
+   "long-polling only with a bot token (locked key store "+
+   "(vault), telegram connector, send permission, or the "+
+   "MOTHERSHIP_TELEGRAM_BOT_TOKEN environment variable) and "+
+   "a non-empty chat allowlist below. Other chat ids are "+
+   "refused with no reply; replies are text only; risky "+
+   "actions still need an approval card here. WhatsApp and "+
+   "Slack are not built yet: their boxes are switched off "+
+   "and saving them is refused.",
+  help:"Talk to MotherShip through Telegram. WhatsApp and "+
+   "Slack are not built yet."},
+ {key:"telegram_chat_allowlist",
+  label:"Telegram chat allowlist",kind:"text",
+  badge:"Required: empty means nobody",
+  wired:"Wired: Telegram messages from a chat id not in "+
+   "this list are refused with no reply. The bot token "+
+   "never goes here (locked key store or environment only).",
+  help:"Numeric Telegram chat ids allowed to talk to "+
+   "MotherShip, comma separated. Empty means nobody."},
  {key:"web_search",label:"Web search",kind:"toggle",
   badge:"Works, no key needed",
   wired:"Works: controls built-in web research; off means "+
@@ -1300,7 +3052,7 @@ function renderSettings(){
    <div class="setting"><div><strong>${esc(dict.labels[s.key]||s.label)}</strong>
    <div class="hint">${esc(dict.help[s.key]||s.help)}</div>
    <div class="hint"><span class="demo-badge">${esc((dict.badges&&dict.badges[s.key])||s.badge||"")}</span>
-   ${esc(s.wired||"")}</div></div>
+   ${esc((dict.wired&&dict.wired[s.key])||s.wired||"")}</div></div>
    ${s.kind==="toggle"
      ? `<label class="toggle"><input type="checkbox"
         data-setting="${esc(s.key)}" ${state.settings[s.key]?"checked":""}
@@ -1309,21 +3061,41 @@ function renderSettings(){
      : s.kind==="multi"
      ? `<div>${s.choices.map(c=>`<label style="display:block">
         <input type="checkbox" data-setting-multi="${esc(s.key)}"
-        value="${esc(c)}" ${s.disabled?"disabled aria-disabled=\"true\" data-tip=\"${esc(dict.notWired||'Not wired yet, cannot be saved')}\"":""}
+        value="${esc(c)}" ${(s.disabled||(s.disabledChoices||[]).includes(c))?"disabled aria-disabled=\"true\" data-tip=\"${esc(dict.notWired||'Not wired yet, cannot be saved')}\"":""}
         ${Array.isArray(state.settings[s.key])&&state.settings[s.key].includes(c)
-          ?"checked":""}> ${esc(c)}</label>`).join("")}</div>`
+          ?"checked":""}> ${esc(c)}${(s.disabledChoices||[]).includes(c)?" (not built yet)":""}</label>`).join("")}</div>`
      : s.kind==="text"
      ? `<input type="text" data-setting="${esc(s.key)}"
         value="${esc(state.settings[s.key]||"")}"
-        placeholder="${s.key==="byok_base_url"?"api.example.com/v1 (https)":"model-name"}"
+        placeholder="${s.key==="byok_base_url"?"api.example.com/v1 (https)":s.key==="telegram_chat_allowlist"?"123456789 (your numeric chat id)":s.key==="local_model_base_url"?"http://127.0.0.1:11434/v1":"model-name"}"
         aria-label="${esc(dict.labels[s.key]||s.label)}">`
      : `<select data-setting="${esc(s.key)}" ${s.disabled?"disabled aria-disabled=\"true\" data-tip=\"${esc(dict.notWired||'Not wired yet, cannot be saved')}\"":""} aria-label="${esc(dict.labels[s.key]||s.label)}">
-        ${s.choices.map(c=>`<option ${c===state.settings[s.key]
-          ?"selected":""}>${esc(c)}</option>`).join("")}</select>`}
-   </div>`).join("");
+        ${s.choices.map(c=>`<option value="${esc(c)}" ${c===state.settings[s.key]
+          ?"selected":""}>${esc((dict.choices&&dict.choices[c])||c)}</option>`).join("")}</select>`}
+   </div>`).join("")+
+   `<div class="setting"><div><strong>${esc(uiText("localProbeTitle"))}</strong>
+   <div class="hint">${esc(uiText("localProbeHint"))}</div>
+   <div class="hint" id="local-probe-result" role="status"></div></div>
+   <button type="button" id="local-probe">${esc(uiText("localProbeTitle"))}</button>
+   </div>`;
   restoreFocus(savedFocus);
 }
 renderSettings();
+document.addEventListener("click",async e=>{
+  if(!e.target.closest||!e.target.closest("#local-probe"))return;
+  const out=$("#local-probe-result");
+  if(out)out.textContent="Checking the local model server...";
+  try{
+    const data=await api("/api/local-model/probe",{});
+    if(out)out.textContent=data.label+
+      (data.models&&data.models.length
+        ?" Models listed: "+data.models.join(", "):"")+
+      (data.error?" "+data.error:"");
+  }catch(err){
+    if(out)out.textContent="Connect to the local app first, "+
+      "then check again. ("+err.message+")";
+  }
+});
 
 /* Connected local app (v0.6.9): real settings/vault via loopback API.
    v0.6.9 lane B hardening: the settings payload is validated
@@ -1472,30 +3244,29 @@ function validatedSettings(health,data){
       if(!(spec.name in connectors))
         throw new Error("connector response is missing "+
           spec.name+"; nothing applied");}
+  let channels=null;
+  if(data.channels!==undefined){
+    const tg=data.channels&&data.channels.telegram;
+    if(!tg||typeof tg.enabled!=="boolean"||
+       typeof tg.label!=="string")
+      throw new Error("malformed channel response; "+
+        "nothing applied");
+    channels=data.channels;}
   return {settings:next,connectors:connectors,
-    vaultKeys:[...data.vault_keys]};}
+    channels:channels,vaultKeys:[...data.vault_keys]};}
 function setConnectedLabels(version,keys){
+  connectedVersion=version;stateLabelsApplied=true;
+  chatBadgeKey="chatBadgeDummy";
   document.body.classList.add("ms-connected");
   const wizState=$("#wizard-connect-state");
-  if(wizState)wizState.textContent="Connected to the local "+
-    "MotherShip v"+version+" on this machine. Reloading this "+
-    "tab reconnects automatically while the token is valid.";
+  if(wizState)wizState.textContent=uiText("wizConnected",
+    {version:version});
   const wizBtn=$("#wizard-connect");
-  if(wizBtn)wizBtn.textContent="Reconnect";
+  if(wizBtn)wizBtn.textContent=uiText("wizReconnect");
   const badge=$("#demo-badge");
-  if(badge)badge.textContent="Connected locally, loopback only. "+
-    "Settings, vault, and consent are real on this machine.";
+  if(badge)badge.textContent=uiText("demoBadgeConnected");
   const det=$("#demo-detail");
-  if(det)det.textContent="Real here: settings, vault, connector "+
-    "consent, live state and events, blackboard evidence, and "+
-    "single-use approval cards (loopback-proven, live held). "+
-    "Chat, composer controls, persona, and always-allow "+
-    "rules are wired too. Real files, editor and terminal "+
-    "live in the Workspace IDE (editor.html), linked from the "+
-    "Files, Editor and Terminal tabs; the recorded workspace "+
-    "is recorded data only. Channels not wired yet, unsavable. "
-    +"Browser drawer and keyless voice are experimental, "
-    +"born OFF, wired when you turn them on.";
+  if(det)det.textContent=uiText("demoDetailConnected");
   const sl=$("#status-line");
   if(sl)sl.classList.add("connected");
   const hs=$("#hdr-state");
@@ -1503,69 +3274,33 @@ function setConnectedLabels(version,keys){
   ["#hdr-version","#about-version"].forEach(sel=>{
     const el=$(sel);if(el)el.textContent="v"+version;});
   const mode=$("#settings-mode");
-  if(mode)mode.textContent="Connected: settings save on "+
-    "this computer, except chat channels (not built yet, "+
-    "switched off, saving refused). Keys go to the locked "+
-    "key store (encrypted vault) and are never shown. "+
-    "Approvals work in CLI fix; Brain is a safety switch; "+
-    "media generation is a safety switch only.";
+  if(mode)mode.textContent=uiText("settingsModeConnected");
   const ch=$("#connectors-hint");
-  if(ch)ch.textContent="Connected: Enable stores the key in "+
-    "the locked key store on this computer (encrypted vault, "+
-    "never shown, removable any time) and records your "+
-    "permission (connector consent) here. Connectors whose "+
-    "provider is not connected yet are placeholder slots "+
-    "(seams): no Enable, and no key asked for or stored.";
+  if(ch)ch.textContent=uiText("connectorsHintConnected");
   const chan=$("#channels-hint");
-  if(chan)chan.textContent="Not built yet, cannot be saved: "+
-    "MotherShip cannot chat through these channels yet (no "+
-    "transport), controls are switched off, saving a channel "+
-    "choice is refused, and nothing is started here.";
+  if(chan)chan.textContent=uiText("channelsHintConnected");
   const raw=$("#raw-config-hint");
-  if(raw)raw.textContent="This only mirrors the page state; "+
-    "your saved settings live on this computer, not in this "+
-    "text. You never need to edit this.";
+  if(raw)raw.textContent=uiText("rawHintConnected");
   const w1=$("#wizard-1-copy");
-  if(w1)w1.textContent="Connected to the local MotherShip: "+
-    "settings, vault, and connector consent are real on this "+
-    "machine. Chat transport is wired (dummy labelled until "+
-    "your SubQ key is connected); real files, editor and "+
-    "terminal are in the Workspace IDE (editor.html); "+
-    "artifacts are a real registry.";
+  if(w1)w1.textContent=uiText("wiz1Connected");
   const w2=$("#wizard-2-hint");
-  if(w2)w2.textContent="Connected: each row shows scopes "+
-    "offered and provider hosts before Enable. Enable grants "+
-    "read-only by default, stores keys in the encrypted "+
-    "vault, and records consent; placeholder-host connectors "+
-    "are seams only, with no Enable and no key stored.";
+  if(w2)w2.textContent=uiText("wiz2Connected");
   const w3=$("#wizard-3-hint");
-  if(w3)w3.textContent="Connected: granted scopes below come "+
-    "from the server payload. Chat channels are not wired "+
-    "yet, disabled, and connect nothing.";
+  if(w3)w3.textContent=uiText("wiz3Connected");
   const chat=$("#chat-hint");
-  if(chat)chat.textContent="Chat transport is wired: Snap "+
-    "reflex, persona, and memory recall run on this machine; "+
-    "Savant answers on your own SubQ key when connected, "+
-    "otherwise replies are labelled dummy and no model runs.";
+  if(chat)chat.textContent=uiText("chatHintConnected");
   /* Rangga 19 Des: no demo notification in the connected app.
      Recorded/sample surfaces keep their honest copy in the
      surrounding hint text, not a demo badge. */
   $$("[data-still-demo]").forEach(el=>{
     el.style.display="none";});
   const chatBadge=$("#chat-mode-badge");
-  if(chatBadge)chatBadge.textContent=
-    "Chat wired: dummy until SubQ key connected";
+  if(chatBadge)chatBadge.textContent=uiText(chatBadgeKey);
   $("#connect-state").textContent=
-    "Connected to NeuGI MotherShip v"+version+
-    " on this computer. Settings are saved here; keys in the "+
-    "locked store (vault): "+(keys.join(", ")||"none")+
-    ". Live state, events, blackboard, and approval cards "+
-    "update from the app on this computer; chat works "+
-    "(labelled dummy until your SubQ key is connected); real "+
-    "files, editor, and terminal are in the Workspace IDE "+
-    "(editor.html); chat channels are not built yet; browser "+
-    "and keyless voice are experimental and start OFF.";}
+    uiText("connectStateConnected",{version:version,
+      keys:keys.join(", ")||uiText("keysNone")});}
 function setDemoLabels(){
+  stateLabelsApplied=true;chatBadgeKey="chatBadgeDemo";
   /* Undo setConnectedLabels after a failed re-connect: the
      page must not keep claiming "Connected" in the header
      while localConnected is false (v0.6.9 lane B). Every
@@ -1573,56 +3308,34 @@ function setDemoLabels(){
      live state, drawer (mirrored from the header). */
   document.body.classList.remove("ms-connected");
   const wizState=$("#wizard-connect-state");
-  if(wizState)wizState.textContent="Not connected, preview mode.";
+  if(wizState)wizState.textContent=uiText("wizDemo");
   const wizBtn=$("#wizard-connect");
-  if(wizBtn)wizBtn.textContent="Connect";
+  if(wizBtn)wizBtn.textContent=uiText("wizConnect");
   const badge=$("#demo-badge");
-  if(badge)badge.textContent="Preview: not connected, nothing here is "+
-    "stored, connected, or sent.";
+  if(badge)badge.textContent=uiText("demoBadgeDemo");
   const det=$("#demo-detail");
-  if(det)det.textContent=(location.protocol==="file:"?
-    "Opened as a file this page is a labelled preview. ":"Not connected to the local server yet. ")+
-    "Launch MotherShip from its shortcut or run neugi-mothership desktop; it connects automatically. Manual token paste in Settings is only a fallback. Connected, "+"settings, vault, connector consent, "+
-    "live state and events, blackboard evidence, and single-use "+
-    "approval cards real on this machine (loopback only). "+
-    "Chat is wired once connected (labelled dummy until your "+
-    "SubQ key is connected); real files, editor and terminal "+
-    "are in the Workspace IDE (editor.html); artifacts are a "+
-    "real registry once connected; channels are not wired.";
+  if(det)det.textContent=uiText(location.protocol==="file:"
+    ?"demoDetailFile":"demoDetailServer")+uiText("demoDetailDemo");
   const sl=$("#status-line");
   if(sl)sl.classList.remove("connected");
   const hs=$("#hdr-state");
   if(hs){hs.textContent=document.body.dataset.msPreviewLabel||"Preview";hs.classList.remove("on");}
   const mode=$("#settings-mode");
-  if(mode)mode.textContent="Preview settings: changes are not saved and keys are not stored. Launch MotherShip from its shortcut, or run neugi-mothership desktop, to connect automatically. "+
-    "Chat channels are not built yet, switched off, and cannot be saved.";
+  if(mode)mode.textContent=uiText("settingsModeDemo");
   const ch=$("#connectors-hint");
-  if(ch)ch.textContent="Preview connectors: nothing is "+
-    "turned on and no key is stored.";
+  if(ch)ch.textContent=uiText("connectorsHintDemo");
   const chan=$("#channels-hint");
-  if(chan)chan.textContent="Not built yet, cannot be saved: "+
-    "MotherShip cannot chat through these channels yet (no "+
-    "transport) and these controls are switched off.";
+  if(chan)chan.textContent=uiText("channelsHintDemo");
   const raw=$("#raw-config-hint");
-  if(raw)raw.textContent="Preview only; this is not your "+
-    "saved configuration. You never need to edit this.";
+  if(raw)raw.textContent=uiText("rawHintDemo");
   const w1=$("#wizard-1-copy");
-  if(w1)w1.textContent="This wizard is a preview: opened "+
-    "as a file it connects nothing. To connect for real, run "+
-    "MotherShip from its shortcut or run neugi-mothership desktop; it connects automatically.";
+  if(w1)w1.textContent=uiText("wiz1Demo");
   const w2=$("#wizard-2-hint");
-  if(w2)w2.textContent="Preview: scopes and hosts are shown for "+
-    "review; nothing is enabled and keys typed here are not "+
-    "stored anywhere in preview mode.";
+  if(w2)w2.textContent=uiText("wiz2Demo");
   const w3=$("#wizard-3-hint");
-  if(w3)w3.textContent="Preview: granted scopes, none. Chat "+
-    "channels are not wired yet and disabled; no live "+
-    "channel is connected by this page.";
+  if(w3)w3.textContent=uiText("wiz3Demo");
   const chat=$("#chat-hint");
-  if(chat)chat.textContent="Preview: replies here are "+
-    "local previews and nothing is sent. Connect the local "+
-    "app and this chat streams for real: labelled dummy "+
-    "until your SubQ key is connected.";
+  if(chat)chat.textContent=uiText("chatHintDemo");
   /* Restore visibility only. The authored label text is the
      honest copy ("Preview setup", "Preview, not connected",
      the sample proof line) and must survive a disconnect /
@@ -1637,7 +3350,7 @@ function setDemoLabels(){
   const exampleCard=$("#decision-card");
   if(exampleCard)exampleCard.hidden=false;
   const chatBadge=$("#chat-mode-badge");
-  if(chatBadge)chatBadge.textContent="Preview";
+  if(chatBadge)chatBadge.textContent=uiText(chatBadgeKey);
   if(typeof setProofBadge==="function")setProofBadge(0);
   if(typeof renderMcpPreview==="function")
     renderMcpPreview();
@@ -1651,6 +3364,7 @@ async function refreshConnectedState(){
   const next=validatedSettings(health,data);
   Object.assign(state.settings,next.settings);
   connectorServer=next.connectors;vaultKeys=next.vaultKeys;
+  channelStatus=next.channels;
   CHANNELS.forEach(c=>{state.channels[c]=
     state.settings.channels_enabled.includes(c);});
   applyLanguage();renderSettings();renderCards();
@@ -1658,11 +3372,13 @@ async function refreshConnectedState(){
   try{const persona=await api("/api/persona",null);
     applyPersona(persona.persona);
     const badge=$("#chat-mode-badge");
-    if(badge&&health.chat)badge.textContent=
-      health.chat.mode==="live"?"Chat live: Savant on your key"
-      :"Chat wired: dummy until SubQ key connected";}
+    if(badge&&health.chat){chatBadgeKey=
+      health.chat.mode==="live"?"chatBadgeLive":"chatBadgeDummy";
+      badge.textContent=uiText(chatBadgeKey);}}
   catch(err){/* persona display is cosmetic; chat still works */}
   loadComposerState().catch(()=>{});
+  loadProjects().catch(err=>toast(
+    "Projects unavailable: "+err.message));
   loadMcpServers().catch(()=>{});
   loadEgress().catch(()=>{});
   loadSkills().catch(()=>{});
@@ -1674,21 +3390,18 @@ async function connectLocal(opts){
   if(connectInFlight)return;
   const input=$("#local-token");
   const candidate=input.value.trim()||localToken;
-  if(!candidate){toast("Not connected yet. Launch MotherShip from its shortcut, or use the manual token fallback in Settings.");return;}
+  if(!candidate){toast(uiText("notConnectedYet"));return;}
   connectInFlight=true;
   const btn=$("#connect-local");btn.disabled=true;
   if(opts&&opts.auto){
     /* Reload with a tab-session token: say so everywhere
        instead of flashing "Not connected, demo mode" while
        validation against the server is in flight. */
-    $("#connect-state").textContent=
-      "Reconnecting with this tab's saved local token…";
+    $("#connect-state").textContent=uiText("reconnectingState");
     const ws=$("#wizard-connect-state");
-    if(ws)ws.textContent="Reconnecting with this tab's "+
-      "saved local token…";
+    if(ws)ws.textContent=uiText("reconnectingState");
     const badge=$("#demo-badge");
-    if(badge)badge.textContent="Reconnecting to the local "+
-      "MotherShip with this tab's saved token…";}
+    if(badge)badge.textContent=uiText("reconnectingBadge");}
   try{
     const health=await api("/api/health",null,candidate);
     const data=await api("/api/settings",null,candidate);
@@ -1699,6 +3412,7 @@ async function connectLocal(opts){
     input.value="";
     Object.assign(state.settings,next.settings);
     connectorServer=next.connectors;vaultKeys=next.vaultKeys;
+    channelStatus=next.channels;
     CHANNELS.forEach(c=>{state.channels[c]=
       state.settings.channels_enabled.includes(c);});
     applyLanguage();renderSettings();renderCards();
@@ -1707,10 +3421,7 @@ async function connectLocal(opts){
     startLivePolling();
     renderBrowser();
     if(opts&&opts.auto)show("chat");
-    toast("Connected. Settings, locked key store, your "+
-      "permissions, chat, surfaces, and the background helper "+
-      "are real on this computer; chat channels are not built "+
-      "yet and experimental features start OFF.");
+    toast(uiText("connectedToast"));
   }catch(e){
     localConnected=false;
     connectorServer={};vaultKeys=[];
@@ -1721,11 +3432,12 @@ async function connectLocal(opts){
          fragment token may have landed via hashchange
          while this attempt was in flight. */
       localToken="";storeToken("");}
-    $("#connect-state").textContent="Not connected: "+e.message;
+    $("#connect-state").textContent=
+      uiText("notConnectedError",{error:e.message});
     const ws=$("#wizard-connect-state");
-    if(ws)ws.textContent="Not connected, preview mode. "+
-      e.message;
-    toast("Connect failed: "+e.message);
+    if(ws)ws.textContent=
+      uiText("notConnectedPreviewError",{error:e.message});
+    toast(uiText("connectFailed",{error:e.message}));
   }finally{connectInFlight=false;btn.disabled=false;}}
 $("#connect-local").addEventListener("click",connectLocal);
 async function exchangeConnectCode(code){
@@ -1743,17 +3455,14 @@ async function exchangeConnectCode(code){
     if(location.protocol.startsWith("http"))
       connectLocal({auto:true});
   }catch(e){
-    toast("Connect code refused: "+e.message);}}
+    toast(uiText("connectCodeRefused",{error:e.message}));}}
 function markTokenStale(){
   localConnected=false;localToken="";storeToken("");
   connectorServer={};vaultKeys=[];
   setDemoLabels();renderCards();renderDemoDynamic();
   renderBrowser();
-  $("#connect-state").textContent="Not connected: the local "+
-    "server restarted and this tab's token is stale. "+
-    "Relaunch MotherShip from its shortcut to reconnect.";
-  toast("Local token stale after server restart; "+
-    "relaunch MotherShip to reconnect.");}
+  $("#connect-state").textContent=uiText("tokenStaleState");
+  toast(uiText("tokenStaleToast"));}
 /* Same-tab relaunch: launcher opens app.html with a fresh
    connect code (or a legacy fragment token) in the
    already-open tab, which fires hashchange, not a reload.
@@ -1785,8 +3494,8 @@ async function persistSetting(key){
       {key:key,value:state.settings[key]});
     if(!saved||saved.saved!==true||saved.key!==key)
       throw new Error("server did not confirm the save");
-    toast("Saved on this machine.");return "saved";
-  }catch(e){toast("Not saved: "+e.message);return "failed";}}
+    toast(uiText("savedMachine"));return "saved";
+  }catch(e){toast(uiText("notSaved",{error:e.message}));return "failed";}}
 if(pendingConnectCode&&location.protocol.startsWith("http")){
   const code=pendingConnectCode;pendingConnectCode="";
   exchangeConnectCode(code);}
@@ -1797,8 +3506,7 @@ document.addEventListener("change", e=>{
   if(multi){
     const key=multi.dataset.settingMulti;
     if(settingsSaveInFlight.has(key)){
-      toast("Still saving the previous change; "+
-        "this one was not applied.");
+      toast(uiText("stillSaving"));
       renderSettings();return;}
     settingsSaveInFlight.add(key);
     const prevMulti=[...state.settings[key]];
@@ -1816,13 +3524,12 @@ document.addEventListener("change", e=>{
         // Authoritative resync: the control must end on
         // the server value even if local state drifted.
         refreshConnectedState().catch(()=>{});}
-      else if(r==="demo")toast("Preview: not saved, settings reset on reload. Connect the local app to persist.");});
+      else if(r==="demo")toast(uiText("previewNotSaved"));});
     return;}
   const el=e.target.closest("[data-setting]");if(!el)return;
   const settingKey=el.dataset.setting;
   if(settingsSaveInFlight.has(settingKey)){
-    toast("Still saving the previous change; "+
-      "this one was not applied.");
+    toast(uiText("stillSaving"));
     renderSettings();return;}
   settingsSaveInFlight.add(settingKey);
   const prevValue=state.settings[el.dataset.setting];
@@ -1846,11 +3553,9 @@ document.addEventListener("change", e=>{
       refreshConnectedState().catch(()=>{});return;}
     if(el.dataset.setting==="model_provider"&&
        state.settings.model_provider!=="SubQ Savant")
-      toast("Safety gate saved: default live runs blocked "+
-        "instead of silently sending workspace to Savant; "+
-        "code does not stay on this machine; --live overrides.");
+      toast(uiText("safetyGateSaved"));
     else if(r==="demo")
-      toast("Preview: not saved, settings reset on reload. Connect the local app to persist.");
+      toast(uiText("previewNotSaved"));
     if(el.dataset.setting==="experimental_browser_control")
       renderBrowser();
     if(el.dataset.setting.startsWith("experimental_")||
@@ -2241,17 +3946,11 @@ async function refreshLiveState(){
   const data=validatedLiveState(await api("/api/state",null));
   liveSeq=Math.max(liveSeq,data.seq);
   $("#live-dot").classList.add("on");
-  $("#live-state").textContent="Connected, polling the local "+
-    "server every 2 seconds. Loopback-proven; live held: "+
-    "settings, consent, vault names, events, and approval "+
-    "cards are real on this machine; no live provider, model, "+
-    "or channel is called.";
-  $("#run-state").textContent="Run: "+data.run.status+". "+
-    (data.run.detail||"")+" Role status changes only from "+
-    "real server events below.";
+  $("#live-state").textContent=uiText("liveStateConnected");
+  $("#run-state").textContent=uiText("runStateConnected",
+    {status:data.run.status,detail:data.run.detail||""});
   const badge=$("#roles-badge");
-  badge.textContent="Connected, roles and blackboard below "+
-    "come from the local server (loopback-proven; live held)";
+  badge.textContent=uiText("rolesBadgeConnected");
   uiTrack.total=Math.max(uiTrack.total,data.seq);
   renderRoles(data.roles,"live");
   renderBlackboard(data.blackboard,"live");
@@ -2278,14 +3977,11 @@ async function pollLive(){
       if(pollCount%5===0)await refreshApprovals();}
   }catch(e){
     if(e&&e.status===401){stopLivePolling();
-      $("#live-state").textContent="Live polling stopped: "+
-        "the local token was refused (401). Reconnect in "+
-        "Settings.";return;}
+      $("#live-state").textContent=uiText("livePollingStopped");
+      return;}
     liveDelay=Math.min(liveDelay*2,15000);
-    $("#live-state").textContent="Live polling interrupted ("+
-      e.message+"); retrying in "+
-      Math.round(liveDelay/1000)+" seconds. Last known state "+
-      "stays on screen, it is not live right now.";}
+    $("#live-state").textContent=uiText("livePollingInterrupted",
+      {error:e.message,seconds:Math.round(liveDelay/1000)});}
   if(localConnected)
     liveTimer=setTimeout(pollLive,
       document.hidden?Math.max(liveDelay,10000):liveDelay);}
@@ -2293,14 +3989,12 @@ function startLivePolling(){
   stopLivePolling();liveDelay=2000;
   $("#decision-card").hidden=true;
   const demoRun=$("#demo-run");if(demoRun)demoRun.hidden=true;
-  $("#decision-mode").textContent=
-    "Connected, single-use, loopback-proven; live held";
+  $("#decision-mode").textContent=uiText("decisionModeConnected");
   refreshLiveState().then(data=>{
     renderEvents(data.recent_events||[]);
     liveTimer=setTimeout(pollLive,liveDelay);
   }).catch(e=>{$("#live-state").textContent=
-    "Connected for settings, but live state failed: "+
-    e.message;});}
+    uiText("liveStateFailed",{error:e.message});});}
 function stopLivePolling(){
   if(liveTimer)clearTimeout(liveTimer);
   liveTimer=null;}
@@ -2310,20 +4004,12 @@ function renderDemoDynamic(){
   $("#live-dot").classList.remove("on");
   $("#decision-card").hidden=false;
   const demoRun=$("#demo-run");if(demoRun)demoRun.hidden=false;
-  $("#decision-mode").textContent=
-    "Sample simulation, not connected";
-  $("#roles-badge").textContent="Preview, roles and "+
-    "blackboard are sample data; connect the local app for "+
-    "real state";
-  $("#live-state").textContent="Preview mode, no server state. "+
-    "Connect in Settings (or the setup wizard) and this panel "+
-    "polls the local server for real events: loopback-proven, "+
-    "live held.";
-  $("#run-state").textContent="Run: idle (sample). No run is in "+
-    "progress; the simulation button below is local and "+
-    "labelled, never a real run.";
-  $("#event-stream").innerHTML=`<li class="hint">Preview mode, `+
-   `no server events. Connect to stream real events here.</li>`;
+  $("#decision-mode").textContent=uiText("decisionModeDemo");
+  $("#roles-badge").textContent=uiText("rolesBadgeDemo");
+  $("#live-state").textContent=uiText("liveStateDemo");
+  $("#run-state").textContent=uiText("runStateDemo");
+  $("#event-stream").innerHTML=
+   `<li class="hint">${esc(uiText("eventStreamDemo"))}</li>`;
   renderRoles(ROLE_INFO.map(([name])=>({name:name,
     status:"idle",last_summary:""})),"demo");
   renderBlackboard(DEMO_BOARD,"demo");
@@ -2358,8 +4044,8 @@ document.addEventListener("click",async e=>{
           (r.agent_result&&r.agent_result.error
             ?". "+r.agent_result.error:"."));
         await refreshApprovals();loadReview().catch(()=>{});
-      }catch(err){toast("Card not resolved: "+err.message+
-        " (cards work once and expire).");
+      }catch(err){toast(uiText("cardNotResolved",
+        {error:err.message+" (cards work once and expire)"}));
         refreshApprovals().catch(()=>{});}
     }else{
       const d=demoDecisions.find(x=>x.id===id);
@@ -2376,16 +4062,15 @@ $("#decision-create").addEventListener("click",async ()=>{
   const detail=$("#decision-detail").value.trim();
   const scope=$("#decision-scope").value.trim();
   if(!action||!detail||!scope){
-    toast("Fill action, detail, and scope first, the card "+
-      "shows exactly what would be approved.");return;}
+    toast(uiText("fillApprovalFirst"));return;}
   if(localConnected){
     try{
       const d=await api("/api/decisions",
         {action:action,detail:detail,scope:scope});
-      toast("Approval card created on this machine: "+
-        d.action+" (scope "+d.scope+"). It works once.");
+      toast(uiText("approvalCardCreated",
+        {action:d.action,scope:d.scope}));
       await refreshApprovals();
-    }catch(err){toast("Card not created: "+err.message);}
+    }catch(err){toast(uiText("cardNotCreated",{error:err.message}));}
   }else{
     demoDecisionSeq+=1;
     demoDecisions.push({id:"demo_"+demoDecisionSeq,
@@ -2396,8 +4081,7 @@ $("#decision-create").addEventListener("click",async ()=>{
         "outside this page; no live action exists here."});
     renderDecisions(demoDecisions.filter(
       d=>d.status==="pending"),"demo");
-    toast("Sample simulation card created locally. Connect "+
-      "the local app for a real single-use card.");}});
+    toast(uiText("sampleCardCreated"));}});
 $("#demo-run").addEventListener("click",()=>{
   if(simulationTimer)return;
   const order=["Planner","Reviewer","Critic","Executor"];
@@ -2422,11 +4106,8 @@ $("#wizard-connect").addEventListener("click",()=>{
   const field=$("#wizard-token");
   $("#local-token").value=field.value;field.value="";
   connectLocal().then(()=>{
-    $("#wizard-connect-state").textContent=localConnected
-      ?"Connected, settings, consent, live state, and "+
-       "approval cards are real on this machine "+
-       "(loopback-proven; live held)."
-      :"Not connected, preview mode. Check the token and retry.";
+    $("#wizard-connect-state").textContent=uiText(localConnected
+      ?"wizardConnectedState":"wizardCheckToken");
     if(localConnected)
       document.querySelector('[data-wizard="2"]').click();});});
 /* Composer + persona + always-allow rules wiring (app-usable):
@@ -2458,8 +4139,9 @@ function refreshComposer(){
     send.hidden=chatInFlight;
     const ready=!!(box&&box.value.trim())&&!chatInFlight;
     send.setAttribute("aria-disabled",ready?"false":"true");
-    setLabel(send,"Send",ready?"Send":"Type a message first");
-    setLabel(stop,"Stop","Stop");}}
+    setLabel(send,uiText("send"),
+      ready?uiText("send"):uiText("typeMessageFirst"));
+    setLabel(stop,uiText("stop"),uiText("stop"));}}
 function applyPersona(persona){
   if(!persona)return;
   const el=$("#persona-name");
@@ -2469,8 +4151,8 @@ function applyPersona(persona){
     if(field&&typeof persona[key]==="string")
       field.value=persona[key];}
   const st=$("#persona-state");
-  if(st)st.textContent="Persona loaded from this machine. "+
-    "Save writes it back; chat uses it on the next message.";}
+  if(st){st.dataset.stateKey="personaLoaded";
+    st.textContent=uiText("personaLoaded");}}
 async function loadComposerState(){
   const data=await api("/api/composer",null);
   const fill=(id,options,current)=>{
@@ -2510,7 +4192,7 @@ $("#composer-attach").addEventListener("change",async e=>{
   const files=[...e.target.files];e.target.value="";
   for(const file of files){
     if(composerAttachments.length>=5){
-      toast("Attach refused: max 5 files per message.");break;}
+      toast(uiText("attachMax"));break;}
     const textLike=file.type.startsWith("text/")||
       /\.(md|py|js|json|csv|log|txt)$/i.test(file.name);
     if(!textLike){
@@ -2609,13 +4291,13 @@ async function refreshApprovals(){
 async function loadApprovalRules(){
   const box=$("#approval-rules");if(!box)return;
   if(!localConnected){
-    box.innerHTML=`<p class="hint">Connect the local app to `+
-      `see and revoke always-allow rules.</p>`;return;}
+    box.innerHTML=`<p class="hint" data-i18n="alwaysAllowConnect">`+
+      `${esc(uiText("alwaysAllowConnect"))}</p>`;return;}
   const data=await api("/api/approvals/rules",null);
   const rules=Array.isArray(data.rules)?data.rules:[];
   if(!rules.length){
-    box.innerHTML=`<p class="hint">No always-allow rules. `+
-      `Every approval card asks you, every time.</p>`;return;}
+    box.innerHTML=`<p class="hint">${esc(uiText("noAlwaysAllow"))}</p>`;
+    return;}
   box.innerHTML=rules.map(r=>
     `<div class="setting"><div><strong>${esc(r.connector)}`+
     `</strong> ${esc(r.action)} <span class="badge">`+
@@ -2627,15 +4309,15 @@ async function loadApprovalRules(){
     `Revoke</button></div>`).join("");}
 $("#approval-rules-refresh").addEventListener("click",()=>{
   if(!localConnected){toast(
-    "Preview: connect the local app to load always-allow rules.");
+    uiText("previewLoadRules"));
     return;}
-  loadApprovalRules().then(()=>toast("Rules refreshed."))
-    .catch(err=>toast("Rules not loaded: "+err.message));});
+  loadApprovalRules().then(()=>toast(uiText("rulesRefreshed")))
+    .catch(err=>toast(uiText("rulesNotLoaded",{error:err.message})));});
 async function loadApprovalHistory(){
   const box=$("#approval-history");if(!box)return;
   if(!localConnected){
-    box.innerHTML=`<p class="hint">Connect the local app to `+
-      `see approval history.</p>`;return;}
+    box.innerHTML=`<p class="hint" data-i18n="approvalHistoryConnect">`+
+      `${esc(uiText("approvalHistoryConnect"))}</p>`;return;}
   const data=await api("/api/state",null);
   const rows=Array.isArray(data.approval_history)
     ?data.approval_history:[];
@@ -2643,8 +4325,8 @@ async function loadApprovalHistory(){
     box.innerHTML=`<p class="hint">${esc(
       data.decision_store_error)}</p>`;return;}
   if(!rows.length){
-    box.innerHTML=`<p class="hint">No approval cards yet. `+
-      `Risky actions will ask here first.</p>`;return;}
+    box.innerHTML=`<p class="hint">${esc(uiText("noApprovalCards"))}</p>`;
+    return;}
   box.innerHTML=rows.map(d=>
     `<div class="setting"><div><strong>${esc(d.action)}`+
     `</strong> <span class="badge">${esc(d.status)} · `+
@@ -2665,10 +4347,10 @@ async function loadApprovalHistory(){
     `</div></div>`).join("");}
 $("#approval-history-refresh").addEventListener("click",()=>{
   if(!localConnected){toast(
-    "Preview: connect the local app to load approval history.");
+    uiText("previewLoadHistory"));
     return;}
-  loadApprovalHistory().then(()=>toast("History refreshed."))
-    .catch(err=>toast("History not loaded: "+err.message));});
+  loadApprovalHistory().then(()=>toast(uiText("historyRefreshed")))
+    .catch(err=>toast(uiText("historyNotLoaded",{error:err.message})));});
 document.addEventListener("click",async e=>{
   const rec=e.target.closest("[data-reconcile]");
   if(rec){
@@ -2684,34 +4366,35 @@ document.addEventListener("click",async e=>{
         rec.dataset.reconcile+".");
       loadApprovalHistory();
     }catch(err){rec.disabled=false;
-      toast("Not reconciled: "+err.message);}
+      toast(uiText("notReconciled",{error:err.message}));}
     return;}
   const btn=e.target.closest("[data-rule-revoke]");if(!btn)return;
   btn.disabled=true;
   try{
     await api("/api/approvals/revoke",
       {rule_id:btn.dataset.ruleRevoke});
-    toast("Always-allow rule revoked. That action asks again.");
+    toast(uiText("ruleRevoked"));
     await refreshApprovals();
   }catch(err){btn.disabled=false;
-    toast("Rule not revoked: "+err.message);}});
+    toast(uiText("ruleNotRevoked",{error:err.message}));}});
 $("#persona-form").addEventListener("submit",async e=>{
   e.preventDefault();
   if(!localConnected){toast(
-    "Preview: open MotherShip on this computer to save the persona.");return;}
+    uiText("personaPreview"));return;}
   const fields={};
   for(const key of ["name","vibe","tone","language"]){
     const value=$("#persona-field-"+key).value.trim();
     if(value)fields[key]=value;}
   if(!Object.keys(fields).length){
-    toast("Fill at least one persona field first.");return;}
+    toast(uiText("personaFillFirst"));return;}
   try{
     const saved=await api("/api/persona",{fields:fields});
     applyPersona(saved.persona);
-    $("#persona-state").textContent=
-      "Persona saved on this machine; chat uses it next message.";
-    toast("Persona saved.");
-  }catch(err){toast("Persona not saved: "+err.message);}});
+    const personaStateEl=$("#persona-state");
+    personaStateEl.dataset.stateKey="personaSavedState";
+    personaStateEl.textContent=uiText("personaSavedState");
+    toast(uiText("personaSaved"));
+  }catch(err){toast(uiText("personaNotSaved",{error:err.message}));}});
 /* Chat + decision card */
 /* Real chat transport (app-usable Turn 1): when connected to
    the local server the composer streams POST /api/chat SSE
@@ -2986,7 +4669,9 @@ function renderChatApprovalCard(card,label,browserTool){
     (card.detail||"")+" "+(card.effect||label||""));
   const status=mdEl("div","proof",
     "Approval card "+card.id+" · "+card.status+
-    " · single-use");
+    " · single-use"+
+    (card.project_name
+      ?" · project "+card.project_name:""));
   const row=mdEl("div","row");
   const isBrowser=card.scope==="browser:external"&&
     browserTool&&browserTool.action;
@@ -3307,10 +4992,10 @@ async function streamChat(text,sentAttachments,mode){
               :"");
           proof.setAttribute("aria-label",full);
           const badge=$("#chat-mode-badge");
-          if(badge)badge.textContent=
-            event.mode==="live"?"Chat live: Savant on your key"
-            :event.mode==="drone"?"Drone running in background"
-            :"Chat wired: dummy until SubQ key connected";}
+          if(badge){chatBadgeKey=event.mode==="live"
+            ?"chatBadgeLive":event.mode==="drone"
+            ?"chatBadgeDrone":"chatBadgeDummy";
+            badge.textContent=uiText(chatBadgeKey);}}
         else if(event.type==="tool"){
           proof.textContent="Browser tool "+event.tool+
             ": "+event.status+
@@ -3370,8 +5055,7 @@ $("#memory-form").addEventListener("submit", async e=>{
   e.preventDefault();
   const input=$("#memory-text"), text=input.value.trim();
   if(!text)return;
-  if(!localConnected){toast(
-    "Preview: open MotherShip on this computer to save memories.");return;}
+  if(!localConnected){toast(uiText("memoryPreview"));return;}
   try{
     /* One idempotency key per unsaved text: a double submit
        or retry after a lost response dedupes server-side. */
@@ -3383,11 +5067,14 @@ $("#memory-form").addEventListener("submit", async e=>{
       {text,idempotency_key:window._memKey});
     window._memKeyText=null;window._memKey=null;
     input.value="";
-    $("#memory-hint").firstChild.textContent=
-      "Memory saved ("+saved.memory.id+"), "+
-      saved.memories+" stored. Persona: ";
+    const memoryHintEl=$("#memory-hint");
+    memoryHintEl.dataset.savedId=saved.memory.id;
+    memoryHintEl.dataset.savedCount=saved.memories;
+    memoryHintEl.firstChild.textContent=
+      uiText("memorySavedHint",{id:saved.memory.id,
+        count:saved.memories});
     renderMemoryProvenance(saved.memory);
-    toast("Memory saved for recall.");}
+    toast(uiText("memorySaved"));}
   catch(err){toast(err.message);}});
 /* Memory provenance (experimental, default OFF): one line +
    why button in the existing Memory & persona card, only
@@ -3538,7 +5225,7 @@ async function loadReview(){
   const refresh=$("#review-refresh",box);
   if(refresh)refresh.addEventListener("click",()=>
     loadReview().catch(err=>
-      toast("Review not loaded: "+err.message)));}
+      toast(uiText("reviewNotLoaded",{error:err.message}))));}
 document.addEventListener("click",async e=>{
   const btn=e.target.closest(
     "[data-review-approve],[data-review-revise]");
@@ -3555,7 +5242,7 @@ document.addEventListener("click",async e=>{
         ?". "+r.agent_result.error:"."));
     await refreshApprovals();await loadReview();
   }catch(err){btn.disabled=false;
-    toast("Card not resolved: "+err.message);}});
+    toast(uiText("cardNotResolved",{error:err.message}));}});
 /* Companion surface (v0.10.0): starter + follow-up chips (one
    component, two lists), Proof pending badge, MCP server card,
    voice state pill, browser co-pilot ask. Everything reuses
@@ -3564,7 +5251,9 @@ document.addEventListener("click",async e=>{
    MCP contract (backend lane): GET /api/mcp/servers ->
    {servers:[{id,name,kind:"default"|"custom",transport,
    target,enabled,status,tools:[...]}]}; mutations POST
-   /api/mcp/servers (add {name,transport,command|url}) and
+   /api/mcp/servers (add {name,transport,command|url,
+   bearer_env?} where bearer_env is the NAME of an env var
+   holding an http server's token, never the token) and
    /api/mcp/servers/{id}/test|toggle|remove (toggle body is
    exactly {enabled:boolean}; test/remove take {}).
    Server data is rendered with DOM nodes + textContent only,
@@ -3696,7 +5385,7 @@ function setProofBadge(count){
    or local transcription running, otherwise off. Callers are
    the existing transition points; the pill starts nothing. */
 let voiceTranscribing=false,voiceSpeaking=false;
-function syncVoicePill(){
+function syncVoicePill(force){
   const pill=$("#voice-pill");if(!pill)return;
   /* Honest pill: permission pending (voiceStarting) is not
      Listening yet, and synth with no audio playing yet is
@@ -3711,11 +5400,13 @@ function syncVoicePill(){
      voiceSpeaking);
   const stateName=listening?"listening"
     :speaking?"speaking":thinking?"thinking":"off";
-  if(pill.dataset.state===stateName)return;
+  if(pill.dataset.state===stateName&&!force)return;
   pill.dataset.state=stateName;
-  const label=stateName[0].toUpperCase()+stateName.slice(1);
+  const label=uiText("voice"+stateName[0].toUpperCase()+
+    stateName.slice(1));
   $("#voice-pill-text").textContent=label;
-  pill.setAttribute("aria-label","Voice state: "+stateName);}
+  pill.setAttribute("aria-label",uiText("voiceStateAria",
+    {state:label.toLowerCase()}));}
 
 /* Browser co-pilot: reuse the drawer session state already in
    this page (browserState + screenshot element). No endpoint,
@@ -3786,17 +5477,16 @@ function mcpEl(tag,cls,text){
   if(text!=null)n.textContent=text;return n;}
 function setMcpFormEnabled(on){
   for(const id of ["#mcp-name","#mcp-transport",
-      "#mcp-target","#mcp-add"]){
+      "#mcp-target","#mcp-bearer-env","#mcp-add"]){
     const el=$(id);if(el)el.disabled=!on;}}
 function renderMcpPreview(){
   const list=$("#mcp-list");if(!list)return;
   const mode=$("#mcp-mode");
-  if(mode)mode.textContent="Preview";
+  if(mode)mode.textContent=uiText("mcpModePreview");
   setMcpFormEnabled(false);
-  list.replaceChildren(mcpEl("p","hint",
-    "Preview: open MotherShip on this computer to see the "+
-    "built-in extra tools and your own (MCP servers). "+
-    "Nothing is listed, tested, or stored here."));}
+  const previewP=mcpEl("p","hint",uiText("mcpPreview"));
+  previewP.dataset.i18n="mcpPreview";
+  list.replaceChildren(previewP);}
 function mcpIsBuiltin(s){
   return s.kind==="default"||s.builtin===true||
     s.kind==="builtin"||s.source==="builtin"||
@@ -3829,7 +5519,7 @@ function mcpIconButton(action,server,label,tip,pressed){
 function renderMcpServers(servers){
   const list=$("#mcp-list");if(!list)return;
   const mode=$("#mcp-mode");
-  if(mode)mode.textContent="Connected · this machine";
+  if(mode)mode.textContent=uiText("connectedThisMachine");
   setMcpFormEnabled(true);
   list.replaceChildren();
   if(!servers.length){
@@ -3917,6 +5607,143 @@ function renderMcpServers(servers){
         "Remove this custom server"));
       row.appendChild(actions);}
     list.appendChild(row);}}
+/* Multi-project switcher (header): the select is the one
+   control; add/remove sit beside it with tooltips. The
+   server registry is the owner (projects.json in the home);
+   this renders its list, posts switch/add/remove, and on a
+   real switch reloads the Workspace IDE frame so files,
+   editor and terminal show the new project, never a stale
+   tree from the previous one. Native select = keyboard
+   accessible (arrows + type-ahead) with no custom menu. */
+let projectList=[];
+function renderProjects(view){
+  const sel=$("#project-switcher");
+  if(!sel)return;
+  lastProjectView=view;
+  projectList=view&&Array.isArray(view.projects)
+    ?view.projects:[];
+  const activeId=view?view.active_id:null;
+  sel.replaceChildren();
+  if(!projectList.length){
+    const opt=document.createElement("option");
+    opt.value="";opt.textContent=uiText("projectNone");
+    sel.appendChild(opt);}
+  for(const p of projectList){
+    const opt=document.createElement("option");
+    opt.value=p.id;
+    opt.textContent=p.name+(p.exists===false
+      ?uiText("projectFolderMissing"):"");
+    sel.appendChild(opt);}
+  sel.value=activeId||"";
+  const connected=localConnected===true;
+  sel.disabled=!connected||!projectList.length;
+  const addBtn=$("#project-add-open");
+  if(addBtn)addBtn.disabled=!connected;
+  const removeBtn=$("#project-remove");
+  if(removeBtn)removeBtn.disabled=!connected||!activeId;
+  const active=projectList.find(p=>p.id===activeId);
+  setLabel(sel,active
+    ?uiText("projectActiveName",{name:active.name})
+    :uiText("projectActiveNone"),
+    active?uiText("projectSwitchTipName",
+      {name:active.name,path:active.path||""})
+      :uiText("projectAddTipEmpty"));
+  if(view&&view.error)
+    toast(uiText("projectError",{error:view.error}));}
+async function loadProjects(){
+  if(!localConnected){renderProjects(null);return;}
+  const view=await api("/api/projects",null);
+  renderProjects(view);}
+function reloadIdeFrame(){
+  const frame=$("#ide-frame");
+  if(frame&&frame.getAttribute("src"))
+    frame.src=frame.getAttribute("src");}
+async function switchProject(id){
+  if(!id)return;
+  const sel=$("#project-switcher");
+  if(sel)sel.disabled=true;
+  try{
+    const view=await api("/api/projects/switch",{id:id});
+    renderProjects(view);
+    reloadIdeFrame();
+    refreshLiveState().catch(()=>{});
+    toast(uiText("projectSwitched",
+      {name:view.active?view.active.name:id}));
+  }catch(err){
+    toast(uiText("projectSwitchFailed",{error:err.message}));
+    loadProjects().catch(()=>{});}}
+function setProjectPopover(open,focus){
+  const pop=$("#project-popover");
+  const btn=$("#project-add-open");
+  if(!pop)return;
+  pop.hidden=!open;
+  if(btn)btn.setAttribute("aria-expanded",String(open));
+  if(open){
+    const err=$("#project-error");
+    if(err)err.hidden=true;
+    if(focus)$("#project-path").focus();}
+  else if(focus&&btn)btn.focus();}
+async function addProject(){
+  const pathEl=$("#project-path");
+  const nameEl=$("#project-name");
+  const errEl=$("#project-error");
+  const btn=$("#project-add");
+  btn.disabled=true;
+  try{
+    const view=await api("/api/projects",{
+      path:pathEl.value.trim(),
+      name:nameEl.value.trim()||undefined});
+    renderProjects(view);
+    reloadIdeFrame();
+    pathEl.value="";nameEl.value="";
+    setProjectPopover(false,true);
+    toast(uiText("projectAdded"));
+  }catch(err){
+    if(errEl){errEl.textContent=err.message;
+      errEl.hidden=false;}
+    toast(uiText("projectAddFailed",{error:err.message}));
+  }finally{btn.disabled=false;}}
+async function removeActiveProject(){
+  const sel=$("#project-switcher");
+  const id=sel?sel.value:"";
+  const active=projectList.find(p=>p.id===id);
+  if(!active)return;
+  if(!window.confirm(uiText("projectRemoveConfirm",
+      {name:active.name})))
+    return;
+  try{
+    const view=await api("/api/projects/remove",{id:id});
+    renderProjects(view);
+    reloadIdeFrame();
+    refreshLiveState().catch(()=>{});
+    toast(uiText("projectRemoved"));
+  }catch(err){
+    toast(uiText("projectRemoveFailed",{error:err.message}));}}
+const projectSwitcherEl=$("#project-switcher");
+if(projectSwitcherEl)projectSwitcherEl.addEventListener(
+  "change",e=>switchProject(e.target.value));
+document.addEventListener("click",e=>{
+  if(e.target.closest("#project-add-open")){
+    setProjectPopover(
+      $("#project-popover").hidden,true);return;}
+  if(e.target.closest("#project-add-close")){
+    setProjectPopover(false,true);return;}
+  if(e.target.closest("#project-add")){
+    addProject();return;}
+  if(e.target.closest("#project-remove")){
+    removeActiveProject();return;}
+  const pop=$("#project-popover");
+  if(pop&&!pop.hidden&&
+     !e.target.closest("#project-popover"))
+    setProjectPopover(false,false);});
+document.addEventListener("keydown",e=>{
+  const pop=$("#project-popover");
+  if(e.key==="Escape"&&pop&&!pop.hidden)
+    setProjectPopover(false,true);
+  if(e.key==="Enter"&&pop&&!pop.hidden&&
+     (e.target.id==="project-path"||
+      e.target.id==="project-name")){
+    e.preventDefault();addProject();}});
 async function loadMcpServers(){
   if(!localConnected){renderMcpPreview();return;}
   const data=await api("/api/mcp/servers",null);
@@ -3997,12 +5824,19 @@ if(mcpFormEl)mcpFormEl.addEventListener("submit",async e=>{
     "Name and "+(transport==="http"?"URL":"command")+
     " are both required.");return;}
   const body={name:name,transport:transport};
-  if(transport==="http")body.url=target;
+  const bearerEnv=$("#mcp-bearer-env").value.trim();
+  if(transport==="http"){body.url=target;
+    if(bearerEnv)body.bearer_env=bearerEnv;}
+  else if(bearerEnv){toast(
+    "Token variable name (bearer_env) is for http servers "+
+    "only; clear it or pick http. Nothing was stored.");
+    return;}
   else body.command=target;
   const add=$("#mcp-add");add.disabled=true;
   try{
     await api("/api/mcp/servers",body,null,15000);
     $("#mcp-name").value="";$("#mcp-target").value="";
+    $("#mcp-bearer-env").value="";
     toast("Your extra tool was added and starts switched off "+
       "(custom MCP server, born disabled). Test it to list "+
       "what it can do, review, then enable; nothing was "+
@@ -4052,20 +5886,18 @@ function setEgressFormEnabled(on){
     const el=$(id);if(el)el.disabled=!on;}}
 function renderEgressPreview(){
   const mode=$("#egress-mode");
-  if(mode)mode.textContent="Preview";
+  if(mode)mode.textContent=uiText("mcpModePreview");
   setEgressFormEnabled(false);
   const status=$("#egress-status");
-  if(status)status.textContent="Preview: open MotherShip "+
-    "on this computer to see these website rules (egress "+
-    "rules). Nothing is listed or stored here.";
+  if(status)status.textContent=uiText("egressPreviewStatus");
   const list=$("#egress-list");
   if(list)list.replaceChildren();
   const audit=$("#egress-audit");
   if(audit)audit.replaceChildren(mcpEl("p","hint",
-    "No decisions to show in preview."));}
+    uiText("egressNoDecisionsPreview")));}
 function renderEgress(view,counters){
   const mode=$("#egress-mode");
-  if(mode)mode.textContent="Connected · this machine";
+  if(mode)mode.textContent=uiText("connectedThisMachine");
   setEgressFormEnabled(true);
   const def=$("#egress-default");
   if(def)def.value=view.default==="deny"?"deny":"approval";
@@ -4241,20 +6073,19 @@ function setSkillFormEnabled(on){
     const el=$(id);if(el)el.disabled=!on;}}
 function renderSkillsPreview(){
   const mode=$("#skills-mode");
-  if(mode)mode.textContent="Preview";
+  if(mode)mode.textContent=uiText("mcpModePreview");
   setSkillFormEnabled(false);
   const list=$("#skills-list");
-  if(list)list.replaceChildren(mcpEl("p","hint",
-    "Preview: open MotherShip on this computer to see saved "+
-    "browser routines (browser skills). Nothing is listed, "+
-    "run, or stored here."));}
+  if(list){const previewP=mcpEl("p","hint",uiText("skillsPreview"));
+    previewP.dataset.i18n="skillsPreview";
+    list.replaceChildren(previewP);}}
 let skillRunHeld=null;
 function renderSkillRunStatus(text){
   const el=$("#skill-run-status");
   if(el)el.textContent=text||"";}
 function renderSkills(skills){
   const mode=$("#skills-mode");
-  if(mode)mode.textContent="Connected · this machine";
+  if(mode)mode.textContent=uiText("connectedThisMachine");
   setSkillFormEnabled(true);
   const list=$("#skills-list");
   if(!list)return;
@@ -4839,27 +6670,26 @@ function finishDecision(text){
   $("#decision-result").textContent=text;
   toast(text);}
 $("#decision-approve").addEventListener("click",()=>
-  finishDecision("Preview: approved once on this page only. "+
-    "Nothing was sent."));
+  finishDecision(uiText("decisionApprovedPreview")));
 $("#decision-deny").addEventListener("click",()=>
-  finishDecision("Preview: denied. Nothing was sent."));
+  finishDecision(uiText("decisionDeniedPreview")));
 setInterval(()=>{
   if(decisionDone)return;
   decisionSeconds-=1;
   if(decisionSeconds<=0){
-    $("#decision-expiry").textContent="Expired";
+    $("#decision-expiry").textContent=uiText("decisionExpired");
     $("#decision-expiry").setAttribute("aria-label",
-      "This example card has expired");
-    finishDecision("Preview: this example card expired. "+
-      "Nothing was sent.");
+      uiText("decisionExpiredAria"));
+    finishDecision(uiText("decisionExpiredPreview"));
     return;}
   const m=Math.floor(decisionSeconds/60);
   const sec=String(decisionSeconds%60).padStart(2,"0");
-  $("#decision-expiry").textContent="Expires in "+m+":"+sec;
+  $("#decision-expiry").textContent=uiText("decisionExpiresIn",
+    {time:m+":"+sec});
   // Screen readers hear the same countdown sighted users see
   // (C-23), not a stale "five minutes".
   $("#decision-expiry").setAttribute("aria-label",
-    "This example card expires in "+m+" minutes "+sec+" seconds");
+    uiText("decisionExpiresAria",{minutes:m,seconds:sec}));
 },1000);
 
 /* Discuss -> one-tap options -> Gas -> background -> handoff.
@@ -4912,7 +6742,7 @@ $("#discuss-form").addEventListener("submit",async e=>{
   e.preventDefault();
   const input=$("#discuss-text"), text=input.value.trim();
   if(!text)return;
-  if(!localConnected){toast("Preview: connect the local app to discuss for real; nothing was executed.");return;}
+  if(!localConnected){toast(uiText("discussPreview"));return;}
   $("#discuss-send").disabled=true;
   try{
     /* Discuss is a full model turn, not a 5 s local call
@@ -4946,7 +6776,7 @@ $("#discuss-form").addEventListener("submit",async e=>{
     chatHistory.push({role:"user",content:text},
       {role:"assistant",content:data.answer.slice(0,4000)});
     await loadDiscuss();
-  }catch(err){toast("Discuss failed: "+err.message);}
+  }catch(err){toast(uiText("discussFailed",{error:err.message}));}
   finally{$("#discuss-send").disabled=false;}});
 document.addEventListener("click",async e=>{
   const pref=e.target.closest("[data-discuss-pref]");
@@ -4967,6 +6797,7 @@ let fleetHandoffSeen=new Set();
 function renderFleet(data){
   const label=$("#fleet-label"); if(label&&data.label)label.textContent=data.label+
     (data.byok?" BYOK: "+data.byok.label:"")+
+    (data.local?" Local: "+data.local.label:"")+
     (data.global_stopped?" GLOBAL STOP ON.":"");
   const list=$("#fleet-list");
   if(list)list.innerHTML=(data.wingmen||[]).map(w=>
@@ -5003,11 +6834,11 @@ async function loadFleet(){
   if(!localConnected)return;
   renderFleet(await api("/api/fleet",null));}
 async function fleetAction(body){
-  if(!localConnected){toast("Preview: connect the local app to use the fleet; nothing ran.");return null;}
+  if(!localConnected){toast(uiText("fleetPreview"));return null;}
   try{const data=await api("/api/fleet",body);
     if(data.label)toast(data.label);
     await loadFleet(); return data;}
-  catch(err){toast("Fleet refused: "+err.message); return null;}}
+  catch(err){toast(uiText("fleetRefused",{error:err.message})); return null;}}
 $("#fleet-create-form").addEventListener("submit",async e=>{
   e.preventDefault();
   const name=$("#fleet-name").value.trim(); if(!name)return;
@@ -5029,7 +6860,7 @@ document.addEventListener("click",async e=>{
   if(kill)return fleetAction({action:"kill_wingman",
     wingman_id:kill.dataset.fleetKill});
   if(disp){const prompt=$("#fleet-prompt").value.trim();
-    if(!prompt){toast("Type the task in the fleet prompt first.");return;}
+    if(!prompt){toast(uiText("fleetTypeFirst"));return;}
     const data=await fleetAction({action:"dispatch",prompt,
       wingman_id:disp.dataset.fleetDispatch,
       idempotency_key:"ui-"+Date.now()+"-"+Math.random().toString(36).slice(2,10)});
@@ -5074,7 +6905,9 @@ function lcsDiff(before,after){
   return lines;
 }
 $("#editor-text").addEventListener("input",()=>{
-  syncLines();$("#editor-state").textContent="unsaved sample changes";
+  syncLines();const editorStateEl=$("#editor-state");
+  editorStateEl.dataset.stateKey="editorUnsaved";
+  editorStateEl.textContent=uiText("editorUnsaved");
   $("#editor-state").classList.remove("on");});
 function editorDirty(){
   return $("#editor-text").value!==
@@ -5087,8 +6920,10 @@ document.addEventListener("click",e=>{
   $("#editor-title").textContent=f.dataset.file;
   $("#editor-text").value=FILES[f.dataset.file];syncLines();
   $("#editor-diff").hidden=true;
-  $("#editor-state").textContent="sample file, unmodified";
-  $("#editor-state").classList.add("on");show("editor");});
+  const editorStateEl=$("#editor-state");
+  editorStateEl.dataset.stateKey="editorStateUnmodified";
+  editorStateEl.textContent=uiText("editorStateUnmodified");
+  editorStateEl.classList.add("on");show("editor");});
 $("#editor-propose").addEventListener("click",()=>{
   const before=(FILES[$("#editor-title").textContent]||"")
     .split("\n");
@@ -5097,15 +6932,16 @@ $("#editor-propose").addEventListener("click",()=>{
   const diff=$("#editor-diff");
   diff.textContent=editorDirty()
     ? lines.join("\n")
-    : "No changes to propose.";
+    : uiText("editorNoChanges");
   diff.hidden=false;
-  toast("Preview: local diff shown above. Nothing was written, "+
-    "saved, or sent for approval.");});
+  toast(uiText("editorDiffPreview"));});
 $("#editor-revert").addEventListener("click",()=>{
   $("#editor-text").value=FILES[$("#editor-title").textContent]||"";
   syncLines();$("#editor-diff").hidden=true;
-  $("#editor-state").textContent="sample file, unmodified";
-  $("#editor-state").classList.add("on");});
+  const editorStateEl=$("#editor-state");
+  editorStateEl.dataset.stateKey="editorStateUnmodified";
+  editorStateEl.textContent=uiText("editorStateUnmodified");
+  editorStateEl.classList.add("on");});
 syncLines();
 /* Terminal (demo shell) */
 $("#terminal-form").addEventListener("submit",async e=>{
@@ -5143,7 +6979,10 @@ let surfacesData=null;
 function renderArtifacts(){
   const box=$("#artifact-cards");if(!box)return;
   if(!localConnected||!surfacesData){
-    $("#artifacts-badge").textContent="Preview";
+    $("#artifacts-badge").textContent=
+      uiText("artifactsBadgePreview");
+    $("#artifacts-hint").textContent=
+      uiText("artifactsHintPreview");
     box.innerHTML=[
      ["Trip report","HTML · sample artifact"],["Budget sheet",
       "Spreadsheet · sample artifact"],["Proof bundle",
@@ -5152,9 +6991,8 @@ function renderArtifacts(){
       `<h3>${esc(t)}</h3><p class="hint">${esc(d)}</p>`+
       `<button data-artifact="${esc(t)}">Open</button></div>`)
      .join("");return;}
-  $("#artifacts-badge").textContent="Real registry";
-  $("#artifacts-hint").textContent="Hash-pinned on this "+
-    "machine; verified means the file still matches its pin.";
+  $("#artifacts-badge").textContent=uiText("artifactsBadgeReal");
+  $("#artifacts-hint").textContent=uiText("artifactsHintReal");
   const rows=surfacesData.artifacts||[];
   box.innerHTML=rows.length?rows.map(a=>
    `<div class="card" style="margin:0"><h3>${esc(a.title)}</h3>`+
@@ -5273,29 +7111,27 @@ async function loadSurfaces(){
   }catch(err){/* surfaces payload already carries it */}
   renderSurfaces();}
 async function surfaceAction(body,okText){
-  if(!localConnected){toast(
-    "Preview: connect the local app; nothing was saved.");return;}
+  if(!localConnected){toast(uiText("previewSaveSurface"));return;}
   try{
     const data=await api("/api/surfaces",body);
     surfacesData=data.surfaces;renderSurfaces();
     toast(okText);
-  }catch(err){toast("Not saved: "+err.message);}}
+  }catch(err){toast(uiText("notSaved",{error:err.message}));}}
 $("#surfaces-refresh").addEventListener("click",()=>{
-  if(!localConnected){toast(
-    "Preview: connect the local app to load real surfaces.");
+  if(!localConnected){toast(uiText("previewLoadSurfaces"));
     return;}
-  loadSurfaces().then(()=>toast("Surfaces refreshed."))
-   .catch(err=>toast("Surfaces not loaded: "+err.message));});
+  loadSurfaces().then(()=>toast(uiText("surfacesRefreshed")))
+   .catch(err=>toast(uiText("surfacesNotLoaded",
+     {error:err.message})));});
 $("#proactive-tick").addEventListener("click",async ()=>{
-  if(!localConnected){toast(
-    "Preview: connect the local app to tick the daemon.");return;}
+  if(!localConnected){toast(uiText("previewTick"));return;}
   try{
     const data=await api("/api/proactive/tick",{});
     toast("Tick done: "+
       (data.report.goal_signals||[]).length+
       " goal signal(s), "+data.report.deltas+" delta(s).");
     await loadSurfaces();
-  }catch(err){toast("Tick failed: "+err.message);}});
+  }catch(err){toast(uiText("tickFailed",{error:err.message}));}});
 $("#artifact-form").addEventListener("submit",e=>{
   e.preventDefault();
   surfaceAction({action:"artifact_register",

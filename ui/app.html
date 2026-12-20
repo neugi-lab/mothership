@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' data: blob:; connect-src 'self'; frame-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
 <title>NeuGI MotherShip</title>
-<meta name="description" content="NeuGI MotherShip app: opened as a file it is a labelled preview; launch MotherShip and it connects automatically to settings, vault, connector consent, live state/events, blackboard evidence, and single-use approval cards on this machine (loopback-proven, live held). Chat transport is wired (dummy labelled until your SubQ key is connected); real files, editor and terminal live in the Workspace IDE inside this app; artifacts are a real hash-pinned registry once connected; chat channels are not wired yet.">
+<meta name="description" content="NeuGI MotherShip app: opened as a file it is a labelled preview; launch MotherShip and it connects automatically to settings, vault, connector consent, live state/events, blackboard evidence, and single-use approval cards on this machine (loopback-proven, live held). Chat transport is wired (dummy labelled until your SubQ key is connected); real files, editor and terminal live in the Workspace IDE inside this app; artifacts are a real hash-pinned registry once connected; Telegram channel is wired and starts OFF (allowlist plus bot token required); WhatsApp and Slack are not built yet.">
 <link rel="icon" href="favicon.ico" sizes="any">
 <link rel="apple-touch-icon" href="neugi-mothership-icon-180.png">
 <link rel="manifest" href="manifest.webmanifest">
@@ -24,9 +24,32 @@
   <h1 class="sr-only">NeuGI MotherShip</h1>
   <div class="hdr-meta">
     <span class="hdr-state" id="hdr-state" role="status">Preview</span>
-    <span class="hdr-version" id="hdr-version">v0.10.13</span>
+    <span class="hdr-version" id="hdr-version">v0.10.14</span>
   </div>
   <div class="header-actions">
+    <div class="project-switcher" id="project-switcher-wrap">
+      <label class="sr-only" for="project-switcher" data-i18n="projectActive">Active project</label>
+      <select id="project-switcher" aria-label="Active project"
+        data-tip="Switch project: files, editor, terminal and approval cards follow the active project"
+        data-i18n-aria="projectActive" data-i18n-tip="projectSwitchTip"
+        disabled>
+        <option value="" data-i18n="projectNone">No project</option>
+      </select>
+      <button type="button" class="hdr-icon-btn" id="project-add-open"
+        aria-expanded="false" aria-controls="project-popover"
+        aria-haspopup="dialog" aria-label="Add project"
+        data-tip="Add project folder" data-i18n-aria="projectAdd"
+        data-i18n-tip="projectAddTip" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+      </button>
+      <button type="button" class="hdr-icon-btn" id="project-remove"
+        aria-label="Remove active project from switcher"
+        data-tip="Remove active project (files stay on disk)"
+        data-i18n-aria="projectRemoveAria"
+        data-i18n-tip="projectRemoveTip" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg>
+      </button>
+    </div>
     <button type="button" class="hdr-icon-btn" id="about-open"
       aria-expanded="false" aria-controls="about-popover"
       aria-haspopup="dialog" aria-label="About MotherShip"
@@ -50,7 +73,7 @@
       </button>
     </div>
     <p class="about-tagline">A proof-carrying mothership powered by
-    SubQ Savant + Snap reflex · <span id="about-version">v0.10.13</span></p>
+    SubQ Savant + Snap reflex · <span id="about-version">v0.10.14</span></p>
     <div class="status-line" id="status-line">
       <p class="about-status"><span class="status-dot" aria-hidden="true"></span><span id="demo-badge">Not connected, nothing here is stored, connected, or sent.</span></p>
       <p id="demo-detail">Opened as a file this page is a labelled preview. Run
@@ -61,7 +84,42 @@
       until your SubQ key is connected); real files, editor and
       terminal live in the Workspace IDE inside this app, and
       artifacts are a real hash-pinned registry once connected.
-      Chat channels are not wired yet.</p>
+      Telegram channel is wired and starts OFF; WhatsApp
+      and Slack are not built yet.</p>
+    </div>
+  </div>
+  <div class="project-popover" id="project-popover" role="dialog"
+    aria-modal="false" aria-labelledby="project-popover-title" hidden>
+    <div class="about-head">
+      <h2 id="project-popover-title" data-i18n="projectAdd">Add project</h2>
+      <button type="button" class="hdr-icon-btn" id="project-add-close"
+        aria-label="Close add project" data-tip="Close"
+        data-i18n-aria="projectCloseAria" data-i18n-tip="closeTip">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <p class="hint" data-i18n="projectHint">A project is one folder on this machine. Files, editor and terminal stay confined inside the active project folder; switching never restarts MotherShip and the active project is remembered across reloads and restarts.</p>
+    <div class="decision-form">
+      <label><span data-i18n="projectFolderPath">Folder path</span>
+        <input id="project-path" type="text" autocomplete="off"
+          spellcheck="false" placeholder="path/to/my-app"
+          aria-label="Project folder path"
+          data-i18n-placeholder="projectPathPlaceholder"
+          data-i18n-aria="projectPathAria"></label>
+      <label><span data-i18n="projectNameLabel">Name (optional)</span>
+        <input id="project-name" type="text" autocomplete="off"
+          maxlength="80" placeholder="Defaults to the folder name"
+          aria-label="Project name"
+          data-i18n-placeholder="projectNamePlaceholder"
+          data-i18n-aria="projectNameAria"></label>
+    </div>
+    <p class="hint" id="project-error" role="alert" hidden></p>
+    <div class="row">
+      <button type="button" class="primary" id="project-add"
+        aria-label="Add this project folder"
+        data-tip="Add project" data-i18n="projectAdd"
+        data-i18n-aria="projectAddAria"
+        data-i18n-tip="projectAdd">Add project</button>
     </div>
   </div>
 </header>
@@ -78,14 +136,14 @@
     </div>
     <div id="wizard-1">
       <h2 id="welcome-title">Connect this machine</h2>
-      <p><span class="demo-badge" data-still-demo>Preview setup</span></p>
+      <p><span class="demo-badge" data-still-demo data-i18n="previewSetup">Preview setup</span></p>
       <p id="wizard-1-copy">MotherShip is a team of specialist helpers
       that share one memory, and every fact they remember carries
       its proof. Opened as a file this page is a labelled preview and
       connects nothing. Launch MotherShip from its shortcut or run <code>neugi-mothership desktop</code> and this page connects automatically, no token to copy. Manual paste below is only a fallback.</p>
-      <details><summary data-i18n="manualToken">Manual token fallback</summary><div class="row"><label>Local token
-        <input id="wizard-token" type="password" autocomplete="off"
-         placeholder="Manual fallback only">
+      <details><summary data-i18n="manualToken">Manual token fallback</summary><div class="row"><label><span data-i18n="localToken">Local token
+        </span><input id="wizard-token" type="password" autocomplete="off"
+         placeholder="Manual fallback only" data-i18n-placeholder="manualFallbackOnly">
       </label><button class="primary" id="wizard-connect">Connect</button></div></details>
       <p class="hint" id="wizard-connect-state" role="status">Not connected, preview mode.</p>
       <div class="row">
@@ -95,7 +153,7 @@
     </div>
     <div id="wizard-2" hidden>
       <h2 id="wizard-2-title">Connector consent: scopes and hosts</h2>
-      <p><span class="demo-badge" data-still-demo>Preview</span></p>
+      <p><span class="demo-badge" data-still-demo data-i18n="preview">Preview</span></p>
       <p class="hint" id="wizard-2-hint">Each row shows the scopes offered and provider hosts before
       you enable anything. Enable grants read-only by default;
       send/write are separate opt-ins. In preview mode nothing is
@@ -108,14 +166,13 @@
     </div>
     <div id="wizard-3" hidden>
       <h2 id="wizard-3-title">Granted scopes: review and finish</h2>
-      <p><span class="demo-badge" data-still-demo>Preview</span></p>
+      <p><span class="demo-badge" data-still-demo data-i18n="preview">Preview</span></p>
       <p class="hint" id="wizard-3-hint">What consent was actually recorded. In preview mode nothing is
       granted; when connected this list comes from the server
       payload, never guessed from the offered scopes.</p>
       <div id="wizard-granted" aria-live="polite"></div>
-      <h3>Chat channels (not wired yet)</h3>
-      <p class="hint">No chat transport exists yet: controls
-      disabled, cannot be saved, connects nothing.</p>
+      <h3 data-i18n="wizardChannelsTitle">Chat channels</h3>
+      <p class="hint" data-i18n="wizardChannelsHint">Telegram is wired and starts OFF (allowlist plus bot token required). WhatsApp and Slack are not built yet: controls disabled, cannot be saved, connects nothing.</p>
       <div class="conn-list" id="channel-cards"></div>
       <div class="row">
         <button data-wizard="2">Back</button>
@@ -128,43 +185,43 @@
 
 <!-- Chat -->
 <section id="view-chat" aria-labelledby="chat-title" class="view">
-  <h2 id="chat-title" class="sr-only">Chat</h2>
+  <h2 id="chat-title" class="sr-only" data-i18n="chatTitle">Chat</h2>
   <div class="card decision" id="decision-card">
-    <h3>Example approval card <span class="demo-badge">Preview</span></h3>
-    <p>You did not ask for this, it is only an example. In the
+    <h3><span data-i18n="exampleApprovalCard">Example approval card </span><span class="demo-badge" data-i18n="preview">Preview</span></h3>
+    <p data-i18n="exampleApprovalHint">You did not ask for this, it is only an example. In the
     live app, approval cards appear only for actions you
     requested, show the exact detail, work once, and expire.</p>
-    <p>Action: send email<br>To: team@example.com (sample detail)<br>
-    Subject: Summary<br>
+    <p><span data-i18n="exampleAction">Action: send email</span><br><span data-i18n="exampleTo">To: team@example.com (sample detail)</span><br><span data-i18n="exampleSubject">
+    Subject: Summary</span><br>
     <span id="decision-expiry" aria-label="This example card expires in five minutes">Expires in 5:00</span></p>
     <div class="row">
-      <button class="primary" id="decision-approve">Approve (sample)</button>
-      <button id="decision-deny">Deny (sample)</button>
+      <button class="primary" id="decision-approve" data-i18n="approveSample">Approve (sample)</button>
+      <button id="decision-deny" data-i18n="denySample">Deny (sample)</button>
     </div>
     <p class="hint" id="decision-result" aria-live="polite"></p>
   </div>
   <div class="card decision" id="decision-live">
-    <h3>Approval cards <span class="badge" id="decision-mode">Sample simulation, not connected</span></h3>
-    <p class="hint" id="decision-live-hint">Request an approval
+    <h3><span data-i18n="approvalCards">Approval cards </span><span class="badge" id="decision-mode">Sample simulation, not connected</span></h3>
+    <p class="hint" id="decision-live-hint" data-i18n="decisionLiveHint">Request an approval
     card for an action. Cards show the exact scope, work once,
     and expire in five minutes. Connected, approving runs the
     exact held action once on this machine and records the
     outcome; rejecting runs nothing. In preview mode the card
     is a local simulation and nothing leaves this page.</p>
     <div class="decision-form">
-      <label>Action <input id="decision-action" type="text"
-        placeholder="e.g. Send email" autocomplete="off"></label>
-      <label>Detail <input id="decision-detail" type="text"
-        placeholder="e.g. To team@example.com, Summary" autocomplete="off"></label>
-      <label>Scope <input id="decision-scope" type="text"
-        placeholder="e.g. email:send" autocomplete="off"></label>
-      <div class="row form-actions"><button class="primary icon-btn" id="decision-create" aria-label="Request approval card" data-tip="Request approval card (single-use, expiring)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z"/><path d="M12 8v6M9 11h6"/></svg><span class="sr-only">Request approval card</span></button></div>
+      <label><span data-i18n="actionLabel">Action </span><input id="decision-action" type="text"
+        placeholder="e.g. Send email" autocomplete="off" data-i18n-placeholder="decisionActionPh"></label>
+      <label><span data-i18n="detailLabel">Detail </span><input id="decision-detail" type="text"
+        placeholder="e.g. To team@example.com, Summary" autocomplete="off" data-i18n-placeholder="decisionDetailPh"></label>
+      <label><span data-i18n="scopeLabel">Scope </span><input id="decision-scope" type="text"
+        placeholder="e.g. email:send" autocomplete="off" data-i18n-placeholder="decisionScopePh"></label>
+      <div class="row form-actions"><button class="primary icon-btn" id="decision-create" aria-label="Request approval card" data-tip="Request approval card (single-use, expiring)" data-i18n-aria="requestApprovalCard" data-i18n-tip="requestApprovalCardTip"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z"/><path d="M12 8v6M9 11h6"/></svg><span class="sr-only" data-i18n="requestApprovalCard">Request approval card</span></button></div>
     </div>
     <div id="decision-list" aria-live="polite"></div>
   </div>
   <div class="card" id="discuss-card">
-    <h3>Discuss first, then choose what runs</h3>
-    <p class="hint" id="discuss-hint">Chat through an idea
+    <h3 data-i18n="discussTitle">Discuss first, then choose what runs</h3>
+    <p class="hint" id="discuss-hint" data-i18n="discussHint">Chat through an idea
     here; nothing runs while you discuss. When options appear,
     Prefer this only records your choice. Run in background
     (Gas) starts that option as a background task, with the
@@ -173,8 +230,8 @@
     <form class="composer" id="discuss-form">
       <input id="discuss-text" type="text" autocomplete="off"
         placeholder="Brainstorm topic, e.g. plan my launch week"
-        aria-label="Discussion topic">
-      <button class="primary icon-btn" type="submit" id="discuss-send" aria-label="Discuss" data-tip="Discuss (executes nothing)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a8 8 0 0 1-8 8H4l2-3a8 8 0 1 1 15-5z"/><path d="M8.5 12h.01M12 12h.01M15.5 12h.01"/></svg><span class="sr-only">Discuss</span></button>
+        aria-label="Discussion topic" data-i18n-placeholder="discussPlaceholder" data-i18n-aria="discussionTopic">
+      <button class="primary icon-btn" type="submit" id="discuss-send" aria-label="Discuss" data-tip="Discuss (executes nothing)" data-i18n-aria="discuss" data-i18n-tip="discussTip"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a8 8 0 0 1-8 8H4l2-3a8 8 0 1 1 15-5z"/><path d="M8.5 12h.01M12 12h.01M15.5 12h.01"/></svg><span class="sr-only" data-i18n="discuss">Discuss</span></button>
     </form>
     <div id="discuss-answer" aria-live="polite"></div>
     <div id="discuss-options" aria-live="polite"></div>
@@ -182,35 +239,35 @@
   </div>
   <div class="card chat-card">
     <p class="chat-status"><span class="demo-badge" id="chat-mode-badge">Preview</span></p>
-    <div class="chat-log" id="chat-log" role="log" aria-live="polite" aria-label="Conversation">
-      <div class="msg">Hello. Ask me anything, when I state a
+    <div class="chat-log" id="chat-log" role="log" aria-live="polite" aria-label="Conversation" data-i18n-aria="conversation">
+      <div class="msg"><span data-i18n="chatGreeting">Hello. Ask me anything, when I state a
       fact, I show the exact line it came from.
-        <div class="proof" data-still-demo>Sample line, proof-carrying memory is not live in this preview</div></div>
+        </span><div class="proof" data-still-demo data-i18n="sampleProofLine">Sample line, proof-carrying memory is not live in this preview</div></div>
     </div>
     <div class="chat-chips" id="chat-chips" role="group"
-      aria-label="Suggested messages"></div>
+      aria-label="Suggested messages" data-i18n-aria="suggestedMessages"></div>
     <div class="composer-shell">
     <div class="row composer-attachments" id="composer-attachments" aria-live="polite"></div>
     <form class="composer" id="composer">
-      <button type="button" class="icon-btn ghost-btn" id="composer-attach-btn" aria-label="Attach text files" aria-describedby="composer-attach-hint" data-tip="Attach text files (max 5)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12.5l-8.2 8.2a5 5 0 0 1-7-7L13 5.5a3.3 3.3 0 0 1 4.7 4.7l-8.2 8.2a1.7 1.7 0 0 1-2.4-2.4l7.4-7.4"/></svg><span class="sr-only">Attach</span></button>
-      <input id="composer-attach" type="file" multiple hidden tabindex="-1" aria-hidden="true" aria-label="Attach text files" accept="text/*,.md,.py,.js,.json,.csv,.log,.txt">
-      <span class="sr-only" id="composer-attach-hint">Max 5 text files, sent as fenced data. PDF/image attach is not wired: raw pixels bypass the text redactor, so secret screenshots need transcript plus redaction or explicit approval.</span>
+      <button type="button" class="icon-btn ghost-btn" id="composer-attach-btn" aria-label="Attach text files" aria-describedby="composer-attach-hint" data-tip="Attach text files (max 5)" data-i18n-aria="attachTextFiles" data-i18n-tip="attachTip"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12.5l-8.2 8.2a5 5 0 0 1-7-7L13 5.5a3.3 3.3 0 0 1 4.7 4.7l-8.2 8.2a1.7 1.7 0 0 1-2.4-2.4l7.4-7.4"/></svg><span class="sr-only" data-i18n="attach">Attach</span></button>
+      <input id="composer-attach" type="file" multiple hidden tabindex="-1" aria-hidden="true" aria-label="Attach text files" accept="text/*,.md,.py,.js,.json,.csv,.log,.txt" data-i18n-aria="attachTextFiles">
+      <span class="sr-only" id="composer-attach-hint" data-i18n="attachHint">Max 5 text files, sent as fenced data. PDF/image attach is not wired: raw pixels bypass the text redactor, so secret screenshots need transcript plus redaction or explicit approval.</span>
       <textarea id="composer-text" rows="1" autocomplete="off"
              placeholder="Type a message…" aria-label="Message"
-             aria-describedby="composer-keys-hint"></textarea>
-      <span class="sr-only" id="composer-keys-hint">Enter sends, Ctrl+Enter builds with approval, Shift+Enter adds a new line.</span>
+             aria-describedby="composer-keys-hint" data-i18n-placeholder="composerPlaceholder" data-i18n-aria="messageLabel"></textarea>
+      <span class="sr-only" id="composer-keys-hint" data-i18n="composerKeysHint">Enter sends, Ctrl+Enter builds with approval, Shift+Enter adds a new line.</span>
       <span class="voice-pill" id="voice-pill" data-state="off"
         role="status" aria-label="Voice state: off"><span
         class="voice-pill-dot" aria-hidden="true"></span><span
         id="voice-pill-text">Off</span></span>
       <button type="button" class="icon-btn ghost-btn" id="voice-btn"
-              aria-label="Voice note" aria-pressed="false" data-tip="Voice note (tap to talk)"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+              aria-label="Voice note" aria-pressed="false" data-tip="Voice note (tap to talk)" data-i18n-aria="voiceNote" data-i18n-tip="voiceNoteTip"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
       <span class="composer-send-slot" id="composer-send-slot">
-        <button class="primary icon-btn" type="submit" id="composer-send" aria-label="Send" aria-disabled="true" data-tip="Type a message first"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4"/><path d="M8.5 4.2v15.6L20.8 12z"/></svg><span class="sr-only">Send</span></button>
-        <button type="button" class="icon-btn ghost-btn danger" id="composer-stop" aria-label="Stop" data-tip="Stop" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1"/></svg><span class="sr-only">Stop</span></button>
+        <button class="primary icon-btn" type="submit" id="composer-send" aria-label="Send" aria-disabled="true" data-tip="Type a message first" data-i18n-aria="send" data-i18n-tip="typeMessageFirst"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4"/><path d="M8.5 4.2v15.6L20.8 12z"/></svg><span class="sr-only" data-i18n="send">Send</span></button>
+        <button type="button" class="icon-btn ghost-btn danger" id="composer-stop" aria-label="Stop" data-tip="Stop" hidden data-i18n-aria="stop" data-i18n-tip="stop"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1"/></svg><span class="sr-only" data-i18n="stop">Stop</span></button>
       </span>
     </form>
-    <div class="composer-controls" id="composer-controls"><select class="ctl-select ctl-model" id="composer-model" aria-label="Model" data-tip="Model from connected key"><option value="">Default</option></select><select class="ctl-select" id="composer-effort" aria-label="Effort" data-tip="Thinking budget"><option>default</option><option>low</option><option>high</option><option>max</option></select><select class="ctl-select" id="composer-mode" aria-label="Mode" data-tip="Enter discuss, Ctrl+Enter build with approval"><option>hybrid</option><option>plan</option><option>build</option><option>discuss</option></select><span class="ctl-spacer"></span><span class="ctl-lane" id="composer-lane">HYBRID</span></div>
+    <div class="composer-controls" id="composer-controls"><select class="ctl-select ctl-model" id="composer-model" aria-label="Model" data-tip="Model from connected key" data-i18n-aria="modelLabel" data-i18n-tip="modelTip"><option value="">Default</option></select><select class="ctl-select" id="composer-effort" aria-label="Effort" data-tip="Thinking budget" data-i18n-aria="effortLabel" data-i18n-tip="effortTip"><option>default</option><option>low</option><option>high</option><option>max</option></select><select class="ctl-select" id="composer-mode" aria-label="Mode" data-tip="Enter discuss, Ctrl+Enter build with approval" data-i18n-aria="modeLabel" data-i18n-tip="modeTip"><option>hybrid</option><option>plan</option><option>build</option><option>discuss</option></select><span class="ctl-spacer"></span><span class="ctl-lane" id="composer-lane">HYBRID</span></div>
     </div>
     <p class="hint sr-only" id="chat-hint">Preview: replies here are
     local previews and nothing is sent. Connect the local app and
@@ -218,13 +275,13 @@
     is connected, then Savant answers on your key.</p>
   </div>
   <div class="card" id="fleet-card">
-    <h3>Fleet: MotherShip, Drone, Wingman</h3>
+    <h3 data-i18n="fleetTitle">Fleet: MotherShip, Drone, Wingman</h3>
     <p class="hint"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 15l3-6h12l3 6-4 3H7z"/><path d="M9 9V5h6v4M12 18v2"/></svg>
-    <strong>MotherShip</strong> captain, Savant brain, one door.
-    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="5" cy="5" r="2.5"/><circle cx="19" cy="5" r="2.5"/><circle cx="5" cy="19" r="2.5"/><circle cx="19" cy="19" r="2.5"/><path d="M7 7l3 3M17 7l-3 3M7 17l3-3M17 17l-3-3"/><rect x="10" y="10" width="4" height="4"/></svg>
-    <strong>Drone</strong> background task, automatic, one-shot, hands back and is gone.
-    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 18L21 6l-6 12-3-5z"/><path d="M12 13L21 6"/></svg>
-    <strong>Wingman</strong> persistent lane you create, only if you want a team.</p>
+    <strong>MotherShip</strong><span data-i18n="fleetMotherShipSeg"> captain, Savant brain, one door.
+    </span><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="5" cy="5" r="2.5"/><circle cx="19" cy="5" r="2.5"/><circle cx="5" cy="19" r="2.5"/><circle cx="19" cy="19" r="2.5"/><path d="M7 7l3 3M17 7l-3 3M7 17l3-3M17 17l-3-3"/><rect x="10" y="10" width="4" height="4"/></svg>
+    <strong>Drone</strong><span data-i18n="fleetDroneSeg"> background task, automatic, one-shot, hands back and is gone.
+    </span><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 18L21 6l-6 12-3-5z"/><path d="M12 13L21 6"/></svg>
+    <strong>Wingman</strong><span data-i18n="fleetWingmanSeg"> persistent lane you create, only if you want a team.</span></p>
     <p class="hint" id="fleet-label">Zero Wingmen by default.
     Create a persistent lane only if you want a team; a Drone is
     a one-shot task. Lanes run one capped report turn on the
@@ -234,47 +291,47 @@
     <form class="composer" id="fleet-create-form">
       <input id="fleet-name" type="text" maxlength="60"
         autocomplete="off" aria-label="Wingman name"
-        placeholder="Wingman name">
+        placeholder="Wingman name" data-i18n-placeholder="wingmanName" data-i18n-aria="wingmanName">
       <input id="fleet-role" type="text" maxlength="200"
         autocomplete="off" aria-label="Wingman role"
-        placeholder="Role (optional)">
-      <select id="fleet-pin" aria-label="Wingman key pin">
-        <option value="main">Captain key</option>
-        <option value="byok">BYOK pin</option>
+        placeholder="Role (optional)" data-i18n-placeholder="wingmanRolePh" data-i18n-aria="wingmanRole">
+      <select id="fleet-pin" aria-label="Wingman key pin" data-i18n-aria="wingmanPin">
+        <option value="main" data-i18n="captainKey">Captain key</option>
+        <option value="byok" data-i18n="byokPin">BYOK pin</option>
       </select>
-      <button class="primary icon-btn" type="submit" aria-label="Create Wingman" data-tip="Create Wingman (persistent lane)"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="8" r="3.5"/><path d="M3.5 20a6.5 6.5 0 0 1 13 0M18 5v6M15 8h6"/></svg><span class="sr-only">Create Wingman</span></button>
+      <button class="primary icon-btn" type="submit" aria-label="Create Wingman" data-tip="Create Wingman (persistent lane)" data-i18n-aria="createWingman" data-i18n-tip="createWingmanTip"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="8" r="3.5"/><path d="M3.5 20a6.5 6.5 0 0 1 13 0M18 5v6M15 8h6"/></svg><span class="sr-only" data-i18n="createWingman">Create Wingman</span></button>
     </form>
     <form class="composer" id="fleet-drone-form" style="margin-top:8px">
       <input id="fleet-prompt" type="text" maxlength="4000"
         autocomplete="off" aria-label="Drone or Wingman task"
-        placeholder="Task for a Drone, or pick a Wingman below">
-      <button type="submit" class="icon-btn" aria-label="Run Drone" data-tip="Run Drone (one-shot background task)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg><span class="sr-only">Run Drone</span></button>
-      <button type="button" class="icon-btn danger" id="fleet-stop" aria-label="Global stop" data-tip="Global stop: halt Drone and Wingman lanes"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1"/></svg><span class="sr-only">Global stop</span></button>
-      <button type="button" class="icon-btn " id="fleet-resume" aria-label="Resume" data-tip="Resume fleet lanes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg><span class="sr-only">Resume</span></button>
+        placeholder="Task for a Drone, or pick a Wingman below" data-i18n-placeholder="fleetPromptPh" data-i18n-aria="fleetPromptAria">
+      <button type="submit" class="icon-btn" aria-label="Run Drone" data-tip="Run Drone (one-shot background task)" data-i18n-aria="runDrone" data-i18n-tip="runDroneTip"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg><span class="sr-only" data-i18n="runDrone">Run Drone</span></button>
+      <button type="button" class="icon-btn danger" id="fleet-stop" aria-label="Global stop" data-tip="Global stop: halt Drone and Wingman lanes" data-i18n-aria="globalStop" data-i18n-tip="globalStopTip"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1"/></svg><span class="sr-only" data-i18n="globalStop">Global stop</span></button>
+      <button type="button" class="icon-btn " id="fleet-resume" aria-label="Resume" data-tip="Resume fleet lanes" data-i18n-aria="resume" data-i18n-tip="resumeTip"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg><span class="sr-only" data-i18n="resume">Resume</span></button>
     </form>
     <div id="fleet-list" aria-live="polite"></div>
     <div id="fleet-tasks" aria-live="polite"></div>
   </div>
   <div class="card" id="approval-rules-card">
-    <h3>Always-allow rules</h3>
-    <p class="hint">Rules you granted with "Always allow" on an
+    <h3 data-i18n="alwaysAllowTitle">Always-allow rules</h3>
+    <p class="hint" data-i18n="alwaysAllowHint">Rules you granted with "Always allow" on an
     approval card. They persist on this machine until you revoke
     them here; irreversible, spending, and public actions can
     never be always-allowed.</p>
     <div id="approval-rules" aria-live="polite">
-      <p class="hint">Connect the local app to see and revoke
+      <p class="hint" data-i18n="alwaysAllowConnect">Connect the local app to see and revoke
       always-allow rules.</p></div>
-    <div class="row"><button type="button" class="icon-btn " id="approval-rules-refresh" aria-label="Refresh rules" data-tip="Refresh rules"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg><span class="sr-only">Refresh rules</span></button></div>
+    <div class="row"><button type="button" class="icon-btn " id="approval-rules-refresh" aria-label="Refresh rules" data-tip="Refresh rules" data-i18n-aria="refreshRules" data-i18n-tip="refreshRules"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg><span class="sr-only" data-i18n="refreshRules">Refresh rules</span></button></div>
   </div>
   <div class="card" id="approval-history-card">
-    <h3>Approval history</h3>
-    <p class="hint">Every approval card on this machine, pending
+    <h3 data-i18n="approvalHistoryTitle">Approval history</h3>
+    <p class="hint" data-i18n="approvalHistoryHint">Every approval card on this machine, pending
     and resolved, newest first. Single-use: a resolved card can
     never approve a different action.</p>
     <div id="approval-history" aria-live="polite">
-      <p class="hint">Connect the local app to see approval
+      <p class="hint" data-i18n="approvalHistoryConnect">Connect the local app to see approval
       history.</p></div>
-    <div class="row"><button type="button" class="icon-btn " id="approval-history-refresh" aria-label="Refresh history" data-tip="Refresh history"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg><span class="sr-only">Refresh history</span></button></div>
+    <div class="row"><button type="button" class="icon-btn " id="approval-history-refresh" aria-label="Refresh history" data-tip="Refresh history" data-i18n-aria="refreshHistory" data-i18n-tip="refreshHistory"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg><span class="sr-only" data-i18n="refreshHistory">Refresh history</span></button></div>
   </div>
 </section>
 
@@ -293,12 +350,12 @@
     Your local token carries over in this tab session only.
     The recorded workspace is a separate labelled surface,
     not the real editor.</p>
-    <div class="ide-frame-wrap"><div class="ide-frame-bar"><p class="hint" id="ide-frame-hint">Workspace IDE runs inside MotherShip; chat, status and token stay alive.</p><a class="btn" href="editor.html" data-tip="Open full page">Expand</a><a class="btn" href="workspace.html">Recorded</a></div><iframe class="ide-frame" id="ide-frame" title="Workspace IDE" data-ide-src="editor.html"></iframe></div>
+    <div class="ide-frame-wrap"><div class="ide-frame-bar"><p class="hint" id="ide-frame-hint" data-i18n="ideFrameHint">Workspace IDE runs inside MotherShip; chat, status and token stay alive.</p><a class="btn" href="editor.html" data-tip="Open full page" data-i18n-tip="openFullPage" data-i18n="expand">Expand</a><a class="btn" href="workspace.html" data-i18n="recorded">Recorded</a></div><iframe class="ide-frame" id="ide-frame" title="Workspace IDE" data-ide-src="editor.html" data-i18n-title="ideFrameTitle"></iframe></div>
   </div>
   <div data-ide-demo="files">
 <div class="card demo-surface-card">
-    <h2 id="files-title">Files <span class="demo-badge" data-still-demo>Preview, not connected</span></h2>
-    <p class="hint">Sample files, preview only: this card
+    <h2 id="files-title"><span data-i18n="filesTitle">Files </span><span class="demo-badge" data-still-demo data-i18n="previewNotConnected">Preview, not connected</span></h2>
+    <p class="hint" data-i18n="filesSampleHint">Sample files, preview only: this card
     hides once connected, when real files live in the
     Workspace IDE above. Tap a file to open it in the
     sample editor.</p>
@@ -309,42 +366,42 @@
 <div class="card demo-surface-card">
     <div class="row" style="justify-content:space-between">
       <h2 id="editor-title" style="margin:0">notes.md</h2>
-      <span class="badge on" id="editor-state">sample file, unmodified</span>
+      <span class="badge on" id="editor-state" data-state-key="editorStateUnmodified">sample file, unmodified</span>
     </div>
-    <p class="hint"><span class="demo-badge" data-still-demo>Demo preview</span>
+    <p class="hint"><span class="demo-badge" data-still-demo data-i18n="demoPreview">Demo preview</span><span data-i18n="editorSampleHint">
     Sample editor, preview only: this card hides once
     connected. Propose change shows a local diff. Nothing
-    is written or saved anywhere.</p>
+    is written or saved anywhere.</span></p>
     <div class="editor">
       <div class="lines" id="editor-lines" aria-hidden="true">1</div>
       <textarea id="editor-text" aria-label="Editor" wrap="off"
-        spellcheck="false"># Trip notes
+        spellcheck="false" data-i18n-aria="editorAria"># Trip notes
 The booking is confirmed for Friday.
 Budget ceiling: 2,000,000.
 </textarea>
     </div>
     <div class="row" style="margin-top:12px">
-      <button class="primary icon-btn" id="editor-propose" aria-label="Propose change" data-tip="Propose change (approval first)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg><span class="sr-only">Propose change</span></button>
-      <button class="icon-btn" id="editor-revert" aria-label="Revert" data-tip="Revert editor buffer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3"/></svg><span class="sr-only">Revert</span></button>
+      <button class="primary icon-btn" id="editor-propose" aria-label="Propose change" data-tip="Propose change (approval first)" data-i18n-aria="proposeChange" data-i18n-tip="proposeChangeTip"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg><span class="sr-only" data-i18n="proposeChange">Propose change</span></button>
+      <button class="icon-btn" id="editor-revert" aria-label="Revert" data-tip="Revert editor buffer" data-i18n-aria="revert" data-i18n-tip="revertTip"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3"/></svg><span class="sr-only" data-i18n="revert">Revert</span></button>
     </div>
     <pre class="diff" id="editor-diff" hidden></pre>
   </div>
   </div>
   <div data-ide-demo="terminal" hidden>
 <div class="card demo-surface-card">
-    <h2 id="terminal-title">Terminal (advanced) <span class="demo-badge" data-still-demo>Preview, not connected</span></h2>
-    <p class="hint">Sample terminal, preview only: this card
+    <h2 id="terminal-title"><span data-i18n="terminalTitle">Terminal (advanced) </span><span class="demo-badge" data-still-demo data-i18n="previewNotConnected">Preview, not connected</span></h2>
+    <p class="hint" data-i18n="terminalSampleHint">Sample terminal, preview only: this card
     hides once connected, and commands here run nothing.
     For power users; everything real is also available as
     buttons elsewhere.</p>
-    <div class="terminal" id="terminal-out" role="log" aria-label="Terminal output"><span
+    <div class="terminal" id="terminal-out" role="log" aria-label="Terminal output" data-i18n-aria="terminalOutput"><span
       class="prompt">mothership&gt;</span> help
 Commands: help · status · roles · clear
 </div>
     <form class="composer" id="terminal-form" style="margin-top:10px">
       <input id="terminal-text" type="text" autocomplete="off"
-             placeholder="help" aria-label="Terminal command">
-      <button class="primary icon-btn" type="submit" aria-label="Run command" data-tip="Run command"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg><span class="sr-only">Run</span></button>
+             placeholder="help" aria-label="Terminal command" data-i18n-aria="terminalCommand">
+      <button class="primary icon-btn" type="submit" aria-label="Run command" data-tip="Run command" data-i18n-aria="runCommand" data-i18n-tip="runCommand"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg><span class="sr-only" data-i18n="run">Run</span></button>
     </form>
   </div>
   </div>
@@ -353,34 +410,34 @@ Commands: help · status · roles · clear
 <!-- Artifacts -->
 <section id="view-artifacts" data-panel="artifacts" aria-labelledby="artifacts-title" class="view">
   <div class="card">
-    <h2 id="artifacts-title">Artifacts <span class="demo-badge" id="artifacts-badge">Demo preview</span></h2>
+    <h2 id="artifacts-title"><span data-i18n="artifactsTitle">Artifacts </span><span class="demo-badge" id="artifacts-badge">Demo preview</span></h2>
     <p class="hint" id="artifacts-hint">Sample artifacts until
     connected. Connected: the real hash-pinned registry on
     this machine, verified byte-for-byte.</p>
     <div class="grid" id="artifact-cards"></div>
     <form class="decision-form" id="artifact-form">
-      <label>Title <input id="artifact-title" type="text"
+      <label><span data-i18n="titleLabel">Title </span><input id="artifact-title" type="text"
         maxlength="200" autocomplete="off"></label>
-      <label>File path on this machine
-        <input id="artifact-path" type="text"
+      <label><span data-i18n="artifactPathLabel">File path on this machine
+        </span><input id="artifact-path" type="text"
         autocomplete="off" placeholder="path/to/report.md"></label>
-      <div class="row form-actions"><button class="primary icon-btn" type="submit" aria-label="Register artifact (hash-pin)" data-tip="Register artifact (hash-pin, verified byte-for-byte)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4L7 20M17 4l-2 16M4 9h17M3 15h17"/></svg><span class="sr-only">Register artifact (hash-pin)</span></button></div>
+      <div class="row form-actions"><button class="primary icon-btn" type="submit" aria-label="Register artifact (hash-pin)" data-tip="Register artifact (hash-pin, verified byte-for-byte)" data-i18n-aria="registerArtifact" data-i18n-tip="registerArtifactTip"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4L7 20M17 4l-2 16M4 9h17M3 15h17"/></svg><span class="sr-only" data-i18n="registerArtifact">Register artifact (hash-pin)</span></button></div>
     </form>
   </div>
 </section>
 
 <!-- Roles / blackboard -->
 <section id="view-roles" aria-labelledby="roles-title" class="view">
-  <h2 id="roles-title" class="sr-only">Roles and blackboard</h2>
+  <h2 id="roles-title" class="sr-only" data-i18n="rolesTitle">Roles and blackboard</h2>
   <p><span class="demo-badge" id="roles-badge">Preview, roles and blackboard are sample data; connect the local app for real state</span></p>
   <div class="card" data-panel="live-state">
-    <h2><span class="live-dot" id="live-dot" aria-hidden="true"></span>Live state</h2>
+    <h2><span class="live-dot" id="live-dot" aria-hidden="true"></span><span data-i18n="liveStateTitle">Live state</span></h2>
     <p class="hint" id="live-state" role="status">Preview mode, no
     server state. Connect in Settings (or the setup wizard) and
     this panel polls the local server for real events:
     loopback-proven, live held.</p>
     <div class="row">
-      <button type="button" class="icon-btn " id="demo-run" aria-label="Run local simulation" data-tip="Run local simulation (sample only)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg><span class="sr-only">Run local simulation</span></button>
+      <button type="button" class="icon-btn " id="demo-run" aria-label="Run local simulation" data-tip="Run local simulation (sample only)" data-i18n-aria="demoRun" data-i18n-tip="demoRunTip"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg><span class="sr-only" data-i18n="demoRun">Run local simulation</span></button>
     </div>
     <p class="hint" id="run-state">Run: idle. No run is in progress; role status below only changes from real server
     events, or from the labelled local simulation.</p>
@@ -391,92 +448,92 @@ Commands: help · status · roles · clear
 <span data-rollup="cost">cost: not reported</span>
 <span data-rollup="time">span time: not reported</span>
 </div>
-<p class="hint">Recorded, not steps.</p>
+<p class="hint" data-i18n="recordedNotSteps">Recorded, not steps.</p>
   </div>
   <div class="grid" id="role-cards"></div>
   <div class="card" id="proactive-card">
-    <h2>Proactive daemon</h2>
+    <h2 data-i18n="proactiveTitle">Proactive daemon</h2>
     <p class="hint" id="proactive-status" role="status">Connect
     the local app for daemon status. The daemon ticks locally,
     delta-only, anti-spam; it sends nothing anywhere.</p>
-    <div class="row"><button type="button" class="icon-btn " id="proactive-tick" aria-label="Tick now" data-tip="Tick proactive daemon now"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2L4 14h6l-1 8 9-12h-6z"/></svg><span class="sr-only">Tick now</span></button>
-    <button type="button" class="icon-btn " id="surfaces-refresh" aria-label="Refresh surfaces" data-tip="Refresh surfaces"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg><span class="sr-only">Refresh surfaces</span></button></div>
+    <div class="row"><button type="button" class="icon-btn " id="proactive-tick" aria-label="Tick now" data-tip="Tick proactive daemon now" data-i18n-aria="tickNow" data-i18n-tip="tickNowTip"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2L4 14h6l-1 8 9-12h-6z"/></svg><span class="sr-only" data-i18n="tickNow">Tick now</span></button>
+    <button type="button" class="icon-btn " id="surfaces-refresh" aria-label="Refresh surfaces" data-tip="Refresh surfaces" data-i18n-aria="refreshSurfaces" data-i18n-tip="refreshSurfaces"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg><span class="sr-only" data-i18n="refreshSurfaces">Refresh surfaces</span></button></div>
   </div>
   <div class="card" id="goals-card">
-    <h2>Goals and tracking</h2>
-    <div id="goal-list" aria-live="polite"><p class="hint">
+    <h2 data-i18n="goalsTitle">Goals and tracking</h2>
+    <div id="goal-list" aria-live="polite"><p class="hint" data-i18n="goalsConnect">
     Connect the local app: real GoalStore, progress and
     completion need verbatim evidence.</p></div>
     <form class="decision-form" id="goal-form">
-      <label>Goal title <input id="goal-title" type="text"
+      <label><span data-i18n="goalTitleLabel">Goal title </span><input id="goal-title" type="text"
         maxlength="300" autocomplete="off"></label>
-      <label>Evidence source text (pinned by you)
-        <input id="goal-evidence-source" type="text"
+      <label><span data-i18n="evidenceSourceLabel">Evidence source text (pinned by you)
+        </span><input id="goal-evidence-source" type="text"
         autocomplete="off"></label>
-      <label>Verbatim quote from that source
-        <input id="goal-evidence-quote" type="text"
+      <label><span data-i18n="verbatimQuoteLabel">Verbatim quote from that source
+        </span><input id="goal-evidence-quote" type="text"
         autocomplete="off"></label>
-      <div class="row form-actions"><button class="primary icon-btn" type="submit" aria-label="Create goal with proof" data-tip="Create goal with proof (verbatim evidence)"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/></svg><span class="sr-only">Create goal with proof</span></button></div>
+      <div class="row form-actions"><button class="primary icon-btn" type="submit" aria-label="Create goal with proof" data-tip="Create goal with proof (verbatim evidence)" data-i18n-aria="createGoal" data-i18n-tip="createGoalTip"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/></svg><span class="sr-only" data-i18n="createGoal">Create goal with proof</span></button></div>
     </form>
   </div>
   <div class="card" id="ideas-card">
-    <h2>Ideas</h2>
-    <div id="idea-list" aria-live="polite"><p class="hint">
+    <h2 data-i18n="ideasTitle">Ideas</h2>
+    <div id="idea-list" aria-live="polite"><p class="hint" data-i18n="ideasConnect">
     Connect the local app: real IdeaStore. Saving executes
     nothing; act/dismiss is your tap.</p></div>
     <form class="decision-form" id="idea-form">
-      <label>Idea title <input id="idea-title" type="text"
+      <label><span data-i18n="ideaTitleLabel">Idea title </span><input id="idea-title" type="text"
         maxlength="300" autocomplete="off"></label>
-      <label>Summary <input id="idea-summary" type="text"
+      <label><span data-i18n="summaryLabel">Summary </span><input id="idea-summary" type="text"
         maxlength="1000" autocomplete="off"></label>
-      <div class="row form-actions"><button class="primary icon-btn" type="submit" aria-label="Save idea" data-tip="Save idea (executes nothing)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18h6M10 21h4"/><path d="M12 3a6 6 0 0 1 3.5 10.9c-.7.5-1 1.2-1.1 2.1h-4.8c-.1-.9-.4-1.6-1.1-2.1A6 6 0 0 1 12 3z"/></svg><span class="sr-only">Save idea</span></button></div>
+      <div class="row form-actions"><button class="primary icon-btn" type="submit" aria-label="Save idea" data-tip="Save idea (executes nothing)" data-i18n-aria="saveIdea" data-i18n-tip="saveIdeaTip"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18h6M10 21h4"/><path d="M12 3a6 6 0 0 1 3.5 10.9c-.7.5-1 1.2-1.1 2.1h-4.8c-.1-.9-.4-1.6-1.1-2.1A6 6 0 0 1 12 3z"/></svg><span class="sr-only" data-i18n="saveIdea">Save idea</span></button></div>
     </form>
   </div>
   <div class="card" id="feed-card">
-    <h2>Feed</h2>
+    <h2 data-i18n="feedTitle">Feed</h2>
     <p class="hint" id="feed-status" role="status">Connect the
     local app: real FeedStore. Units enter only with verbatim
     citations against a source you pin; no edition is
     fabricated.</p>
     <div id="feed-list" aria-live="polite"></div>
     <form class="decision-form" id="feed-prompt-form">
-      <label>Feed prompt <input id="feed-prompt" type="text"
+      <label><span data-i18n="feedPromptLabel">Feed prompt </span><input id="feed-prompt" type="text"
         maxlength="500" autocomplete="off"></label>
-      <label>Topics (comma separated)
-        <input id="feed-topics" type="text"
+      <label><span data-i18n="topicsLabel">Topics (comma separated)
+        </span><input id="feed-topics" type="text"
         autocomplete="off" placeholder="ai, lokal"></label>
-      <div class="row form-actions"><button class="icon-btn" type="submit" aria-label="Save feed prompt (daily)" data-tip="Save feed prompt (daily)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 11a8 8 0 0 1 8 8M5 4a15 15 0 0 1 15 15"/><circle cx="6" cy="18" r="1.6"/></svg><span class="sr-only">Save feed prompt (daily)</span></button></div>
+      <div class="row form-actions"><button class="icon-btn" type="submit" aria-label="Save feed prompt (daily)" data-tip="Save feed prompt (daily)" data-i18n-aria="saveFeedPrompt" data-i18n-tip="saveFeedPrompt"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 11a8 8 0 0 1 8 8M5 4a15 15 0 0 1 15 15"/><circle cx="6" cy="18" r="1.6"/></svg><span class="sr-only" data-i18n="saveFeedPrompt">Save feed prompt (daily)</span></button></div>
     </form>
     <form class="decision-form" id="feed-publish-form">
-      <label>Unit title <input id="feed-unit-title" type="text"
+      <label><span data-i18n="unitTitleLabel">Unit title </span><input id="feed-unit-title" type="text"
         maxlength="300" autocomplete="off"></label>
-      <label>Unit body <input id="feed-unit-body" type="text"
+      <label><span data-i18n="unitBodyLabel">Unit body </span><input id="feed-unit-body" type="text"
         maxlength="2000" autocomplete="off"></label>
-      <label>Evidence source text (pinned by you)
-        <input id="feed-evidence-source" type="text"
+      <label><span data-i18n="evidenceSourceLabel">Evidence source text (pinned by you)
+        </span><input id="feed-evidence-source" type="text"
         autocomplete="off"></label>
-      <label>Verbatim quote supporting title and body
-        <input id="feed-evidence-quote" type="text"
+      <label><span data-i18n="verbatimQuoteUnitLabel">Verbatim quote supporting title and body
+        </span><input id="feed-evidence-quote" type="text"
         autocomplete="off"></label>
-      <div class="row form-actions"><button class="primary icon-btn" type="submit" aria-label="Publish unit with citation" data-tip="Publish unit with citation (verbatim source)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5z"/><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/></svg><span class="sr-only">Publish unit with citation</span></button></div>
+      <div class="row form-actions"><button class="primary icon-btn" type="submit" aria-label="Publish unit with citation" data-tip="Publish unit with citation (verbatim source)" data-i18n-aria="publishUnit" data-i18n-tip="publishUnitTip"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5z"/><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/></svg><span class="sr-only" data-i18n="publishUnit">Publish unit with citation</span></button></div>
     </form>
   </div>
   <div class="card" data-panel="blackboard">
-    <h2>Blackboard</h2>
-    <p class="hint">Shared memory. Tap an entry to see its
+    <h2 data-i18n="blackboardTitle">Blackboard</h2>
+    <p class="hint" data-i18n="blackboardHint">Shared memory. Tap an entry to see its
     verbatim evidence.</p>
     <div id="blackboard"></div>
-    <h3>Verbatim evidence</h3>
+    <h3 data-i18n="verbatimEvidenceTitle">Verbatim evidence</h3>
     <div class="evidence" id="evidence-panel" aria-live="polite">Tap a blackboard entry and its exact evidence line appears here.</div>
   </div>
   <div class="card" data-panel="events">
-    <h2>Event stream</h2>
-    <p class="hint" id="event-hint">Real server events only
+    <h2 data-i18n="eventStreamTitle">Event stream</h2>
+    <p class="hint" id="event-hint" data-i18n="eventHint">Real server events only
     (settings, connector consent, vault names, approval cards),
     in order. Nothing here is simulated progress.</p>
     <p class="sr-only" id="event-summary" role="status"></p>
-    <ul class="event-stream" id="event-stream" role="log" aria-live="off" aria-label="Recorded server events"></ul>
-    <button id="new-events" hidden>↓ new events</button>
+    <ul class="event-stream" id="event-stream" role="log" aria-live="off" aria-label="Recorded server events" data-i18n-aria="recordedEvents"></ul>
+    <button id="new-events" hidden data-i18n="newEvents">↓ new events</button>
   </div>
 </section>
 
@@ -484,7 +541,7 @@ Commands: help · status · roles · clear
 <section id="view-settings" aria-labelledby="settings-title" class="view">
   <div class="card">
     <h2 id="settings-title">Settings</h2>
-    <p class="hint" id="settings-mode"><span class="demo-badge">Preview settings</span>
+    <p class="hint" id="settings-mode"><span class="demo-badge" data-i18n="previewSettings">Preview settings</span>
     This page has two states. Opened as a file, it is only a
     preview: changes are not saved and keys are not stored.
     Run the MotherShip shortcut and it connects automatically
@@ -493,17 +550,18 @@ Commands: help · status · roles · clear
     locked key store (the encrypted vault), where they are
     never shown again. Each card below says plainly what it
     does today: works now, only a safety switch (gate-only),
-    or <strong>not built yet</strong> (chat channels are
-    switched off and cannot be saved). Experimental switches
+    or <strong>not built yet</strong> (WhatsApp and Slack
+    channels; Telegram is wired and starts OFF).
+    Experimental switches
     start OFF with warnings; whether each one is actually
     running is shown below.</p>
     <details><summary data-i18n="manualToken">Manual token fallback</summary>
-    <p class="hint">You normally never need this. It is a
+    <p class="hint" data-i18n="manualTokenHint">You normally never need this. It is a
     backup way to connect this page to the app on this
     computer by pasting a code (a local token) by hand.</p>
-    <div class="row"><label>Local token
-      <input id="local-token" type="password" autocomplete="off"
-       placeholder="Manual fallback only">
+    <div class="row"><label><span data-i18n="localToken">Local token
+      </span><input id="local-token" type="password" autocomplete="off"
+       placeholder="Manual fallback only" data-i18n-placeholder="manualFallbackOnly">
     </label><button class="primary" id="connect-local" data-i18n="connect">Connect</button></div></details>
     <p class="hint" id="connect-state" role="status">Not connected.</p>
     <div class="setting"><label for="theme-picker" data-i18n="theme">Theme</label>
@@ -516,43 +574,43 @@ Commands: help · status · roles · clear
     </select></div>
     <div class="setting"><label for="logo-motion-picker" data-i18n="logoMotion">Logo animation</label>
     <select id="logo-motion-picker" aria-label="Logo animation" data-i18n-aria="logoMotion">
-      <option value="auto">Auto (follow system)</option>
-      <option value="on">On (always animate)</option>
-      <option value="off">Off (static logo)</option>
+      <option value="auto" data-i18n="logoAuto">Auto (follow system)</option>
+      <option value="on" data-i18n="logoOn">On (always animate)</option>
+      <option value="off" data-i18n="logoOff">Off (static logo)</option>
     </select></div>
-    <p class="hint">Auto follows your system reduced-motion
+    <p class="hint" data-i18n="logoMotionHint">Auto follows your system reduced-motion
     setting. On always animates the header logo, even when
     system animation effects are off.</p>
     <div id="setting-list"></div>
   </div>
   <div class="card" id="memory-persona-card">
     <h2 id="settings-memory-title" data-i18n="settingsMemory">Memory &amp; persona</h2>
-    <p class="hint">Memories you save here are brought back
+    <p class="hint" data-i18n="memoryHintStatic">Memories you save here are brought back
     automatically when you chat. They live here, out of the
     chatbox.</p>
     <form class="composer" id="memory-form">
       <input id="memory-text" type="text" autocomplete="off"
              placeholder="Save a memory for recall…"
-             aria-label="Memory to save">
-      <button type="submit" class="icon-btn" aria-label="Remember" data-tip="Save memory for recall"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-6-4-6 4z"/></svg><span class="sr-only">Remember</span></button>
+             aria-label="Memory to save" data-i18n-placeholder="memoryPlaceholder" data-i18n-aria="memoryAria">
+      <button type="submit" class="icon-btn" aria-label="Remember" data-tip="Save memory for recall" data-i18n-aria="remember" data-i18n-tip="rememberTip"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-6-4-6 4z"/></svg><span class="sr-only" data-i18n="remember">Remember</span></button>
     </form>
     <div id="memory-provenance" aria-live="polite"></div>
     <p class="hint" id="memory-hint">Persona: <span
-      id="persona-name">NeuGI MotherShip</span>. Saved memories
-      are brought back automatically when you chat.</p>
+      id="persona-name">NeuGI MotherShip</span><span data-i18n="memoryRecallTail">. Saved memories
+      are brought back automatically when you chat.</span></p>
     <details id="persona-edit">
-      <summary>Edit persona</summary>
+      <summary data-i18n="editPersona">Edit persona</summary>
       <form class="decision-form" id="persona-form">
-        <label>Name <input id="persona-field-name" type="text"
+        <label><span data-i18n="nameLabel">Name </span><input id="persona-field-name" type="text"
           maxlength="200" autocomplete="off"></label>
-        <label>Vibe <input id="persona-field-vibe" type="text"
+        <label><span data-i18n="vibeLabel">Vibe </span><input id="persona-field-vibe" type="text"
           maxlength="200" autocomplete="off"></label>
-        <label>Tone <input id="persona-field-tone" type="text"
+        <label><span data-i18n="toneLabel">Tone </span><input id="persona-field-tone" type="text"
           maxlength="200" autocomplete="off"></label>
-        <label>Language <input id="persona-field-language"
+        <label><span data-i18n="languageLabel">Language </span><input id="persona-field-language"
           type="text" maxlength="200" autocomplete="off"
-          placeholder="en or id"></label>
-        <div class="row form-actions"><button class="primary icon-btn" type="submit" aria-label="Save persona" data-tip="Save persona on this machine"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="8" r="3.5"/><path d="M3.5 20a6.5 6.5 0 0 1 13 0"/><path d="M15.5 12.5l2 2 3.5-4"/></svg><span class="sr-only">Save persona</span></button></div>
+          placeholder="en or id" data-i18n-placeholder="personaLangPlaceholder"></label>
+        <div class="row form-actions"><button class="primary icon-btn" type="submit" aria-label="Save persona" data-tip="Save persona on this machine" data-i18n-aria="savePersona" data-i18n-tip="savePersonaTip"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="8" r="3.5"/><path d="M3.5 20a6.5 6.5 0 0 1 13 0"/><path d="M15.5 12.5l2 2 3.5-4"/></svg><span class="sr-only" data-i18n="savePersona">Save persona</span></button></div>
         <p class="hint" id="persona-state" role="status">Open
         MotherShip on this computer to load and save this
         persona here.</p>
@@ -561,19 +619,19 @@ Commands: help · status · roles · clear
   </div>
   <div class="card" id="experimental-card">
     <h2 id="settings-experimental-title" data-i18n="settingsExperimental">Experimental features: what is actually running</h2>
-    <p class="hint">These start switched OFF. Turning one on
+    <p class="hint" data-i18n="experimentalHint">These start switched OFF. Turning one on
     above records your choice, but it only actually runs when
     a real provider behind it exists (its effective state).
     Turning a switch off stops it immediately. Full warnings
     are in docs/EXPERIMENTAL-FEATURES.md.</p>
     <div id="experimental-status" aria-live="polite">
-    <p class="hint">Open MotherShip on this computer to see
+    <p class="hint" data-i18n="experimentalPreview">Open MotherShip on this computer to see
     which of these can really run. In preview every
     experimental feature is OFF and nothing runs.</p></div>
   </div>
   <div class="card">
     <h2 id="settings-connectors-title" data-i18n="settingsConnectors">Connectors</h2>
-    <p class="hint" id="connectors-hint"><span class="demo-badge">Demo connectors</span>
+    <p class="hint" id="connectors-hint"><span class="demo-badge" data-i18n="demoConnectors">Demo connectors</span>
     Preview: nothing is turned on and no key is stored. When
     connected, Enable saves the key in the locked key store
     on this computer (the encrypted vault, never shown,
@@ -585,7 +643,7 @@ Commands: help · status · roles · clear
     <div class="conn-list" id="connector-cards"></div>
     <details>
       <summary data-i18n="customConnector">Advanced: add your own connector (custom connector)</summary>
-      <p class="hint">There is no build button here and no
+      <p class="hint" data-i18n="customConnectorHint">There is no build button here and no
       command-line builder for connectors (no CLI connector
       builder) today: your own
       connectors are built through the library API only.
@@ -601,9 +659,9 @@ Commands: help · status · roles · clear
       <span class="demo-badge" id="mcp-mode">Preview</span>
       <button type="button" class="icon-btn ghost-btn"
         id="mcp-refresh" aria-label="Refresh extra tools list (MCP servers)"
-        data-tip="Refresh extra tools list (MCP servers)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg><span class="sr-only">Refresh extra tools list (MCP servers)</span></button>
+        data-tip="Refresh extra tools list (MCP servers)" data-i18n-aria="mcpRefresh" data-i18n-tip="mcpRefresh"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg><span class="sr-only" data-i18n="mcpRefresh">Refresh extra tools list (MCP servers)</span></button>
     </div>
-    <p class="hint">These are extra tools MotherShip can use
+    <p class="hint" data-i18n="mcpHint">These are extra tools MotherShip can use
     (MCP servers). The built-in ones cannot be changed. Your
     own (custom) ones can be tested, switched on or off, or
     removed here. Test runs the command you chose on this
@@ -614,7 +672,7 @@ Commands: help · status · roles · clear
     that exact tool and request (the tool name and argument
     hash), and the receipt lands in Proof.</p>
     <div class="mcp-list" id="mcp-list" aria-live="polite">
-      <p class="hint">Preview: open MotherShip on this
+      <p class="hint" data-i18n="mcpPreview">Preview: open MotherShip on this
       computer to see the built-in extra tools and your own
       (MCP servers). Nothing is listed, tested, or stored
       here.</p>
@@ -622,19 +680,24 @@ Commands: help · status · roles · clear
     <form class="mcp-form" id="mcp-form">
       <input id="mcp-name" type="text" maxlength="80"
         autocomplete="off" placeholder="Name" disabled
-        aria-label="Name for your extra tool (custom MCP server)">
+        aria-label="Name for your extra tool (custom MCP server)" data-i18n-placeholder="nameLabel" data-i18n-aria="mcpNameAria">
       <select id="mcp-transport" disabled
-        aria-label="How the extra tool connects (custom MCP server transport)">
+        aria-label="How the extra tool connects (custom MCP server transport)" data-i18n-aria="mcpTransportAria">
         <option value="stdio">stdio</option>
         <option value="http">http</option>
       </select>
       <input id="mcp-target" type="text" maxlength="500"
         autocomplete="off" disabled
         placeholder="Program to run, or web address (command for stdio, URL for http)"
-        aria-label="Program to run or web address for your extra tool (custom MCP server command or URL)">
+        aria-label="Program to run or web address for your extra tool (custom MCP server command or URL)" data-i18n-placeholder="mcpTargetPlaceholder" data-i18n-aria="mcpTargetAria">
+      <input id="mcp-bearer-env" type="text" maxlength="128"
+        autocomplete="off" disabled
+        placeholder="Optional, http only: name of the environment variable holding its token (never the token itself)"
+        aria-label="Optional for http: name of the environment variable holding the token, never the token itself (bearer_env)"
+        data-i18n-placeholder="mcpBearerPlaceholder" data-i18n-aria="mcpBearerAria">
       <button type="submit" class="primary icon-btn"
         id="mcp-add" disabled aria-label="Add your own extra tool (custom MCP server)"
-        data-tip="Add your own extra tool (custom MCP server)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span class="sr-only">Add your own extra tool (custom MCP server)</span></button>
+        data-tip="Add your own extra tool (custom MCP server)" data-i18n-aria="mcpAdd" data-i18n-tip="mcpAdd"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span class="sr-only" data-i18n="mcpAdd">Add your own extra tool (custom MCP server)</span></button>
     </form>
   </div>
   <div class="card" id="egress-card">
@@ -643,25 +706,25 @@ Commands: help · status · roles · clear
       <span class="demo-badge" id="egress-mode">Preview</span>
       <button type="button" class="icon-btn ghost-btn"
         id="egress-refresh" aria-label="Refresh website rules (browser egress policy)"
-        data-tip="Refresh website rules (egress rules)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg><span class="sr-only">Refresh website rules (browser egress policy)</span></button>
+        data-tip="Refresh website rules (egress rules)" data-i18n-aria="egressRefresh" data-i18n-tip="egressRefreshTip"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg><span class="sr-only" data-i18n="egressRefresh">Refresh website rules (browser egress policy)</span></button>
     </div>
-    <p class="hint">When the agent uses the browser, these
+    <p class="hint" data-i18n="egressHint">When the agent uses the browser, these
     rules decide per website (host) and action type (method):
     allow means it may go ahead without asking you for that
     website and action, deny means it is refused even if you
     would approve, and the default is to ask you first. When
     you take over the browser yourself, that is recorded,
     never blocked.</p>
-    <div class="setting"><label for="egress-default">Default
+    <div class="setting"><label for="egress-default" data-i18n="egressDefaultLabel">Default
       when the agent wants to contact a website</label>
     <select id="egress-default" disabled
-      aria-label="Default for website contact (egress default)">
-      <option value="approval">ask me first (approval)</option>
-      <option value="deny">refuse (deny)</option>
+      aria-label="Default for website contact (egress default)" data-i18n-aria="egressDefaultAria">
+      <option value="approval" data-i18n="egressAskOption">ask me first (approval)</option>
+      <option value="deny" data-i18n="egressDenyOption">refuse (deny)</option>
     </select></div>
-    <div class="setting"><div><strong>Also check requests
+    <div class="setting"><div><strong data-i18n="pageEgressTitle">Also check requests
       the page itself makes (page egress interception)</strong>
-      <div class="hint">Experimental, starts switched OFF.
+      <div class="hint" data-i18n="pageEgressHint">Experimental, starts switched OFF.
       When on, your deny rules and the private-address guard
       also block requests a web page makes on its own (extra
       files it loads, data calls, form posts, redirects,
@@ -677,7 +740,7 @@ Commands: help · status · roles · clear
       only.</div></div>
       <label class="toggle"><input type="checkbox"
         id="egress-page-mode" disabled
-        aria-label="Also check requests the page itself makes (page egress interception)"><span></span>
+        aria-label="Also check requests the page itself makes (page egress interception)" data-i18n-aria="pageEgressTitle"><span></span>
       </label></div>
     <p class="hint" id="egress-status" role="status">Preview:
     open MotherShip on this computer to see these website
@@ -687,22 +750,22 @@ Commands: help · status · roles · clear
     </div>
     <form class="bp-form" id="egress-form">
       <select id="egress-effect" disabled
-        aria-label="What the rule does (rule effect)">
-        <option value="deny">deny (refuse)</option>
-        <option value="allow">allow (let through)</option>
+        aria-label="What the rule does (rule effect)" data-i18n-aria="egressEffectAria">
+        <option value="deny" data-i18n="egressDenyRule">deny (refuse)</option>
+        <option value="allow" data-i18n="egressAllowRule">allow (let through)</option>
       </select>
       <input id="egress-host" type="text" maxlength="260"
         autocomplete="off" disabled
         placeholder="website, e.g. example.com or *.example.com (host pattern)"
-        aria-label="Website the rule applies to (host pattern)">
+        aria-label="Website the rule applies to (host pattern)" data-i18n-placeholder="egressHostPlaceholder" data-i18n-aria="egressHostAria">
       <label class="bp-check"><input type="checkbox"
-        id="egress-method-get" checked disabled> GET (just look)</label>
+        id="egress-method-get" checked disabled><span data-i18n="egressGetLabel"> GET (just look)</span></label>
       <label class="bp-check"><input type="checkbox"
-        id="egress-method-interact" checked disabled>
-        INTERACT (click, type, send)</label>
+        id="egress-method-interact" checked disabled><span data-i18n="egressInteractLabel">
+        INTERACT (click, type, send)</span></label>
       <button type="submit" class="primary icon-btn"
         id="egress-add" disabled aria-label="Add website rule (egress rule)"
-        data-tip="Add website rule (egress rule)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span class="sr-only">Add website rule (egress rule)</span></button>
+        data-tip="Add website rule (egress rule)" data-i18n-aria="egressAdd" data-i18n-tip="egressAdd"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span class="sr-only" data-i18n="egressAdd">Add website rule (egress rule)</span></button>
     </form>
     <details><summary data-i18n="egressDecisions">Recent decisions about website contact (egress decisions)</summary>
       <div class="mcp-list" id="egress-audit"></div>
@@ -714,9 +777,9 @@ Commands: help · status · roles · clear
       <span class="demo-badge" id="skills-mode">Preview</span>
       <button type="button" class="icon-btn ghost-btn"
         id="skills-refresh" aria-label="Refresh saved browser routines (browser skills)"
-        data-tip="Refresh routine list (skill list)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg><span class="sr-only">Refresh saved browser routines (browser skills)</span></button>
+        data-tip="Refresh routine list (skill list)" data-i18n-aria="skillsRefresh" data-i18n-tip="skillsRefreshTip"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg><span class="sr-only" data-i18n="skillsRefresh">Refresh saved browser routines (browser skills)</span></button>
     </div>
-    <p class="hint">A skill is a saved list of browser steps,
+    <p class="hint" data-i18n="skillsHint">A skill is a saved list of browser steps,
     like a recipe MotherShip can repeat. New skills start
     switched off (born disabled): switching one on locks in a
     fingerprint of exactly what you approved (the descriptor
@@ -727,7 +790,7 @@ Commands: help · status · roles · clear
     bypass them. Running one also needs experimental browser
     control switched ON.</p>
     <div class="mcp-list" id="skills-list" aria-live="polite">
-      <p class="hint">Preview: open MotherShip on this
+      <p class="hint" data-i18n="skillsPreview">Preview: open MotherShip on this
       computer to see saved browser routines (browser skills).
       Nothing is listed, run, or stored here.</p>
     </div>
@@ -735,35 +798,35 @@ Commands: help · status · roles · clear
     <form class="bp-form bp-skill-form" id="skill-form">
       <input id="skill-name" type="text" maxlength="64"
         autocomplete="off" disabled placeholder="name, e.g. check-orders"
-        aria-label="Skill name">
+        aria-label="Skill name" data-i18n-placeholder="skillNamePlaceholder" data-i18n-aria="skillNameAria">
       <input id="skill-description" type="text"
         maxlength="500" autocomplete="off" disabled
         placeholder="What this routine does"
-        aria-label="Skill description">
+        aria-label="Skill description" data-i18n-placeholder="skillDescPlaceholder" data-i18n-aria="skillDescAria">
       <input id="skill-hosts" type="text" maxlength="500"
         autocomplete="off" disabled
         placeholder="Websites it may use, comma separated, empty = none (scope hosts)"
-        aria-label="Websites this routine may use (skill scope hosts)">
+        aria-label="Websites this routine may use (skill scope hosts)" data-i18n-placeholder="skillHostsPlaceholder" data-i18n-aria="skillHostsAria">
       <textarea id="skill-steps" rows="4" disabled
         aria-label="Skill steps as JSON"
-        placeholder='Steps JSON, e.g. [{"tool":"browser_navigate","arguments":{"url":"https://example.com/"}}]'></textarea>
+        placeholder='Steps JSON, e.g. [{"tool":"browser_navigate","arguments":{"url":"https://example.com/"}}]' data-i18n-aria="skillStepsAria"></textarea>
       <button type="submit" class="primary icon-btn"
         id="skill-add" disabled aria-label="Add saved browser routine (browser skill)"
-        data-tip="Add browser skill (starts switched off)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span class="sr-only">Add saved browser routine (browser skill)</span></button>
+        data-tip="Add browser skill (starts switched off)" data-i18n-aria="skillAdd" data-i18n-tip="skillAddTip"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span class="sr-only" data-i18n="skillAdd">Add saved browser routine (browser skill)</span></button>
     </form>
   </div>
   <div class="card">
     <h2 id="settings-channels-title" data-i18n="settingsChannels">Chat channels</h2>
-    <p class="hint" id="channels-hint"><span class="demo-badge">Not built yet, cannot be saved</span>
-    MotherShip cannot chat through Telegram, WhatsApp, or
-    Slack yet (there is no chat transport): the controls are
-    switched off in both states, saving a channel choice is
-    refused, and nothing is started here.</p>
+    <p class="hint" id="channels-hint"><span class="demo-badge" data-i18n="notBuiltYet">Telegram starts OFF; WhatsApp/Slack not built</span>
+    Telegram is wired and starts OFF: enable it, store the
+    bot token (telegram connector), and put your numeric
+    chat id in the allowlist. WhatsApp and Slack are not
+    built yet: controls switched off, saving refused.</p>
     <div class="conn-list" id="settings-channels"></div>
   </div>
   <div class="card" id="sense-chain-card">
     <h2 id="settings-senses-title" data-i18n="settingsSenses">Seeing and hearing: free backup models, always labelled</h2>
-    <p class="hint">When you send an image, the main model
+    <p class="hint" data-i18n="sensesHint">When you send an image, the main model
     (Savant) reads text and images itself, measured 18 Dec
     2026. If it cannot, a free backup model (Kilo, no key
     needed) may step in. That switch is never silent and
@@ -771,20 +834,20 @@ Commands: help · status · roles · clear
     actually answered. Audio uses a free backup model too,
     with no key. Free models may train on what you send, so
     treat keyless image and audio as not private.</p>
-    <p class="hint"><strong>Secrets in pictures:</strong>
+    <p class="hint"><strong data-i18n="secretsTitle">Secrets in pictures:</strong><span data-i18n="secretsHint">
     images are sent as pictures, so the text secret-hider
     (redactor) cannot clean them. If a screenshot might
     contain a secret, send a written transcript with secrets
     removed, or approve sending the picture explicitly,
-    before any pixels go out.</p>
-    <p class="hint"><strong>Cost and stopping:</strong> these
+    before any pixels go out.</span></p>
+    <p class="hint"><strong data-i18n="costTitle">Cost and stopping:</strong><span data-i18n="costHint"> these
     free backups must cost 0; if a price appears, the chain
     stops. If a provider says slow down (HTTP 429),
     MotherShip stops and does not retry or cascade to
     others. If every model fails, it says the sense is
     unavailable instead of faking an answer (fail
-    closed).</p>
-    <p class="hint"><strong>Scope:</strong> this is about
+    closed).</span></p>
+    <p class="hint"><strong data-i18n="scopeTitle">Scope:</strong><span data-i18n="scopeHint"> this is about
     understanding what you send (text, image, audio, video
     frames, files). Making new media (images, speech, video)
     is not part of the core; it is only an optional
@@ -795,14 +858,14 @@ Commands: help · status · roles · clear
     every generation, send, or publish step asks your
     approval first, because generation spends money. File
     and PDF input is unverified until probed; only one free
-    model (nano-omni) claims it.</p>
-    <p class="hint"><strong>Video:</strong> frames are pulled
+    model (nano-omni) claims it.</span></p>
+    <p class="hint"><strong data-i18n="videoTitle">Video:</strong><span data-i18n="videoHint"> frames are pulled
     out on this computer (ffmpeg) and each frame is looked at
     as an image with its timestamp labelled; the model does
     not watch the video natively. One extra provider (NIM)
     is a separate opt-in with your own key and is never
-    entered after a slow-down (429) stop.</p>
-    <details><summary>Technical details: exact model chain</summary>
+    entered after a slow-down (429) stop.</span></p>
+    <details><summary data-i18n="techDetails">Technical details: exact model chain</summary>
     <p class="hint">Savant takes text+image input natively;
     Kilo keyless is only a fallback sense, never a silent
     switch, never a paid model. The model that actually
@@ -814,7 +877,7 @@ Commands: help · status · roles · clear
     Real/human audio accuracy is unverified (synthetic TTS
     probe only). NIM opt-in flag:
     <code>fallback_opt_in</code>.</p>
-    <p class="hint"><strong>Vision chain:</strong>
+    <p class="hint"><strong data-i18n="visionChainTitle">Vision chain:</strong>
     <code>nvidia/nemotron-3.5-super-vl:free</code> →
     <code>nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free</code>
     (durable fallback; no time-limited opportunistic model is
@@ -825,13 +888,13 @@ Commands: help · status · roles · clear
     fail-closed. Kilo free lineups rotate, so any free model
     may become unavailable, that switch is recorded too,
     never a silent rename.</p>
-    <p class="hint"><strong>Audio chain:</strong>
+    <p class="hint"><strong data-i18n="audioChainTitle">Audio chain:</strong>
     <code>nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free</code>
     alone, fail-closed.</p>
     </details>
   </div>
   <details class="card">
-    <summary>Advanced: raw settings text (hidden by default)</summary>
+    <summary data-i18n="rawSettings">Advanced: raw settings text (hidden by default)</summary>
     <pre class="advanced" id="raw-config">{}</pre>
     <p class="hint" id="raw-config-hint">Preview only; this is
     not your saved configuration. You never need to edit
@@ -848,13 +911,13 @@ Commands: help · status · roles · clear
         data-tip="Open full page">Expand</a>
     </div>
     <div id="review-strip" aria-live="polite">
-      <p class="hint">Review: pending approvals, history and
+      <p class="hint" data-i18n="reviewHint">Review: pending approvals, history and
       background handoffs in one place. Connect the local app
       to load it.</p>
     </div>
     <div class="proof-frame-stage">
       <iframe class="ide-frame proof-frame" id="proof-frame"
-        title="Proof surface" loading="lazy"></iframe>
+        title="Proof surface" loading="lazy" data-i18n-title="proofFrameTitle"></iframe>
       <div class="proof-loading" id="proof-loading" role="status"
         aria-live="polite" hidden>
         <span class="proof-loading-bar" aria-hidden="true"></span>
@@ -871,7 +934,7 @@ Commands: help · status · roles · clear
   terminal live in the Workspace IDE.</p>
 </footer>
 
-<div class="toast" id="toast" role="status" aria-live="polite"><span id="toast-text"></span><button id="toast-close" aria-label="Dismiss message" data-tip="Dismiss"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+<div class="toast" id="toast" role="status" aria-live="polite"><span id="toast-text"></span><button id="toast-close" aria-label="Dismiss message" data-tip="Dismiss" data-i18n-aria="dismissMessage" data-i18n-tip="dismiss"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
 
 <nav class="thumb" id="thumb" aria-label="App sections">
   <button type="button" class="sidebar-toggle" id="sidebar-toggle"
@@ -918,22 +981,22 @@ Commands: help · status · roles · clear
      shows it only while you have taken over. Human input goes to
      the page only; it is counted, never logged. -->
 <div id="drawer-human" hidden>
-  <p class="hint" id="drawer-human-status" role="status">You are
+  <p class="hint" id="drawer-human-status" role="status" data-i18n="drawerHumanStatus">You are
   driving this page. Click the screenshot to click the page, type
   below to type into the focused field. Your input is not logged;
   the agent is paused until you resume.</p>
-  <label class="drawer-url">Type into the page
-    <span class="drawer-url-row"><input type="password"
+  <label class="drawer-url"><span data-i18n="typeIntoPage">Type into the page
+    </span><span class="drawer-url-row"><input type="password"
       id="drawer-human-text" autocomplete="off" autocapitalize="off"
       spellcheck="false"
-      placeholder="Hidden while typing; Enter sends"></span></label>
+      placeholder="Hidden while typing; Enter sends" data-i18n-placeholder="drawerHumanPlaceholder"></span></label>
   <div class="drawer-controls">
-    <button type="button" class="primary" id="drawer-human-send">Send to page</button>
-    <button type="button" id="drawer-human-enter">Enter key</button>
-    <button type="button" id="drawer-human-tab">Tab</button>
-    <button type="button" id="drawer-human-backspace" aria-label="Backspace key">Backspace</button>
+    <button type="button" class="primary" id="drawer-human-send" data-i18n="sendToPage">Send to page</button>
+    <button type="button" id="drawer-human-enter" data-i18n="enterKey">Enter key</button>
+    <button type="button" id="drawer-human-tab" data-i18n="tabKey">Tab</button>
+    <button type="button" id="drawer-human-backspace" aria-label="Backspace key" data-i18n-aria="backspaceKey" data-i18n="backspace">Backspace</button>
     <label class="drawer-check"><input type="checkbox"
-      id="drawer-human-show"> show</label>
+      id="drawer-human-show"><span data-i18n="showLabel"> show</span></label>
   </div>
 </div>
 

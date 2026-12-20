@@ -80,7 +80,7 @@ from mothership_http_refusal import (
     read_body, send_expect_100_if_pending)
 from version import __version__
 
-from . import chat_actions, chat_transport
+from . import chat_actions, chat_transport, telegram_channel
 from .browser_control import (
     BROWSER_TOOL_SCHEMA, BrowserController, BrowserError,
     is_external_url, validate_navigate_url)
@@ -93,6 +93,8 @@ from .browser_policy import (
     BrowserPolicy, BrowserPolicyError)
 from .mcp_registry import (
     McpRegistry, McpRegistryError, arguments_hash)
+from .project_registry import (
+    ProjectRegistry, ProjectRegistryError)
 
 MAX_BODY = 64 * 1024
 # Editor save / LSP bridge carry file text; still capped.
@@ -148,6 +150,8 @@ _EVENT_ROLE = {
     "decision.auto": "Reviewer",
     "decision.uncertain": "Critic",
     "decision.reconciled": "Reviewer",
+    "channel.telegram.handled": "Executor",
+    "channel.telegram.refused": "Reviewer",
     "workspace.saved": "Executor",
     "workspace.write_failed": "Critic",
     "proof.file_write": "Executor",
@@ -157,6 +161,9 @@ _EVENT_ROLE = {
     "browser.skill": "Executor",
     "chat.drone_dispatched": "Executor",
     "chat.file_proposed": "Reviewer",
+    "project.added": "Planner",
+    "project.switched": "Planner",
+    "project.removed": "Planner",
     "workspace.terminal": "Executor",
     "workspace.debug": "Executor",
     "workspace.research": "Planner",
@@ -407,7 +414,8 @@ class MotherShipApp:
                  research_transport=None,
                  frigate_transport=None,
                  chat_transport_seam=None, snap_client=None,
-                 byok_transport=None):
+                 byok_transport=None, telegram_transport=None,
+                 telegram_environ=None, local_transport=None):
         # frigate_transport is a test seam only: None means
         # the real fixed SubQ egress; an injected transport
         # labels every result "mock" (see frigate_agent.py).
@@ -419,6 +427,16 @@ class MotherShipApp:
         self._chat_transport_seam = chat_transport_seam
         self._snap_client = snap_client
         self._byok_transport = byok_transport
+        # Telegram channel seam: injected transport labels
+        # nothing by itself (tests use a local fake Bot API);
+        # None means the fixed real api.telegram.org egress,
+        # which still never runs until the channel is enabled
+        # with allowlist + token (born DISABLED).
+        self._telegram_transport = telegram_transport
+        self._telegram_environ = telegram_environ
+        self._telegram = None
+        self._channels_serving = False
+        self._local_transport = local_transport
         self.home = pathlib.Path(home).expanduser()
         self.home.mkdir(parents=True, exist_ok=True)
         root = pathlib.Path(__file__).resolve().parent.parent
@@ -466,24 +484,61 @@ class MotherShipApp:
         self._chat_requests = collections.OrderedDict()
         self._chat_requests_lock = threading.Lock()
         self._poll_times = collections.deque()
-        # Workspace editor stage: only when the human who
-        # started the app named a root (app --workspace).
-        # Without it every /api/ws/* call refuses honestly.
+        # Multi-project workspace stage: the registry
+        # (project_registry.py, one owner) persists the
+        # human's projects + active id in the home; each
+        # project gets its own confined bundle (workspace +
+        # terminal + LSP + debugger + DAP) so file, terminal
+        # approval and task state never leak across a switch.
+        # Confinement inside a root stays with the one
+        # existing owner, ConfinedWorkspace. Boot order:
+        # an explicit app --workspace <dir> registers and
+        # activates that folder; otherwise the persisted
+        # active project reopens, so a restart lands where
+        # the human left off. A corrupt registry fails
+        # closed: no workspace opens, the reason rides
+        # ws_status and /api/projects, and the file is never
+        # overwritten. With no project at all every
+        # /api/ws/* call refuses honestly.
+        self.projects = ProjectRegistry(self.home)
+        self._project_lock = threading.RLock()
+        self._project_bundles = {}
+        self._active_project = None
+        self._projects_error = None
         self.workspace = None
         self.ws_terminal = None
         self.ws_lsp = None
         self.ws_debugger = None
         self.ws_dap = None
-        if workspace_root is not None:
-            self.workspace = ConfinedWorkspace(workspace_root)
-            self.ws_terminal = WorkspaceTerminal(self.workspace)
-            self.ws_lsp = PythonLanguageServer(
-                workspace=self.workspace)
-            self.ws_debugger = BreakpointSnapshot(
-                self.workspace, self.ws_terminal.approvals)
-            self.ws_dap = DebugAdapter(
-                self.workspace,
-                approvals=self.ws_terminal.approvals)
+        try:
+            if workspace_root is not None:
+                view = self.projects.ensure_active(
+                    workspace_root)
+            else:
+                view = self.projects.list()
+            active = view.get("active")
+            if active is not None:
+                if active["exists"]:
+                    self._activate_project(active)
+                else:
+                    self._projects_error = (
+                        "active project folder no longer "
+                        f"exists: {active['path']}; pick "
+                        "another project in the switcher")
+        except (ProjectRegistryError, WorkspaceError) as exc:
+            if workspace_root is not None:
+                # Explicit launch flag: fail fast and human
+                # at the CLI, exactly as a bad --workspace
+                # always has; never serve a workspace the
+                # human did not name.
+                raise WorkspaceError(str(exc)) from None
+            self._projects_error = str(exc)
+            self._active_project = None
+            self.workspace = None
+            self.ws_terminal = None
+            self.ws_lsp = None
+            self.ws_debugger = None
+            self.ws_dap = None
         self._research_transport = research_transport
         # Real surfaces (artifacts/feed/ideas/goals) + proactive
         # daemon: stores are lazy so constructing the app (tests,
@@ -547,6 +602,20 @@ class MotherShipApp:
         if self._closed:
             return
         self._closed = True
+        if self._telegram is not None:
+            self._telegram.stop()
+        # Dev servers belong to their project bundle; closing
+        # the app stops every project's servers, not only the
+        # active one's.
+        for bundle in list(
+                getattr(self, "_project_bundles", {})
+                .values()):
+            try:
+                bundle["terminal"].stop_all_servers()
+            except Exception:
+                # Close must finish: one project's stuck dev
+                # server never blocks closing the app.
+                pass
         self.chat_memory.close()
 
     # -- API ------------------------------------------------------
@@ -632,7 +701,9 @@ class MotherShipApp:
                           "browser drawer real over "
                           "loopback CDP + keyless local "
                           "voice (experimental, born "
-                          "OFF), channels held"}
+                          "OFF), Telegram channel wired born OFF "
+                          "(allowlist + vault/env token), "
+                          "WhatsApp/Slack not built"}
 
     def get_settings(self):
         connectors = self.catalog.cards()
@@ -648,7 +719,8 @@ class MotherShipApp:
                     list(granted[0]) if granted else [])
         return {"cards": self.settings.cards(),
                 "vault_keys": self.vault.names(),
-                "connectors": connectors}
+                "connectors": connectors,
+                "channels": self.channels_status()}
 
     def set_setting(self, key, value):
         if not isinstance(key, str):
@@ -659,6 +731,11 @@ class MotherShipApp:
                 payload={"key": key, "value": value})
             saved = self.settings.set(key, value, provenance=stamp)
         self._emit("settings.saved", f"Setting saved: {key}")
+        if key in ("channels_enabled",
+                   "telegram_chat_allowlist"):
+            self._sync_telegram_channel()
+            return {"key": key, "value": saved, "saved": True,
+                    "channels": self.channels_status()}
         if key == "experimental_browser_control" and not saved:
             self._browser.close(source="manual")
         if key == "experimental_voice_control" and not saved:
@@ -690,6 +767,8 @@ class MotherShipApp:
             result = self.vault.put(name, secret, provenance=stamp)
         self._emit("vault.stored",
                    f"Key stored in vault: {name} (value never shown)")
+        if name == telegram_channel.VAULT_KEY:
+            self._sync_telegram_channel()
         return {"name": result["name"], "stored": True,
                 "display": result["display"]}
 
@@ -703,6 +782,8 @@ class MotherShipApp:
             result = self.vault.revoke(name, provenance=stamp)
         self._emit("vault.revoked",
                    f"Key removed from vault: {name}")
+        if name == telegram_channel.VAULT_KEY:
+            self._sync_telegram_channel()
         return result
 
     def connector_action(self, name, action, scopes=None):
@@ -752,6 +833,8 @@ class MotherShipApp:
                     f"Connector enabled: {name} "
                     f"(granted scopes: "
                     f"{', '.join(granted) or 'none'})")
+                if name == telegram_channel.CONNECTOR:
+                    self._sync_telegram_channel()
                 return result
             if action == "revoke":
                 stamp = mint_human_stamp(
@@ -761,6 +844,8 @@ class MotherShipApp:
                     name, provenance=stamp)
                 self._emit("connector.revoked",
                            f"Connector turned off: {name}")
+                if name == telegram_channel.CONNECTOR:
+                    self._sync_telegram_channel()
                 return result
         raise SettingsError("action must be enable or revoke")
 
@@ -838,11 +923,15 @@ class MotherShipApp:
     def chat_status(self):
         ready = self.frigate_status()["ready"]
         byok = self.byok_status()
+        local = self.local_status()
         provider = byok["provider"]
         if self._chat_transport_seam is not None:
             mode = "mock"
         elif provider == "Other API" and byok["can_drive"]:
             mode = "byok"
+        elif provider == "Local model" \
+                and local["can_drive"]:
+            mode = "local"
         elif provider == "SubQ Savant" and ready:
             mode = "live"
         else:
@@ -850,6 +939,7 @@ class MotherShipApp:
         return {
             "wired": True, "mode": mode,
             "brain": provider, "byok": byok,
+            "local": local,
             "endpoint": "/api/chat", "streaming": "sse",
             "persona_name": self.persona_store.get().get(
                 "name"),
@@ -865,6 +955,9 @@ class MotherShipApp:
                      "key drives chat to an allowlisted "
                      "host; Savant is not used"
                 if mode == "byok"
+                else local["label"]
+                     + "; Savant is not used"
+                if mode == "local"
                 else "Chat transport is wired; the chosen "
                      "brain is not live-ready, so it answers "
                      "in labelled dummy mode grounded in "
@@ -1074,15 +1167,17 @@ class MotherShipApp:
                     path,
                     "No workspace is open on this server, "
                     "so no approval card can write this "
-                    "file yet. Restart MotherShip with "
-                    "app --workspace <dir>, then ask "
-                    "again.",
+                    "file yet. Add or switch to a project "
+                    "in the header project switcher (or "
+                    "restart with app --workspace <dir>), "
+                    "then ask again.",
                     f"\n\nFile proposal for {path} is ready, "
                     "but no workspace is open on this server, "
                     "so no approval card can write it yet. "
-                    "Restart MotherShip with app --workspace "
-                    "<dir>, then ask again. Nothing was "
-                    "written.")
+                    "Add or switch to a project in the "
+                    "header project switcher (or restart "
+                    "with app --workspace <dir>), then ask "
+                    "again. Nothing was written.")
                 continue
             # The stream already redacts secret-shaped text
             # before it reaches here, so a proposal carrying
@@ -1323,7 +1418,7 @@ class MotherShipApp:
 
     def chat_events(self, body, brain_override=None,
                     memory_scope=None,
-                    allow_browser_tools=True):
+                    allow_browser_tools=True, channel=None):
         """Validate, then yield SSE event dicts for one turn.
 
         Mode: injected seam -> mock; explicit body mode dummy
@@ -1385,7 +1480,8 @@ class MotherShipApp:
         # recursively dispatch.
         if composer.get("composer_mode") != "discuss" \
                 and brain_override is None \
-                and memory_scope is None:
+                and memory_scope is None \
+                and channel is None:
             task_prompt = chat_actions.drone_command(
                 user_text, history)
             if task_prompt is not None:
@@ -1401,18 +1497,25 @@ class MotherShipApp:
                 return
         # Brain routing (overhaul lane): the saved brain choice
         # is honoured by chat itself, not only the CLI gate.
-        # Other API + complete BYOK drives chat; Other API
-        # incomplete, Kilo, or Local never silently fall back
-        # to Savant (dummy labelled, or a named error when
-        # live was explicitly requested). A Wingman BYOK pin
+        # Other API + complete BYOK drives chat; Local model
+        # + opt-in + loopback config drives chat on this
+        # machine; Other API incomplete, Kilo, or Local not
+        # ready never silently fall back to Savant (dummy
+        # labelled, or a named error when live was explicitly
+        # requested). A Wingman BYOK pin
         # (brain_override="byok") likewise never falls back
         # to the captain key.
         byok = self.byok_status()
+        local = self.local_status()
         provider = byok["provider"]
         byok_config, brain_note = None, None
+        local_config = None
         if byok["can_drive"]:
             byok_config = byok_drive.validate_byok(
                 byok["base_url"], byok["model"])
+        if local["can_drive"]:
+            local_config = byok_drive.validate_local(
+                local["base_url"], local["model"])
         if self._chat_transport_seam is not None:
             mode = "mock"
         elif requested == "dummy":
@@ -1435,6 +1538,19 @@ class MotherShipApp:
                                   byok["missing"]) + "); "
                               "dummy only, nothing sent "
                               "to Savant")
+        elif provider == "Local model":
+            if local_config is not None:
+                mode = "local"
+            elif requested == "live":
+                raise chat_transport.ChatError(
+                    "local_not_ready", persona)
+            else:
+                mode = "dummy"
+                brain_note = ("Local model chosen but not "
+                              "ready (" + "; ".join(
+                                  local["missing"]) + "); "
+                              "dummy only, nothing sent "
+                              "to Savant")
         elif provider != "SubQ Savant":
             if requested == "live":
                 raise chat_transport.ChatError(
@@ -1449,8 +1565,10 @@ class MotherShipApp:
         else:
             mode = "dummy"
         snap_client = self._snap_client
-        if snap_client is None and mode in ("dummy", "byok"):
-            # Snap is a SubQ reflex: on BYOK/dummy it must not
+        if snap_client is None and mode in (
+                "dummy", "byok", "local"):
+            # Snap is a SubQ reflex: on BYOK/local/dummy it
+            # must not
             # send anything to SubQ, so the labelled dummy
             # reflex runs instead.
             snap_client = chat_transport.DummySnapClient()
@@ -1470,6 +1588,7 @@ class MotherShipApp:
             allow_browser_tools
             and brain_override is None
             and memory_scope is None
+            and channel is None
             and composer_mode not in ("discuss", "plan")
             and self.settings.get(
                 "experimental_browser_control")) else None
@@ -1480,7 +1599,8 @@ class MotherShipApp:
         # failure offers no tools rather than killing chat.
         mcp_tools = None
         if allow_browser_tools and brain_override is None \
-                and memory_scope is None and \
+                and memory_scope is None \
+                and channel is None and \
                 composer_mode not in ("discuss", "plan"):
             try:
                 mcp_tools = self.mcp_registry.catalogue() \
@@ -1506,6 +1626,10 @@ class MotherShipApp:
                     byok_config=byok_config,
                     brain_note=brain_note,
                     byok_transport=self._byok_transport,
+                    local_config=local_config,
+                    local_transport=self._local_transport,
+                    local_use_key=bool(
+                        local["key_will_be_sent"]),
                     workspace_open=self.workspace is not None,
                     workspace_root_name=(
                         self.workspace.root.name
@@ -1657,6 +1781,108 @@ class MotherShipApp:
                             request_id, None)
 
 
+    # -- chat channels: Telegram wired, WA/Slack not built --
+    def _telegram_obj(self):
+        if self._telegram is None:
+            self._telegram = telegram_channel.TelegramChannel(
+                catalog=self.catalog,
+                transport=self._telegram_transport,
+                chat_turn=self._telegram_chat_turn,
+                emit=self._emit,
+                environ=self._telegram_environ)
+        return self._telegram
+
+    def _telegram_config(self):
+        return {
+            "enabled": "Telegram" in (
+                self.settings.get("channels_enabled") or []),
+            "allowlist": telegram_channel.parse_allowlist(
+                self.settings.get("telegram_chat_allowlist"))}
+
+    def channels_status(self):
+        """Honest per-channel state for Settings/UI."""
+        telegram = self._telegram_obj().status(
+            self._telegram_config())
+        unbuilt = lambda name: {
+            "channel": name, "built": False, "enabled": False,
+            "running": False, "allowlist_count": 0,
+            "token_source": None,
+            "label": name + " is not built yet: no "
+                     "transport exists, saving it is "
+                     "refused, and nothing connects"}
+        return {"telegram": telegram,
+                "whatsapp": unbuilt("WhatsApp"),
+                "slack": unbuilt("Slack")}
+
+    def _sync_telegram_channel(self):
+        """Start/stop polling to match saved config.
+
+        Polling runs only while the app server is serving
+        (serve() sets the flag; tests opt in explicitly), so
+        constructing the app or saving settings in a test
+        never starts network egress by itself.
+        """
+        channel = self._telegram_obj()
+        config = self._telegram_config()
+        ready = (config["enabled"] and config["allowlist"]
+                 and channel.token_source() is not None)
+        if self._channels_serving and ready:
+            channel.start(self._telegram_config)
+        else:
+            channel.stop()
+        return self.channels_status()
+
+    def start_channels(self):
+        """serve() entry: resume a configured channel."""
+        self._channels_serving = True
+        return self._sync_telegram_channel()
+
+    def stop_channels(self):
+        self._channels_serving = False
+        if self._telegram is not None:
+            self._telegram.stop()
+
+    def telegram_poll_once(self):
+        """One deterministic poll round (tests/doctor)."""
+        return self._telegram_obj().poll_once(
+            self._telegram_config())
+
+    def _telegram_chat_turn(self, text, chat_id, history,
+                            request_id=None):
+        """Allowlisted Telegram text -> existing chat owner.
+
+        Same chat_events pipeline as the app (persona,
+        recall, redaction, dummy/live label, file-proposal
+        approval cards). Channel turns get no drone
+        dispatch and no browser/MCP tools: inbound text is
+        untrusted, replies are text only, and a proposal
+        that needs approval says so instead of running.
+        """
+        body = {"message": text, "history": history,
+                "request_id": request_id}
+        parts, notes = [], []
+        for event in self.chat_events(body, channel="telegram"):
+            kind = event.get("type")
+            if kind == "token":
+                parts.append(event.get("text") or "")
+            elif kind == "approval":
+                notes.append(
+                    "Approval card created in the MotherShip "
+                    "app: approve it there (chat or Proof). "
+                    "Nothing ran yet.")
+            elif kind == "error":
+                notes.append(event.get("message")
+                             or "Chat failed; nothing ran.")
+            elif kind == "done" and event.get("mode") == "dummy":
+                notes.append(
+                    "[Dummy mode: no model ran; connect "
+                    "your key in the app for real answers.]")
+        reply = "".join(parts).strip()
+        if notes:
+            reply = (reply + "\n\n" if reply else "") \
+                + "\n".join(dict.fromkeys(notes))
+        return reply
+
     # -- discuss -> options -> gas -> background -> handoff ---
     def _flow(self):
         if self._discuss_flow is None:
@@ -1742,6 +1968,53 @@ class MotherShipApp:
         return byok_drive.byok_readiness(
             self.settings.get, self.vault.names(), card)
 
+    def local_status(self):
+        """Local-model effective state (byok_drive local).
+
+        Born disabled: drives chat only when the brain is
+        Local model, the opt-in is on, and the loopback
+        config is valid. No key required; an optional vault
+        key is sent only through the local_model connector
+        gate to this machine."""
+        card = next((c for c in self.catalog.cards()
+                     if c["name"] == "local_model"), {})
+        return byok_drive.local_readiness(
+            self.settings.get, self.vault.names(), card)
+
+    def local_probe(self):
+        """Explicit health + model-list check (Settings).
+
+        Requires the opt-in: while local model is off,
+        MotherShip contacts nothing, not even loopback.
+        A dead server returns a human error, never raises
+        a traceback to the page."""
+        local = self.local_status()
+        if not local["enabled"]:
+            return {"reachable": False, "models": [],
+                    "model_present": False,
+                    "error": "local model is off; turn on "
+                             "the opt-in in Settings first",
+                    "label": "local model on this machine: "
+                             "off (opt-in not enabled)",
+                    "local": local}
+        try:
+            config = byok_drive.validate_local(
+                local["base_url"],
+                local["model"] or "probe")
+        except byok_drive.ByokError as exc:
+            return {"reachable": False, "models": [],
+                    "model_present": False,
+                    "error": str(exc),
+                    "label": "local model on this machine: "
+                             "address not valid",
+                    "local": local}
+        result = byok_drive.probe_local(
+            config, catalog=self.catalog,
+            use_key=bool(local["key_will_be_sent"]),
+            transport=self._local_transport)
+        result["local"] = local
+        return result
+
     # -- fleet: Wingman lanes + Drone tasks -------------------
     def _fleet_obj(self):
         if self._fleet is None:
@@ -1767,6 +2040,7 @@ class MotherShipApp:
     def fleet_state(self):
         state = self._fleet_obj().state()
         state["byok"] = self.byok_status()
+        state["local"] = self.local_status()
         state["fleet"] = {
             "endpoint": "/api/fleet",
             "label": "Drone one-shot tasks + Wingman "
@@ -2111,12 +2385,16 @@ class MotherShipApp:
             effect = (
                 "approving writes this ONE file ("
                 + str(proposal.get("path") or "proposed path")
-                + ") inside the confined workspace through "
-                "the same workspace API as the editor, then "
-                "the card is consumed and the result is "
-                "recorded in Proof; rejecting writes "
-                "nothing. It cannot approve a different "
-                "file or different content.")
+                + ") inside the confined workspace"
+                + (" of project "
+                   + str(record.get("project_name"))
+                   if record.get("project_name") else "")
+                + " through the same workspace API as the "
+                "editor, then the card is consumed and the "
+                "result is recorded in Proof; rejecting "
+                "writes nothing. It cannot approve a "
+                "different file, different content, or a "
+                "different project.")
         else:
             effect = ("approval is recorded on this machine "
                       "only; no live action is executed "
@@ -2142,6 +2420,10 @@ class MotherShipApp:
                     dict(e) for e in
                     record.get("proof_ledger") or []],
                 "effect": effect}
+        if record.get("project_id") is not None:
+            view["project_id"] = record["project_id"]
+            view["project_name"] = record.get(
+                "project_name")
         if record.get("agent_result") is not None:
             view["agent_result"] = record["agent_result"]
         if record["scope"] == "browser:external":
@@ -2302,6 +2584,7 @@ class MotherShipApp:
             "media_generation": bool(
                 self.settings.get("media_generation"))}
         state["byok"] = self.byok_status()
+        state["local"] = self.local_status()
         state["discuss_flow"] = {
             "endpoint": "/api/discuss",
             "label": "Discuss brainstorms without executing; "
@@ -2593,7 +2876,7 @@ class MotherShipApp:
                 "descriptor_hash":
                     mcp.get("descriptor_hash"),
                 "risk": mcp.get("risk")}
-        return {
+        payload = {
             "action": record.get("action"),
             "detail": record.get("detail"),
             "scope": record.get("scope"),
@@ -2604,6 +2887,14 @@ class MotherShipApp:
             "file_write": file_write,
             "mcp_call": mcp_call,
             "plan_hash": plan.get("hash")}
+        if record.get("project_id") is not None:
+            # Project binding is part of the exact call: a
+            # card minted in project A can never be re-pointed
+            # at project B after minting. Conditional key so
+            # cards persisted before the switcher (no stamp)
+            # keep the hash they were minted with.
+            payload["project_id"] = record["project_id"]
+        return payload
 
     @classmethod
     def _exact_call_hash(cls, record):
@@ -2748,6 +3039,18 @@ class MotherShipApp:
                   "status": "pending",
                   "created_at": now,
                   "expires_at": now + DECISION_TTL_SECONDS}
+        if self._active_project is not None:
+            # The card is bound to the project it was minted
+            # in: the stamp rides the exact-call hash and the
+            # card view, and a file-write approval executes
+            # in that project even after a switch (or refuses
+            # honestly if the project was removed). Cards
+            # minted with no project open stay unstamped, so
+            # pre-switcher persisted cards keep their hash.
+            record["project_id"] = \
+                self._active_project["id"]
+            record["project_name"] = \
+                self._active_project["name"]
         if plan is not None and self.settings.get(
                 "experimental_plan_annotation"):
             # Frozen at card creation: the hash pins exactly
@@ -3369,6 +3672,8 @@ class MotherShipApp:
                 stored = self._decisions.get(decision_id)
                 proposal = dict(
                     (stored or {}).get("_file_write") or {})
+                card_project_id = (stored or {}).get(
+                    "project_id")
             uncertain = False
             try:
                 if not proposal:
@@ -3384,10 +3689,13 @@ class MotherShipApp:
                 # (lane E): mismatch is uncertain, spent,
                 # no replay, no success claim.
                 base = proposal.get("base_sha256")
-                result = dict(self.ws_write(
+                # Execute in the project the card was minted
+                # in, even if the switcher moved since; a
+                # removed project writes nothing.
+                result = dict(self._ws_write_for_project(
+                    card_project_id,
                     proposal["path"], proposal["content"],
-                    base_sha256=base if base else "",
-                    create_parents=True))
+                    base_sha256=base if base else ""))
                 if not hmac.compare_digest(
                         str(result.get("sha256") or ""),
                         str(proposal.get("sha256") or "")) \
@@ -3420,7 +3728,8 @@ class MotherShipApp:
                         f"bytes, sha256 "
                         f"{result['sha256'][:12]}..., "
                         f"created {result['created']})")
-            except WorkspaceError as exc:
+            except (WorkspaceError,
+                    ProjectRegistryError) as exc:
                 result = {"error": str(exc), "saved": False,
                           "path": proposal.get("path")}
                 self._emit(
@@ -5239,30 +5548,177 @@ class MotherShipApp:
                 "blackboard": board[:50],
                 "decisions": decisions[:20],
                 "approval_history": approval_history,
+                "active_project": dict(
+                    self._active_project)
+                if self._active_project else None,
+                "projects_error": self._projects_error,
                 "decision_store_error":
                     self._decision_store_error,
                 "decision_store_warning":
                     self._decision_store_warning,
                 "recent_events": events[-20:]}
 
+    # -- multi-project switcher --------------------------------
+    def _project_bundle(self, project):
+        """One confined bundle per project, cached.
+
+        The bundle owns the project's ConfinedWorkspace (the
+        one confinement owner), terminal (with its own
+        single-use approval store and history), LSP,
+        debugger and DAP. Switching projects swaps which
+        bundle the app points at; nothing is shared between
+        bundles, so a terminal approval minted in project A
+        is unknown in project B and file state cannot leak.
+        A dev server started in a project keeps running under
+        that project across switches; removing the project
+        or closing the app stops it."""
+        bundle = self._project_bundles.get(project["id"])
+        if bundle is not None and str(
+                bundle["workspace"].root) == project["path"]:
+            return bundle
+        workspace = ConfinedWorkspace(project["path"])
+        terminal = WorkspaceTerminal(workspace)
+        bundle = {
+            "workspace": workspace,
+            "terminal": terminal,
+            "lsp": PythonLanguageServer(workspace=workspace),
+            "debugger": BreakpointSnapshot(
+                workspace, terminal.approvals),
+            "dap": DebugAdapter(
+                workspace, approvals=terminal.approvals)}
+        self._project_bundles[project["id"]] = bundle
+        return bundle
+
+    def _activate_project(self, project):
+        """Point the app at ``project``'s bundle. Caller has
+        already persisted it as active (or is booting from
+        the persisted active project)."""
+        bundle = self._project_bundle(project)
+        self._active_project = {
+            "id": project["id"], "name": project["name"],
+            "path": project["path"]}
+        self.workspace = bundle["workspace"]
+        self.ws_terminal = bundle["terminal"]
+        self.ws_lsp = bundle["lsp"]
+        self.ws_debugger = bundle["debugger"]
+        self.ws_dap = bundle["dap"]
+        self._projects_error = None
+        return bundle
+
+    def _close_workspace(self):
+        self._active_project = None
+        self.workspace = None
+        self.ws_terminal = None
+        self.ws_lsp = None
+        self.ws_debugger = None
+        self.ws_dap = None
+
+    def projects_list(self):
+        view = self.projects.list()
+        view["error"] = self._projects_error
+        return view
+
+    def project_add(self, body):
+        if not isinstance(body, dict):
+            raise ProjectRegistryError(
+                "project add needs a folder path")
+        with self._project_lock:
+            view = self.projects.add(
+                body.get("path"), body.get("name"))
+            active = view.get("active")
+            if active is not None and (
+                    self._active_project is None
+                    or self._active_project["id"]
+                    != active["id"]):
+                # First project (registry auto-activated it)
+                # opens immediately; adding while another
+                # project is active never steals the switch.
+                self._activate_project(active)
+            self._emit(
+                "project.added",
+                "Project added: "
+                + str(view["projects"][-1]["name"]))
+            view["error"] = self._projects_error
+            return view
+
+    def project_switch(self, body):
+        project_id = body.get("id") \
+            if isinstance(body, dict) else None
+        if not isinstance(project_id, str) \
+                or not project_id:
+            raise ProjectRegistryError(
+                "switch needs a project id from the "
+                "project list")
+        with self._project_lock:
+            entry = self.projects.get(project_id)
+            if entry is None:
+                raise ProjectRegistryError(
+                    "unknown project; refresh the project "
+                    "list and pick again", status=404)
+            # Build (and thereby validate) the target bundle
+            # BEFORE persisting the switch: a folder that
+            # vanished or stopped being a directory refuses
+            # here and the active project is untouched.
+            bundle = self._project_bundle(entry)
+            view = self.projects.set_active(project_id)
+            self._activate_project(view["active"])
+            self._emit(
+                "project.switched",
+                "Switched to project: "
+                + view["active"]["name"])
+            view["error"] = None
+            return view
+
+    def project_remove(self, body):
+        project_id = body.get("id") \
+            if isinstance(body, dict) else None
+        if not isinstance(project_id, str) \
+                or not project_id:
+            raise ProjectRegistryError(
+                "remove needs a project id from the "
+                "project list")
+        with self._project_lock:
+            view = self.projects.remove(project_id)
+            bundle = self._project_bundles.pop(
+                project_id, None)
+            if bundle is not None:
+                bundle["terminal"].stop_all_servers()
+            if view["removed"]["was_active"]:
+                self._close_workspace()
+            self._emit(
+                "project.removed",
+                "Project removed from the switcher "
+                "(files untouched): "
+                + view["removed"]["name"])
+            view["error"] = self._projects_error
+            return view
+
     # -- workspace editor stage -------------------------------
     def _require_workspace(self):
         if self.workspace is None:
-            raise WorkspaceError(
-                "no workspace is open on this server; restart "
-                "with: neugi-mothership app --workspace <dir>",
-                status=409)
+            detail = self._projects_error or (
+                "no workspace is open on this server; add "
+                "or switch to a project in the header "
+                "project switcher, or restart with: "
+                "neugi-mothership app --workspace <dir>")
+            raise WorkspaceError(detail, status=409)
         return self.workspace
 
     def ws_status(self):
         if self.workspace is None:
             return {"open": False,
-                    "detail": "No workspace open. Start with "
-                              "app --workspace <dir>.",
+                    "detail": self._projects_error or (
+                        "No workspace open. Add a project "
+                        "in the header project switcher, "
+                        "or start with app --workspace "
+                        "<dir>."),
+                    "project": None,
                     "debugger": debugger_status()}
         from mothership_workspace.sandbox import isolation_status
         return {"open": True,
                 "root_name": self.workspace.root.name,
+                "project": dict(self._active_project)
+                if self._active_project else None,
                 "editor": "loopback web workspace; not a "
                           "native IDE",
                 "isolation": isolation_status(),
@@ -5291,6 +5747,44 @@ class MotherShipApp:
         self._emit("workspace.saved",
                    f"Editor saved {result['path']} "
                    f"({result['size']} bytes)")
+        return result
+
+    def _ws_write_for_project(self, project_id, relpath,
+                              text, base_sha256=None):
+        """Write through one named project's confined bundle.
+
+        Approval cards execute in the project they were
+        minted in, not whichever project happens to be
+        active at resolve time. A removed project refuses
+        honestly and writes nothing; an unstamped (legacy)
+        card keeps the old behaviour of writing in the
+        active workspace. The writer is still the one
+        ConfinedWorkspace owner, per project bundle."""
+        if project_id is None or (
+                self._active_project is not None
+                and self._active_project["id"]
+                == project_id):
+            # Origin project is the active one (the common
+            # case): the one editor writer path, unchanged.
+            return self.ws_write(
+                relpath, text, base_sha256=base_sha256,
+                create_parents=True)
+        with self._project_lock:
+            entry = self.projects.get(project_id)
+            if entry is None:
+                raise WorkspaceError(
+                    "the project this approval card was "
+                    "minted in was removed from the "
+                    "switcher; nothing was written",
+                    status=409)
+            bundle = self._project_bundle(entry)
+            result = bundle["workspace"].write_file(
+                relpath, text, base_sha256=base_sha256,
+                create_parents=True)
+        self._emit("workspace.saved",
+                   f"Editor saved {result['path']} "
+                   f"({result['size']} bytes) in project "
+                   f"{entry['name']}")
         return result
 
     def ws_terminal_run(self, command, approval_id=None):
@@ -5640,6 +6134,8 @@ def make_server(app, port=0):
                     return self._send(200, app.health())
                 if path == "/api/settings":
                     return self._send(200, app.get_settings())
+                if path == "/api/channels":
+                    return self._send(200, app.channels_status())
                 if path == "/api/approvals/rules":
                     return self._send(200, app.approval_rules())
                 if path == "/api/composer":
@@ -5690,6 +6186,13 @@ def make_server(app, port=0):
                         return self._send(
                             200, app.mcp_servers())
                     except McpRegistryError as exc:
+                        return self._send(
+                            exc.status, {"error": str(exc)})
+                if path == "/api/projects":
+                    try:
+                        return self._send(
+                            200, app.projects_list())
+                    except ProjectRegistryError as exc:
                         return self._send(
                             exc.status, {"error": str(exc)})
                 if path in ("/api/browser/egress",
@@ -5865,6 +6368,9 @@ def make_server(app, port=0):
                         yield first
                         yield from events
                     return self._send_sse(chained())
+                if path == "/api/local-model/probe":
+                    return self._send(
+                        200, app.local_probe())
                 if path == "/api/persona":
                     return self._send(200, app.update_persona(
                         body.get("fields") or body))
@@ -5990,6 +6496,25 @@ def make_server(app, port=0):
                         return self._send(
                             getattr(exc, "status", 400),
                             payload)
+                if path in ("/api/projects",
+                            "/api/projects/switch",
+                            "/api/projects/remove"):
+                    try:
+                        if path == "/api/projects":
+                            return self._send(
+                                201, app.project_add(body))
+                        if path == "/api/projects/switch":
+                            return self._send(
+                                200,
+                                app.project_switch(body))
+                        return self._send(
+                            200, app.project_remove(body))
+                    except ProjectRegistryError as exc:
+                        return self._send(
+                            exc.status, {"error": str(exc)})
+                    except WorkspaceError as exc:
+                        return self._send(
+                            exc.status, {"error": str(exc)})
                 if path == "/api/memory":
                     return self._send(200, app.remember_memory(
                         body))
@@ -6127,10 +6652,12 @@ def serve(home, port=8766, seconds=None, workspace_root=None,
             "between 0 and 65535")
     app = MotherShipApp(home, workspace_root=workspace_root)
     app.start_proactive_daemon()
+    app.start_channels()
     try:
         server = make_server(app, port=port)
     except OSError as exc:
         app.stop_proactive_daemon()
+        app.stop_channels()
         app.close()
         raise AppServerError(
             f"port {port} is already in use on this machine "
@@ -6165,6 +6692,7 @@ def serve(home, port=8766, seconds=None, workspace_root=None,
         pass
     finally:
         app.stop_proactive_daemon()
+        app.stop_channels()
         app._browser.close(source="manual")
         app._voice.stop()
         server.server_close()

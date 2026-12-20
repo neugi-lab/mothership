@@ -1,6 +1,6 @@
 # Threat Model
 
-Status: written against v0.10.13. This document states what MotherShip defends, what it
+Status: written against v0.10.14. This document states what MotherShip defends, what it
 does not, and where the residual risk sits. A control is only
 listed as present if it exists in the code at that version;
 anything planned is labelled planned. If this document and the
@@ -117,10 +117,27 @@ the home directory at rest. The sections below walk each one.
   unless a human declares `egress_none`. Private, loopback,
   link-local, metadata, and single-label hosts, and plain `http`,
   are refused unless a human stamp records the override. This is
-  the SSRF defence; DNS resolution is deadline-bounded, but a
-  client that re-resolves internally still has a resolver-bound
-  leg (rebinding between check and connect is a stated residual,
-  narrowed by host allowlists, not eliminated).
+  the SSRF defence. The Python HTTP legs are DNS-pinned: the
+  connector runtime, MCP HTTP client and web research resolve
+  once, refuse the whole lookup when any answer is non-public
+  (poison rule), and connect to a validated address with TLS
+  SNI, Host header and certificate verification naming the
+  original host; the shared urllib owner
+  (`mothership_http_transport`, provider/BYOK/Snap/OAuth/
+  download/loopback-CDP legs) now pins the same way, refuses
+  redirects on credential legs, and re-resolves, re-validates
+  and re-pins every download redirect hop while stripping
+  Authorization/Cookie cross-origin and refusing https-to-http
+  downgrades. Nothing on those legs re-resolves between check
+  and connect, so a rebinding flip cannot move the connection.
+  Fake-IP TUN answers (198.18.0.0/15) fail closed without
+  explicit consent on every pinned leg. Residual, stated
+  plainly: browser page-egress (M4 stage A) is resolve-and-block,
+  not pinning -- Chromium re-resolves at connect, so a TTL-0
+  flip or a differing Chromium DoH answer can still rebind a
+  page request; real browser pinning needs a local CONNECT
+  proxy that is not shipped. The Python pin must not be
+  described as covering Chromium page egress.
 - Scope inference has a deterministic floor from operation
   name/path (delete/send/pay and friends). Untrusted hints such
   as `readOnlyHint` or a GET method can raise the floor, never

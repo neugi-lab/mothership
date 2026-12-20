@@ -5,7 +5,7 @@
 <link rel="apple-touch-icon" href="neugi-mothership-icon-180.png">
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#f97002">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-MJ+m77O+8/xOC3+vyVhxmhjiOS+gMsuoSf/GJ6H5cSE='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-kEnuep4Ugu28SXubwtAKGdF3eiDWNILPgp/OU581tQ0='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="description" content="NeuGI MotherShip workspace editor: confined local files, allowlisted terminal, Python LSP, breakpoint snapshots. Loopback web workspace, not a native IDE.">
 <title>NeuGI MotherShip, Editor</title><link rel="stylesheet" href="theme.css">
@@ -339,7 +339,7 @@ body.mode-vibe #vibe-preview{height:320px}
 <a class="skip skip-link" href="#main">Skip to main content</a>
 <a class="skip skip-link" href="#code">Skip to editor</a>
 <header class="top">
- <div class="brand"><video class="header-logo header-logo-video" autoplay loop muted playsinline preload="auto" poster="assets/mothership-header-64.png" width="512" height="64" role="img" aria-label="MotherShip"><source src="assets/mothership-header-dot-pixel.webm" type="video/webm"></video><img class="header-logo header-logo-static" src="assets/mothership-header-64.png" srcset="assets/mothership-header-64.png 521w, assets/mothership-header-96.png 781w" sizes="(max-width:759px) 192px, 224px" alt="MotherShip" width="521" height="64" decoding="async"><h1 class="sr-only">NeuGI MotherShip Workspace IDE</h1><span aria-hidden="true">Workspace IDE</span> <span class="pill ms-version">v0.10.13</span></div>
+ <div class="brand"><video class="header-logo header-logo-video" autoplay loop muted playsinline preload="auto" poster="assets/mothership-header-64.png" width="512" height="64" role="img" aria-label="MotherShip"><source src="assets/mothership-header-dot-pixel.webm" type="video/webm"></video><img class="header-logo header-logo-static" src="assets/mothership-header-64.png" srcset="assets/mothership-header-64.png 521w, assets/mothership-header-96.png 781w" sizes="(max-width:759px) 192px, 224px" alt="MotherShip" width="521" height="64" decoding="async"><h1 class="sr-only">NeuGI MotherShip Workspace IDE</h1><span aria-hidden="true">Workspace IDE</span> <span class="pill ms-version">v0.10.14</span></div>
  <span class="pill" id="conn-pill" data-tip="Loopback only; token is the human-act evidence"><span class="dot warn"></span><span id="conn-text">Not connected</span></span>
  <div class="mode-switch" role="group" aria-label="Workspace mode">
   <button data-mode-btn="developer" aria-pressed="true" aria-label="Cruiser mode, code" aria-keyshortcuts="Control+Alt+1" data-tip="Cruiser · Daily driver. Code, files, and terminal, nothing in the way."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5"/></svg><span class="mode-name">Cruiser</span><span class="mode-sub" aria-hidden="true">Code</span></button>
@@ -370,7 +370,7 @@ body.mode-vibe #vibe-preview{height:320px}
    <div class="searchrow"><input id="task-in" type="text" autocomplete="off" placeholder="Add a task, then Enter (Ctrl+T)" aria-label="Add a task"></div>
    <div id="task-list"></div>
   </div>
-  <div class="note" id="tree-note">Connect with the local token to open the confined workspace. Start it with <code>neugi-mothership app --workspace &lt;dir&gt;</code>.</div>
+  <div class="note" id="tree-note">Connect with the local token to open the confined workspace. Add or switch projects in the header project switcher, or start with <code>neugi-mothership app --workspace &lt;dir&gt;</code>.</div>
  </aside>
  <div class="grip" id="grip-side" tabindex="0" role="separator" aria-orientation="vertical" aria-valuemin="140" aria-valuemax="480" aria-valuenow="228" aria-label="Resize explorer" data-tip="Drag to resize. Arrow keys work too."></div>
  <main class="center" id="main" tabindex="-1">
@@ -573,14 +573,23 @@ async function connect(){
   const st=await api("/api/ws/status");
   if(!st.open){setConn(true,"Connected, no workspace");
    $("root-pill").textContent="no workspace open";
+   projectScope="none";
+   taskKey="neugi-editor-tasks:none";loadTasks();
+   restoreResearch();loadIterations();
    $("tree-note").textContent=st.detail;announce(st.detail);return;}
   rootName=st.root_name;setConn(true,"Connected, loopback");
-  $("root-pill").textContent="root: "+rootName;
-  $("side-root").textContent=rootName;
+  projectScope=st.project&&st.project.id
+   ?st.project.id:rootName;
+  taskKey="neugi-editor-tasks:"+projectScope;
+  loadTasks();restoreResearch();loadIterations();
+  const projectName=st.project&&st.project.name
+   ?st.project.name:rootName;
+  $("root-pill").textContent="project: "+projectName;
+  $("side-root").textContent=projectName;
   $("term-prompt").textContent=rootName+" $";
   await loadTree();await lspInit();loadDebugStatus();
   if(mode==="agentic")loadOrganism();
-  announce("Workspace open: "+rootName+". Pick a file.");
+  announce("Project open: "+projectName+". Pick a file.");
  }catch(e){setConn(false,"Not connected");announce("Connect failed: "+e.message);}
 }
 function connectModal(){
@@ -1609,9 +1618,21 @@ $("file-search").addEventListener("keydown",e=>{
    treeEntries.some(t=>t.path===b.dataset.path&&t.editable));
  if(first)openFile(first.dataset.path);
 });
-/* tasks, saved per user on this device */
+/* tasks, saved per project on this device: the storage key
+   carries the active project id (set in connect()), so one
+   project's task list never shows inside another. Before
+   connect (or with no project) the legacy unscoped key is
+   read once and then left alone. */
 let tasks=[];
-try{tasks=JSON.parse(localStorage.getItem("neugi-editor-tasks")||"[]");}
+let projectScope="none";
+let taskKey="neugi-editor-tasks";
+function loadTasks(){
+ try{tasks=JSON.parse(localStorage.getItem(taskKey)||"[]");}
+ catch(e){tasks=[];}
+ if(!Array.isArray(tasks))tasks=[];
+ renderTasks();
+ if(typeof renderFocusTask==="function")renderFocusTask();}
+try{tasks=JSON.parse(localStorage.getItem(taskKey)||"[]");}
 catch(e){tasks=[];}
 function renderTasks(){
  const box=$("task-list");box.innerHTML="";
@@ -1630,7 +1651,7 @@ function renderTasks(){
  });
 }
 function saveTasks(){
- localStorage.setItem("neugi-editor-tasks",JSON.stringify(tasks));
+ localStorage.setItem(taskKey,JSON.stringify(tasks));
  renderTasks();
 }
 $("task-in").addEventListener("keydown",e=>{
@@ -1648,7 +1669,8 @@ async function runResearch(){
  out.innerHTML="<div class='org-row'>Searching public keyless APIs...</div>";
  try{
   const r=await api("/api/ws/research",{query:q});
-  localStorage.setItem("neugi-researcher-state",
+  localStorage.setItem(
+   "neugi-researcher-state:"+projectScope,
    JSON.stringify({query:q,results:r.results||[]}));
   renderSources(r);
   announce("Research: "+(r.results||[]).length+
@@ -1684,17 +1706,29 @@ function renderSources(r){
 $("research-go").onclick=runResearch;
 $("research-q").addEventListener("keydown",e=>{
  if(e.key==="Enter")runResearch();});
-try{const saved=JSON.parse(
- localStorage.getItem("neugi-researcher-state")||"null");
- if(saved&&saved.query){$("research-q").value=saved.query;
-  renderSources({results:saved.results||[],attempts:[],
-   label:"Restored from your last search on this device."});}}
-catch(e){}
+function restoreResearch(){
+ /* Per project: a search saved under another project is
+    never restored into this one. */
+ try{const saved=JSON.parse(localStorage.getItem(
+   "neugi-researcher-state:"+projectScope)||"null");
+  if(saved&&saved.query){$("research-q").value=saved.query;
+   renderSources({results:saved.results||[],attempts:[],
+    label:"Restored from your last search in this "+
+     "project on this device."});}
+  else{$("research-q").value="";
+   $("research-out").innerHTML="";}}
+ catch(e){}}
+restoreResearch();
 /* Vibe: prompt, live preview, iterations */
 let iterations=[];
-try{iterations=JSON.parse(
- localStorage.getItem("neugi-vibe-iterations")||"[]");}
-catch(e){iterations=[];}
+function loadIterations(){
+ try{iterations=JSON.parse(localStorage.getItem(
+  "neugi-vibe-iterations:"+projectScope)||"[]");}
+ catch(e){iterations=[];}
+ if(!Array.isArray(iterations))iterations=[];
+ if(typeof renderIterations==="function")
+  renderIterations();}
+loadIterations();
 const PREVIEW_CSP="default-src 'none'; style-src 'self' 'unsafe-inline'; "+
  "img-src data: blob:; media-src data: blob:; font-src data:; "+
  "base-uri 'none'; form-action 'none'";
@@ -1857,7 +1891,8 @@ $("vibe-iterate").onclick=()=>{
  iterations.unshift({prompt,
   file:active>=0?tabs[active].path:"",
   at:new Date().toLocaleTimeString()});
- localStorage.setItem("neugi-vibe-iterations",
+ localStorage.setItem(
+  "neugi-vibe-iterations:"+projectScope,
   JSON.stringify(iterations.slice(0,50)));
  renderIterations();updatePreview();
  announce("Iteration recorded. Preview is live and sandboxed; no model ran here.");

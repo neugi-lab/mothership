@@ -17,6 +17,20 @@ so you see exactly which tools a server offers. Tool
 descriptions are hash-pinned at approval time; a changed
 description is blocked until you re-approve it.
 
+An HTTP server that needs a bearer token takes a
+`bearer_env` at add time (Settings field or the add API):
+the NAME of an environment variable holding the token,
+never the token itself. Only the name is stored in the
+registry; the value is read from the process environment
+at connect time and sent only as the `Authorization`
+header to that server's URL, under the existing egress
+policy (https for non-loopback, private/metadata hosts
+refused, DNS answers pinned). If the variable is unset,
+MotherShip refuses before sending anything. Custom servers
+are still born disabled either way. There is no vault-key
+picker for MCP servers yet: env-var name is the auth lane,
+plus OAuth below.
+
 Agent execution of MCP tools is wired behind approval. In
 chat the model may propose one call against an enabled,
 scoped, descriptor-pinned tool; MotherShip mints a
@@ -41,8 +55,24 @@ truncated with their full size. This lane is fixture-proven
 against a local stdio server (tests/test_mcp_tools_call.py:
 mint/approve/reject/replay/expired/tampered/unknown/
 disabled/boom/huge/inject/secret/two-card matrix plus the
-CLI lane); a live third-party provider run is still
-outstanding, so the label stays PARTIAL.
+CLI lane) and against the standalone external fixture in
+examples/mcp_fixture_server.py running as its own process
+over both stdio and bearer-authenticated HTTP
+(tests/test_mcp_live_provider.py: born disabled, test lists
+only, mint runs nothing, approve runs exactly one call with
+a Proof receipt, replay refused, unset bearer env refuses
+before any request, wrong token gets 401, token value in no
+stored artifact). A live third-party provider run is still
+outstanding, so the label stays PARTIAL. To measure one
+yourself, opt in via environment only (no key in code):
+`MOTHERSHIP_MCP_LIVE_URL=https://provider.example/mcp
+MOTHERSHIP_MCP_LIVE_BEARER_ENV=NAME_OF_TOKEN_ENV_VAR
+python3 -m unittest tests.test_mcp_live_provider` runs
+initialize + tools/list through the same registry gates;
+adding `MOTHERSHIP_MCP_LIVE_TOOL`, `MOTHERSHIP_MCP_LIVE_ARGS`
+(JSON object) and `MOTHERSHIP_MCP_LIVE_APPROVE=1` also runs
+one approval-card tools/call. Without the URL the live test
+skips and says so.
 
 OAuth for MCP servers is built and loopback-proven: an
 OAuth 2.1 authorization-code + PKCE client

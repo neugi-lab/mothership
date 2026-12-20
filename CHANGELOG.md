@@ -1,5 +1,174 @@
 # Changelog
 
+## v0.10.14 (residual fix-all, PARTIAL)
+
+- DNS pinning for the Python/urllib egress leg: the shared
+  transport owner (`mothership_http_transport`) no longer
+  hands credential, loopback-CDP or download requests to
+  urllib's re-resolving opener. Each hop resolves once
+  (deadline-bounded), every answer is validated with the
+  poison rule (one private/reserved/loopback/CGNAT/metadata
+  answer refuses the whole lookup; loopback destinations must
+  stay loopback; numeric address spellings, single-label and
+  .local names refused; fake-IP TUN answers refused without
+  explicit consent, https hostnames only), and the TCP
+  connection is made to a validated address with TLS SNI,
+  Host header and certificate hostname verification naming
+  the original host, so rebinding between check and connect
+  cannot move the connection. Credential legs still refuse
+  redirects; download legs re-resolve, re-validate and
+  re-pin every redirect hop, strip Authorization/Cookie/
+  Proxy-Authorization cross-origin, and refuse https-to-http
+  downgrades. Proxy environment remains ignored. The
+  connector runtime, MCP HTTP client and web research legs
+  already pinned this way and are unchanged. Honest residual:
+  browser page-egress (M4 stage A) remains resolve-and-block,
+  not pinning (Chromium re-resolves at connect); a local
+  CONNECT proxy for real browser pinning is not shipped.
+  Proven offline with stub resolvers, loopback servers and a
+  local TLS fixture (rebinding and redirect-to-private
+  refused before connect, certificate hostname mismatch
+  refused); no live provider call was made.
+
+- Multi-project switcher (21 Dec 2026, PARTIAL): a
+  persistent project registry (`projects.json` in the
+  MotherShip home, name + path + active id, atomic write,
+  corrupt file fails closed with a human reason and is
+  never overwritten) behind `GET/POST /api/projects`,
+  `POST /api/projects/switch` and
+  `POST /api/projects/remove`. The header switcher (native
+  select, tooltip, keyboard accessible; header logo
+  untouched) adds, switches and removes projects without a
+  server restart; the active project survives reload and
+  restart, and `app --workspace <dir>` registers and
+  activates its folder. Each project owns its confined
+  bundle (the one existing ConfinedWorkspace owner per
+  root, terminal with its own approval store, LSP,
+  debugger, DAP) plus per-project editor tasks, research
+  restore and vibe iterations, so file, task and terminal
+  state never leak across a switch. Approval cards are
+  stamped with their origin project (inside the exact-call
+  hash, shown on the card) and file-write cards execute in
+  that project or refuse honestly if it was removed. The
+  MotherShip home and its ancestors cannot be projects.
+  Residual: folder picking is by typed path (no native
+  picker), dev servers keep running under their project
+  across switches by design, and physical Windows/macOS
+  switcher behaviour is unproven.
+
+- BYOK local model (21 Dec 2026, PARTIAL): app chat can now
+  be driven by a real model server on this machine
+  (OpenAI-compatible loopback, Ollama/LM Studio style,
+  default `http://127.0.0.1:11434/v1`), extending the
+  existing BYOK owner (`byok_drive`) and the one existing
+  chat pipeline (same redaction holdback + empty-reply
+  retry, no second chat path). Born disabled: the
+  `local_model_enabled` opt-in defaults off, and chat drives
+  local only with the opt-in on, a valid loopback address,
+  and a model name set, with the brain chosen as Local
+  model; otherwise Local model blocks Savant with a
+  labelled dummy / named error, never a silent fallback.
+  URL validation is loopback-only (127.0.0.1 / localhost /
+  ::1, canonical forms only) at save time and call time:
+  public, LAN, 0.0.0.0, and encoded loopback spellings are
+  refused, redirects refused, proxy environment ignored, so
+  local mode is not an SSRF back door. Health/model-list
+  check in Settings ("Check local model",
+  `POST /api/local-model/probe`, opt-in required) and an
+  honest "local model on this machine" label in chat
+  status, fleet/discuss state, and the done event. No key
+  required; an optional vault key (`local_model_api_key`)
+  is released only through the new `local_model` connector
+  gate (read scope) pinned to 127.0.0.1/localhost (::1
+  keyless-only). Streaming and non-streaming replies both
+  parse through the shared parser; a dead server is the
+  human `local_unreachable` error, 429 stays a hard stop.
+  CLI live runs still refuse Local model (chat-only today)
+  and now say so. Also fixed in the same owner: the BYOK
+  cloud egress returned lazy response lines from inside a
+  `with` block that closed the response before the first
+  line could be read (proven empty by the local fixture;
+  cloud path itself still not live-proven, no spend).
+  Proof: `tests/test_byok_local.py` (16 tests) against a
+  deterministic loopback fixture server: model list,
+  streaming + non-streaming chat, redaction, empty-reply
+  retry, public/LAN/encoded URL refusal, dead-server human
+  error, optional vault key through the real gate, born-
+  disabled routing. Residual: no real Ollama/LM Studio run
+  on user hardware yet, CLI/agent runs not wired to local,
+  Wingman lanes cannot pin local yet.
+
+- MCP external-process + HTTP bearer lane (21 Dec 2026,
+  PARTIAL): HTTP MCP servers can now name a `bearer_env`
+  (the NAME of an environment variable holding the token,
+  never the value) at add time in Settings or the add API;
+  the registry stores only the name, the existing
+  HttpTransport reads the value at connect time and refuses
+  before sending anything when it is unset, egress/https/
+  DNS-pin policy unchanged, custom servers still born
+  disabled. New standalone fixture
+  examples/mcp_fixture_server.py (stdio + bearer-auth HTTP,
+  own process) and tests/test_mcp_live_provider.py prove
+  tools/call end-to-end against that external process on
+  both transports (mint runs nothing, approve runs once
+  with Proof receipt, replay refused, wrong token 401,
+  token in no stored artifact), plus an env-only opt-in
+  live-provider test that skips honestly without
+  MOTHERSHIP_MCP_LIVE_URL. A live third-party provider run
+  still needs the user's own provider/key; label stays
+  PARTIAL.
+
+- Telegram chat channel wired, born DISABLED (21 Dec 2026,
+  PARTIAL, residual lane, no version bump): long-poll
+  getUpdates against api.telegram.org only while Telegram
+  is ticked in Settings, the numeric chat allowlist is
+  non-empty, and a bot token comes from the vault
+  (telegram connector, send scope, key
+  telegram_bot_token, substituted into the request path
+  inside the vault gate) or
+  MOTHERSHIP_TELEGRAM_BOT_TOKEN. Allowlisted text runs
+  through the existing chat owner (persona, recall,
+  redaction, dummy/live label) with Drone/browser/MCP
+  tools off; replies text only; file proposals still
+  become the existing single-use approval card and write
+  nothing until approved in the app. Stranger chat ids
+  refused with no reply; 429 and rejected token stop
+  polling without automatic retry; disable stops the
+  poll thread. Settings shows honest per-channel status
+  (GET /api/channels). WhatsApp and Slack remain not
+  built: controls disabled, saving refused. Proven
+  offline against a local fake Telegram HTTP API (fake
+  token, no external network); live use still needs the
+  user's own bot token. Docs: docs/CHANNELS.md.
+
+- i18n coverage (21 Dec 2026, PARTIAL): the one I18N owner
+  now tags the static app shell (426/458 candidate rows in
+  the integrated tree, 93.0%, up from 85/435 before this
+  lane; not 100% and not claimed full), Settings wired
+  detail for all 21 settings, choice display labels
+  (stored values unchanged), common dynamic messages and
+  connected/demo status paragraphs, all switching live
+  without reload, default English, header logo untouched.
+  Integrator fix: the lane dictionary blocks were written
+  ID/EN swapped for headings/msg/state/ide; swapped back
+  and locked by an orientation + English-equals-static
+  gate test. Residual: Proof/Editor/Workspace iframe
+  contents, server-rendered lists/cards, chat replies and
+  83 literal toast strings stay English, labelled.
+
+- Measured for this release: full suite and package
+  numbers in the release notes, secret scan clean,
+  SBOM attached. Residuals: physical Windows/macOS
+  reaudit of this build, mic/ear gate,
+  signing/Gatekeeper/SmartScreen (unsigned), browser
+  DNS pin via CONNECT proxy (page-egress remains
+  stage A resolve-and-block), R3 same-uid connect-code
+  race (auto-open window 30 s), MCP third-party
+  provider with a real key, Telegram bot live,
+  Ollama/LM Studio on real hardware, i18n 93.0% not
+  100%, WhatsApp/Slack channels not built,
+  computer_use. Label PARTIAL, not stable.
+
 ## v0.10.13 (reaudit follow-up fix-all, PARTIAL)
 
 - Settings plain-first + i18n (21 Dec 2026, PARTIAL):

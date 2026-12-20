@@ -90,6 +90,46 @@ Savant call on your own key and returns text to review. It
 edits no file for you; you apply anything you keep yourself,
 in Cruiser or through chat/`fix` approval.
 
+### Projects: the header switcher
+
+One MotherShip can hold several projects. A project is one
+folder on this machine, named by you. The header project
+switcher (a dropdown beside the About button, keyboard
+accessible with arrow keys) lists your projects; the `+`
+button adds a folder by path, the `-` button removes the
+active project from the list (files on disk are never
+touched). Adding the first project opens it; adding another
+never steals the switch. Switching is instant, no restart:
+files, editor, terminal, LSP and debugger follow the active
+project, and the active project is remembered across page
+reloads and app restarts. Starting with
+`neugi-mothership app --workspace <dir>` registers that
+folder (keeping your chosen name for it) and makes it
+active.
+
+State stays per project. Each project has its own confined
+workspace, terminal (history and single-use command
+approvals), and editor task list, research restore and vibe
+iterations; an approval minted in one project cannot be
+spent in another. Approval cards are stamped with the
+project they were minted in, shown on the card, and a
+file-write card writes in its origin project even if you
+switched since; if that project was removed, approving
+writes nothing and says so. A dev server started in a
+project keeps running under that project across switches
+and stops when the project is removed or MotherShip exits.
+
+The list persists as `projects.json` in the MotherShip home
+(names and paths only, no secrets). The MotherShip home
+itself, anything inside it, and any folder containing it
+cannot be a project, so the vault and approval stores never
+become editable workspace files. If `projects.json` is
+corrupt, MotherShip fails closed: no workspace opens, the
+switcher shows the reason, and the file is left untouched
+for you to fix or delete. A project whose folder was moved
+or deleted stays listed as missing; switching to it refuses
+and the previously active project stays active.
+
 ### Fleet: Drone and Wingman
 
 You talk to MotherShip; the fleet works behind it. Neither is
@@ -272,6 +312,33 @@ pin the captain brain or the BYOK brain. Scope limit, stated
 plainly: CLI `fix` whole-repo runs are Savant-only today and
 refuse other provider settings rather than silently
 rerouting.
+
+A model on this machine works too (local model, born off):
+run an OpenAI-compatible server locally (Ollama at
+`http://127.0.0.1:11434/v1`, LM Studio usually at
+`http://127.0.0.1:1234/v1`), then in Settings turn on
+"Local model on this machine (opt-in)", set the address and
+the model name exactly as the server lists it, use "Check
+local model" to see the server's model list, and choose
+"Local model" as the brain. Chat then answers from that
+local model on this machine and nothing leaves the machine;
+the same redaction and empty-reply retry apply as for cloud
+brains. The address is loopback-only (127.0.0.1, localhost,
+or ::1): any other host is refused at save time and again at
+call time, redirects are refused, and the proxy environment
+is ignored, so the field cannot become a network back door.
+No key is required; if your local server wants one, store it
+in the vault as `local_model_api_key` and enable the
+"Local model on this machine (optional key)" connector with
+read scope, and it is sent only to 127.0.0.1/localhost on
+this machine (::1 is keyless-only). While the opt-in is off,
+MotherShip contacts nothing, not even loopback; choosing
+Local model before setup blocks Savant with a labelled dummy
+instead of silently sending work there. Scope limit, stated
+plainly: the local brain drives app chat only today, CLI
+live runs still refuse it; a dead local server is a plain
+"could not reach the local model server" message, and model
+quality/speed are whatever your machine serves.
 Without any key, MotherShip still runs: doctor, demo, scan,
 ingest, memory, and the app in dummy mode all work offline.
 
@@ -426,7 +493,14 @@ Protocol server MotherShip knows about, in one place:
 Working with the card:
 
 1. **Add.** Name it, pick stdio or HTTP, enter the command
-   (with arguments) or the URL, save. Nothing connects yet.
+   (with arguments) or the URL, save. Nothing connects yet,
+   and the server starts switched off. For an HTTP server
+   that needs a bearer token, also enter the NAME of the
+   environment variable holding the token (never the token
+   itself); only that name is stored, the value is read
+   from the environment when connecting, and an unset
+   variable means MotherShip refuses before sending
+   anything.
 2. **Test.** Test connects once and runs `tools/list` only.
    You get the tool names the server offers, or a plain error
    (command not found, connection refused, bad response).
@@ -484,6 +558,19 @@ clears as you decide. Approve or send back from the list
 itself. Decisions reuse the existing single-use, hash-bound
 approval endpoint: if the underlying change moved, the
 approval no longer applies and you review the new state.
+
+## Chat channels: Telegram (born OFF)
+
+Telegram is the one wired chat channel and starts OFF.
+Enable it in Settings only after storing your own bot
+token in the vault (telegram connector, send scope) or
+setting `MOTHERSHIP_TELEGRAM_BOT_TOKEN`, and naming your
+numeric chat id in the Telegram chat allowlist; empty
+allowlist means nobody can talk to it. Replies are text
+only, other chat ids are refused with no reply, and risky
+actions still need an approval card in the app. WhatsApp
+and Slack are not built yet. Full setup and honest bounds:
+[docs/CHANNELS.md](CHANNELS.md).
 
 ## Voice (experimental)
 

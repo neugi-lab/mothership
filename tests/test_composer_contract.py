@@ -56,7 +56,7 @@ class AttachButton(unittest.TestCase):
         self.assertLessEqual(len(tip), 90)
         self.assertIn('aria-describedby="composer-attach-hint"', btn)
         hint = re.search(
-            r'id="composer-attach-hint">(.*?)</span>',
+            r'id="composer-attach-hint"[^>]*>(.*?)</span>',
             self.html, re.S).group(1)
         self.assertIn("raw pixels bypass the text redactor", hint)
         self.assertIn("explicit approval", hint)
@@ -158,9 +158,12 @@ class SendStopSlot(unittest.TestCase):
         self.assertIn('aria-label="Stop"', stop)
         self.assertIn('data-tip="Stop"', stop)
         self.assertIn("hidden", stop)
-        self.assertIn('setLabel(send,"Send",ready?"Send"'
-                      ':"Type a message first")', self.js)
-        self.assertIn('setLabel(stop,"Stop","Stop")', self.js)
+        # Send/Stop labels follow the language switch through
+        # the one I18N dict (uiText), English text unchanged.
+        self.assertIn('setLabel(send,uiText("send")', self.js)
+        self.assertIn('uiText("typeMessageFirst")', self.js)
+        self.assertIn('setLabel(stop,uiText("stop"),uiText("stop"))',
+                      self.js)
 
     def test_start_stop_refresh_one_family(self):
         # One run triangle, one stop square, one refresh path.
@@ -245,8 +248,8 @@ class DynamicLabelsNoNativeTitle(unittest.TestCase):
                 ':d.collapseSidebar',
                        'setLabel(btn,chipText().fillLabel',
                        'setLabel(b,on?"Stop voice note"',
-                       'setLabel(send,"Send"',
-                       'setLabel(stop,"Stop","Stop")'):
+                       'setLabel(send,uiText("send")',
+                       'setLabel(stop,uiText("stop")'):
             self.assertIn(needle, self.js)
 
     def test_disabled_explanations(self):
@@ -254,7 +257,7 @@ class DynamicLabelsNoNativeTitle(unittest.TestCase):
         self.assertIn('aria-disabled="true"\n   aria-label=',
                       self.js)
         self.assertIn(
-            'data-tip="Not wired yet: no chat transport exists"',
+            'data-tip="Not wired yet: no ${esc(name)} transport exists"',
             self.js)
         # Settings disabled tip is i18n-dict driven with the
         # English fallback inline (one dict owner).

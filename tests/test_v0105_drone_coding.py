@@ -331,7 +331,8 @@ class UiWiringTest(unittest.TestCase):
         html = (ROOT / "ui" / "app.html").read_text(
             encoding="utf-8")
         self.assertIn(
-            '<div class="proof" data-still-demo>Sample line',
+            '<div class="proof" data-still-demo '
+            'data-i18n="sampleProofLine">Sample line',
             html)
         self.assertIn("body.ms-connected [data-still-demo]",
                       html)

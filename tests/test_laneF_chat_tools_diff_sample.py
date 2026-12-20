@@ -579,6 +579,10 @@ function $$(sel) {
   if (sel === ".view") return views.slice();
   return []; }
 let localConnected = true;
+let connectedVersion = "";
+let stateLabelsApplied = false;
+let chatBadgeKey = "chatBadgeDemo";
+const state = { settings: { language: "English" } };
 let localToken = "tab-token";
 let connectorServer = {}, vaultKeys = ["x"];
 function storeToken(v) { localToken = v; }
@@ -589,6 +593,8 @@ function renderBrowser() {}
 function toast() {}
 function load(code, name) {
   eval(code + "\nglobalThis." + name + "=" + name + ";"); }
+load(spec.i18n, "I18N");
+load(spec.uiText, "uiText");
 load(spec.setConnectedLabels, "setConnectedLabels");
 load(spec.setDemoLabels, "setDemoLabels");
 load(spec.markTokenStale, "markTokenStale");
@@ -623,13 +629,19 @@ class DisconnectSampleTest(unittest.TestCase):
         node = shutil.which("node")
         if not node:
             self.skipTest("node not available")
-        still = re.findall(r"data-still-demo>([^<]+)<",
+        still = re.findall(r"data-still-demo[^>]*>([^<]+)<",
                            APP_HTML)
         # Lane F2 removed the custom-connector demo
         # badge together with its button: 8 -> 7.
         self.assertGreaterEqual(len(still), 7)
         spec = {
             "stillDemo": still,
+            "i18n": slice_fn(
+                APP_JS, "const I18N={",
+                "/* One lookup for dynamic strings"),
+            "uiText": slice_fn(
+                APP_JS, "function uiText(",
+                "/* Re-render connected/demo"),
             "setConnectedLabels": slice_fn(
                 APP_JS, "function setConnectedLabels(",
                 "function setDemoLabels()"),

@@ -126,14 +126,25 @@ SETTINGS_SCHEMA = {
                                "vault key). "
                                "Offline demo/ingest/scan need "
                                "no key; Local model is a "
-                               "privacy opt-in.",
+                               "privacy opt-in: a model server "
+                               "on this machine only "
+                               "(loopback, e.g. Ollama or "
+                               "LM Studio), off until you turn "
+                               "it on below.",
                        "wired": "wired as a safety gate in "
                                 "CLI fix/assist: SubQ Savant "
                                 "is the default live core "
-                                "brain; Kilo keyless and Local "
-                                "model are not wired yet as a "
-                                "live brain and block default "
-                                "live runs; Other API drives "
+                                "brain; Kilo keyless is not "
+                                "wired yet as a live brain and "
+                                "blocks default live runs; "
+                                "Local model drives app chat "
+                                "to a loopback OpenAI-compatible "
+                                "server on this machine when "
+                                "the local-model opt-in below "
+                                "is on and its model is set "
+                                "(CLI live runs still block: "
+                                "the local brain is chat-only "
+                                "today); Other API drives "
                                 "chat via BYOK when its "
                                 "allowlisted config is "
                                 "complete, otherwise it also "
@@ -170,6 +181,53 @@ SETTINGS_SCHEMA = {
                    "wired": "the model sent to your BYOK "
                             "provider when Other API drives "
                             "chat, see BYOK base URL"},
+    # Local model (BYOK-local lane): born disabled. The brain
+    # choice alone never contacts a local server; this opt-in
+    # plus a loopback-only base URL plus a model name are all
+    # required before chat may drive a model on this machine.
+    # No key is required; an optional key lives in the vault
+    # as local_model_api_key behind the local_model connector.
+    "local_model_enabled": {
+        "label": "Local model on this machine (opt-in)",
+        "kind": "toggle", "default": False,
+        "help": "Off by default. On lets chat use a model "
+                "server running on this computer only "
+                "(Ollama, LM Studio, or similar) when the "
+                "brain above is Local model. Nothing is "
+                "contacted while this is off.",
+        "wired": "drives app chat when the brain is Local "
+                 "model, this opt-in is on, the loopback "
+                 "base URL below is valid, and a model name "
+                 "is set; otherwise Local model blocks "
+                 "Savant instead of silently using it"},
+    "local_model_base_url": {
+        "label": "Local model address (loopback only)",
+        "kind": "text",
+        "default": "http://127.0.0.1:11434/v1",
+        "help": "OpenAI-compatible address of your local "
+                "model server on this machine only: "
+                "127.0.0.1, localhost, or ::1. The default "
+                "is Ollama; LM Studio is usually "
+                "http://127.0.0.1:1234/v1. Any other host "
+                "is refused, so this can never become a "
+                "back door to the network.",
+        "wired": "the loopback endpoint chat calls when "
+                 "Local model drives chat; validated "
+                 "loopback-only at save time and again at "
+                 "call time, redirects refused, proxy "
+                 "environment ignored"},
+    "local_model_model": {
+        "label": "Local model name",
+        "kind": "text", "default": "",
+        "help": "Model name your local server serves, "
+                "exactly as it lists it (for example "
+                "llama3.1 or qwen2.5-coder). No key is "
+                "required; if your server wants one, it "
+                "goes in the vault as local_model_api_key, "
+                "never here.",
+        "wired": "the model sent to your local server when "
+                 "Local model drives chat, see Local model "
+                 "address"},
     "approval_mode": {"label": "Approvals", "kind": "choice",
                       "choices": ["Ask me every time",
                                   "Ask for risky things",
@@ -193,14 +251,43 @@ SETTINGS_SCHEMA = {
                                      "Slack"],
                          "default": [],
                          "help": "Where you can talk to "
-                                 "MotherShip.",
-                         "wired": "not wired yet: no chat "
-                                  "transport exists, so saving "
-                                  "a channel preference is "
+                                 "MotherShip. Telegram is "
+                                 "real and starts OFF; "
+                                 "WhatsApp and Slack are not "
+                                 "built yet.",
+                         "wired": "Telegram wired, born OFF: "
+                                  "ticking Telegram starts "
+                                  "long-polling (getUpdates) "
+                                  "only while a bot token is "
+                                  "in the vault (telegram "
+                                  "connector, send scope) or "
+                                  "the "
+                                  "MOTHERSHIP_TELEGRAM_BOT_TOKEN "
+                                  "environment variable, and "
+                                  "the Telegram chat allowlist "
+                                  "below names at least one "
+                                  "chat id; messages from any "
+                                  "other chat id are refused "
+                                  "with no reply, replies are "
+                                  "text only, and risky "
+                                  "actions still need an "
+                                  "approval card in this app. "
+                                  "WhatsApp and Slack are not "
+                                  "built yet: saving them is "
                                   "refused instead of "
-                                  "pretending; ticking a "
-                                  "channel connects nothing "
-                                  "and starts no transport"},
+                                  "pretending"},
+    "telegram_chat_allowlist": {
+        "label": "Telegram chat allowlist", "kind": "text",
+        "default": "",
+        "help": "Numeric Telegram chat ids allowed to talk "
+                "to MotherShip, comma separated (for example "
+                "123456789). Empty means nobody: Telegram "
+                "stays off even when ticked above.",
+        "wired": "wired: the Telegram channel refuses "
+                 "every message whose chat id is not in "
+                 "this list, with no reply; the bot token "
+                 "itself never goes here (vault or "
+                 "environment only)"},
     "web_search": {"label": "Web search", "kind": "toggle",
                    "default": True,
                    "help": "Built-in keyless web search and "
@@ -390,6 +477,69 @@ SETTINGS_SCHEMA = {
 }
 
 
+def validate_loopback_url(value):
+    """Parse a local-model base URL; loopback hosts only.
+
+    The one owner for the local-model egress shape (settings
+    save + byok_drive call time). Accepts http/https to
+    ``localhost``, a canonical loopback IPv4 (127.0.0.0/8),
+    or ``::1``, with an optional port and path prefix. Every
+    other host is refused: public hosts, LAN/private
+    addresses, 0.0.0.0, and encoded loopback forms
+    (2130706433, 0x7f000001, 127.1) that resolvers would
+    still treat as loopback but a human approving the text
+    would not recognise. Credentials, query, and fragment
+    are refused. Returns {scheme, host, port, path} with
+    host normalised (IPv6 without brackets)."""
+    if not isinstance(value, str) or not value.strip():
+        raise SettingsError(
+            "Local model address must look like "
+            "http://127.0.0.1:11434/v1")
+    parsed = urlparse(value.strip())
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme not in ("http", "https") or not host \
+            or parsed.username or parsed.password \
+            or parsed.query or parsed.fragment:
+        raise SettingsError(
+            "Local model address must be "
+            "http://127.0.0.1:PORT/v1 (or localhost / ::1) "
+            "with no credentials, query, or fragment")
+    try:
+        port = parsed.port
+    except ValueError:
+        raise SettingsError(
+            "Local model address port is invalid") from None
+    if port is not None and not 1 <= port <= 65535:
+        raise SettingsError(
+            "Local model address port is invalid")
+    if host != "localhost":
+        try:
+            ip = ipaddress.ip_address(host)
+        except ValueError:
+            raise SettingsError(
+                f"Local model host {host!r} is not on this "
+                "machine: only 127.0.0.1, localhost, or ::1 "
+                "are allowed, so a local model can never "
+                "become a network back door") from None
+        # Canonical text only: ip_address accepts 127.000.0.1
+        # style spellings a human would misread; the parsed
+        # form must round-trip exactly.
+        if not ip.is_loopback or str(ip) != host:
+            raise SettingsError(
+                f"Local model host {host!r} is not a "
+                "loopback address on this machine: only "
+                "127.0.0.1, localhost, or ::1 are allowed")
+    path = parsed.path.rstrip("/")
+    if ".." in path.split("/") or "//" in path \
+            or len(path) > 200:
+        raise SettingsError(
+            "Local model address path is malformed")
+    return {"scheme": parsed.scheme, "host": host,
+            "port": port or (443 if parsed.scheme == "https"
+                             else 80),
+            "path": path}
+
+
 class SettingsStore:
     """Structured settings on a sealed store; human-stamp writes."""
 
@@ -406,25 +556,27 @@ class SettingsStore:
             SETTINGS_SCHEMA[key]["default"]
         return copy.deepcopy(value)
 
-    # Dead controls removed (CLI lane): no consumer exists for
-    # these, so saving a non-default value is refused with a
-    # plain reason instead of storing a preference that does
-    # nothing. Clearing back to the default stays allowed so
-    # an old saved value can always be removed. When a real
-    # transport/provider lands, wire it and drop the key here.
-    _UNWIRED_REFUSED = {
-        "channels_enabled": "chat channels are not wired yet: "
-                            "no transport exists, so nothing "
-                            "was saved and nothing is "
-                            "connected",
-    }
+    # Channels with no transport yet: saving them is refused
+    # with a plain reason instead of storing a preference
+    # that does nothing. Telegram has a real transport
+    # (mothership_app.telegram_channel) and saves normally;
+    # clearing back to the default always stays allowed.
+    _UNBUILT_CHANNELS = ("WhatsApp", "Slack")
 
     def set(self, key, value, provenance=None):
+        raw_value = copy.deepcopy(value)
         if key not in SETTINGS_SCHEMA:
             raise SettingsError(f"unknown setting {key!r}")
-        if key in self._UNWIRED_REFUSED and value != \
-                SETTINGS_SCHEMA[key]["default"]:
-            raise SettingsError(self._UNWIRED_REFUSED[key])
+        if key == "channels_enabled" and isinstance(value, list):
+            unbuilt = [c for c in value
+                       if c in self._UNBUILT_CHANNELS]
+            if unbuilt:
+                raise SettingsError(
+                    " and ".join(unbuilt) + " chat is not "
+                    "built yet: no transport exists, so "
+                    "nothing was saved and nothing is "
+                    "connected (Telegram is the one wired "
+                    "channel)")
         spec = SETTINGS_SCHEMA[key]
         if spec["kind"] == "choice" and value not in spec["choices"]:
             raise SettingsError(
@@ -453,6 +605,23 @@ class SettingsStore:
                     c.isspace() for c in value):
                 raise SettingsError(
                     "BYOK model name must have no spaces")
+            if key == "telegram_chat_allowlist":
+                ids = [part.strip() for part in
+                       value.split(",") if part.strip()]
+                if len(ids) > 20 or any(
+                        not re.fullmatch(r"-?\d{1,20}", i)
+                        for i in ids):
+                    raise SettingsError(
+                        "Telegram chat allowlist: numeric "
+                        "chat ids only, comma separated, "
+                        "at most 20 (empty means nobody)")
+                value = ",".join(dict.fromkeys(ids))
+            if key == "local_model_base_url" and value:
+                validate_loopback_url(value)
+            if key == "local_model_model" and value and any(
+                    c.isspace() for c in value):
+                raise SettingsError(
+                    "Local model name must have no spaces")
         if spec["kind"] == "toggle" and not isinstance(value, bool):
             raise SettingsError(f"{spec['label']}: on or off only")
         if spec["kind"] == "multi":
@@ -462,8 +631,17 @@ class SettingsStore:
                     f"{spec['label']}: pick from {spec['choices']}")
             value = list(dict.fromkeys(value))  # dedupe, keep order
         value = copy.deepcopy(value)
-        if not is_human(provenance, "settings", target=key,
-                        payload={"key": key, "value": value}):
+        # Normalization above (strip, allowlist dedupe, multi
+        # dedupe) can change the value the human stamp was
+        # minted over at the app layer, which stamps the raw
+        # input it received. Accept a stamp bound to either
+        # the raw or the normalized form of this same input;
+        # a stamp for any other value still refuses.
+        if not (is_human(provenance, "settings", target=key,
+                         payload={"key": key, "value": value})
+                or is_human(provenance, "settings", target=key,
+                            payload={"key": key,
+                                     "value": raw_value})):
             raise SettingsError(
                 "changing settings needs your approval tap")
         item = {"id": f"setting:{key}", "status": "active",
@@ -666,8 +844,11 @@ def _fold_confusables(text):
 # stuck resolver from accumulating unbounded threads (excess
 # resolutions fail closed). The abandoned thread may still
 # finish in the background -- it holds no state and its answer
-# is discarded. Honest residual: a client that re-resolves
-# internally (urllib opener) still has a resolver-bound leg.
+# is discarded. The Python HTTP legs no longer re-resolve
+# internally: mothership_http_transport resolves once,
+# validates every answer, and connects to a validated
+# address (its own bounded seam, same pattern). Browser
+# page-egress remains resolve-and-block, not a pin.
 _DNS_SLOTS = threading.BoundedSemaphore(16)
 
 
@@ -1006,6 +1187,37 @@ class SecretHandle:
         return self._inject(transport, method.upper(), path,
                             clean, body, auth_header,
                             auth_scheme)
+
+    def request_path_template(self, transport, method="POST",
+                              path_template="/", headers=None,
+                              body=None):
+        """Inject the credential into the request path itself.
+
+        Some APIs (Telegram Bot API) carry the token in the
+        URL path (``/bot<token>/getUpdates``) and accept no
+        auth header. The template names exactly one
+        ``{secret}`` placeholder on the gated host; the vault
+        substitutes it and hands the finished request to the
+        fixed transport, exactly like ``request()``. No
+        Authorization header is added. The transport must
+        never log the finished path, and the result echo
+        gate still refuses any result carrying the secret.
+        """
+        if not callable(transport):
+            raise SettingsError("transport is not callable")
+        if not isinstance(path_template, str) \
+                or path_template.count("{secret}") != 1 \
+                or "{" in path_template.replace("{secret}", "") \
+                or "}" in path_template.replace("{secret}", ""):
+            raise SettingsError(
+                "path_template must contain exactly one "
+                "{secret} placeholder and no other braces")
+        probe = path_template.replace("{secret}", "x")
+        clean = _validate_request_spec(method, probe, headers,
+                                       body)
+        return self._inject(transport, method.upper(),
+                            path_template, clean, body,
+                            None, "", path_template=True)
 
     def __len__(self):
         return self._length
@@ -1468,7 +1680,23 @@ class Vault:
             "purpose": purpose, "decision": "allow"})
 
         def inject(transport, method, path, headers, body,
-                   auth_header, auth_scheme):
+                   auth_header, auth_scheme,
+                   path_template=False):
+            if path_template:
+                # Telegram-style token-in-path: substitute
+                # the one placeholder (colon kept literal,
+                # it is part of the bot token shape) and
+                # add no credential header.
+                finished = path.replace(
+                    "{secret}", quote(plain, safe=":"))
+                request = {
+                    "method": method, "host": host,
+                    "path": finished,
+                    "headers": {**headers, "Host": host},
+                    "body": bytes(body) if isinstance(
+                        body, (bytes, bytearray)) else body,
+                }
+                return transport(request)
             credential = (f"{auth_scheme} {plain}"
                           if auth_scheme else plain)
             request = {
@@ -1529,7 +1757,23 @@ class Vault:
         holdback = max(512, 8 * len(plain) + 128)
 
         def inject(transport, method, path, headers, body,
-                   auth_header, auth_scheme):
+                   auth_header, auth_scheme,
+                   path_template=False):
+            if path_template:
+                # Telegram-style token-in-path: substitute
+                # the one placeholder (colon kept literal,
+                # it is part of the bot token shape) and
+                # add no credential header.
+                finished = path.replace(
+                    "{secret}", quote(plain, safe=":"))
+                request = {
+                    "method": method, "host": host,
+                    "path": finished,
+                    "headers": {**headers, "Host": host},
+                    "body": bytes(body) if isinstance(
+                        body, (bytes, bytearray)) else body,
+                }
+                return transport(request)
             credential = (f"{auth_scheme} {plain}"
                           if auth_scheme else plain)
             request = {
@@ -1653,7 +1897,7 @@ class Vault:
                     spec.get("vault_key"), False,
                     copy.deepcopy(
                         _BUILTIN_OPERATIONS.get(connector) or []),
-                    False)
+                    bool(spec.get("loopback")))
         try:
             custom = store.get(f"draft:{connector}")
         except PatternError:
@@ -1876,6 +2120,53 @@ BUILTIN_CONNECTORS = {
                   "Choose Other API as the brain to drive "
                   "chat with it; otherwise Savant stays "
                   "default and BYOK stays idle"]},
+    # Telegram bot channel (residual lane): the one wired
+    # chat channel. Born OFF: connector not enabled, no token
+    # stored, channels_enabled empty, allowlist empty; all
+    # four must be set by the human before any poll runs.
+    # Send scope only, deliberately: the bot token can send
+    # messages, so even polling (getUpdates) rides the send
+    # grant the human ticked, never a read-only default.
+    "telegram": {
+        "label": "Telegram bot (your bot token)",
+        "scopes": ["send"],
+        "auth": "api_key", "vault_key": "telegram_bot_token",
+        "hosts": ["api.telegram.org"],
+        "setup": ["Create a bot with @BotFather and paste "
+                  "its token once; it goes into the vault "
+                  "and is never displayed (or set "
+                  "MOTHERSHIP_TELEGRAM_BOT_TOKEN in the "
+                  "environment instead)",
+                  "Tick the send scope and tap Enable",
+                  "In Settings, tick Telegram under Chat "
+                  "channels and put your numeric chat id "
+                  "in the Telegram chat allowlist; empty "
+                  "allowlist means nobody can talk to it",
+                  "Replies are text only; risky actions "
+                  "still need an approval card in this app"]},
+    # Local model optional key: most local servers need no
+    # key at all, and chat drives keyless without this
+    # connector. It exists only so a server that does want a
+    # key gets it from the vault through the same gate as
+    # every other secret, pinned to loopback hosts. The
+    # ``loopback`` flag is what lets _granted pass the
+    # insecure-host check for exactly these two hosts; the
+    # host list itself stays the pin. ::1 is keyless-only
+    # (the vault host encoding check is hostname-shaped).
+    "local_model": {
+        "label": "Local model on this machine (optional key)",
+        "scopes": ["read"],
+        "auth": "api_key", "vault_key": "local_model_api_key",
+        "hosts": ["127.0.0.1", "localhost"],
+        "key_optional": True, "loopback": True,
+        "setup": ["No key is required: Ollama and LM Studio "
+                  "usually need none, and chat drives "
+                  "keyless without this connector",
+                  "Only if your local server wants a key: "
+                  "paste it once into the vault, tick read "
+                  "scope, and tap Enable",
+                  "The key is only ever sent to 127.0.0.1 "
+                  "or localhost on this machine"]},
     "media_generation": {
         "label": "Media generation (optional, your key)",
         "scopes": ["spending"],
@@ -1914,6 +2205,11 @@ _BUILTIN_OPERATIONS = {
              {"name": "snap_reflex", "scope": "spending"},
              {"name": "chat_stream", "scope": "spending"}],
     "byok": [{"name": "byok_chat", "scope": "spending"}],
+    "telegram": [{"name": "telegram_poll", "scope": "send"},
+                 {"name": "telegram_reply", "scope": "send"}],
+    "local_model": [{"name": "read_local_chat", "scope": "read"},
+                    {"name": "read_local_models",
+                     "scope": "read"}],
     "media_generation": [
         {"name": "generate_image", "scope": "spending"},
         {"name": "generate_speech", "scope": "spending"},
@@ -2654,6 +2950,7 @@ class ConnectorCatalog:
                 # Placeholder seam: never ask for a key
                 # for a host that does not exist.
                 "needs_key": spec["auth"] == "api_key"
+                and not spec.get("key_optional")
                 and not any(h.endswith(".example")
                             for h in spec["hosts"]),
                 "key_stored": bool(
@@ -2670,6 +2967,9 @@ class ConnectorCatalog:
                     h.endswith(".example") for h in spec["hosts"]),
                 "executor": "keyless-web-research"
                 if name == "websearch" else
+                "telegram-channel" if name == "telegram" else
+                "local-model-loopback"
+                if name == "local_model" else
                 ("connector-runtime"
                  if not any(h.endswith(".example")
                             for h in spec["hosts"]) else None),
@@ -2684,6 +2984,19 @@ class ConnectorCatalog:
                 "is the brain and config is complete; "
                 "allowlisted hosts only"
                 if name == "byok" else
+                "born OFF: long-polling runs only while "
+                "Telegram is ticked in Chat channels, the "
+                "chat allowlist names at least one chat "
+                "id, and this connector is enabled with "
+                "send scope (or the token is in the "
+                "environment); text replies only"
+                if name == "telegram" else
+                "optional key only: chat drives a local "
+                "model on this machine keyless by default; "
+                "a vault key, when stored and this "
+                "connector is enabled, is sent only to "
+                "127.0.0.1 or localhost"
+                if name == "local_model" else
                 "loopback-proven; live held"})
         for item in copy.deepcopy(self.store.all()):
             if item.get("custom") and item.get("status") == "active":
@@ -2764,7 +3077,7 @@ class ConnectorCatalog:
                     spec.get("vault_key"), False,
                     copy.deepcopy(
                         _BUILTIN_OPERATIONS.get(name) or []),
-                    False)
+                    bool(spec.get("loopback")))
         custom = self._custom_item(name)
         if custom and custom.get("status") == "active" \
                 and _quarantine_binding_ok(
@@ -2823,7 +3136,8 @@ class ConnectorCatalog:
                    for s in granted):
                 raise SettingsError(
                     "scope beyond what this connector offers")
-        if spec["auth"] == "api_key" and (
+        if spec["auth"] == "api_key" \
+                and not spec.get("key_optional") and (
                 self.vault is None
                 or spec["vault_key"] not in self.vault.names()):
             raise SettingsError(
@@ -3034,6 +3348,41 @@ class ConnectorCatalog:
             return handle.request(
                 transport, method=method, path=path,
                 headers=headers, body=body)
+
+        return self.use_secret(
+            connector, host, purpose, perform,
+            scope=scope, operation=operation)
+
+    def use_secret_path_template(
+            self, connector, host, purpose, transport,
+            method="POST", path_template="/", headers=None,
+            body=None, scope="read", operation=None):
+        """Secret use where the credential rides the URL path.
+
+        Same gate as use_secret_via_transport (enabled,
+        granted scope, allowlisted host, purpose bound to
+        scope, operation bound to its registry scope, echo
+        check on the result); the vault substitutes the one
+        ``{secret}`` placeholder in ``path_template`` itself
+        (Telegram Bot API shape). ``transport`` is fixed host
+        egress code and must never log the finished path.
+        """
+        if not callable(transport):
+            raise SettingsError("transport is not callable")
+        if not isinstance(path_template, str) \
+                or path_template.count("{secret}") != 1:
+            raise SettingsError(
+                "path_template must contain exactly one "
+                "{secret} placeholder")
+        _validate_request_spec(
+            method, path_template.replace("{secret}", "x"),
+            headers, body)
+
+        def perform(handle):
+            return handle.request_path_template(
+                transport, method=method,
+                path_template=path_template, headers=headers,
+                body=body)
 
         return self.use_secret(
             connector, host, purpose, perform,

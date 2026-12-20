@@ -54,10 +54,11 @@ they reuse it):
   (a child spawned in that window can escape the job).
   PARTIAL: not proven on physical Windows in this build.
 - Egress: ``check_egress_host`` is the fail-closed allowlist
-  decision for sandboxed-code egress. It is not a proxy: the
-  caller must still connect to a validated address (DNS can
-  rebind between check and connect). The web-research and
-  gateway validators remain the owners for their own egress;
+  decision for sandboxed-code egress. It is not a proxy: a
+  sandboxed-code caller must still connect to a validated
+  address (DNS can rebind between check and connect). The
+  Python HTTP legs pin in mothership_http_transport and the
+  web-research/connector/MCP legs pin in their own owners;
   this helper adds the allowlist contract they do not take.
 
 A required backend that is unavailable on the host/platform

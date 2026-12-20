@@ -258,6 +258,39 @@ body.app-shell .header-actions{
   margin:0 0 8px;font-size:.9rem}
 .about-popover #demo-detail{color:var(--muted);font-size:.88rem;
   line-height:1.55;margin:0}
+/* Project switcher: one select + add/remove icon buttons in
+   the header actions, same control height/radius tokens as
+   the neighbouring icon buttons. The header logo is not
+   part of this control and is never resized by it. */
+body.app-shell .project-switcher{display:inline-flex;
+  align-items:center;gap:6px;min-width:0}
+body.app-shell #project-switcher{
+  height:var(--ctl-h);min-height:var(--ctl-h);
+  max-width:190px;padding:0 8px;font-size:.86rem;
+  border-radius:var(--ctl-radius);
+  background:var(--panel2,var(--surface2));color:var(--text);
+  border:1px solid var(--line2,var(--border))}
+body.app-shell #project-switcher:disabled{opacity:.55}
+.project-popover{position:absolute;top:calc(100% + 8px);right:14px;
+  z-index:70;width:min(420px,calc(100vw - 28px));
+  max-height:min(70dvh,560px);overflow:auto;padding:14px 16px;
+  background:var(--panel2,var(--surface2));color:var(--text);
+  border:1px solid var(--line2,var(--border));
+  border-radius:var(--radius);
+  box-shadow:0 16px 40px rgba(0,0,0,.45)}
+.project-popover[hidden]{display:none}
+.project-popover h2{font-size:1rem;margin:0}
+.project-popover .hint{color:var(--muted);font-size:.88rem}
+#project-error{color:var(--bad)}
+@media(max-width:759px){
+  body.app-shell #project-switcher{flex:1;max-width:none;
+    height:var(--touch-h);min-height:var(--touch-h)}
+  body.app-shell .project-switcher{flex:1}
+  .project-popover{right:12px;width:calc(100vw - 24px)}}
+@media(prefers-reduced-motion:reduce){
+  .project-popover{transition:none}}
+@media(forced-colors:active){
+  body.app-shell #project-switcher{border-color:ButtonText}}
 /* Collapse toggle: first sidebar item, aligned with nav icons,
    separated from the Work group below it. */
 body.app-shell nav.thumb .sidebar-toggle{
@@ -779,7 +812,8 @@ body.app-shell .mcp-actions .icon-btn[aria-pressed="true"]{
 body.app-shell .mcp-actions .icon-btn:disabled{opacity:.4;
   cursor:not-allowed}
 body.app-shell .mcp-form{display:grid;gap:7px;margin-top:12px;
-  grid-template-columns:minmax(0,1fr) auto minmax(0,1.5fr) auto;
+  grid-template-columns:minmax(0,1fr) auto minmax(0,1.5fr)
+    minmax(0,1fr) auto;
   align-items:center}
 body.app-shell .mcp-form input,body.app-shell .mcp-form select{
   min-width:0;min-height:var(--ctl-h);padding:7px 10px;

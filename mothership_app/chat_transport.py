@@ -219,6 +219,25 @@ _ERRORS = {
                      "fall back to Savant. Finish the BYOK "
                      "setup in Settings, or choose SubQ "
                      "Savant as the brain.",
+        "local_not_ready": "No model was called: Local "
+                     "model is your chosen brain but the "
+                     "local model is not ready (opt-in on, "
+                     "loopback address, model name set). "
+                     "MotherShip did not fall back to "
+                     "Savant. Finish the local model setup "
+                     "in Settings, or choose SubQ Savant "
+                     "as the brain.",
+        "local_unreachable": "Could not reach the local "
+                     "model server on this machine. Is it "
+                     "running (Ollama, LM Studio, or "
+                     "similar), and does the address in "
+                     "Settings match it? Nothing was sent "
+                     "anywhere else.",
+        "local_error": "The local model server on this "
+                     "machine returned an error and "
+                     "produced no answer. Check that the "
+                     "model name matches what the server "
+                     "lists, then send again.",
         "brain_not_wired": "No model was called: the brain "
                      "you chose is not wired as a live brain "
                      "yet, so MotherShip refused instead of "
@@ -285,6 +304,26 @@ _ERRORS = {
                      "jatuh diam-diam ke Savant. Selesaikan "
                      "setup BYOK di Settings, atau pilih "
                      "SubQ Savant sebagai otak.",
+        "local_not_ready": "Tidak ada model yang "
+                     "dipanggil: otak pilihanmu Local "
+                     "model tetapi model lokalnya belum "
+                     "siap (opt-in menyala, alamat "
+                     "loopback, nama model terisi). "
+                     "MotherShip tidak jatuh diam-diam ke "
+                     "Savant. Selesaikan setup model lokal "
+                     "di Settings, atau pilih SubQ Savant "
+                     "sebagai otak.",
+        "local_unreachable": "Tidak bisa menjangkau server "
+                     "model lokal di mesin ini. Apakah "
+                     "servernya jalan (Ollama, LM Studio, "
+                     "atau sejenisnya) dan alamat di "
+                     "Settings sudah cocok? Tidak ada "
+                     "yang dikirim ke tempat lain.",
+        "local_error": "Server model lokal di mesin ini "
+                     "mengembalikan error dan tidak "
+                     "menghasilkan jawaban. Periksa nama "
+                     "modelnya cocok dengan daftar server, "
+                     "lalu kirim lagi.",
         "brain_not_wired": "Tidak ada model yang dipanggil: "
                      "otak pilihanmu belum wired sebagai "
                      "otak live, jadi MotherShip menolak "
@@ -1014,8 +1053,9 @@ def capability_lines(workspace_open=False,
             "code or a file, still write the code, choose a "
             "relative path inside a workspace yourself, emit "
             "the mothership-file proposal block below, and "
-            "tell the user plainly that MotherShip must be "
-            "restarted with app --workspace <dir> before the "
+            "tell the user plainly to add or switch to a "
+            "project in the header project switcher (or "
+            "restart with app --workspace <dir>) before the "
             "approval card can write it. Never claim a file "
             "was saved while no workspace is open.\n"
             "```mothership-file path=portfolio/index.html\n"
@@ -1331,7 +1371,9 @@ def dummy_reply_text(persona, memories, user_text,
             "Proof records it"
             + ("." if workspace_open else
                ", but no workspace is open right now, so "
-               "restart with app --workspace <dir> first.")
+               "add or switch to a project in the header "
+               "project switcher first (or restart with "
+               "app --workspace <dir>).")
             + " Background work is real too: type 'Run it "
             "as a Drone: <task>' or tap the Drone chip and "
             "the task runs in the background and reports "
@@ -2034,6 +2076,8 @@ def stream_chat_events(user_text, history=None, persona=None,
                        catalog=None, mode="dummy", composer=None,
                        byok_config=None, brain_note=None,
                        byok_transport=None,
+                       local_config=None, local_transport=None,
+                       local_use_key=False,
                        workspace_open=False,
                        workspace_root_name=None,
                        browser_tools=None, mcp_tools=None):
@@ -2041,12 +2085,16 @@ def stream_chat_events(user_text, history=None, persona=None,
 
     Order: route (Snap reflex) -> recall (FTS5) ->
     (thought | token)* in stream order -> done | error.
-    ``mode`` is dummy | mock | live | byok; mock means
+    ``mode`` is dummy | mock | live | byok | local; mock means
     ``transport(messages)`` yields text chunks and/or typed
     {"thought": str} / {"text": str} dicts (test seam), live
     means the vault Savant path above, byok means the user's
     other-model key through the same vault gate to an
-    allowlisted host (byok_drive). Thought events carry the
+    allowlisted host (byok_drive), local means a model
+    server on this machine only (loopback, byok_drive local
+    section) through this same pipeline: same redaction
+    holdback, same empty-reply retry, no second chat path.
+    Thought events carry the
     same redaction + scrub as answer tokens in live/byok, but
     never count into ``answer_chars`` or ``first_token_ms``
     (first ANSWER token); done reports ``thought_chars``
@@ -2133,6 +2181,23 @@ def stream_chat_events(user_text, history=None, persona=None,
             chunks = make_chunks(safe_messages, comp_effort)
             model = byok_config["model"]
             streaming = "chunk-holdback"
+        elif mode == "local":
+            if not local_config:
+                raise ChatError("local_not_ready", persona)
+            from .byok_drive import live_local_stream
+            safe_messages = [
+                {"role": m["role"],
+                 "content": chat_redact(m["content"])}
+                for m in messages]
+            def make_chunks(msgs, effort):
+                return live_local_stream(
+                    catalog, local_config, msgs,
+                    persona=persona,
+                    transport=local_transport,
+                    effort=effort, use_key=local_use_key)
+            chunks = make_chunks(safe_messages, comp_effort)
+            model = local_config["model"]
+            streaming = "chunk-holdback"
         elif mode == "live":
             if catalog is None:
                 raise ChatError("not_connected", persona)
@@ -2152,7 +2217,7 @@ def stream_chat_events(user_text, history=None, persona=None,
             streaming = "chunk-holdback"
         else:
             raise ChatError("generic", persona)
-        if mode not in ("live", "byok"):
+        if mode not in ("live", "byok", "local"):
             make_chunks = None
             safe_messages = messages
         first_token_ms = None
@@ -2451,5 +2516,15 @@ def stream_chat_events(user_text, history=None, persona=None,
                         "host; chunks streamed through the "
                         "vault holdback gate + redaction "
                         "holdback to this page"),
+               "local": ("Mock local transport (test "
+                        "double): no real model ran"
+                        if local_transport is not None else
+                        "Live local model on this machine "
+                        f"({(local_config or {}).get('model', '')} "
+                        f"at {(local_config or {}).get('base_url', '')}, "
+                        "loopback only); nothing left this "
+                        "machine, chunks streamed through "
+                        "the redaction holdback to this "
+                        "page"),
            }[mode],
            "brain_note": brain_note}

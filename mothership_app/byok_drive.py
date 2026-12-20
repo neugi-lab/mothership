@@ -28,11 +28,16 @@ Honest bounds: Anthropic's native API is NOT OpenAI-compatible
 list; Claude/Gemini/etc. are reachable only through an
 allowlisted OpenAI-compatible gateway (e.g. OpenRouter) or
 Gemini's own OpenAI-compatible endpoint. Custom/self-hosted
-endpoints are deliberately not drivable yet: they need a
+cloud endpoints are deliberately not drivable: they need a
 human-approved host-pinning flow (custom-connector quarantine
-shape), not a settings text field. No live provider call was
-made building this lane (no spend); the path is proven with an
-injected mock transport through the real vault gate.
+shape), not a settings text field. The one self-hosted shape
+that IS drivable is a model server on this machine only
+(loopback, born disabled, keyless by default), implemented
+in the local-model section at the end of this module. No
+live provider call was made building this lane (no spend);
+the cloud path is proven with an injected mock transport
+through the real vault gate, the local path against a
+deterministic loopback fixture server.
 """
 import json
 import urllib.error
@@ -201,10 +206,13 @@ def _pinned_transport(config, transport=None):
             data=request["body"], method="POST",
             headers=request["headers"])
         try:
-            with opener.open(req,
-                             timeout=TIMEOUT_SECONDS) as resp:
-                return {"status": resp.status,
-                        "lines": _lines(resp)}
+            # No ``with``: _lines is lazy and owns closing
+            # the response; exiting a with-block here would
+            # close it before the first line is read (the
+            # local-model fixture proved the empty stream).
+            resp = opener.open(req, timeout=TIMEOUT_SECONDS)
+            return {"status": resp.status,
+                    "lines": _lines(resp)}
         except urllib.error.HTTPError as exc:
             body = exc.read(4096) if exc.fp else b""
             return {"status": exc.code, "body": body}
@@ -288,5 +296,377 @@ def live_byok_stream(catalog, config, messages, persona=None,
                 "unknown operation", "allowlist")):
             raise chat_transport.ChatError(
                 "byok_not_ready", persona) from None
+        raise chat_transport.ChatError(
+            "generic", persona, retryable=True) from None
+
+
+# -- local model on this machine (BYOK-local lane) ----------------
+# Same owner, second egress shape: an OpenAI-compatible model
+# server on THIS machine only (Ollama / LM Studio style).
+# Deliberately separate from the cloud allowlist above: the
+# cloud path pins known provider hosts over https with a
+# required vault key; the local path pins loopback only
+# (settings.validate_loopback_url, re-checked at call time),
+# needs no key, and is born disabled behind the
+# local_model_enabled opt-in plus the Local model brain
+# choice. A non-loopback URL is refused in local mode, so
+# this field can never become an SSRF back door to the LAN
+# or the internet. Redirects are refused and the proxy
+# environment is ignored (credential_opener), so a local
+# server cannot bounce the request off-machine either.
+# An optional key (some local servers want one) lives in the
+# vault as local_model_api_key and is released only through
+# the local_model connector gate, pinned to 127.0.0.1 /
+# localhost; keyless is the normal path and needs no
+# connector at all.
+
+LOCAL_CONNECTOR = "local_model"
+# read_ prefix is load-bearing: the vault scope floor reads
+# a bare "chat"/"models" operation name as send/write tier;
+# these operations only read from a server on this machine.
+LOCAL_OPERATION = "read_local_chat"
+LOCAL_MODELS_OPERATION = "read_local_models"
+LOCAL_DEFAULT_BASE_URL = "http://127.0.0.1:11434/v1"
+LOCAL_LABEL = "local model on this machine"
+# Local inference can be slow to first token on modest
+# hardware; the cap is generous but finite.
+LOCAL_TIMEOUT_SECONDS = 300
+LOCAL_PROBE_TIMEOUT_SECONDS = 5
+
+
+def validate_local(base_url, model):
+    """(config dict) or raise ByokError naming the fix.
+
+    Accepts http://127.0.0.1:11434/v1 (Ollama),
+    http://127.0.0.1:1234/v1 (LM Studio), localhost / ::1
+    spellings, a bare host:port (the /v1 prefix is assumed),
+    or a full .../chat/completions URL. Loopback only; see
+    settings.validate_loopback_url for the refusal rules."""
+    from mothership_gateway.settings import (
+        SettingsError, validate_loopback_url)
+    base = (base_url or "").strip() or LOCAL_DEFAULT_BASE_URL
+    model = (model or "").strip()
+    if not model or any(c.isspace() for c in model) \
+            or len(model) > 200:
+        raise ByokError(
+            "set the local model name in Settings first "
+            "(one name, no spaces, exactly as your local "
+            "server lists it)")
+    try:
+        parsed = validate_loopback_url(base)
+    except SettingsError as exc:
+        raise ByokError(str(exc)) from None
+    prefix = parsed["path"]
+    if prefix.endswith("/chat/completions"):
+        prefix = prefix[:-len("/chat/completions")]
+    if not prefix:
+        prefix = "/v1"
+    host = parsed["host"]
+    display_host = f"[{host}]" if ":" in host else host
+    origin = (f"{parsed['scheme']}://{display_host}"
+              f":{parsed['port']}")
+    return {"host": host, "port": parsed["port"],
+            "scheme": parsed["scheme"],
+            "chat_path": prefix + "/chat/completions",
+            "models_path": prefix + "/models",
+            "model": model,
+            "provider_label": LOCAL_LABEL,
+            "base_url": origin + prefix}
+
+
+def local_readiness(settings_get, vault_names, card):
+    """Honest effective state; never a key value.
+
+    ``can_drive`` = opt-in on + loopback config valid. No
+    key is required. ``key_will_be_sent`` is true only when
+    a key is stored AND the local_model connector is enabled
+    with read scope AND the host is one the vault pins
+    (127.0.0.1 / localhost; ::1 is keyless-only).
+    ``drives_chat`` also requires the Local model brain."""
+    provider = settings_get("model_provider")
+    enabled_optin = bool(settings_get("local_model_enabled"))
+    base_url = settings_get("local_model_base_url") or ""
+    model = settings_get("local_model_model") or ""
+    key_stored = "local_model_api_key" in (vault_names or [])
+    connector_enabled = bool((card or {}).get("enabled"))
+    granted = list((card or {}).get("granted_scopes") or [])
+    config, config_error = None, None
+    if model or base_url:
+        try:
+            config = validate_local(base_url, model)
+        except ByokError as exc:
+            config_error = str(exc)
+    missing = []
+    if not enabled_optin:
+        missing.append(
+            "local model opt-in is off in Settings")
+    if config is None:
+        missing.append(config_error or
+                       "local model name not set")
+    can_drive = not missing
+    key_will_be_sent = bool(
+        key_stored and connector_enabled
+        and "read" in granted and config
+        and config["host"] in ("127.0.0.1", "localhost"))
+    notes = []
+    if key_stored and not key_will_be_sent:
+        notes.append(
+            "a local_model_api_key is stored but will not "
+            "be sent (connector not enabled with read "
+            "scope, or the address is ::1 which is "
+            "keyless-only); chat runs keyless")
+    return {
+        "provider": provider,
+        "enabled": enabled_optin,
+        "base_url": base_url, "model": model,
+        "key_required": False,
+        "key_stored": key_stored,
+        "key_will_be_sent": key_will_be_sent,
+        "connector_enabled": connector_enabled,
+        "granted_scopes": granted,
+        "host": config["host"] if config else None,
+        "port": config["port"] if config else None,
+        "can_drive": can_drive,
+        "drives_chat": bool(can_drive
+                            and provider == "Local model"),
+        "missing": missing, "notes": notes,
+        "label": (
+            f"Chat uses a {LOCAL_LABEL}: {model} at "
+            f"{config['base_url']} (loopback only, "
+            + ("vault key sent to this machine only)"
+               if key_will_be_sent else
+               "no key needed, nothing leaves this "
+               "machine)")
+            if can_drive and provider == "Local model" else
+            f"A {LOCAL_LABEL} is ready ({model} at "
+            f"{config['base_url']}); choose Local model "
+            "as the brain to use it"
+            if can_drive else
+            f"Local model is off or not ready: "
+            + "; ".join(missing)
+            + ". Choosing Local model blocks Savant "
+              "instead of silently sending work there."),
+    }
+
+
+def _local_origin(config):
+    host = config["host"]
+    display = f"[{host}]" if ":" in host else host
+    return f"{config['scheme']}://{display}:{config['port']}"
+
+
+def _local_egress(config, transport=None,
+                  timeout=LOCAL_TIMEOUT_SECONDS):
+    """Pinned loopback egress: exact host/port/path/method.
+
+    The request dict carries no URL, so neither the model
+    nor a typed string can steer it; the origin is rebuilt
+    from the validated config. Redirects refused, proxy
+    environment ignored (credential_opener)."""
+    def egress(request):
+        if request.get("host") != config["host"] \
+                or request.get("method") not in ("GET", "POST") \
+                or request.get("path") not in (
+                    config["chat_path"],
+                    config["models_path"]):
+            raise chat_transport.ChatError("generic")
+        if transport is not None:
+            return transport(request)
+        opener = credential_opener()
+        req = urllib.request.Request(
+            _local_origin(config) + request["path"],
+            data=request.get("body"),
+            method=request["method"],
+            headers=request.get("headers") or {})
+        try:
+            resp = opener.open(req, timeout=timeout)
+            if request["method"] == "GET":
+                with resp:
+                    return {"status": resp.status,
+                            "body": resp.read(1024 * 1024)}
+            # Lazy lines own the response (see BYOK egress).
+            return {"status": resp.status,
+                    "lines": _lines(resp)}
+        except urllib.error.HTTPError as exc:
+            body = exc.read(4096) if exc.fp else b""
+            return {"status": exc.code, "body": body}
+        except (urllib.error.URLError, TimeoutError, OSError):
+            raise chat_transport.ChatError(
+                "local_unreachable", retryable=True) from None
+    return egress
+
+
+def _local_status_error(status, persona=None):
+    # 429 stays a hard stop; the rest is one honest local
+    # sentence (provider bodies never surface, and the
+    # SubQ-flavoured cloud texts would be a lie here).
+    if status == 429:
+        return chat_transport.ChatError(
+            "local_error", persona, status=status)
+    return chat_transport.ChatError(
+        "local_error", persona, retryable=True,
+        status=status)
+
+
+def probe_local(config, catalog=None, use_key=False,
+                transport=None):
+    """Health + model-list check; never raises for a dead
+    server. Returns {reachable, models, model_present,
+    label, error} with a human error, no traceback text."""
+    egress = _local_egress(
+        config, transport,
+        timeout=LOCAL_PROBE_TIMEOUT_SECONDS)
+    try:
+        if use_key and catalog is not None:
+            raw = catalog.use_secret(
+                LOCAL_CONNECTOR, config["host"], "api",
+                lambda handle: handle.request(
+                    egress, method="GET",
+                    path=config["models_path"],
+                    headers={"Accept": "application/json"}),
+                scope="read",
+                operation=LOCAL_MODELS_OPERATION)
+        else:
+            raw = egress({
+                "host": config["host"], "method": "GET",
+                "path": config["models_path"],
+                "headers": {"Accept": "application/json"},
+                "body": None})
+    except chat_transport.ChatError:
+        return {"reachable": False, "models": [],
+                "model_present": False,
+                "error": "could not reach the local model "
+                         f"server at {config['base_url']}; "
+                         "is it running on this machine?",
+                "label": f"{LOCAL_LABEL}: not reachable at "
+                         f"{config['base_url']}"}
+    except Exception:
+        return {"reachable": False, "models": [],
+                "model_present": False,
+                "error": "the local model check failed; "
+                         "the optional vault key may not "
+                         "be releasable (connector enabled "
+                         "with read scope?)",
+                "label": f"{LOCAL_LABEL}: check failed at "
+                         f"{config['base_url']}"}
+    if not isinstance(raw, dict) or raw.get("status") != 200:
+        status = raw.get("status") if isinstance(raw, dict) \
+            else None
+        return {"reachable": False, "models": [],
+                "model_present": False,
+                "error": "the local model server answered "
+                         f"HTTP {status} for its model list; "
+                         "check the address and that it "
+                         "speaks the OpenAI-compatible API",
+                "label": f"{LOCAL_LABEL}: model list failed "
+                         f"at {config['base_url']}"}
+    body = raw.get("body") or b""
+    if isinstance(body, (bytes, bytearray)):
+        body = bytes(body).decode("utf-8", "replace")
+    try:
+        data = json.loads(body)
+        models = [str(item["id"])[:200]
+                  for item in (data.get("data") or [])
+                  if isinstance(item, dict)
+                  and item.get("id")][:200]
+    except (ValueError, AttributeError):
+        return {"reachable": True, "models": [],
+                "model_present": False,
+                "error": "the local server answered but "
+                         "its model list could not be read",
+                "label": f"{LOCAL_LABEL}: reachable at "
+                         f"{config['base_url']}, model list "
+                         "unreadable"}
+    present = config["model"] in models
+    return {"reachable": True, "models": models,
+            "model_present": present,
+            "error": None if present else
+            f"the server is up but does not list "
+            f"{config['model']!r}; pick one of: "
+            + (", ".join(models[:12]) or "(none listed)"),
+            "label": f"{LOCAL_LABEL}: {config['model']} "
+                     f"ready at {config['base_url']}"
+                     if present else
+                     f"{LOCAL_LABEL}: reachable at "
+                     f"{config['base_url']}, model "
+                     f"{config['model']!r} not listed"}
+
+
+def live_local_stream(catalog, config, messages, persona=None,
+                      transport=None, effort="default",
+                      stream=True, use_key=False):
+    """One capped local-model call, same typed-chunk shape
+    as live_byok_stream. Streaming (SSE) and non-streaming
+    (plain JSON) replies both parse through the shared
+    chat_transport parser. Keyless by default; with
+    ``use_key`` the optional vault key crosses the
+    local_model connector gate exactly like BYOK. A dead
+    server is the human local_unreachable error, never a
+    traceback; 429 is a hard stop, never retried."""
+    payload_dict = {
+        "model": config["model"],
+        "max_tokens": chat_transport.EFFORT_MAX_TOKENS.get(
+            effort, chat_transport.MAX_OUTPUT_TOKENS),
+        "stream": bool(stream),
+        "messages": messages}
+    if stream:
+        payload_dict["stream_options"] = {
+            "include_usage": True}
+    payload = json.dumps(payload_dict).encode()
+    egress = _local_egress(config, transport)
+
+    def parse(raw):
+        if not isinstance(raw, dict) or "status" not in raw:
+            raise chat_transport.ChatError(
+                "unreadable", persona)
+        if raw["status"] != 200:
+            raise _local_status_error(
+                int(raw["status"]), persona)
+        if "lines" in raw:
+            yield from chat_transport._sse_delta_events(
+                raw["lines"])
+        else:
+            body = raw.get("body") or b""
+            if isinstance(body, (bytes, bytearray)):
+                body = bytes(body).decode("utf-8", "replace")
+            yield from chat_transport._sse_delta_events(
+                body.splitlines(True))
+
+    if not use_key:
+        raw = egress({
+            "host": config["host"], "method": "POST",
+            "path": config["chat_path"],
+            "headers": {"Content-Type": "application/json"},
+            "body": payload})
+        yield from parse(raw)
+        return
+
+    def callback(handle):
+        raw = handle.request(
+            egress, method="POST", path=config["chat_path"],
+            headers={"Content-Type": "application/json"},
+            body=payload)
+        yield from chat_transport._encode_typed_chunks(
+            parse(raw))
+
+    try:
+        yield from chat_transport._decode_typed_chunks(
+            catalog.use_secret_stream(
+                LOCAL_CONNECTOR, config["host"], "api",
+                callback, scope="read",
+                operation=LOCAL_OPERATION))
+    except chat_transport.ChatError:
+        raise
+    except Exception as exc:
+        detail = str(exc)
+        if "contained the secret" in detail:
+            raise chat_transport.ChatError(
+                "generic", persona) from None
+        if any(marker in detail for marker in (
+                "not enabled", "no key named",
+                "was not granted", "no vault",
+                "unknown operation", "allowlist")):
+            raise chat_transport.ChatError(
+                "local_not_ready", persona) from None
         raise chat_transport.ChatError(
             "generic", persona, retryable=True) from None

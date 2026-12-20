@@ -153,10 +153,11 @@ def _validate_resolved(parsed, what="authorization server",
     """Every DNS answer for a non-loopback host must be public.
 
     Same anti-rebinding shape as the connector runtime: a name
-    answering both public and private is refused whole. (The
-    HTTP client re-resolves, so this raises the bar rather than
-    pinning the connection; TLS hostname verification still
-    binds the https leg.)
+    answering both public and private is refused whole. This
+    is the early refusal; the connection itself is pinned by
+    mothership_http_transport (resolve once, validate every
+    answer, connect to a validated address with SNI/Host/cert
+    naming this host), so no re-resolution can move it.
     """
     host = (parsed.hostname or "").lower()
     # Bare localhost / literal loopback need no resolution;
@@ -176,9 +177,9 @@ def _validate_resolved(parsed, what="authorization server",
     port = parsed.port or (443 if parsed.scheme == "https" else 80)
     # Bounded DNS seam (v0.6.4): getaddrinfo has no stdlib
     # timeout; the validation leg now waits only until the
-    # caller's deadline. (The urllib opener re-resolves
-    # internally -- that leg remains resolver-bound, stated
-    # honestly; TLS still binds the https connection.)
+    # caller's deadline. (The pinned transport resolves again
+    # for its own connect and validates that answer too; the
+    # connect uses only its validated addresses.)
     from mothership_gateway.settings import _resolve_bounded
     try:
         infos = _resolve_bounded(
@@ -214,8 +215,8 @@ def _http_json(method, url, form=None, timeout=15):
     # call indefinitely. One deadline now bounds connect +
     # headers + body, re-checked between read1 chunks, and the
     # DNS validation leg waits only until the deadline via the
-    # bounded seam (v0.6.4; the opener's internal re-resolution
-    # remains resolver-bound).
+    # bounded seam (v0.6.4; the pinned transport's own
+    # resolution is likewise deadline-bounded).
     if not (isinstance(timeout, (int, float))
             and not isinstance(timeout, bool)
             and math.isfinite(timeout) and timeout > 0):

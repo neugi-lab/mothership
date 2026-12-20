@@ -95,8 +95,10 @@ while stopping no private connect; a fake-IP answer
 mixed with a genuinely private one still blocks.
 Real pinning needs a local CONNECT proxy (launched mode
 only); that is a documented next-dev design, not shipped
-here. Numeric address spellings can never match an allow
-rule.
+here. (The Python HTTP legs are pinned in
+mothership_http_transport; that pin does not cover Chromium
+page egress and must not be described as doing so.) Numeric
+address spellings can never match an allow rule.
 
 M5 skills are declarative step lists over the one existing
 BROWSER_TOOL_SCHEMA. A skill descriptor is pinned by hash;
