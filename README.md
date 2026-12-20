@@ -17,18 +17,17 @@
   <img alt="Python 3.10+" src="https://img.shields.io/badge/python-3.10%2B-yellow">
 </p>
 
-## Install in one line
+<p align="center">
+  <img src="assets/mothership-ui.png" alt="NeuGI MotherShip app window: chat, files, editor, terminal, and Proof surfaces in one shell" width="920">
+</p>
 
-You need Python 3.10 or newer on your PATH first (check with
-`python3 --version`, or `py --version` on Windows). Honest
-bound: CI currently tests Python 3.12 only, so 3.10/3.11 are a
-stated floor, not a CI-proven matrix. Everything
-else is handled by the installer. A SubQ API key powers the
-default Savant brain; without one, the app, doctor, demo, scan,
-and memory still run offline, and other providers plug in
-through Settings today: shared BYOK for hosted providers,
-or BYOK local for a loopback Ollama / LM Studio style
-endpoint (born disabled, loopback-only).
+<p align="center">
+  <strong><a href="https://github.com/neugi-lab/mothership/releases/download/v0.9.3/mothership-product-demo.mp4">Watch the 97-second product demo</a></strong>
+  (recorded on an earlier build; the UI has moved on since):
+  one-line install, connect, live Savant chat, Wingman, Drone, approval.
+</p>
+
+## Install in one line
 
 Linux and macOS:
 
@@ -41,6 +40,20 @@ Windows (PowerShell):
 ```powershell
 irm https://raw.githubusercontent.com/neugi-lab/mothership/main/get.ps1 | iex
 ```
+
+Before you run it:
+
+- You need Python 3.10 or newer on your PATH (check with
+  `python3 --version`, or `py --version` on Windows). Honest
+  bound: CI currently tests Python 3.12 only, so 3.10/3.11 are a
+  stated floor, not a CI-proven matrix.
+- A SubQ API key powers the default Savant brain. Without one,
+  the app, doctor, demo, scan, and memory still run offline.
+  Other providers plug in through Settings today: one shared
+  BYOK configuration for hosted providers, and each Wingman lane
+  pins the main brain or that shared BYOK brain, or BYOK local
+  for a loopback Ollama / LM Studio style endpoint (born
+  disabled, loopback-only).
 
 No administrator rights. The installer downloads the pinned v0.10.14
 release archive, verifies its SHA-256 checksum, installs per-user,
@@ -125,19 +138,6 @@ Five things work from the one shell, no second app to open:
   visible without opening anything. Approve or send back from
   the same list; the decision stays hash-bound and single-use.
 
-Honest limits, current label PARTIAL: voice is tap-to-talk
-half-duplex, not always-listening; physical mic and speaker
-(ear gate), a real Mac install, and code signing are not yet
-proven on hardware. Indonesian speech recognition accuracy is
-limited, so check the transcript before sending. Details:
-[docs/USAGE.md](docs/USAGE.md) and
-[docs/INNOVATIONS.md](docs/INNOVATIONS.md).
-
-## Watch it work
-
-**[97-second product demo (recorded on v0.9.3)](https://github.com/neugi-lab/mothership/releases/download/v0.9.3/mothership-product-demo.mp4)**
-— Real capture: one-line install, connect, live Savant chat, Wingman, Drone, and approval.
-
 ## Why MotherShip
 
 Most agent harnesses chunk your code, embed it, and hope retrieval
@@ -161,6 +161,14 @@ model can hold the whole thing, give it the whole thing.
   in through settings; a Wingman lane pins the main brain or
   that shared BYOK brain, it does not carry a private key.
 
+Honest limits, current label PARTIAL: voice is tap-to-talk
+half-duplex, not always-listening; physical mic and speaker
+(ear gate), a real Mac install, and code signing are not yet
+proven on hardware. Indonesian speech recognition accuracy is
+limited, so check the transcript before sending. Details:
+[docs/USAGE.md](docs/USAGE.md) and
+[docs/INNOVATIONS.md](docs/INNOVATIONS.md).
+
 ## Measured, not promised
 
 One recorded self-audit run (19 December 2026), pointed at a
@@ -174,7 +182,7 @@ snapshot of its own codebase, in one Savant request:
 | Fix flow | Hash-bound approval, then applied |
 | Affected tests | RED 0/6 to **GREEN 6/6** after the fix |
 
-The demo video above shows that run, time-lapsed. It is a
+The demo video linked near the top shows that run, time-lapsed. It is a
 recorded run on a snapshot that is not shipped in this repo,
 not a benchmark score: provenance, limits, and how to run the
 analogous check on your own codebase are in
