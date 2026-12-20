@@ -1,7 +1,6 @@
 # Threat Model
 
-Status: written against v0.9.9 (local, unreleased at time of
-writing). This document states what MotherShip defends, what it
+Status: written against v0.10.7. This document states what MotherShip defends, what it
 does not, and where the residual risk sits. A control is only
 listed as present if it exists in the code at that version;
 anything planned is labelled planned. If this document and the
@@ -344,7 +343,7 @@ still runs as somebody. Honest per-OS state:
 | R1 | POSIX `vault.key` plaintext 0600; home-dir copy opens vault | A4 | documented; Keychain/libsecret planned |
 | R2 | DPAPI unproven on physical Windows | n/a | test exists, runs only on Windows |
 | R3 | Token in browser argv + launcher terminal | A3/A5 local | documented; one-time-code exchange planned |
-| R4 | macOS/Windows executed code is policy-only (same-uid) | A1 via approved commands | documented; sandbox-exec/AppContainer planned |
+| R4 | macOS sandbox-exec / Windows Job Object implemented, probe-gated, unproven on physical hardware; Windows stays same-user filesystem | A1 via approved commands | documented; AppContainer planned |
 | R5 | Image pixels sent unredacted to provider | A1/A2 | procedural mitigation only |
 | R6 | Redaction is pattern-based; novel secret formats pass | A1 | accepted, layered with vault gating |
 | R7 | Echo-check cannot catch arbitrary secret transforms | A2 | accepted, handle removes raw secret |

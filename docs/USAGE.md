@@ -55,8 +55,12 @@ supported ways, pick one:
    neugi-mothership settings list  # see settings, vault names, connectors
    ```
 
-Other providers plug in per lane through Settings (BYOK): each
-Wingman lane can carry its own model and its own vault key.
+Other providers plug in through Settings (BYOK) for app chat
+(allowlisted OpenAI-compatible hosts), and a Wingman lane can
+pin the captain brain or the BYOK brain. Scope limit, stated
+plainly: CLI `fix` whole-repo runs are Savant-only today and
+refuse other provider settings rather than silently
+rerouting.
 Without any key, MotherShip still runs: doctor, demo, scan,
 ingest, memory, and the app in dummy mode all work offline.
 
@@ -139,11 +143,13 @@ hash are recorded in approval history.
 An empty chat shows starter chips: short, concrete first moves
 such as scanning the open repo or explaining a file. After a
 reply lands, follow-up chips under it suggest the next
-question. Tap a chip to send it as your message, exactly as
-written. Chips never send on their own, never replace text you
-typed, and ignoring them costs nothing. If a chip asks for
-something that writes or runs a command, the normal approval
-card still appears first.
+question. Tap a chip and its text lands in the composer
+(appended to anything you already typed) for you to edit and
+send; starter and follow-up chips never send on their own.
+One exception: the Drone follow-up chip is an action chip and
+dispatches a background Drone immediately on tap. Ignoring
+chips costs nothing, and anything that writes or runs still
+meets the normal approval card first.
 
 ## Ask about this page
 
@@ -166,6 +172,12 @@ Limits worth knowing:
 - Page content is untrusted input. MotherShip treats
   instructions inside a page as content to discuss, not
   commands to follow, and the prompt-injection scan applies.
+- Browser agent tools (M1) exist on the local API: snapshot
+  with stable element refs, find, click/fill/press by ref,
+  and wait, approval-gated for external actions and paused
+  during human takeover. Chat does not call them yet; that
+  function-calling lane is a stated residual, and Ask about
+  this page stays read-only context.
 
 ## MCP servers (one card)
 
@@ -190,18 +202,20 @@ Working with the card:
    Test never runs a tool: the UI does not send `tools/call`,
    here or anywhere else.
 3. **Toggle.** Switch a server off to keep its configuration
-   without connecting to it. Switch it back on when you want
-   its tools available to the agent again.
+   without connecting to it. Switch it back on to make it
+   eligible for the future agent tools/call lane.
 4. **Remove.** Deletes the entry from the card. Removing a
    custom server does not uninstall the program or stop a
    remote server; it only forgets the connection here. The
    built-in evidence server can be toggled but not removed.
 
-When the agent uses an MCP tool, it goes through the same
-approval gate as a file write or shell command: you see the
-tool name and arguments on an approval card first. Read-only
-lookups on the built-in server are the exception, and they
-cannot change anything.
+Agent execution of MCP tools is not wired yet. Today the card
+adds, tests (tools/list only), toggles, scopes, and removes
+servers, and the hash-bound approval gate a future tools/call
+lane must pass already exists in code; no agent path issues
+tools/call yet, so an enabled server's tools are listed and
+pinned, not run. That residual is stated here rather than
+promised away.
 
 Warning, stdio commands: a stdio entry is a program that runs
 on your machine with your permissions the moment it connects
@@ -242,7 +256,7 @@ ggml conversion via whisper.cpp (MIT); NeuGI did not train
 the ASR weights. Models are not in the repo and never
 download silently; the explicit download command and its
 licence notes are in the README. From the installed
-MotherShip folder, `python -m mothership_app.voice_keyless
+MotherShip folder, `python3 -m mothership_app.voice_keyless
 status` reports exactly what is present in the voice pack
 (model, checksum, `whisper-cli`) and the next step; it makes
 no network call. Indonesian recognition accuracy is limited;
@@ -290,8 +304,11 @@ python3 installer.py uninstall    # keeps your data
 python3 installer.py uninstall --purge-data   # also removes data
 ```
 
-Uninstall does not yet remove the desktop shortcut; delete the
-menu entry or `~/Applications/NeuGI MotherShip.app` by hand.
+`--purge-data` removes the data folder only; the voice pack
+and authority key under `~/.neugi/` remain, delete by hand.
+Uninstall removes the desktop shortcut and icon the install
+recorded, and on Linux the marked PATH line in your shell
+profile; `--dry-run` lists them first.
 See [INSTALL.md](INSTALL.md) for install details and
 [DESKTOP.md](DESKTOP.md) for the shortcut, auto-open, and the
 unsigned Tauri shell.
@@ -303,8 +320,9 @@ Some networks synthesize 198.18.0.0/15 answers for public
 hostnames (fake-IP TUN mode). MotherShip refuses those
 answers by default everywhere, including the sandboxed-code
 egress check (`check_egress_host(..., allow_fake_ip=False)`).
-Only explicit human consent changes that: `--allow-fake-ip`
-for web research, or `allow_fake_ip=True` for an allowlisted
+Only explicit human consent changes that:
+`neugi-mothership research --allow-fake-ip search "..."`
+(the flag sits on `research`, before the subcommand), or `allow_fake_ip=True` for an allowlisted
 egress host. Consent covers allowlisted hostnames only; a
 literal 198.18.x.x address, loopback, cloud metadata
 (169.254.169.254) and other private answers stay refused

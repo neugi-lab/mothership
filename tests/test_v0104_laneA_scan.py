@@ -140,9 +140,16 @@ class ScanSpeedSmoke(unittest.TestCase):
         self.assertEqual(
             scan["summary"]["lines_scanned"], 50 * 400)
         self.assertEqual(scan["summary"]["flagged_lines"], 0)
-        # Generous bound: this guards against reintroducing
-        # per-window re-tokenisation, not machine speed.
-        self.assertLess(elapsed, 5)
+        # Generous, machine-relative bound: this guards
+        # against reintroducing per-window re-tokenisation,
+        # not machine speed (Windows reaudit v0.10.6: 5.7s
+        # on a hard 5s bound, ~0.5s on the build VM).
+        try:
+            import perf_guard
+        except ImportError:
+            from tests import perf_guard
+        perf_guard.assert_fast(self, elapsed, 5,
+                               "benign corpus scan")
 
 
 if __name__ == "__main__":

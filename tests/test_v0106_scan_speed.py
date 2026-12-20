@@ -349,8 +349,69 @@ class ScanSpeedSmoke(unittest.TestCase):
         for _ in range(10):
             self.assertFalse(
                 secret_scan.has_secret_content(text))
-        self.assertLess(time.monotonic() - start, 5)
+        # Machine-relative budget (see perf_guard): a hard
+        # 5s bound failed on the Windows reaudit machine at
+        # 6.5s with no product regression.
+        try:
+            import perf_guard
+        except ImportError:
+            from tests import perf_guard
+        perf_guard.assert_fast(
+            self, time.monotonic() - start, 5,
+            "secret scan benign text")
 
+
+
+class PerfGuardBudget(unittest.TestCase):
+    def _guard(self):
+        try:
+            import perf_guard
+        except ImportError:
+            from tests import perf_guard
+        return perf_guard
+
+    def test_budget_scales_and_clamps(self):
+        guard = self._guard()
+        with mock.patch.object(
+                guard, "_calibrate",
+                return_value=guard._REFERENCE_SECONDS):
+            self.assertEqual(guard.budget(5), 5)
+        with mock.patch.object(
+                guard, "_calibrate",
+                return_value=guard._REFERENCE_SECONDS * 3):
+            self.assertEqual(guard.budget(5), 15)
+        # A very slow machine is capped: a genuine blowup
+        # must still fail, not scale away.
+        with mock.patch.object(
+                guard, "_calibrate",
+                return_value=guard._REFERENCE_SECONDS * 100):
+            self.assertEqual(guard.budget(5), 30)
+        # A fast machine never shrinks the base budget.
+        with mock.patch.object(
+                guard, "_calibrate",
+                return_value=guard._REFERENCE_SECONDS / 10):
+            self.assertEqual(guard.budget(5), 5)
+
+    def test_env_override_wins(self):
+        guard = self._guard()
+        with mock.patch.dict(
+                os.environ,
+                {"NEUGI_PERF_BUDGET_SCALE": "2.5"}):
+            self.assertEqual(guard.budget(4), 10)
+        with mock.patch.dict(
+                os.environ,
+                {"NEUGI_PERF_BUDGET_SCALE": "bogus"}):
+            self.assertGreaterEqual(guard.budget(4), 4)
+
+    def test_assert_fast_message_names_budget(self):
+        guard = self._guard()
+        with mock.patch.dict(
+                os.environ,
+                {"NEUGI_PERF_BUDGET_SCALE": "1"}):
+            with self.assertRaises(AssertionError) as ctx:
+                guard.assert_fast(self, 99, 5, "demo scan")
+        self.assertIn("demo scan", str(ctx.exception))
+        self.assertIn("budget 5.000s", str(ctx.exception))
 
 if __name__ == "__main__":
     unittest.main()

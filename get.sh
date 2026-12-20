@@ -29,11 +29,11 @@
 # a rollback checkpoint. Your data folder is never touched.
 # Uninstall later from the installed copy (the installer
 # prints the exact path; on Linux it is under
-# ~/.local/share/neugi-mothership/app/0.10.6/, on macOS
+# ~/.local/share/neugi-mothership/app/0.10.7/, on macOS
 # under ~/Library/Application Support/NeuGI MotherShip/
-# app/0.10.6/; data kept unless --purge-data).
+# app/0.10.7/; data kept unless --purge-data).
 #
-# Overrides: NEUGI_VERSION (default v0.10.6), NEUGI_REPO
+# Overrides: NEUGI_VERSION (default v0.10.7), NEUGI_REPO
 # (default neugi-lab/mothership), NEUGI_BASE_URL (release
 # download base, for mirrors), NEUGI_EXPECTED_SHA256,
 # NEUGI_SKIP_SMOKE=1, NEUGI_NO_OPEN=1, NEUGI_NO_SHORTCUT=1.
@@ -41,7 +41,7 @@
 # is run from a file.
 set -eu
 
-VERSION="${NEUGI_VERSION:-v0.10.6}"
+VERSION="${NEUGI_VERSION:-v0.10.7}"
 REPO="${NEUGI_REPO:-neugi-lab/mothership}"
 BASE="${NEUGI_BASE_URL:-https://github.com/$REPO/releases/download/$VERSION}"
 ARCHIVE="mothership-$VERSION.tar.xz"
@@ -123,5 +123,5 @@ if [ "$NEUGI_AUTO_OPEN" = "1" ] && [ -x "$LAUNCHER" ]; then
 fi
 case ":$PATH:" in
   *":$BIN_DIR:"*) ;;
-  *) echo "Note: $BIN_DIR is not on your PATH yet; the installer printed the line to add, or call $LAUNCHER directly." ;;
+  *) echo "Note: $BIN_DIR is not on this shell's PATH yet; on Linux the installer added a marked line to your shell profile (open a new terminal), on macOS add the line it printed, or call $LAUNCHER directly." ;;
 esac

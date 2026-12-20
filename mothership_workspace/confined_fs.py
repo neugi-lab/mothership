@@ -291,9 +291,7 @@ class ConfinedWorkspace:
             if not target.parent.is_dir():
                 if not create_parents:
                     raise WorkspaceError(
-                        "parent directory does not exist; "
-                        "create folders outside the editor "
-                        "for now",
+                        "parent directory does not exist",
                         status=404)
                 # Chat file-write cards choose paths like
                 # portfolio/index.html in a fresh workspace;

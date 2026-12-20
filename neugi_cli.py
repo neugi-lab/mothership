@@ -4629,25 +4629,30 @@ def _isolation_doctor_check(iso, os_name=None,
                             platform_name=None):
     """(label, ok) for the bubblewrap line in doctor.
 
-    ok is True/False/None (pass/fail/warning). Bubblewrap
-    is Linux-only, so on Windows its absence is the
-    expected state, not a broken install: warn honestly
-    that code execution is policy-only there, but never
-    fail doctor for it (a Windows doctor that always
-    exits 1 teaches users to ignore doctor). On POSIX a
-    missing fence stays a failure, as before. ``os_name``
-    is injectable so the nt branch is testable on Linux.
+    ok is True/False/None (pass/fail/warning). One semantics
+    on every OS, shared with the installer's health check:
+    bubblewrap is optional but recommended, so a missing
+    fence is a warning (doctor exits 0) whose label carries
+    the remediation and the same-uid/policy-only
+    consequence. It fails doctor only when the operator
+    explicitly required it with
+    NEUGI_WORKSPACE_ISOLATION=bwrap; then code execution is
+    refused until the fence works. ``os_name``/
+    ``platform_name`` stay injectable for tests.
     """
     if not iso.get("warning"):
         return ("Code execution isolation: "
                 + iso.get("effective", "unknown"), True)
-    if (os.name if os_name is None else os_name) == "nt" \
-            or (sys.platform if platform_name is None
-                else platform_name) == "darwin":
-        # Bubblewrap cannot exist on Windows/macOS; absence
-        # there is expected, warn but never fail doctor.
-        return (iso["warning"], None)
-    return (iso["warning"], False)
+    if iso.get("requested") == "bwrap":
+        return (iso["warning"] + " Required by "
+                "NEUGI_WORKSPACE_ISOLATION=bwrap, so this is "
+                "a doctor failure and code execution is "
+                "refused until the fence works.", False)
+    return (iso["warning"] + " Optional but recommended: "
+            "this is a warning, not a failed install; set "
+            "NEUGI_WORKSPACE_ISOLATION=bwrap to refuse code "
+            "execution instead of running it policy-only.",
+            None)
 
 
 def cmd_doctor(args):
@@ -4841,7 +4846,7 @@ def main():
                     "+ Snap reflex; Kilo fallback audio/video "
                     "only. Fleet: MotherShip captain, Drone "
                     "background one-shot, Wingman persistent "
-                    "lane (design).")
+                    "lane.")
     parser.add_argument("--version", action="version",
                         version=f"neugi-mothership {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)

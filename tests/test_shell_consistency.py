@@ -121,7 +121,7 @@ class ProofHeaderTest(unittest.TestCase):
             self.assertIn("header-logo", head, name)
             self.assertIn('class="ms-page-name"', head, name)
             self.assertIn('class="ms-status"', head, name)
-            self.assertIn('class="ms-version">v0.10.6<', head,
+            self.assertIn('class="ms-version">v0.10.7<', head,
                           name)
             self.assertIn('class="ms-header-actions"', head, name)
             # Tagline never beside the logo again.

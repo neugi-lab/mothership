@@ -152,7 +152,13 @@ class ScanSemantics(unittest.TestCase):
                  for i in range(20)]
         start = time.monotonic()
         scan = defense.scan_files(files)
-        self.assertLess(time.monotonic() - start, 5)
+        try:
+            import perf_guard
+        except ImportError:
+            from tests import perf_guard
+        perf_guard.assert_fast(
+            self, time.monotonic() - start, 5,
+            "small fixture scan")
         self.assertEqual(scan["summary"]["files_scanned"], 20)
 
 

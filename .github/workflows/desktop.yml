@@ -86,19 +86,29 @@ jobs:
 
       # attest-build-provenance fails when its glob matches
       # nothing, so check first and attest only real bundles.
+      # No globstar/arrays here: macOS runners ship bash 3.2,
+      # where enabling globstar exits 1 (v0.10.6 desktop run
+      # 50564794433, macOS job). find is portable across the
+      # Linux, macOS, and Windows (Git Bash) runners, and the
+      # exact list it prints is what gets attested, so the
+      # guard and the attestation can never disagree.
       - name: Find bundles to attest
         id: bundles
         shell: bash
         run: |
-          shopt -s globstar nullglob
-          files=(src-tauri/target/**/bundle/**/*.AppImage \
-                 src-tauri/target/**/bundle/**/*.deb \
-                 src-tauri/target/**/bundle/**/*.dmg \
-                 src-tauri/target/**/bundle/**/*.msi \
-                 src-tauri/target/**/bundle/**/*-setup.exe)
-          if [ "${#files[@]}" -gt 0 ]; then
-            printf '%s\n' "${files[@]}"
-            echo "found=true" >> "$GITHUB_OUTPUT"
+          files="$(find src-tauri/target -type f \
+            -path '*/bundle/*' \
+            \( -name '*.AppImage' -o -name '*.deb' \
+               -o -name '*.dmg' -o -name '*.msi' \
+               -o -name '*-setup.exe' \) 2>/dev/null || true)"
+          if [ -n "$files" ]; then
+            printf '%s\n' "$files"
+            {
+              echo "files<<MOTHERSHIP_BUNDLES_EOF"
+              printf '%s\n' "$files"
+              echo "MOTHERSHIP_BUNDLES_EOF"
+              echo "found=true"
+            } >> "$GITHUB_OUTPUT"
           else
             echo "no bundle files; skipping attestation"
             echo "found=false" >> "$GITHUB_OUTPUT"
@@ -108,12 +118,7 @@ jobs:
         if: steps.bundles.outputs.found == 'true'
         uses: actions/attest-build-provenance@v2
         with:
-          subject-path: |
-            src-tauri/target/**/bundle/**/*.AppImage
-            src-tauri/target/**/bundle/**/*.deb
-            src-tauri/target/**/bundle/**/*.dmg
-            src-tauri/target/**/bundle/**/*.msi
-            src-tauri/target/**/bundle/**/*-setup.exe
+          subject-path: ${{ steps.bundles.outputs.files }}
 
       - name: Upload bundles (belt and braces)
         if: always()

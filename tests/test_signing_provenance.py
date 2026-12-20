@@ -49,6 +49,19 @@ class DesktopAttestationTest(unittest.TestCase):
             self.workflow)
         self.assertIn("subject-path:", self.workflow)
 
+    def test_bundle_finder_portable_to_macos_bash32(self):
+        # v0.10.6 desktop run 50564794433: the macOS job died
+        # at "Find bundles to attest" because macOS runners
+        # ship bash 3.2, which has no globstar. The finder
+        # must stay find-based, and attestation must consume
+        # the exact list the finder printed.
+        self.assertNotIn("shopt -s", self.workflow)
+        self.assertIn(
+            "find src-tauri/target -type f", self.workflow)
+        self.assertIn(
+            "subject-path: ${{ steps.bundles.outputs.files }}",
+            self.workflow)
+
     def test_still_unsigned(self):
         self.assertIn(
             'TAURI_SIGNING_PRIVATE_KEY: ""', self.workflow)

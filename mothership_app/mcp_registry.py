@@ -947,7 +947,7 @@ class McpRegistry:
                 s == "pinned" for s in pin_states):
             status = "ok"
         elif pin_states:
-            status = "ok (unpinned; enable to pin)"
+            status = "ok (unpinned; descriptor not pinned yet)"
         else:
             status = "ok (no tools)"
         return tools, descriptors, status

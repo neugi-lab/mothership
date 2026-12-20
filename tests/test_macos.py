@@ -34,12 +34,16 @@ class MacDoctor(unittest.TestCase):
             iso, os_name="posix", platform_name="darwin")
         self.assertIsNone(ok)
 
-    def test_doctor_check_linux_still_fails(self):
-        iso = {"effective": "policy-only",
+    def test_doctor_check_linux_warns_not_fails(self):
+        # One semantics everywhere: bubblewrap is optional
+        # but recommended, so missing it warns (doctor rc0)
+        # unless explicitly required. See
+        # tests/test_installer_az.py for the required case.
+        iso = {"effective": "policy-only", "requested": "auto",
                "warning": "WARNING same-uid: linux"}
         _label, ok = neugi_cli._isolation_doctor_check(
             iso, os_name="posix", platform_name="linux")
-        self.assertFalse(ok)
+        self.assertIsNone(ok)
 
 
 class MacBundleIcon(unittest.TestCase):

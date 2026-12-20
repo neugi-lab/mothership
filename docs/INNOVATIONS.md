@@ -22,9 +22,10 @@ One MCP card in Settings owns every Model Context Protocol
 server: the built-in evidence server (read-only) plus custom
 servers over stdio or HTTP. Test connects and runs
 `tools/list` only, then lists the tool names found. The UI
-never sends `tools/call`; a tool executes only through the
-agent, behind the existing hash-bound approval gate, with the
-tool name and arguments on the approval card. Toggle keeps
+never sends `tools/call`. Agent execution of MCP tools is not
+wired yet; the existing hash-bound approval gate is the door a
+future tools/call lane must pass, with tool name and arguments
+on the approval card. Toggle keeps
 the configuration without connecting; remove forgets the
 entry; the built-in server can be toggled, not removed.
 

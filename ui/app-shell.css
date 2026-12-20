@@ -1,19 +1,22 @@
 /* MotherShip app shell polish (19 Dec 2026 reaudit follow-up).
-   Default visual density = 80% zoom equivalent: rem base 12.8px
+   Default visual density = 90% zoom equivalent (Rangga, 20 Dec
+   2026: best view at 90% browser zoom, so the shell ships at
+   that density instead of forcing browser zoom): rem base
+   14.4px
    plus tightened px controls, spacing and form sizing. Colour
    comes only from theme tokens; no literal palette here.
    Sidebar retracts smoothly (width + body offset, transform for
    labels), icon buttons carry tooltips, Workspace IDE embeds
    inside the shell instead of opening a separate page. */
 :root{
-  --shell-zoom:.8;
+  --shell-zoom:.9;
   --ctl-h:38px;--ctl-h-sm:32px;--ctl-pad:7px 11px;
   --card-pad:13px;--card-gap:10px;--radius:10px;
   --space-sm:8px;
   --sidebar-w:212px;--sidebar-w-collapsed:60px;
   --shell-ease:cubic-bezier(.2,.7,.2,1);
 }
-html{font-size:12.8px}
+html{font-size:14.4px}
 body.app-shell{line-height:1.45}
 body.app-shell header{padding:8px 14px;gap:10px}
 body.app-shell header img,body.app-shell .header-logo{height:36px}
@@ -90,7 +93,7 @@ body.app-shell.sidebar-collapsed .sidebar-toggle svg{
   padding:7px 10px;border-bottom:1px solid var(--line,var(--border))}
 .ide-frame-bar .hint{margin:0;flex:1;min-width:0}
 @media(max-width:759px){
-  html{font-size:13.6px}
+  html{font-size:14.4px}
   body.app-shell main{padding:10px 10px 84px}
   body.app-shell button,body.app-shell .btn,
   body.app-shell input,body.app-shell select{min-height:42px}
@@ -183,7 +186,7 @@ body.app-shell .form-actions .icon-btn{width:var(--ctl-h);
    auditor roadmap): one token set for header, nav, buttons,
    toast and focus. Header carries logo + small status +
    version + info icon only; the honesty copy lives in the
-   About popover behind that icon. Density stays 80%. */
+   About popover behind that icon. Density stays 90%. */
 :root{
   --icon:19px;--ctl-radius:8px;--nav-h:40px;--touch-h:42px;
   --focus-ring:2px solid var(--accent);
@@ -354,7 +357,7 @@ body.app-shell .composer-shell{flex:none}
 
 /* Chat experience (20 Dec 2026, Rangga): markdown replies,
    collapsible Thoughts, streaming cursor, copy actions.
-   Theme tokens only; density stays 80%; code and tables
+   Theme tokens only; density stays 90%; code and tables
    scroll inside the bubble so the page never overflows. */
 body.app-shell .msg-assistant{max-width:96%;min-width:0;
   align-self:flex-start}

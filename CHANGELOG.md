@@ -1,5 +1,98 @@
 # Changelog
 
+## v0.10.7 (Predator2 A-Z + Windows reaudit fix)
+
+Label stays PARTIAL until physical reaudit.
+
+- Browser M3 (multi-tab + console/network) in the
+  existing BrowserController, no second browser/manager:
+  explicit tab registry (t1, t2, ..., never reused),
+  open/close/switch/list tabs, tab-scoped
+  snapshot/find/click/fill/press/wait/navigate/history/
+  type with no tab_id meaning the active tab (M1
+  behaviour unchanged). Snapshot generations are unique
+  across tabs, so a ref minted on one tab is
+  [browser.stale_ref] 409 on every other tab. Human
+  takeover blocks agent tools on all tabs until resume.
+  Console and network are read-only per-tab ring buffers
+  (200 entries, headers/post data never recorded, text
+  redacted, labelled untrusted). Page-opened popups are
+  adopted into the registry in launched mode only;
+  attach mode never adopts the user's other tabs. The
+  external-action approval gate now judges the target
+  tab's URL and binds tab_id into the approval
+  fingerprint. Residual: browser M4-M5 (egress policy,
+  skill registry), physical Windows/Mac reaudit of M3.
+
+- Chat browser function-calling (lane F): chat now
+  consumes the one BROWSER_TOOL_SCHEMA. The wired
+  providers stream text only (no native function-calling
+  channel), so the model emits one structured
+  mothership-tool JSON block, validated strictly against
+  the schema (unknown tool/argument, wrong type, broken
+  JSON or a redacted secret value executes nothing), run
+  through the existing browser_action owner (one
+  controller, takeover and external approval gates), with
+  the result fed back to the model as fenced untrusted
+  data and shown in chat; stale_ref/takeover errors are
+  forwarded honestly, rounds capped at 4 per message,
+  direct chat only (discuss/plan/background lanes refuse).
+  Approving a browser card in chat runs the exact action
+  once through /api/browser. Residual: browser must be
+  started in the drawer first (no start tool in the M1
+  schema), approval from the Proof list alone does not
+  auto-run the action, live-model tool behaviour unproven
+  until a keyed run. 19 tests with the diff/sample lane.
+- File proposal diff: approval cards (chat, decision list,
+  Proof review) show the unified diff against the existing
+  file or as a new file, with exact +/- counts and an
+  honest truncation flag; approve writes exactly the
+  proposed content pinned to the diff base hash (a file
+  changed, or created, since the proposal refuses instead
+  of overwriting blind), reject writes nothing, and
+  escaping, secret-shaped or binary targets still refuse.
+- Disconnect sample restore proven both ways: connected
+  shows zero still-demo labels, disconnect through the
+  real markTokenStale path restores the authored sample
+  text exactly in the chat view already open (wizard does
+  not replace it), example card returns, reconnect hides
+  again. Node logic test plus a real-Chromium e2e
+  (token rotation -> polling 401) in e2e_browser_smoke.
+- Approval M2 controls (lane E): every decision card mints
+  an exact-call hash over action/detail/scope/binding/file
+  proposal (content hash, bytes, and the lane F diff base),
+  re-verified constant-time at resolve/consume; a changed
+  call burns the card and executes nothing. Outcomes are
+  tracked separately (pending/approved/executing/succeeded/
+  failed/uncertain/not_executed); an unproven execution
+  lands uncertain, spent with no replay, until a human
+  reconciles it once with evidence. Requirement-evidence
+  Proof ledger is hash-chained on the card and no outcome
+  reads succeeded without every requirement evidenced.
+  Residual: cards stay in-memory, so uncertain state does
+  not survive a server restart (fail-closed).
+- Default UI density is now the 90% zoom equivalent (rem
+  base 14.4px, --shell-zoom .9), Rangga's best view, shipped
+  in the shell instead of forcing browser zoom.
+- Perf smoke thresholds calibrated to machine speed
+  (tests/perf_guard.py): slow Windows machines no longer
+  fail two hard 5s wall-clock smokes; algorithmic blowup
+  still fails.
+- Linux installer writes one marked PATH line into existing
+  shell rc files (idempotent, opt-out --no-path /
+  NEUGI_NO_PATH=1, uninstall removes only that line);
+  uninstall removes the recorded desktop shortcut and icon;
+  doctor bubblewrap semantics unified: optional warning
+  rc0, explicitly required failure rc1, both doctors agree.
+- Generic decision cards can no longer mint internal
+  workspace:file-write / browser:external scopes without
+  their payload; editor saves create nested folders inside
+  the confined workspace; MCP status wording fixed.
+- Docs honesty pass: INSTALL current version, MCP agent
+  execution stated not wired yet, desktop token fragment,
+  checksum wording, chips, BYOK scope, browser M1 residual,
+  purge scope, threat-model R4.
+
 ## v0.10.6
 
 Label stays PARTIAL. Fix-all remaining residuals from the

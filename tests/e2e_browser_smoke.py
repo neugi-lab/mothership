@@ -20,7 +20,11 @@ real Chromium:
    calling a tool;
 7. a stale fragment token (server restarted) lands in honest
    Not connected preview, scrubbed from URL and page text,
-   never a Connected badge over 401s.
+   never a Connected badge over 401s;
+8. disconnect after a real connection (server token rotates,
+   polling hits 401) restores the authored sample text in
+   the chat view the user is already on: the wizard does not
+   replace chat, connected showed zero sample labels.
 
 Skip honesty: without Playwright or a browser binary this
 skips locally with the reason. CI sets MOTHERSHIP_E2E_REQUIRED=1
@@ -35,6 +39,7 @@ Run: python -m unittest tests.e2e_browser_smoke -v
      it explicitly.)
 """
 import os
+import secrets
 import pathlib
 import sys
 import time
@@ -261,6 +266,52 @@ class BrowserSmokeTest(unittest.TestCase):
             page.locator("#mcp-list [data-mcp-scope]").count(), 0)
         self.assertNotIn(self.app.token,
                          page.text_content("body"))
+        self.assertEqual(problems, [])
+
+    def test_disconnect_restores_sample_in_chat(self):
+        page, problems = self._connected_page()
+        # Auto-connect lands on chat; zero sample labels.
+        self.assertEqual(
+            page.locator(
+                "#view-chat.active").count(), 1)
+        self.assertEqual(
+            page.locator(
+                "[data-still-demo]:visible").count(), 0)
+        authored = (
+            "Sample line, proof-carrying memory is not "
+            "live in this preview")
+        # Server restart: token rotates, live polling 401s,
+        # markTokenStale drops to preview in place.
+        real_token = self.app.token
+        self.app.token = secrets.token_hex(16)
+        try:
+            page.wait_for_selector(
+                "#chat-log [data-still-demo]:visible",
+                timeout=30000)
+            self._wait_until(lambda: page.locator(
+                "body.ms-connected").count() == 0)
+            # Still on chat (wizard did not replace it), the
+            # authored sample text is back exactly, badge is
+            # Preview again, example card restored.
+            self.assertEqual(
+                page.locator(
+                    "#view-chat.active").count(), 1)
+            self.assertEqual(
+                page.locator(
+                    "#view-welcome.active").count(), 0)
+            sample = page.text_content(
+                "#chat-log [data-still-demo]")
+            self.assertEqual(sample.strip(), authored)
+            self.assertEqual(
+                page.text_content(
+                    "#chat-mode-badge").strip(), "Preview")
+            self.assertTrue(page.locator(
+                "#decision-card:visible").count() >= 1)
+            self.assertGreater(
+                page.locator(
+                    "[data-still-demo]:visible").count(), 0)
+        finally:
+            self.app.token = real_token
         self.assertEqual(problems, [])
 
     def test_stale_token_lands_not_connected(self):

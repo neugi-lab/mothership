@@ -27,7 +27,7 @@ irm https://raw.githubusercontent.com/neugi-lab/mothership/main/get.ps1 | iex
 
 The installer, in order:
 
-1. Downloads the pinned v0.9.9 release archive and its `.sha256`
+1. Downloads the pinned v0.10.7 release archive and its `.sha256`
    sidecar over HTTPS.
 2. Verifies the archive checksum. A mismatch aborts the install.
 3. Unpacks to a temporary folder and runs the package installer,
@@ -47,10 +47,10 @@ keeps a rollback checkpoint, and never touches your data folder.
 
 ## Manual install
 
-Download `mothership-v0.9.9.tar.xz` (Linux/macOS) or
-`mothership-v0.9.9-windows.zip` (Windows) plus the matching
+Download `mothership-v0.10.7.tar.xz` (Linux/macOS) or
+`mothership-v0.10.7-windows.zip` (Windows) plus the matching
 `.sha256` sidecar from the
-[v0.9.9 release](https://github.com/neugi-lab/mothership/releases/tag/v0.9.9),
+[v0.10.7 release](https://github.com/neugi-lab/mothership/releases/tag/v0.10.7),
 verify the checksum, unpack, and run the bundled `install.sh` /
 `install.ps1`.
 
@@ -106,18 +106,28 @@ python3 installer.py uninstall             # keeps your data
 python3 installer.py uninstall --purge-data  # also removes data
 ```
 
-Your data is kept unless you pass `--purge-data`. Uninstall
-does not yet remove the desktop shortcut; delete the menu entry
-or `~/Applications/NeuGI MotherShip.app` by hand.
+Your data is kept unless you pass `--purge-data`, which
+removes the data folder only: the voice pack and authority
+key under `~/.neugi/` remain and are yours to delete by hand.
+Uninstall
+also removes the desktop shortcut and icon the install
+recorded, and on Linux the marked PATH line it wrote into
+your shell profile (only that line; your own lines stay).
+`--dry-run` lists every file first.
 
 ## Troubleshooting
 
 - **`neugi-mothership: command not found`.** The launcher lands
-  in `~/.local/bin` (Linux/macOS). If that folder is not on your
-  PATH, the installer prints the exact line to add to your shell
-  profile; open a new terminal afterwards. On macOS with zsh,
-  `~/.local/bin` is not on the default PATH. You can always call
-  the launcher by its full path, which the installer prints.
+  in `~/.local/bin` (Linux/macOS). On Linux the installer writes
+  one marked PATH line into the shell rc files that exist
+  (`~/.bashrc`, `~/.zshrc`, fish config, `~/.profile`; it creates
+  `~/.profile` when none exist), so open a new terminal after
+  installing. Opt out with `--no-path` or `NEUGI_NO_PATH=1`;
+  uninstall removes only the marked line. On macOS the installer
+  does not edit shell profiles: `~/.local/bin` is not on the
+  default zsh PATH, so add the line the installer prints. You
+  can always call the launcher by its full path, which the
+  installer prints.
 - **Python not found, or too old.** MotherShip needs Python
   3.10+. Install it from python.org or your package manager
   (`brew install python` on macOS), then re-run the one-liner.
@@ -146,6 +156,14 @@ or `~/Applications/NeuGI MotherShip.app` by hand.
 - **Doctor reports a warning.** Run `neugi-mothership doctor`
   and read the plain-language output; it names the check and
   the fix. A missing `SUBQ_API_KEY` is a warning, not a failed
-  install: offline paths work without a key.
+  install: offline paths work without a key. The same holds for
+  bubblewrap: it is optional but recommended, so a missing
+  bubblewrap fence is a warning (doctor exits 0) that names the
+  same-uid consequence and the fix (install bubblewrap and allow
+  unprivileged user namespaces). It fails doctor only when you
+  explicitly require it with `NEUGI_WORKSPACE_ISOLATION=bwrap`;
+  then workspace code execution is refused until the fence
+  works. The installer's health check uses the same rule, so
+  the two doctors agree.
 - **Anything else.** `neugi-mothership --help` lists every
   command; [USAGE.md](USAGE.md) covers day-to-day use.

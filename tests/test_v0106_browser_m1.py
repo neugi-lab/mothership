@@ -313,7 +313,9 @@ class ToolSchemaAndEndpoint(unittest.TestCase):
         self.assertEqual(
             {t["action"] for t in BROWSER_TOOL_SCHEMA},
             {"navigate", "snapshot", "find", "click",
-             "fill", "press", "wait"})
+             "fill", "press", "wait", "tabs", "tab_open",
+             "tab_close", "tab_switch", "console",
+             "network"})  # M3 expansion, same catalogue
         for tool in BROWSER_TOOL_SCHEMA:
             self.assertTrue(tool["description"])
             self.assertEqual(

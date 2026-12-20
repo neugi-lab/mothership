@@ -39,7 +39,7 @@ class HeaderDesignTest(unittest.TestCase):
         self.assertNotIn("Connected locally", visible)
         self.assertNotIn('class="subtitle"', html)
         for token in ('class="hdr-state" id="hdr-state"',
-                      'id="hdr-version">v0.10.6<',
+                      'id="hdr-version">v0.10.7<',
                       'id="about-open"',
                       'aria-haspopup="dialog"',
                       'aria-controls="about-popover"',
@@ -134,7 +134,7 @@ class HeaderDesignTest(unittest.TestCase):
         for token in ("--icon:19px", "--ctl-radius:8px",
                       "--nav-h:40px", "--touch-h:42px",
                       "--focus-ring:2px solid var(--accent)",
-                      "font-size:12.8px"):  # 80% density kept
+                      "font-size:14.4px"):  # 90% density kept
             self.assertIn(token, css)
         # Nav, header icons, icon buttons share the icon size.
         self.assertIn("nav.thumb .ico svg", css)

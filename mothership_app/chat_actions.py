@@ -29,8 +29,25 @@ touches disk, spawns a thread, or calls a model. Secret-
 shaped proposal content is refused by the caller before a
 card is minted, and paths are confined by the workspace
 owner, never trusted from the model.
+
+Browser tools (lane F): the chat providers wired here are
+text-streaming only, with no native function-calling
+channel, so the model calls a browser tool by emitting one
+structured ``mothership-tool`` JSON block. That block is
+validated strictly against the one BROWSER_TOOL_SCHEMA the
+caller passes in (owned by browser_control, also served by
+/api/browser): unknown tool, unknown argument, wrong type,
+out-of-range number, missing required argument or broken
+JSON is refused whole and executes nothing. Execution
+itself is the caller's existing browser_action path (one
+BrowserController, one approval gate), never a second
+browser here. ``proposal_diff`` renders the unified diff a
+file-write approval card shows, so approving is approving
+a visible change, not a byte count.
 """
+import difflib
 import hashlib
+import json
 import re
 
 MAX_PROPOSALS = 3
@@ -146,3 +163,183 @@ def parse_file_proposals(answer):
             "sha256": hashlib.sha256(raw).hexdigest(),
             "bytes": len(raw)})
     return proposals, refused
+
+
+# ```mothership-tool
+# {"name": "browser_snapshot", "arguments": {}}
+# ```
+# Exactly one block per answer: dependent calls (snapshot,
+# then click the ref it returned) must round-trip through a
+# real tool result, never batch-guess refs in one answer.
+_TOOL_BLOCK = re.compile(
+    r"```mothership-tool[ \t]*\r?\n(.*?)```", re.DOTALL)
+MAX_TOOL_ARGUMENT_CHARS = 10000
+MAX_DIFF_CHARS = 20000
+
+
+def _validate_arguments(tool, arguments):
+    """Error string, or None when arguments fit the schema."""
+    if not isinstance(arguments, dict):
+        return "arguments must be a JSON object"
+    params = tool.get("parameters") or {}
+    properties = params.get("properties") or {}
+    unknown = sorted(set(arguments) - set(properties))
+    if unknown:
+        return ("unknown argument(s) for "
+                f"{tool['name']}: {', '.join(unknown)}")
+    for required in params.get("required") or []:
+        if required not in arguments:
+            return (f"{tool['name']} requires argument "
+                    f"{required!r}")
+    for key, value in arguments.items():
+        spec = properties[key]
+        kind = spec.get("type")
+        if kind == "string":
+            if not isinstance(value, str):
+                return f"argument {key!r} must be a string"
+            if len(value) > MAX_TOOL_ARGUMENT_CHARS:
+                return (f"argument {key!r} exceeds "
+                        f"{MAX_TOOL_ARGUMENT_CHARS} chars")
+            # Empty text is a real fill (clear the field);
+            # every other string argument is a target and an
+            # empty target would only fail downstream.
+            if key != "text" and not value.strip():
+                return f"argument {key!r} must not be empty"
+        elif kind == "integer":
+            if isinstance(value, bool) \
+                    or not isinstance(value, int):
+                return f"argument {key!r} must be an integer"
+        elif kind == "number":
+            if isinstance(value, bool) or not isinstance(
+                    value, (int, float)):
+                return f"argument {key!r} must be a number"
+        elif kind == "boolean":
+            if not isinstance(value, bool):
+                return f"argument {key!r} must be a boolean"
+        if kind in ("integer", "number"):
+            if "minimum" in spec and value < spec["minimum"]:
+                return (f"argument {key!r} is below minimum "
+                        f"{spec['minimum']}")
+            if "maximum" in spec and value > spec["maximum"]:
+                return (f"argument {key!r} exceeds maximum "
+                        f"{spec['maximum']}")
+        if "enum" in spec and value not in spec["enum"]:
+            return (f"argument {key!r} must be one of "
+                    f"{spec['enum']}")
+    if tool["name"] == "browser_click":
+        targets = [k for k in ("ref", "selector", "text")
+                   if k in arguments]
+        if not targets:
+            return ("browser_click needs one of ref, "
+                    "selector or text")
+        if "ref" in targets and len(targets) > 1:
+            return ("browser_click ref cannot be combined "
+                    "with selector/text; the ref alone "
+                    "identifies the element")
+    return None
+
+
+def parse_browser_tool_calls(answer, schema):
+    """Validated browser tool call in one assistant answer.
+
+    Returns (calls, refused): calls holds at most one
+    {"name", "action", "arguments"} dict whose name and
+    arguments were checked against ``schema`` (the caller's
+    BROWSER_TOOL_SCHEMA, the one catalogue). Any malformed,
+    unknown or extra block lands in refused with a reason
+    and calls stays empty, so a broken block can never
+    half-execute. No block at all is ([], []): an ordinary
+    final answer.
+    """
+    blocks = _TOOL_BLOCK.findall(answer or "")
+    if not blocks:
+        return [], []
+    if len(blocks) > 1:
+        return [], [{"reason": "more than one mothership-"
+                               "tool block in one answer; "
+                               "emit one call, read its "
+                               "result, then decide"}]
+    raw = blocks[0].strip()
+    if "[redacted]" in raw.lower():
+        # The stream redactor already ate a secret-shaped
+        # value inside the call; executing would type or
+        # navigate to a placeholder the user never saw.
+        return [], [{"reason": "the tool call contains a "
+                               "redacted secret-shaped "
+                               "value; secrets belong in "
+                               "the vault, never in a "
+                               "browser tool argument"}]
+    try:
+        payload = json.loads(raw)
+    except (ValueError, RecursionError):
+        return [], [{"reason": "mothership-tool block is "
+                               "not valid JSON"}]
+    if not isinstance(payload, dict) \
+            or not set(payload) <= {"name", "arguments"} \
+            or "name" not in payload:
+        return [], [{"reason": "mothership-tool block must "
+                               "be a JSON object with "
+                               "exactly name and arguments"}]
+    tools = {tool["name"]: tool for tool in schema or []}
+    tool = tools.get(payload["name"]) \
+        if isinstance(payload["name"], str) else None
+    if tool is None:
+        return [], [{"reason": "unknown browser tool "
+                               f"{payload['name']!r}; only "
+                               "the documented browser "
+                               "tools exist"}]
+    arguments = payload.get("arguments", {})
+    error = _validate_arguments(tool, arguments)
+    if error:
+        return [], [{"reason": error}]
+    return [{"name": tool["name"],
+             "action": tool["action"],
+             "arguments": dict(arguments)}], []
+
+
+def proposal_diff(path, existing_text, proposed_text):
+    """Unified diff for one file-write proposal.
+
+    ``existing_text`` None means the file does not exist yet
+    (new-file diff against /dev/null). The diff is capped at
+    MAX_DIFF_CHARS with an honest truncated flag and exact
+    addition/deletion counts over the whole change, so a
+    huge proposal cannot flood the approval card while the
+    counts still state its real size. Identical content
+    yields an empty diff and unchanged=True.
+    """
+    is_new = existing_text is None
+    old_lines = [] if is_new else \
+        existing_text.splitlines(keepends=True)
+    new_lines = proposed_text.splitlines(keepends=True)
+    # splitlines drops a final line without newline into the
+    # list fine, but difflib needs each line terminated or
+    # the last -/+ pair runs together in the rendered diff.
+    old_lines = [line if line.endswith("\n") else line + "\n"
+                 for line in old_lines]
+    new_lines = [line if line.endswith("\n") else line + "\n"
+                 for line in new_lines]
+    diff_lines = list(difflib.unified_diff(
+        old_lines, new_lines,
+        fromfile="/dev/null" if is_new else f"a/{path}",
+        tofile=f"b/{path}", lineterm="\n"))
+    additions = sum(1 for line in diff_lines
+                    if line.startswith("+")
+                    and not line.startswith("+++"))
+    deletions = sum(1 for line in diff_lines
+                    if line.startswith("-")
+                    and not line.startswith("---"))
+    diff = "".join(diff_lines)
+    if not diff and not is_new \
+            and existing_text != proposed_text:
+        # Only the final newline differs: line diff is empty
+        # but the write is not a no-op, say so on the card.
+        diff = "(only the final newline changes)\n"
+    truncated = len(diff) > MAX_DIFF_CHARS
+    if truncated:
+        diff = diff[:MAX_DIFF_CHARS]
+    return {"diff": diff, "is_new": is_new,
+            "additions": additions, "deletions": deletions,
+            "truncated": truncated,
+            "unchanged": not is_new
+            and existing_text == proposed_text}

@@ -34,10 +34,18 @@ argument list, so a folder name with quotes or command
 substitution installs a launcher that runs the CLI, not the
 folder name.
 
+On Linux the installer also ensures one marked PATH line for
+the launcher folder in the shell rc files that exist (else
+~/.profile), idempotently; --no-path or NEUGI_NO_PATH=1 opts
+out, and uninstall removes only that marked line. Windows
+uses the per-user registry PATH; macOS profiles are untouched.
+
 After a successful install the desktop shortcut is installed
 in the standard per-user OS place (Linux applications menu,
 Windows Start Menu, macOS ~/Applications) unless --no-shortcut;
-a shortcut failure is a warning, never a failed install. The
+a shortcut failure is a warning, never a failed install.
+Uninstall removes the shortcut and icon files the install
+recorded in the manifest. The
 desktop shell opens detached after install only with --open or
 NEUGI_OPEN=1 (the get.sh/get.ps1 one-liners do that themselves
 unless NEUGI_NO_OPEN=1, CI, or a non-terminal stdout; see
@@ -478,6 +486,174 @@ def _broadcast_environment_change():
 
 
 # ----------------------------------------------------------------
+# Linux shell-profile PATH (marked line, idempotent)
+#
+# Fresh Linux homes often lack ~/.local/bin on PATH, so a
+# successful install still ended in "command not found" until
+# the user pasted the printed export line by hand. The
+# installer now writes one marked line into the shell rc
+# files that already exist (falling back to ~/.profile when
+# none do). Reinstall replaces that line in place, never
+# duplicates it; uninstall removes only lines carrying the
+# marker, never a PATH line the user wrote themselves.
+# Opt out with --no-path or NEUGI_NO_PATH=1. Windows keeps
+# the registry PATH above; macOS profiles are not touched.
+# ----------------------------------------------------------------
+
+_PATH_MARKER = "# neugi-mothership-managed-path"
+
+
+def is_linux():
+    return sys.platform.startswith("linux")
+
+
+def posix_path_line(bin_dir, fish=False):
+    if fish:
+        return (f"fish_add_path {_posix_quote(str(bin_dir))} "
+                f"{_PATH_MARKER}")
+    return (f"export PATH={_posix_quote(str(bin_dir))}:\"$PATH\" "
+            f"{_PATH_MARKER}")
+
+
+def _rc_candidates(home):
+    """(path, is_fish) for every profile we may manage."""
+    home = pathlib.Path(home).expanduser()
+    return [
+        (home / ".bashrc", False),
+        (home / ".zshrc", False),
+        (home / ".config" / "fish" / "config.fish", True),
+        (home / ".profile", False),
+    ]
+
+
+def posix_path_targets(home=None):
+    """Rc files to write: those that exist, else ~/.profile."""
+    home = pathlib.Path(home).expanduser() if home \
+        else pathlib.Path.home()
+    existing = [(path, fish) for path, fish
+                in _rc_candidates(home) if path.is_file()]
+    if existing:
+        return existing
+    return [(home / ".profile", False)]
+
+
+def posix_path_opted_out(args, environ=None):
+    environ = os.environ if environ is None else environ
+    if _truthy(environ.get("NEUGI_NO_PATH")):
+        return True
+    return not getattr(args, "add_to_path", True)
+
+
+def ensure_posix_path(bin_dir, home=None):
+    """Idempotently put bin_dir on PATH via marked rc lines.
+
+    Returns (files, created, skipped): files now carrying our
+    line, files this call created (so uninstall may delete a
+    created file once our line is gone and nothing else is in
+    it), and symlinked rc files we refused to write through.
+    A stale marked line for a previous bin folder is replaced
+    in place, so reinstall never duplicates or strands it.
+    """
+    files, created, skipped = [], [], []
+    for path, fish in posix_path_targets(home):
+        if path.is_symlink():
+            skipped.append(str(path))
+            continue
+        line = posix_path_line(bin_dir, fish=fish)
+        existed = path.is_file()
+        text = path.read_text(encoding="utf-8",
+                              errors="replace") if existed else ""
+        lines = [old for old in text.splitlines()
+                 if _PATH_MARKER not in old]
+        lines.append(line)
+        new_text = "\n".join(lines) + "\n"
+        if new_text != text:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            fd, tmp_name = tempfile.mkstemp(
+                dir=str(path.parent), prefix=".rc-",
+                suffix=".tmp")
+            tmp = pathlib.Path(tmp_name)
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                    fh.write(new_text)
+                if existed:
+                    shutil.copymode(path, tmp)
+                os.replace(tmp, path)
+            except BaseException:
+                try:
+                    tmp.unlink()
+                except OSError:
+                    pass
+                raise
+        files.append(str(path))
+        if not existed:
+            created.append(str(path))
+    return files, created, skipped
+
+
+def remove_posix_path(files, created=()):
+    """Remove only our marked lines from the given rc files.
+
+    A file the installer created is deleted when nothing but
+    blank lines remains; a pre-existing file keeps every
+    other line byte-for-byte apart from the marked line.
+    Returns the files actually changed.
+    """
+    changed = []
+    created = {str(path) for path in created}
+    for name in files or []:
+        path = pathlib.Path(name).expanduser()
+        if path.is_symlink() or not path.is_file():
+            continue
+        text = path.read_text(encoding="utf-8", errors="replace")
+        lines = [old for old in text.splitlines()
+                 if _PATH_MARKER not in old]
+        if len(lines) == len(text.splitlines()):
+            continue
+        if str(path) in created and not any(
+                line.strip() for line in lines):
+            path.unlink()
+        else:
+            new_text = "\n".join(lines) + ("\n" if lines else "")
+            fd, tmp_name = tempfile.mkstemp(
+                dir=str(path.parent), prefix=".rc-",
+                suffix=".tmp")
+            tmp = pathlib.Path(tmp_name)
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                    fh.write(new_text)
+                shutil.copymode(path, tmp)
+                os.replace(tmp, path)
+            except BaseException:
+                try:
+                    tmp.unlink()
+                except OSError:
+                    pass
+                raise
+        changed.append(str(path))
+    return changed
+
+
+def posix_path_line_present(bin_dir, home=None):
+    """True when a managed rc line for bin_dir already exists."""
+    wanted = str(bin_dir)
+    for path, _fish in _rc_candidates(
+            pathlib.Path(home).expanduser() if home
+            else pathlib.Path.home()):
+        if not path.is_file() or path.is_symlink():
+            continue
+        try:
+            text = path.read_text(encoding="utf-8",
+                                  errors="replace")
+        except OSError:
+            continue
+        if any(_PATH_MARKER in line and wanted in line
+               for line in text.splitlines()):
+            return True
+    return False
+
+
+# ----------------------------------------------------------------
 # Manifest and checkpoints
 # ----------------------------------------------------------------
 
@@ -697,13 +873,28 @@ def _install_dry_run(args, source, version, install_root,
                if args.add_to_path
                else "leave your user PATH untouched "
                     "(--no-path)"))
+    elif is_linux():
+        if posix_path_opted_out(args):
+            say("  - leave your shell profiles untouched "
+                "(--no-path / NEUGI_NO_PATH=1); the short "
+                "name then needs the line printed after a "
+                "real install")
+        else:
+            targets = ", ".join(
+                str(path) for path, _fish
+                in posix_path_targets())
+            say("  - ensure one marked PATH line for the "
+                f"launcher folder in {targets} "
+                "(idempotent on reinstall; uninstall "
+                "removes only that line; opt out with "
+                "--no-path or NEUGI_NO_PATH=1)")
     elif _bin_on_path(bin_dir):
         say("  - launcher folder is already on your PATH")
     else:
         say("  - launcher folder is not on your PATH; "
-            "the installer never edits shell profiles, "
-            "so the short name needs the one line printed "
-            "after a real install")
+            "the installer does not edit macOS shell "
+            "profiles, so the short name needs the one "
+            "line printed after a real install")
     if getattr(args, "no_shortcut", False):
         say("  - skip the desktop shortcut (--no-shortcut)")
     else:
@@ -941,6 +1132,47 @@ def _cmd_install_locked(args):
                     f"PATH ({exc}); call the launcher by its "
                     "full path")
 
+        rc_files, rc_created = [], []
+        if is_linux() and not posix_path_opted_out(args):
+            try:
+                rc_files, rc_created, rc_skipped = \
+                    ensure_posix_path(bin_dir)
+                for skipped in rc_skipped:
+                    say(f"  note    : {skipped} is a symlink; "
+                        "not writing the PATH line through "
+                        "it")
+                if rc_files:
+                    say("  PATH    : marked launcher-folder "
+                        "line ensured in "
+                        + ", ".join(rc_files)
+                        + "; open a new terminal to use the "
+                        "short name")
+            except OSError as exc:
+                say(f"  note    : could not update your shell "
+                    f"profile ({exc}); call the launcher by "
+                    "its full path")
+                rc_files, rc_created = [], []
+            # Carry forward rc files from the previous install
+            # that this run did not target (e.g. a profile
+            # deleted since), so uninstall still cleans our
+            # line everywhere it was written. A changed bin
+            # folder strands the old line: remove it instead.
+            previous = record.get("previous_manifest") or {}
+            prev_files = previous.get("posix_path_rc_files") \
+                or []
+            prev_created = previous.get(
+                "posix_path_rc_created") or []
+            if prev_files and previous.get("bin_dir") == \
+                    str(bin_dir):
+                for name in prev_files:
+                    if name not in rc_files:
+                        rc_files.append(name)
+                for name in prev_created:
+                    if name not in rc_created:
+                        rc_created.append(name)
+            elif prev_files:
+                remove_posix_path(prev_files, prev_created)
+
         manifest = {
             "schema": "neugi-mothership-install/1",
             "version": version,
@@ -960,6 +1192,8 @@ def _cmd_install_locked(args):
             "skipped": skipped,
             "package_check": check_status,
             "path_added_by_installer": path_added,
+            "posix_path_rc_files": rc_files,
+            "posix_path_rc_created": rc_created,
             "checkpoint": str(checkpoint_folder),
         }
         write_json(manifest_path(install_root), manifest)
@@ -975,6 +1209,13 @@ def _cmd_install_locked(args):
         say("      neugi-mothership doctor")
         say("      neugi-mothership demo")
         say("      neugi-mothership app")
+    elif manifest.get("posix_path_rc_files"):
+        say("The launcher folder was added to your shell "
+            "profile; open a new terminal, then:")
+        say("Next: neugi-mothership desktop  # desktop shell window")
+        say("      neugi-mothership doctor")
+        say(f"In this terminal, run it by full path: "
+            f"{launcher} desktop")
     else:
         say("The launcher folder is not on your PATH yet.")
         say(f"Run it by full path: {launcher} desktop")
@@ -998,6 +1239,11 @@ def _cmd_install_locked(args):
                 say(f"  note: {report['note']}")
             manifest["desktop_shortcut"] = report["path"]
             manifest["desktop_shortcut_kind"] = report["kind"]
+            # Every file the shortcut install wrote (entry +
+            # icon, .app bundle files, .lnk/.bat), so
+            # uninstall removes exactly those, nothing else.
+            manifest["desktop_shortcut_files"] = \
+                report.get("written") or [report["path"]]
             write_json(manifest_path(install_root), manifest)
         except Exception as exc:  # warning, not a failed install
             say(f"warning: desktop shortcut was not installed "
@@ -1036,6 +1282,12 @@ def _path_hint(bin_dir):
         return ("To use the short name, rerun the installer "
                 "without --no-path, or add this folder to your "
                 f"user PATH: {bin_dir}")
+    if is_linux():
+        return ("To use the short name, rerun the installer "
+                "without --no-path / NEUGI_NO_PATH=1 so it "
+                "writes the marked PATH line into your shell "
+                "profile, or add this line yourself and open "
+                f"a new terminal: export PATH=\"{bin_dir}:$PATH\"")
     shell = os.environ.get("SHELL", "")
     if shell.endswith("zsh") or is_macos():
         rc = "~/.zshrc"
@@ -1057,6 +1309,72 @@ def launcher_probe_command(launcher):
         return [os.environ.get("COMSPEC", "cmd.exe"),
                 "/c", str(launcher), "--version"]
     return [str(launcher), "--version"]
+
+
+def _isolation_doctor_line(app_dir=None):
+    """(label, state) for workspace code isolation.
+
+    One semantics with `neugi-mothership doctor`: bubblewrap
+    is optional but recommended, so its absence is a warning
+    (doctor still exits 0) with the remediation and the
+    same-uid consequence spelled out. It is a failure only
+    when the operator explicitly required it with
+    NEUGI_WORKSPACE_ISOLATION=bwrap, in which case code
+    execution is refused until the fence works. The status
+    itself comes from the installed copy's own probe
+    (mothership_workspace.sandbox.isolation_status), never
+    from the mere presence of a bwrap binary, so installer
+    health and standalone doctor cannot disagree.
+    """
+    iso = None
+    roots = [pathlib.Path(app_dir)] if app_dir else []
+    roots.append(source_root())
+    for root in roots:
+        if not (root / "mothership_workspace"
+                / "sandbox.py").is_file():
+            continue
+        added = str(root) not in sys.path
+        if added:
+            sys.path.insert(0, str(root))
+        try:
+            from mothership_workspace.sandbox import (
+                isolation_status)
+            iso = isolation_status()
+            break
+        except Exception:
+            iso = None
+        finally:
+            if added:
+                try:
+                    sys.path.remove(str(root))
+                except ValueError:
+                    pass
+    if iso is None:
+        mode = os.environ.get(
+            "NEUGI_WORKSPACE_ISOLATION", "auto").strip().lower()
+        required = mode == "bwrap"
+        return ("code execution isolation could not be probed "
+                "from the installed copy; treat workspace "
+                "code execution as policy-only (same-uid) "
+                "until `neugi-mothership doctor` proves the "
+                "bubblewrap fence"
+                + ("; NEUGI_WORKSPACE_ISOLATION=bwrap "
+                   "requires it, so code execution is refused"
+                   if required else ""),
+                "fail" if required else "warn")
+    if not iso.get("warning"):
+        return ("code execution isolation: "
+                + iso.get("effective", "unknown"), "ok")
+    if iso.get("requested") == "bwrap":
+        return (iso["warning"] + " Required by "
+                "NEUGI_WORKSPACE_ISOLATION=bwrap, so this is "
+                "a doctor failure and code execution is "
+                "refused until the fence works.", "fail")
+    return (iso["warning"] + " Optional but recommended: "
+            "this is a warning, not a failed install; set "
+            "NEUGI_WORKSPACE_ISOLATION=bwrap to refuse code "
+            "execution instead of running it policy-only.",
+            "warn")
 
 
 def cmd_doctor(args, after_install=False):
@@ -1118,6 +1436,11 @@ def cmd_doctor(args, after_install=False):
             if _bin_on_path(bin_dir):
                 add("launcher folder is on your PATH, so "
                     "neugi-mothership works by name", "ok")
+            elif is_linux() and posix_path_line_present(bin_dir):
+                add("launcher folder is not on PATH in this "
+                    "shell yet, but the marked profile line "
+                    "is installed; open a new terminal and "
+                    "neugi-mothership works by name", "warn")
             else:
                 add("launcher folder is not on your PATH yet; "
                     f"call {launcher} by full path. "
@@ -1132,6 +1455,11 @@ def cmd_doctor(args, after_install=False):
                 f"({recorded_python}); reinstall so the "
                 "launcher points at a Python that exists",
                 "fail")
+
+    # Same isolation semantics as `neugi-mothership doctor`:
+    # missing bubblewrap warns (rc0) unless explicitly
+    # required, so install health and standalone doctor agree.
+    add(*_isolation_doctor_line(app_dir))
 
     # The local app binds loopback only; prove that is allowed.
     try:
@@ -1306,6 +1634,14 @@ def _cmd_rollback_locked(args):
             say(f"note: could not update your user PATH "
                 f"({exc}); remove {bin_dir} from it by hand "
                 "if present")
+    if current and current.get("posix_path_rc_files") \
+            and not (previous or {}).get(
+                "posix_path_rc_files"):
+        for name in remove_posix_path(
+                current["posix_path_rc_files"],
+                current.get("posix_path_rc_created") or []):
+            say(f"removed marked PATH line from {name} "
+                "(the rolled-back install had added it)")
     if not previous:
         say("the app copy and checkpoints stay under "
             f"{install_root} so a reinstall is fast; "
@@ -1324,6 +1660,84 @@ def _inside(child, parent):
         return True
     except (OSError, ValueError):
         return False
+
+
+_SHORTCUT_BASENAMES = {
+    "neugi-mothership.desktop", "neugi-mothership.png",
+    "NeuGI MotherShip.lnk", "NeuGI MotherShip.bat",
+    "NeuGI MotherShip.app",
+}
+# Files inside a macOS .app bundle the shortcut install wrote.
+_BUNDLE_BASENAMES = {"Info.plist", "launcher", "icon.icns",
+                     "icon.png"}
+
+
+def _shortcut_files(manifest):
+    """Shortcut files this install recorded, oldest first.
+
+    New manifests list every written file (entry + icon).
+    Older manifests recorded only the entry path, so the
+    Linux icon and the Windows .lnk/.bat sibling are derived
+    from it. Only known shortcut file names are ever
+    returned: a tampered manifest cannot turn uninstall into
+    a general file deleter.
+    """
+    recorded = manifest.get("desktop_shortcut_files") or []
+    entry = manifest.get("desktop_shortcut")
+    candidates = [pathlib.Path(name).expanduser()
+                  for name in recorded if name]
+    if entry:
+        entry_path = pathlib.Path(entry).expanduser()
+        if entry_path not in candidates:
+            candidates.insert(0, entry_path)
+        if entry_path.name == "neugi-mothership.desktop":
+            icon = (entry_path.parent.parent / "icons"
+                    / "hicolor" / "512x512" / "apps"
+                    / "neugi-mothership.png")
+            if icon not in candidates:
+                candidates.append(icon)
+        if entry_path.suffix in (".lnk", ".bat"):
+            sibling = entry_path.with_suffix(
+                ".bat" if entry_path.suffix == ".lnk" else ".lnk")
+            if sibling not in candidates:
+                candidates.append(sibling)
+    files = []
+    for path in candidates:
+        if path.name in _SHORTCUT_BASENAMES or (
+                path.name in _BUNDLE_BASENAMES
+                and "NeuGI MotherShip.app" in path.parts):
+            if path not in files:
+                files.append(path)
+    return files
+
+
+def _remove_shortcut_files(files):
+    """Delete recorded shortcut files; returns removed paths.
+
+    The macOS .app bundle is removed as a whole only when it
+    is a real directory (never a symlink) holding our
+    Contents/Info.plist; bundle member files recorded
+    individually are then already gone and skipped.
+    """
+    removed = []
+    for path in files:
+        try:
+            if path.name == "NeuGI MotherShip.app":
+                if path.is_symlink():
+                    path.unlink()
+                    removed.append(path)
+                elif path.is_dir() and (
+                        path / "Contents" / "Info.plist"
+                        ).is_file():
+                    shutil.rmtree(path)
+                    removed.append(path)
+            elif path.is_symlink() or path.is_file():
+                path.unlink()
+                removed.append(path)
+        except OSError as exc:
+            say(f"note: could not remove desktop shortcut "
+                f"file {path} ({exc}); remove it by hand")
+    return removed
 
 
 def cmd_uninstall(args):
@@ -1363,15 +1777,30 @@ def _cmd_uninstall_locked(args):
             f"install root {install_root}; refusing to delete "
             "outside the install root")
 
+    shortcut_files = [path for path in _shortcut_files(manifest)
+                      if path.is_symlink() or path.exists()]
+    rc_files = manifest.get("posix_path_rc_files") or []
+
     plan = []
     if launcher.is_file():
         plan.append(f"remove launcher {launcher}")
+    for path in shortcut_files:
+        if any(other.name == "NeuGI MotherShip.app"
+               and other in path.parents
+               for other in shortcut_files):
+            continue  # bundle members ride with the .app
+        plan.append(f"remove desktop shortcut file {path} "
+                    "(installed by the installer)")
     if install_root.exists():
         plan.append(f"remove install folder {install_root} "
                     "(app copy, manifest, checkpoints)")
     if is_windows() and manifest.get("path_added_by_installer"):
         plan.append(f"remove {bin_dir} from your user PATH "
                     "(the installer added it)")
+    for name in rc_files:
+        plan.append(f"remove the marked PATH line from {name} "
+                    "(only the installer's line; your own "
+                    "lines stay)")
     if args.purge_data:
         plan.append(f"remove user data folder {home} "
                     "(--purge-data was given)")
@@ -1391,6 +1820,13 @@ def _cmd_uninstall_locked(args):
     if launcher.is_file():
         launcher.unlink()
         say(f"removed launcher {launcher}")
+    for path in _remove_shortcut_files(shortcut_files):
+        say(f"removed desktop shortcut file {path}")
+    if rc_files:
+        for name in remove_posix_path(
+                rc_files,
+                manifest.get("posix_path_rc_created") or []):
+            say(f"removed marked PATH line from {name}")
     if is_windows() and manifest.get("path_added_by_installer"):
         try:
             if windows_path_remove(bin_dir):
@@ -1437,11 +1873,13 @@ def build_parser():
     path_group.add_argument(
         "--add-to-path", dest="add_to_path",
         action="store_true", default=True,
-        help="Windows: add the launcher folder to your user "
-             "PATH (default)")
+        help="add the launcher folder to your PATH "
+             "(Windows user PATH; Linux one marked line in "
+             "your shell profile) (default)")
     path_group.add_argument(
         "--no-path", dest="add_to_path", action="store_false",
-        help="Windows: do not touch your user PATH")
+        help="do not touch your PATH or shell profiles "
+             "(same as NEUGI_NO_PATH=1 on Linux)")
     install.add_argument(
         "--no-shortcut", action="store_true",
         help="do not install the desktop shortcut (Linux "

@@ -95,7 +95,7 @@ class RegistryTest(unittest.TestCase):
     def test_default_test_in_process_read_only_tools(self):
         server = self.registry.test_server(DEFAULT_ID, stamp)
         self.assertEqual(server["status"],
-                         "ok (unpinned; enable to pin)")
+                         "ok (unpinned; descriptor not pinned yet)")
         names = [t["name"] for t in server["tools"]]
         self.assertIn("mothership_search_claims", names)
         self.assertIn("mothership_verify_citation", names)
@@ -179,7 +179,7 @@ class RegistryTest(unittest.TestCase):
         server, _, log = self.add_fake()
         tested = self.registry.test_server(server["id"], stamp)
         self.assertEqual(tested["status"],
-                         "ok (unpinned; enable to pin)")
+                         "ok (unpinned; descriptor not pinned yet)")
         self.assertFalse(tested["enabled"])
         self.assertEqual(
             [(t["name"], t["risk"]) for t in tested["tools"]],

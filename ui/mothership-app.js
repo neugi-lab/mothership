@@ -1568,6 +1568,20 @@ return `<div class="card" style="margin:12px 0" `+
 ?`<div class="ttl${left<60?" low":""}" aria-hidden="true">`+
 `<i style="--ttl:${Math.max(0,Math.min(1,left/Math.max(1,(d.expires_at||0)-(d.created_at||(d.expires_at||0)-300)))).toFixed(3)}"></i></div>`:"")+
 `<p class="hint">${esc(d.effect||"")}</p>`+
+(d.call_hash?`<p class="hint">Exact call `+
+`${esc(String(d.call_hash).slice(0,12))} · outcome `+
+`<strong>${esc(d.outcome_state||"pending")}</strong>`+
+(Array.isArray(d.requirements)&&d.requirements.length
+?` · Proof ${d.requirements.filter(r=>r.satisfied).length}`+
+`/${d.requirements.length} requirements evidenced`:"")+
+`</p>`:"")+
+(d.file_write&&typeof d.file_write.diff==="string"
+?`<details open><summary>Diff: ${esc(d.file_write.is_new?"new file":"existing file")} `+
+`+${esc(d.file_write.additions)} -${esc(d.file_write.deletions)} lines`+
+(d.file_write.unchanged?" (unchanged)":"")+
+(d.file_write.diff_truncated?", diff truncated for display":"")+
+(d.file_write.existing_bom?", existing file has a BOM the proposal does not":"")+
+`</summary><pre class="diff">${esc(d.file_write.diff||"(no line changes)")}</pre></details>`:"")+
 (d.plan&&Array.isArray(d.plan.lines)
 ?`<div class="plan-lines"><p class="hint">Frozen plan `+
 `v${esc(d.plan.version)} · hash `+
@@ -2054,7 +2068,25 @@ async function loadApprovalHistory(){
     `${esc(d.scope)}</span><div class="hint">`+
     `${esc(d.detail||"")} · card ${esc(d.id)} · `+
     `${esc(new Date(d.created_at*1000).toLocaleString())}`+
-    `</div></div></div>`).join("");}
+    (d.call_hash?` · exact call `+
+    `${esc(String(d.call_hash).slice(0,12))}`:"")+
+    ` · outcome <strong>`+
+    `${esc(d.outcome_state||"pending")}</strong>`+
+    (Array.isArray(d.requirements)&&d.requirements.length
+    ?` · Proof `+
+    `${d.requirements.filter(r=>r.satisfied).length}/`+
+    `${d.requirements.length} evidenced`:"")+
+    `</div>`+
+    (d.outcome_state==="uncertain"
+    ?`<div class="hint">Outcome uncertain: this card is `+
+    `spent and cannot replay. Reconcile it with evidence `+
+    `of what actually happened.</div><div class="row">`+
+    `<button data-reconcile="succeeded" `+
+    `data-card="${esc(d.id)}">Reconcile: it succeeded`+
+    `</button><button data-reconcile="failed" `+
+    `data-card="${esc(d.id)}">Reconcile: it failed`+
+    `</button></div>`:"")+
+    `</div></div>`).join("");}
 $("#approval-history-refresh").addEventListener("click",()=>{
   if(!localConnected){toast(
     "Preview: connect the local app to load approval history.");
@@ -2062,6 +2094,22 @@ $("#approval-history-refresh").addEventListener("click",()=>{
   loadApprovalHistory().then(()=>toast("History refreshed."))
     .catch(err=>toast("History not loaded: "+err.message));});
 document.addEventListener("click",async e=>{
+  const rec=e.target.closest("[data-reconcile]");
+  if(rec){
+    const evidence=window.prompt(
+      "Evidence of what actually happened (required):","");
+    if(!evidence||!evidence.trim())return;
+    rec.disabled=true;
+    try{
+      await api("/api/decisions/reconcile",
+        {id:rec.dataset.card,outcome:rec.dataset.reconcile,
+         evidence:evidence.trim()});
+      toast("Uncertain outcome reconciled as "+
+        rec.dataset.reconcile+".");
+      loadApprovalHistory();
+    }catch(err){rec.disabled=false;
+      toast("Not reconciled: "+err.message);}
+    return;}
   const btn=e.target.closest("[data-rule-revoke]");if(!btn)return;
   btn.disabled=true;
   try{
@@ -2337,7 +2385,7 @@ function fmtElapsed(ms){
    the single-use /api/decisions/resolve endpoint; the
    write itself is the workspace API owner server-side and
    the result is recorded in Proof. DOM + textContent only. */
-function renderChatApprovalCard(card,label){
+function renderChatApprovalCard(card,label,browserTool){
   const log=$("#chat-log");if(!log||!card)return;
   const box=mdEl("div","msg");
   const title=mdEl("strong","",card.action||"Approval card");
@@ -2347,7 +2395,10 @@ function renderChatApprovalCard(card,label){
     "Approval card "+card.id+" · "+card.status+
     " · single-use");
   const row=mdEl("div","row");
-  const approve=mdEl("button","primary","Approve write");
+  const isBrowser=card.scope==="browser:external"&&
+    browserTool&&browserTool.action;
+  const approve=mdEl("button","primary",
+    isBrowser?"Approve browser action":"Approve write");
   approve.type="button";
   const reject=mdEl("button","","Reject");
   reject.type="button";
@@ -2357,6 +2408,30 @@ function renderChatApprovalCard(card,label){
       const r=await api("/api/decisions/resolve",
         {id:card.id,verdict});
       const result=r.agent_result||{};
+      if(isBrowser&&verdict==="approve"&&
+         r.status==="approved"){
+        /* Same /api/browser owner and fingerprint gate as
+           the drawer: the approved card authorises exactly
+           this action once, then it is consumed. */
+        try{
+          const ran=await api("/api/browser",
+            Object.assign({action:browserTool.action,
+              source:"agent",approval_id:card.id},
+              browserTool.arguments||{}));
+          const out=ran.result||{};
+          status.textContent=ran.needs_approval
+            ?"Still held for approval; nothing ran."
+            :"Browser action ran: "+browserTool.name+
+              (out.url?" on "+out.url:"")+
+              (out.title?" ("+out.title+")":"")+
+              ". Ask in chat to continue from here.";
+        }catch(err2){
+          status.textContent="Approved, but the browser "+
+            "action failed: "+err2.message;}
+        toast(status.textContent);
+        if(typeof refreshApprovals==="function")
+          refreshApprovals().catch(()=>{});
+        return;}
       status.textContent=result.saved
         ?"Written: "+result.path+" ("+result.size+
           " bytes, sha256 "+
@@ -2377,6 +2452,25 @@ function renderChatApprovalCard(card,label){
   reject.addEventListener("click",()=>resolve("reject"));
   row.appendChild(approve);row.appendChild(reject);
   box.appendChild(title);box.appendChild(detail);
+  /* Proposal diff (lane F): the exact unified diff the
+     approval authorises, textContent only, never HTML. */
+  const fw=card.file_write;
+  if(fw&&typeof fw.diff==="string"){
+    const det=mdEl("details","proposal-diff");
+    det.open=true;
+    det.appendChild(mdEl("summary","",
+      "Diff: "+(fw.is_new?"new file":"existing file")+
+      " +"+fw.additions+" -"+fw.deletions+" lines"+
+      (fw.unchanged?" (unchanged)":"")+
+      (fw.diff_truncated
+        ?" (diff truncated for display; approval still "+
+         "writes exactly the proposed content)":"")+
+      (fw.existing_bom
+        ?" (existing file has a BOM the proposal "+
+         "does not)":"")));
+    det.appendChild(mdEl("pre","diff",
+      fw.diff||"(no line changes)"));
+    box.appendChild(det);}
   box.appendChild(row);box.appendChild(status);
   log.appendChild(box);
   window.scrollTo(0,document.body.scrollHeight);}
@@ -2553,8 +2647,13 @@ async function streamChat(text,sentAttachments,mode){
             event.mode==="live"?"Chat live: Savant on your key"
             :event.mode==="drone"?"Drone running in background"
             :"Chat wired: dummy until SubQ key connected";}
+        else if(event.type==="tool"){
+          proof.textContent="Browser tool "+event.tool+
+            ": "+event.status+
+            (event.error?" ("+event.error+")":"");}
         else if(event.type==="approval"){
-          renderChatApprovalCard(event.card,event.label);}
+          renderChatApprovalCard(event.card,event.label,
+            event.browser_tool);}
         else if(event.type==="error"){
           errorShown=true;
           body.replaceChildren();

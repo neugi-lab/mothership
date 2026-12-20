@@ -28,8 +28,11 @@ chromeless app-mode window with an isolated browser profile, so
 MotherShip behaves like its own app instead of a browser tab.
 No Chromium-family browser found: it falls back to your default
 browser and says so. The per-run token prints once in the
-terminal, is never in the URL, and is never written to disk by
-the shell. Ctrl-C in that terminal stops the server.
+terminal and is handed to the UI once in the URL fragment
+(scrubbed immediately, kept in tab sessionStorage only, never
+written to disk by the shell). Note the fragment rides in the
+browser command line; see the argv residual in
+docs/THREAT-MODEL.md. Ctrl-C in that terminal stops the server.
 
 ## Shortcut and icon
 
@@ -59,8 +62,11 @@ neugi-mothership desktop install-shortcut
 neugi-mothership desktop shortcut --out DIR   # files only, no install
 ```
 
-Known residual: uninstall does not yet remove the shortcut;
-delete the menu entry / `.app` by hand after uninstalling.
+Uninstall removes the shortcut and icon files the install
+recorded (menu entry and icon on Linux, Start Menu entry on
+Windows, the `.app` bundle on macOS); `uninstall --dry-run`
+lists them first. A shortcut you created yourself with
+`desktop shortcut --out DIR` is yours and stays.
 
 ## Auto-open after the one-liner
 

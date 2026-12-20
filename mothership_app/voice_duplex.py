@@ -1,4 +1,4 @@
-"""Full-duplex voice lane: chunking, energy VAD, barge-in,
+"""Tap-to-talk half-duplex voice lane: chunking, energy VAD, barge-in,
 transcript gate. Pure stdlib, no model, no key, no network.
 
 Canonical labels live here so GUI, TUI/CLI (settings cards)

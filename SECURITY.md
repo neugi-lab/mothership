@@ -15,5 +15,7 @@ acknowledge and keep you updated on the fix.
 - Writes, shell commands, and irreversible actions require approval
   bound by hash to the exact change.
 - The local app binds to loopback with a per-run token.
-- Release archives are checksum-pinned; the installer verifies the
-  archive and every installed file before first run.
+- Release archives are version-pinned and verified against a
+  same-origin `.sha256` sidecar plus per-file SHA256SUMS before
+  first run (intact download, not publisher proof; pin
+  `NEUGI_EXPECTED_SHA256` from a second channel for that).

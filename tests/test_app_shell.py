@@ -1,7 +1,7 @@
 """App-shell regression tests (19 Dec 2026 follow-up).
 
 Sidebar retracts smoothly and persists, default density is the
-80% zoom equivalent, Run/Stop-class actions are icon+tooltip,
+90% zoom equivalent, Run/Stop-class actions are icon+tooltip,
 Workspace IDE embeds inside the shell, every surface shares
 theme tokens + the same 9-link nav, TUI speaks one language.
 """
@@ -19,7 +19,7 @@ SURFACES = ["index.html", "app.html", "feed.html", "editor.html",
 class AppShellTest(unittest.TestCase):
     def test_density_sidebar_tooltip_css(self):
         css = (UI / "app-shell.css").read_text(encoding="utf-8")
-        self.assertIn("font-size:12.8px", css)  # 80% zoom density
+        self.assertIn("font-size:14.4px", css)  # 90% zoom density
         self.assertIn("--ctl-h:38px", css)
         self.assertIn("sidebar-collapsed", css)
         self.assertIn("transition:width 230ms", css)
