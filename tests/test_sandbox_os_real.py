@@ -45,10 +45,19 @@ class SandboxExecReal(unittest.TestCase):
                     "(version 1)\n(allow default)\n",
                 "plus-file-read-all":
                     base + "(allow file-read*)\n",
-                "plus-system-iokit":
-                    base + "(allow system*)\n"
-                    "(allow iokit*)\n"
-                    "(allow distributed-notification*)\n",
+                "plus-read-narrow":
+                    base + "(allow file-read* "
+                    "(subpath \"/Library\") "
+                    "(subpath \"/opt\") "
+                    "(subpath \"/private/var/folders\") "
+                    "(subpath \"/private/tmp\") "
+                    "(literal \"/\"))\n",
+                "plus-read-users":
+                    base + "(allow file-read* "
+                    "(subpath \"/Users\"))\n",
+                "plus-read-private":
+                    base + "(allow file-read* "
+                    "(subpath \"/private\"))\n",
                 "plus-network":
                     base + "(allow network*)\n",
                 "deny-default-only":
