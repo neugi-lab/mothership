@@ -386,7 +386,7 @@ def _sbpl_path(path):
 # /usr/bin/true SIGABRTs under deny-default. Home is
 # deliberately NOT a read root.
 _SANDBOX_EXEC_RO = ("/usr", "/System", "/bin", "/sbin",
-                    "/Library", "/opt",
+                    "/Library", "/opt", "/Applications",
                     "/private/var/db", "/private/etc",
                     "/private/var/folders", "/private/tmp",
                     "/dev")
