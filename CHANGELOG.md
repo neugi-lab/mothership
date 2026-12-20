@@ -1,5 +1,38 @@
 # Changelog
 
+## v0.10.9 (tabs registry race fix + measured resource usage)
+
+- Browser tabs registry race (v0.10.7 Windows stress
+  reaudit): `list_tabs` could return `[]` right after two
+  `tab_open` calls. Root cause: the `/json/list` probe can
+  take up to 2 s under load; a lagging probe omitted every
+  target while sockets died mid-probe, and the sync drop
+  phase wiped the whole registry in one call (the next
+  snapshot silently reconnected into a fresh registry,
+  losing tab ids, buffers, and refs). Fix on the existing
+  registry owner: snapshot live/dead state before the
+  probe; a probe that omits a target whose socket was
+  alive when the probe started is provably stale, so the
+  drop phase is skipped that call; only tabs already dead
+  before the probe and missing from a complete probe are
+  dropped, so real-close cleanup still works. Invariant:
+  `list_tabs` never returns `[]` after the browser check
+  passes. Three regression tests (lagging probe never
+  wipes, probe omitting a live tab drops nothing, complete
+  probe still drops a closed tab).
+- Measured resource usage documented: README "Measured,
+  not promised" and docs/MEASURED.md now carry the
+  v0.10.7 Windows stress audit (concurrent app server,
+  browser control, scan, fix, ingest for about 127 s;
+  162 MB peak without Chrome, 646 MB controlled Chrome
+  measured separately, about 0.8 GB rough upper bound, no
+  crash/OOM/lock error), with method and sampler caveat
+  stated instead of implied.
+- Residuals unchanged: physical Windows/Mac reaudit of
+  this build, mic/ear gate, signing/Gatekeeper/
+  SmartScreen, AppContainer/sandbox-exec, live-model tool
+  run, drawer visual proof. Label PARTIAL.
+
 ## v0.10.8 (reaudit fix + drawer tabs + approval persistence + browser M4/M5)
 
 - Drawer tab strip (lane A): browser drawer shows the

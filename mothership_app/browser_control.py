@@ -1141,6 +1141,24 @@ class BrowserController:
         Best effort; a failed probe keeps the registry."""
         if not self._launched or not self._base:
             return
+        # Registry state BEFORE the probe: the probe can
+        # take up to 2s under load, and sockets dying or
+        # targets registering during that window must not
+        # be judged by it. The v0.10.7 stress reaudit saw
+        # list_tabs return [] right after two tab_open
+        # calls: a lagging /json/list omitted every target
+        # while the sockets died mid-probe, and the drop
+        # phase below wiped the whole registry in one
+        # call (the next snapshot silently reconnected
+        # into a fresh registry, losing tab ids/buffers).
+        live_before = {
+            tab.target_id for tab in self._tabs.values()
+            if tab.target_id and tab.cdp is not None
+            and tab.cdp._dead is None}
+        dead_before = {
+            tab.tab_id for tab in self._tabs.values()
+            if tab.cdp is not None
+            and tab.cdp._dead is not None}
         try:
             targets = _http_json(
                 self._base + "/json/list", timeout=2.0)
@@ -1166,12 +1184,22 @@ class BrowserController:
                            f"{tab.tab_id} opened by page")
             except Exception:
                 self._tabs.pop(tab.tab_id, None)
+        # A probe that omits a target whose socket was
+        # alive when the probe started is provably stale
+        # (registration lag after tab_open, busy Chrome):
+        # it cannot be trusted to declare other tabs
+        # gone either, so skip the drop phase this call.
+        # The next list_tabs with a complete probe still
+        # cleans up tabs that really closed.
+        if live_before - set(pages):
+            return
         for tab in list(self._tabs.values()):
             if tab.target_id and tab.target_id not in pages \
-                    and tab.cdp is not None \
-                    and tab.cdp._dead is not None:
-                # Target gone AND its socket dead: the tab
-                # is really closed, not just unlisted.
+                    and tab.tab_id in dead_before:
+                # Target gone AND its socket was already
+                # dead before the probe: the tab is really
+                # closed, not just unlisted, and not a
+                # socket that died while we were probing.
                 self._tabs.pop(tab.tab_id, None)
                 if self._active_tab_id == tab.tab_id:
                     self._active_tab_id = next(

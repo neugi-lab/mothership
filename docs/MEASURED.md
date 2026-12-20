@@ -80,3 +80,43 @@ run, exactly as stated.
 That is the same shape as the recorded run: one request,
 evidence-checked findings, hash-bound approval, tests as the
 verdict.
+
+## Resource usage stress run (Windows, v0.10.7, 20 December 2026)
+
+A separate recorded run measured memory under concurrent load.
+It is an audit observation on one machine, not a benchmark
+suite shipped in this repository.
+
+- Machine: Windows 10, 8 GB class, the external reaudit
+  machine. Duration about 127 seconds.
+- Concurrent workload: app server v0.10.7 (UI + loopback API
+  with token); browser control over headless Chrome/CDP
+  (start, 2 tabs, 12 iterations of snapshot and network reads
+  across tabs); `scan --repo` over the full MotherShip repo
+  (254 files, 118,119 lines); `fix` end to end (approval
+  preview, edit, unit test PASS); `ingest` of a media/text
+  bundle.
+- Sampling: working set every 300 ms. Peak values: app
+  server 55 MB, browser driver (Python) 21 MB, scan 63 MB,
+  fix 13 MB, ingest 50 MB, subtotal without Chrome 162 MB
+  (0.16 GB). Controlled Chrome (10 processes) measured
+  646 MB (0.63 GB) after the load, largest single process
+  peak 195 MB. Estimated total maximum about 0.8 GB.
+- Minimum free RAM during load: 3,733 MB. Idle baselines:
+  app server 54 MB (peak 69 MB), scan alone 64 MB.
+- Behaviour: every workload finished without crash, OOM, or
+  lock error. Scan exited 0, ingest wrote its bundle, the
+  browser API answered 200 consistently, and `fix` completed
+  with `Audit chain verified: True`. CPU contention slowed
+  `fix` to 30.5 s versus about 6 s alone.
+- Honesty notes: the sampler had a regex bug, so Chrome was
+  not summed automatically during sampling; the Chrome figure
+  was measured separately after the load, and the about
+  0.8 GB total is a rough upper bound, not a sampled peak.
+  The same run observed `tabs` returning `[]` once right
+  after two `tab_open` calls (registry read race) while
+  snapshot/network on the active tab stayed 200; that race
+  was reproduced, root-caused, and fixed in v0.10.9 with
+  regression tests. Numbers will differ on other machines,
+  Chrome versions, and workloads; treat this as evidence the
+  harness is light, not as a guaranteed ceiling.

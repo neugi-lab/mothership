@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/neugi-lab/mothership/releases/tag/v0.10.8"><img alt="Release v0.10.8" src="https://img.shields.io/badge/release-v0.10.8-orange"></a>
+  <a href="https://github.com/neugi-lab/mothership/releases/tag/v0.10.9"><img alt="Release v0.10.9" src="https://img.shields.io/badge/release-v0.10.9-orange"></a>
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-blue"></a>
   <img alt="Linux, macOS, Windows" src="https://img.shields.io/badge/platform-Linux%20%7C%20macOS%20%7C%20Windows-lightgrey">
   <img alt="Python 3.10+" src="https://img.shields.io/badge/python-3.10%2B-yellow">
@@ -38,7 +38,7 @@ Windows (PowerShell):
 irm https://raw.githubusercontent.com/neugi-lab/mothership/main/get.ps1 | iex
 ```
 
-No administrator rights. The installer downloads the pinned v0.10.8
+No administrator rights. The installer downloads the pinned v0.10.9
 release archive, verifies its SHA-256 checksum, installs per-user,
 runs a health check, finishes with an offline smoke test, installs a
 desktop shortcut with the MotherShip icon (applications menu on Linux,
@@ -51,7 +51,7 @@ Re-running is safe: installs are idempotent, your data folder is
 never touched, and uninstall keeps your data unless you purge it.
 
 Prefer to inspect first? Download the archive and its `.sha256`
-sidecar from the [v0.10.8 release](https://github.com/neugi-lab/mothership/releases/tag/v0.10.8)
+sidecar from the [v0.10.9 release](https://github.com/neugi-lab/mothership/releases/tag/v0.10.9)
 and run the bundled installer yourself. Full details in
 [docs/INSTALL.md](docs/INSTALL.md).
 
@@ -167,6 +167,37 @@ not a benchmark score: provenance, limits, and how to run the
 analogous check on your own codebase are in
 [docs/MEASURED.md](docs/MEASURED.md).
 
+### Resource usage under full load (Windows reaudit, v0.10.7)
+
+One recorded stress run (20 December 2026) on an 8 GB-class
+Windows 10 audit machine, about 127 seconds with everything
+running at once: app server (UI + API), browser control
+(Chrome, 2 tabs, 12 multi-tab snapshot/network rounds),
+`scan --repo` over the full repo (254 files, 118,119 lines),
+the `fix` coding pipeline end to end (approval, edit, unit
+tests), and a media/text `ingest` bundle. Peak working set,
+sampled every 300 ms:
+
+| Process | Peak |
+| --- | --- |
+| App server | 55 MB |
+| Browser driver (Python) | 21 MB |
+| Scan | 63 MB |
+| Fix | 13 MB |
+| Ingest | 50 MB |
+| **Subtotal without Chrome** | **162 MB (0.16 GB)** |
+| Controlled Chrome (10 processes, measured after load) | 646 MB (0.63 GB) |
+| **Estimated total maximum** | **about 0.8 GB** |
+
+No crash, OOM, or lock error: scan exited 0, ingest wrote its
+bundle, the browser API stayed at 200, and `fix` finished with
+its audit chain verified. The only load effect was CPU
+contention (`fix` took 30.5 s concurrently versus about 6 s
+alone). MotherShip itself stays under 0.1 GB; even with full
+browser control the total stays under 1 GB, comfortable on an
+8 GB machine. Method, sampler caveat, and limits are in
+[docs/MEASURED.md](docs/MEASURED.md).
+
 ## One captain, two kinds of crew
 
 You talk to one face: **MotherShip**. Behind it, work fans out.
@@ -232,9 +263,9 @@ matters: whole-project reasoning in a single pass.
 
 The full source is in this repository: the harness, Snap reflex
 layer, Wingman and Drone lanes, UI, installer, and examples.
-The same source ships in the v0.10.8 release archive
-(`mothership-v0.10.8.tar.xz` for Linux/macOS,
-`mothership-v0.10.8-windows.zip` for Windows), version-pinned;
+The same source ships in the v0.10.9 release archive
+(`mothership-v0.10.9.tar.xz` for Linux/macOS,
+`mothership-v0.10.9-windows.zip` for Windows), version-pinned;
 the archive is verified against its release `.sha256` sidecar
 (same origin: proves an intact download, not the publisher)
 and every installed file against SHA256SUMS. Pin

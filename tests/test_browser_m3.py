@@ -244,6 +244,69 @@ class Registry(unittest.TestCase):
             listed = c.list_tabs()
         self.assertEqual(len(listed["tabs"]), 2)
 
+    def _launched_pair(self):
+        c, first, transport = make_controller()
+        open_second(c, transport)
+        c._launched = True
+        return c, first, transport
+
+    def test_lagging_probe_never_wipes_registry(self):
+        # v0.10.7 stress reaudit: tabs returned [] right
+        # after two tab_open calls. A lagging /json/list
+        # omitted every target while the sockets died
+        # during the probe window, and the sync drop
+        # phase wiped the whole registry in one call.
+        c, first, transport = self._launched_pair()
+
+        def lagging(url, method="GET", timeout=3.0):
+            assert "/json/list" in url
+            for tab in c._tabs.values():
+                tab.cdp._dead = OSError("died mid-probe")
+            return []
+
+        with mock.patch.object(bc, "_http_json", lagging):
+            listed = c.list_tabs()
+        self.assertEqual(
+            [t["tab_id"] for t in listed["tabs"]],
+            ["t1", "t2"])
+
+    def test_probe_omitting_live_tab_drops_nothing(self):
+        # Registration lag: the just-opened tab is not in
+        # /json/list yet, so the probe is provably stale
+        # and must not declare the dead tab gone either.
+        c, first, transport = self._launched_pair()
+        first._dead = OSError("closed before probe")
+
+        def lagging(url, method="GET", timeout=3.0):
+            assert "/json/list" in url
+            return []
+
+        with mock.patch.object(bc, "_http_json", lagging):
+            listed = c.list_tabs()
+        self.assertEqual(
+            [t["tab_id"] for t in listed["tabs"]],
+            ["t1", "t2"])
+
+    def test_complete_probe_still_drops_closed_tab(self):
+        # Cleanup still works: a complete probe that
+        # lists every live tab and omits a tab whose
+        # socket was dead before the probe drops it.
+        c, first, transport = self._launched_pair()
+        first._dead = OSError("closed before probe")
+
+        def complete(url, method="GET", timeout=3.0):
+            assert "/json/list" in url
+            return [{"id": "target-2", "type": "page",
+                     "webSocketDebuggerUrl":
+                         "ws://127.0.0.1/target-2",
+                     "url": "about:blank", "title": ""}]
+
+        with mock.patch.object(bc, "_http_json", complete):
+            listed = c.list_tabs()
+        self.assertEqual(
+            [t["tab_id"] for t in listed["tabs"]], ["t2"])
+        self.assertEqual(listed["active_tab_id"], "t2")
+
     def test_tab_limit(self):
         c, first, transport = make_controller()
         with mock.patch.object(bc, "MAX_TABS", 2):
