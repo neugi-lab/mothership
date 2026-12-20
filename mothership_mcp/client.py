@@ -321,7 +321,8 @@ class StdioTransport:
         self.process = subprocess.Popen(
             self.command, stdin=subprocess.PIPE,
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            text=True, cwd=self.cwd, env=env)
+            text=True, cwd=self.cwd, env=env,
+                encoding="utf-8", errors="replace")
         self._reader = threading.Thread(target=self._pump,
                                         daemon=True)
         self._reader.start()

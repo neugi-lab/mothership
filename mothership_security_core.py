@@ -7839,3 +7839,60 @@ def _ansi_terminal_pass(text):
         r"(?:\x1b\[[0-9;]*[A-Za-z][A-Za-z0-9_-]{2,})+)"
         r"[A-Za-z0-9_-]{6,}\b",
         r"\g<1>[REDACTED]", text)
+
+
+# -- v0.9.6 prose shield (lane F2, audit sisa 20 Dec 2026) --
+# Ordinary prose the adversarial passes ate: public model
+# names (claude-sonnet-4-5, claude-opus-4, qwen3-235b-a22b),
+# a token COUNT ("tokens: 1000"), and expiry talk ("auth
+# token expires tomorrow"). Shield exactly those spans before
+# the chain and restore after. Narrow on purpose:
+# * model names only in their public family shapes, and never
+#   in secret-label value position (api_key=claude-... still
+#   dies: the label guard below refuses the shield);
+# * "tokens:" only when the value is a plain number (a
+#   secret-shaped value after tokens: still dies);
+# * expiry phrases only with a time word, never a value.
+_V096_MODEL_RE = re.compile(
+    r"(?<![A-Za-z0-9_./-])(?:"
+    r"claude-(?:sonnet|opus|haiku)-\d+(?:-\d+)?"
+    r"(?:-\d{8})?"
+    r"|claude-\d+-\d+-(?:sonnet|opus|haiku)(?:-\d{8})?"
+    r"|qwen\d+(?:\.\d+)?-\d+b(?:-a\d+b)?"
+    r"(?:-(?:instruct|chat|thinking|base))?"
+    r")(?![A-Za-z0-9_-])", re.I)
+_V096_TOKEN_COUNT_RE = re.compile(
+    r"(?<![A-Za-z0-9_])(?:(?:input|output|total|prompt|"
+    r"completion)[ \t]+)?tokens[ \t]*[:=][ \t]*"
+    r"\d[\d,]*(?:\.\d+)?(?![A-Za-z0-9_])", re.I)
+_V096_TOKEN_EXPIRY_RE = re.compile(
+    r"(?<![A-Za-z0-9_])(?:auth[ \t]+)?token[ \t]+"
+    r"(?:expires|expired|expiring)"
+    r"(?:[ \t]+(?:tomorrow|today|tonight|soon|"
+    r"in[ \t]+\d+[ \t]+(?:seconds?|minutes?|hours?|days?|"
+    r"weeks?)))?(?![A-Za-z0-9_])", re.I)
+_V096_LABEL_BEFORE_RE = re.compile(
+    r"(?i)(?:api[_-]?key|access[_-]?token|auth[_-]?token|"
+    r"secret|token|password|passwd|credential|bearer|"
+    r"authorization)[\"']?[ \t]*[:=][ \t]*[\"']?$")
+
+
+def _v096_prose_wrap(text, base_fn):
+    if not isinstance(text, str) or not text:
+        return base_fn(text)
+    spans = []
+    for m in _V096_MODEL_RE.finditer(text):
+        if _V096_LABEL_BEFORE_RE.search(
+                text[max(0, m.start() - 48):m.start()]):
+            continue  # secret-label value: patterns judge it
+        spans.append((m.start(), m.end()))
+    for pattern in (_V096_TOKEN_COUNT_RE,
+                    _V096_TOKEN_EXPIRY_RE):
+        for m in pattern.finditer(text):
+            spans.append((m.start(), m.end()))
+    if not spans:
+        return base_fn(text)
+    shielded_text, shielded = _v091_shield_spans(
+        text, spans, width=5)
+    return _v091_restore(base_fn(shielded_text), shielded,
+                         width=5)

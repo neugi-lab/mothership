@@ -252,7 +252,9 @@ class SampleAddressLogicTest(unittest.TestCase):
         if not node:
             self.skipTest("node not available")
         still = re.findall(r"data-still-demo>([^<]+)<", APP_HTML)
-        self.assertGreaterEqual(len(still), 8)
+        # Lane F2 removed the custom-connector demo
+        # badge together with its button: 8 -> 7.
+        self.assertGreaterEqual(len(still), 7)
         markup = drawer_markup()
         drawer = []
         for m in re.finditer(

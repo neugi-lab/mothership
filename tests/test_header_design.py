@@ -39,7 +39,7 @@ class HeaderDesignTest(unittest.TestCase):
         self.assertNotIn("Connected locally", visible)
         self.assertNotIn('class="subtitle"', html)
         for token in ('class="hdr-state" id="hdr-state"',
-                      'id="hdr-version">v0.10.11<',
+                      'id="hdr-version">v0.10.12<',
                       'id="about-open"',
                       'aria-haspopup="dialog"',
                       'aria-controls="about-popover"',
@@ -84,7 +84,8 @@ class HeaderDesignTest(unittest.TestCase):
         first_btn = re.search(r"<button[^>]*>", nav).group(0)
         self.assertIn('id="sidebar-toggle"', first_btn)
         self.assertLess(nav.index('id="sidebar-toggle"'),
-                        nav.index('class="nav-label">Work'))
+                        nav.index('class="nav-label" '
+                                  'data-nav-label="work">Work'))
         self.assertLess(nav.index('id="sidebar-toggle"'),
                         nav.index('data-view-link="chat"'))
         # Same icon+label structure as the other nav items.
@@ -97,8 +98,8 @@ class HeaderDesignTest(unittest.TestCase):
         self.assertEqual(
             js.count('nav.thumb button[data-view-link]'), 2)
         self.assertNotIn('$$("nav.thumb button")', js)
-        self.assertIn('tx.textContent=collapsed?"Expand"'
-                      ':"Collapse"', js)
+        self.assertIn('tx.textContent=collapsed?d.expand'
+                      ':d.collapse', js)
         css = read("app-shell.css")
         self.assertIn("nav.thumb .sidebar-toggle", css)
         # No sidebar to collapse in the mobile bottom bar.

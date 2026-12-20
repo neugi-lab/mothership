@@ -1,6 +1,6 @@
 """Wingman lanes + Drone tasks: the fleet, wired honestly.
 
-Design (docs/WINGMAN.md, owner direction 18 Dec 2026):
+Design (docs/ARCHITECTURE.md crew section, owner direction 18 Dec 2026):
 MotherShip is the one captain; a Drone is an automatic
 one-shot background task that hands back and is gone; a
 Wingman is a user-created persistent lane (name, role, memory
@@ -98,7 +98,7 @@ class Fleet:
     # -- persistence (reload-under-lock every mutation) -------
     def _load(self):
         try:
-            data = json.loads(self.path.read_text())
+            data = json.loads(self.path.read_text(encoding="utf-8"))
             if isinstance(data, dict):
                 data.setdefault("wingmen", {})
                 data.setdefault("tasks", {})
@@ -112,7 +112,7 @@ class Fleet:
     def _save(self, data):
         tmp = self.path.with_name(
             f".fleet-{os.getpid()}-{uuid.uuid4().hex[:8]}.tmp")
-        tmp.write_text(json.dumps(data))
+        tmp.write_text(json.dumps(data), encoding="utf-8")
         tmp.replace(self.path)
 
     def _mutate(self, fn):

@@ -387,7 +387,7 @@ class GitSandboxExecutor:
         self.audit_path = self.state_dir / "audit.jsonl"
         self._prev_hash = "0" * 64
         if self.audit_path.exists():
-            lines = self.audit_path.read_text().splitlines()
+            lines = self.audit_path.read_text(encoding="utf-8").splitlines()
             if lines:
                 self._prev_hash = json.loads(lines[-1])["entry_hash"]
         self.base_ref = base_ref
@@ -471,7 +471,8 @@ class GitSandboxExecutor:
                for item in ("-c", cfg)]
             + ["config", "--list", "--null"],
             env=_git_env(), stdin=subprocess.DEVNULL,
-            capture_output=True, text=True, timeout=30)
+            capture_output=True, text=True, timeout=30,
+                encoding="utf-8", errors="replace")
         if proc.returncode != 0:
             raise GitExecutorError(
                 "cannot enumerate repo git config to neutralize "
@@ -509,7 +510,8 @@ class GitSandboxExecutor:
         argv += list(args)
         proc = subprocess.run(
             argv, env=_git_env(), stdin=subprocess.DEVNULL,
-            capture_output=True, text=True, timeout=120)
+            capture_output=True, text=True, timeout=120,
+                encoding="utf-8", errors="replace")
         if check and proc.returncode != 0:
             raise GitExecutorError(
                 f"git {' '.join(args)} failed: {proc.stderr.strip()[:400]}")
@@ -694,7 +696,7 @@ class GitSandboxExecutor:
                     "(appending would fork the chain)") from None
             # Last entry larger than the tail window: full read.
             lines = [line for line in
-                     self.audit_path.read_text().splitlines()
+                     self.audit_path.read_text(encoding="utf-8").splitlines()
                      if line.strip()]
             try:
                 return json.loads(lines[-1])["entry_hash"]
@@ -714,7 +716,7 @@ class GitSandboxExecutor:
                 {k: entry[k]
                  for k in ("op", "detail", "prev_hash", "ts")},
                 sort_keys=True).encode())
-            with self.audit_path.open("a") as fh:
+            with self.audit_path.open("a", encoding="utf-8") as fh:
                 fh.write(json.dumps(entry, sort_keys=True) + "\n")
                 fh.flush()
                 os.fsync(fh.fileno())
@@ -725,7 +727,7 @@ class GitSandboxExecutor:
         if not self.audit_path.exists():
             return False
         prev = "0" * 64
-        for line in self.audit_path.read_text().splitlines():
+        for line in self.audit_path.read_text(encoding="utf-8").splitlines():
             entry = json.loads(line)
             if entry.get("prev_hash") != prev:
                 return False
@@ -1253,6 +1255,19 @@ class GitSandboxExecutor:
         return cls._netns_cache
 
     @staticmethod
+    def _argv0_prefix_refused(argv):
+        # ~/bin/<tool> would auto-bind the operator home
+        # into the sandbox; that backend is unavailable for
+        # this argv (required mode then refuses below, auto
+        # falls to labelled netns/policy-only).
+        try:
+            from mothership_executor.isolation import \
+                argv0_prefix_refused
+        except ImportError:
+            return False
+        return argv0_prefix_refused(argv) is not None
+
+    @staticmethod
     def _bwrap_available():
         try:
             from mothership_executor.isolation import \
@@ -1320,9 +1335,10 @@ class GitSandboxExecutor:
             cmd, isolation = argv, "user-allowed-network"
             fs_isolation = "none (same-uid residual)"
         elif self.test_isolation != "none" and \
-                self._bwrap_available():
+                self._bwrap_available() and \
+                not self._argv0_prefix_refused(argv):
             from mothership_executor.isolation import \
-                build_bwrap_argv
+                backend_label, build_bwrap_argv
             sandbox_dirs = pathlib.Path(tempfile.mkdtemp(
                 prefix="mothership-test-sandbox-"))
             home = sandbox_dirs / "home"
@@ -1338,7 +1354,7 @@ class GitSandboxExecutor:
             cmd = build_bwrap_argv(
                 argv, self.repo, home, tmp, run_env)
             isolation = "bwrap-netns"
-            fs_isolation = "bwrap"
+            fs_isolation = backend_label("bwrap")
             run_env = {"PATH": "/usr/local/bin:/usr/bin:/bin"}
         elif self.test_isolation == "bwrap":
             raise GitExecutorError(
@@ -1508,7 +1524,8 @@ class GitSandboxExecutor:
         with self._state_lock():
             spent = set()
             if spent_path.exists():
-                for line in spent_path.read_text().splitlines():
+                for line in spent_path.read_text(
+                    encoding="utf-8").splitlines():
                     if line.strip():
                         spent.add(json.loads(line)["nonce"])
             if signed["nonce"] in spent \
@@ -1517,7 +1534,7 @@ class GitSandboxExecutor:
                     "approval gate: approval already consumed "
                     "(single-use; re-approve with a fresh nonce)")
             self._consumed_approvals.add(approval_key)
-            with open(spent_path, "a") as handle:
+            with open(spent_path, "a", encoding="utf-8") as handle:
                 handle.write(json.dumps(
                     {"nonce": signed["nonce"],
                      "manifest_sha256": manifest_digest}) + "\n")
@@ -1653,13 +1670,15 @@ class GitSandboxExecutor:
                 manifest[rel] = _sha(data)
             else:
                 manifest[rel] = None  # did not exist before
-        (snap / "manifest.json").write_text(json.dumps(manifest, indent=1))
+        (snap / "manifest.json").write_text(json.dumps(manifest, indent=1),
+            encoding="utf-8")
         self._audit("shadow_checkpoint", {"files": sorted(manifest)})
         return manifest
 
     def restore_checkpoint(self):
         snap = self.state_dir / "shadow-checkpoint"
-        manifest = json.loads((snap / "manifest.json").read_text())
+        manifest = json.loads((snap / "manifest.json").read_text(
+            encoding="utf-8"))
         for rel, digest in manifest.items():
             dest = self._safe_path(rel)
             if digest is None:

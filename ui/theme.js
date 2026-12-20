@@ -807,8 +807,14 @@ document.addEventListener("DOMContentLoaded", function () {
   var decisionList = $("#decision-list"), pendingSeen = 0;
   function pendingCount() {
     if (!decisionList) return 0;
+    /* Count real approval cards only. The empty render is a
+       .hint paragraph and the empty-state block is .state-empty;
+       neither is a pending decision, so neither may light the
+       badge. Real cards are the direct children carrying
+       data-decision (decisionCardHtml in mothership-app.js);
+       every renderDecisions caller passes pending cards only. */
     return Array.prototype.filter.call(decisionList.children,
-      function (c) { return !c.classList.contains("state-empty"); }).length;
+      function (c) { return c.hasAttribute("data-decision"); }).length;
   }
   function syncApprovals(first) {
     var n = pendingCount();
@@ -1152,10 +1158,18 @@ document.addEventListener("DOMContentLoaded", function () {
     var reduced = window.matchMedia
       ? window.matchMedia("(prefers-reduced-motion: reduce)")
       : { matches: false };
+    var forced = window.matchMedia
+      ? window.matchMedia("(forced-colors: active)")
+      : { matches: false };
     videos.forEach(function (video) {
       var visible = true;
       var retryArmed = false;
       function wantsMotion() {
+        /* Forced colours win over explicit "on" (lane B
+           probe): app-shell.css shows the monogram static,
+           so playback must pause too, not burn cycles
+           behind a display:none video. */
+        if (forced.matches) return false;
         var mode = document.documentElement.getAttribute(
           "data-logo-motion");
         if (mode === "on") return true;
@@ -1227,6 +1241,8 @@ document.addEventListener("DOMContentLoaded", function () {
       document.addEventListener("visibilitychange", sync);
       if (reduced.addEventListener)
         reduced.addEventListener("change", sync);
+      if (forced.addEventListener)
+        forced.addEventListener("change", sync);
       if (window.IntersectionObserver) {
         new IntersectionObserver(function (entries) {
           visible = entries[0].isIntersecting;

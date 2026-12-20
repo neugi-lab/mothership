@@ -23,6 +23,10 @@ import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from mothership_http_refusal import (
+    drain_refused_body, hold_expect_100,
+    send_expect_100_if_pending)
+
 from .protocol import (CLIENT_VERSION, INTERNAL_ERROR,
                        INVALID_PARAMS,
                        INVALID_REQUEST, LATEST_VERSION,
@@ -467,11 +471,23 @@ class McpServer:
             # Bounded socket ops (v0.6.7 lane A): a stalled
             # client held a handler thread forever.
             timeout = 10
+            protocol_version = "HTTP/1.1"
             server_version = "NeuGI-MotherShip"
             sys_version = ""
 
             def log_message(self, *args):  # keep stderr clean
                 pass
+
+            def handle_expect_100(self):
+                # Body is invited only after gate/content-
+                # type/cap checks pass.
+                return hold_expect_100(self)
+
+            def send_error(self, code, message=None,
+                           explain=None):
+                self.close_connection = True
+                super().send_error(code, message, explain)
+                drain_refused_body(self)
 
             def _gate(self):
                 """True if the request may proceed; else replied."""
@@ -535,20 +551,11 @@ class McpServer:
                                     "utf-8", "surrogatepass"),
                                 str(auth_token).encode(
                                     "utf-8", "surrogatepass")):
-                        body = json.dumps(
-                            {"error": "unauthorized"}).encode()
-                        self.close_connection = True
-                        self.send_response(401)
-                        self.send_header("Content-Type",
-                                         "application/json")
-                        self.send_header("WWW-Authenticate", "Bearer")
-                        self.send_header("Cache-Control", "no-store")
-                        self.send_header(
-                            "X-Content-Type-Options", "nosniff")
-                        self.send_header("Content-Length",
-                                         str(len(body)))
-                        self.end_headers()
-                        self.wfile.write(body)
+                        self._reply(
+                            401, {"error": "unauthorized"},
+                            extra_headers=(
+                                ("WWW-Authenticate",
+                                 "Bearer"),))
                         return False
                     return True
                 client_host = self.client_address[0] \
@@ -616,9 +623,11 @@ class McpServer:
                         "message exceeds "
                         f"{server.max_message_bytes} byte cap"))
                     return
+                send_expect_100_if_pending(self)
                 try:
-                    message = json.loads(
-                        self.rfile.read(length).decode("utf-8"))
+                    raw = self.rfile.read(length)
+                    self._body_consumed = True
+                    message = json.loads(raw.decode("utf-8"))
                 except (ValueError, UnicodeDecodeError,
                         RecursionError):
                     self._reply(400, error_response(
@@ -640,22 +649,33 @@ class McpServer:
                     return
                 self._reply(200, response)
 
-            def _reply(self, status, payload):
+            def _reply(self, status, payload,
+                       extra_headers=()):
                 body = json.dumps(payload).encode()
                 # Early replies may precede body consumption;
                 # closing prevents leftover-body desync behind
-                # a pooling proxy (webhook receiver parity).
+                # a pooling proxy (webhook receiver parity),
+                # and the bounded drain after the reply keeps
+                # the close a FIN instead of an RST eating
+                # the refusal while the client still sends.
                 self.close_connection = True
                 self.send_response(status)
-                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Type",
+                                 "application/json")
+                for name, value in extra_headers:
+                    self.send_header(name, value)
                 self.send_header("Cache-Control", "no-store")
-                self.send_header("X-Content-Type-Options", "nosniff")
-                self.send_header("Referrer-Policy", "no-referrer")
+                self.send_header("X-Content-Type-Options",
+                                 "nosniff")
+                self.send_header("Referrer-Policy",
+                                 "no-referrer")
                 self.send_header("X-Frame-Options", "DENY")
-                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Content-Length",
+                                 str(len(body)))
                 self.send_header("Connection", "close")
                 self.end_headers()
                 self.wfile.write(body)
+                drain_refused_body(self)
 
         return Handler
 

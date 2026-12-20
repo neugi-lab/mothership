@@ -52,7 +52,8 @@ import sys
 import urllib.parse
 
 from .confined_fs import (MAX_FILE_BYTES, ConfinedWorkspace,
-                          WorkspaceError, is_secret_name)
+                          WorkspaceError, alias_component,
+                          is_secret_name)
 
 SERVER_NAME = "neugi-mothership-lsp"
 MAX_INDEX_FILES = 500
@@ -242,10 +243,12 @@ class PythonLanguageServer:
                 dirnames[:] = sorted(
                     d for d in dirnames
                     if d not in _SKIP_DIRS
+                    and not alias_component(d)
                     and not os.path.islink(
                         os.path.join(dirpath, d)))
                 for name in sorted(filenames):
                     if not name.endswith(".py") or \
+                            alias_component(name) or \
                             is_secret_name(name):
                         continue
                     full = pathlib.Path(dirpath) / name

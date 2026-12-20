@@ -146,7 +146,8 @@ from mothership_security_core import (  # noqa: F401
     _V093_STRONG_CACHE, _v093_chunk_strong,
     _v093_chunk_strong_uncached, _is_code_identifier, _v093_digit_benign,
     _v093_digit_mini_spans, _v093_chunk_pass, _v093_prefix_cookie_pass,
-    _v093_wrap_piece, _v093_wrap, _v095_reserve_pass, _ansi_terminal_pass, _base64,
+    _v093_wrap_piece, _v093_wrap, _v095_reserve_pass, _ansi_terminal_pass,
+    _v096_prose_wrap, _base64,
     _binascii, _html, _unicodedata, _urlparse, _v090_base64,
     _v090_codecs, _v090_html, _v090_unquote)
 
@@ -160,7 +161,7 @@ def redact_secrets(text):
         out, hits = _adversarial_redact(t, _base_redact_secrets)
         _count[0] = hits
         return out
-    out = _ansi_terminal_pass(_v093_wrap(text, lambda x: _v091_wrap(x, _base)))
+    out = _ansi_terminal_pass(_v096_prose_wrap(text, lambda x: _v093_wrap(x, lambda y: _v091_wrap(y, _base))))
     return out, max(_count[0], out.count("[REDACTED]"))
 
 

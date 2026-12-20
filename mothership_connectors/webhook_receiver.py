@@ -42,6 +42,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from mothership_gateway.gateway import CHANNELS, GatewayError, \
     verify_signature
+from mothership_http_refusal import (
+    drain_refused_body, hold_expect_100,
+    send_expect_100_if_pending)
 
 LOOPBACK_HOSTS = ("127.0.0.1", "::1", "localhost")
 MAX_BODY = 262_144
@@ -444,6 +447,17 @@ class WebhookReceiver:
             def log_message(self, *args):  # never log bodies
                 pass
 
+            def handle_expect_100(self):
+                # Body is invited only after route/rate/
+                # framing/content-type/cap checks pass.
+                return hold_expect_100(self)
+
+            def send_error(self, code, message=None,
+                           explain=None):
+                self.close_connection = True
+                super().send_error(code, message, explain)
+                drain_refused_body(self)
+
             def _reply(self, status, payload):
                 # Audit v0.6.0 P1-1: early errors (404/429/400/
                 # 415/413) replied before the body was consumed
@@ -467,6 +481,12 @@ class WebhookReceiver:
                 self.send_header("X-Frame-Options", "DENY")
                 self.end_headers()
                 self.wfile.write(body)
+                # Pre-body refusals (404/400/429/415/413)
+                # drain the framed body bounded so the
+                # close is FIN, not RST eating the reply
+                # while the provider is still sending.
+                # No-op once the body was consumed.
+                drain_refused_body(self)
 
             def do_GET(self):
                 if self.path.split("?", 1)[0] == "/health":
@@ -646,7 +666,11 @@ class WebhookReceiver:
             handler._reply(413, {"ok": False,
                                  "error": "body over size cap"})
             return
-        body = handler.rfile.read(length) if length else b""
+        send_expect_100_if_pending(handler)
+        try:
+            body = handler.rfile.read(length) if length else b""
+        finally:
+            handler._body_consumed = True
         secret = self._secrets.get(channel)
         if not secret:
             handler._reply(503, {

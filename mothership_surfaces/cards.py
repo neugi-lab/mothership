@@ -55,7 +55,8 @@ class OptionCards(HostClock):
     def _pair_lock(self):
         """Serialise decision+meta as one unit across threads and
         processes sharing this directory."""
-        with open(self.root / ".option-cards.lock", "a+") as lock:
+        with open(self.root / ".option-cards.lock", "a+",
+            encoding="utf-8") as lock:
             flock_exclusive(lock)
             yield
 

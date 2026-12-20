@@ -39,12 +39,15 @@ from .firewall import (
 )
 from .ledger import LedgerError, OutcomeLedger
 from .isolation import (
+    BWRAP_NPROC_LIMIT,
     WindowsJobObject,
+    argv0_prefix_refused,
     backend_label,
     build_bwrap_argv,
     build_sandbox_exec_argv,
     build_sandbox_profile,
     bwrap_available,
+    bwrap_nproc_enforced,
     check_egress_host,
     job_object_available,
     sandbox_exec_available,
@@ -63,6 +66,8 @@ __all__ = [
     "LedgerError", "OutcomeLedger", "tree_sha256",
     "execution_state_sha256",
     "build_bwrap_argv", "bwrap_available",
+    "bwrap_nproc_enforced", "argv0_prefix_refused",
+    "BWRAP_NPROC_LIMIT",
     "build_sandbox_exec_argv", "build_sandbox_profile",
     "sandbox_exec_available", "WindowsJobObject",
     "job_object_available", "select_backend", "backend_label",

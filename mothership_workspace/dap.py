@@ -316,7 +316,8 @@ class DebugAdapter:
             stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=subprocess.PIPE, text=True, bufsize=1,
             cwd=str(self.workspace.root), env=env,
-            shell=False, start_new_session=True)
+            shell=False, start_new_session=True,
+                encoding="utf-8", errors="replace")
         self._child = child
         threading.Thread(target=self._child_reader,
                          args=(child,), daemon=True).start()

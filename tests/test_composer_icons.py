@@ -80,8 +80,7 @@ class ReauditV096Residuals(unittest.TestCase):
                       "Register artifact (hash-pin)",
                       "Create goal with proof","Save idea",
                       "Save feed prompt (daily)",
-                      "Publish unit with citation",
-                      "Build from document"):
+                      "Publish unit with citation"):
             self.assertNotRegex(self.html,
                 r'<button[^>]*>\s*'+re.escape(label)+r'\s*</button>')
             self.assertIn(f'aria-label="{label}"',self.html)

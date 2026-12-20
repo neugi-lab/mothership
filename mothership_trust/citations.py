@@ -67,7 +67,7 @@ def _read_source(source_text, source_path, source_ref):
                 f"citation source not found: {source_ref}")
         if path.stat().st_size > MAX_SOURCE_BYTES:
             raise PatternError("citation source exceeds 2 MB cap")
-        return path.read_text(errors="replace")
+        return path.read_text(errors="replace", encoding="utf-8")
     raise PatternError(
         "unverifiable citation: pass source_text or source_path")
 

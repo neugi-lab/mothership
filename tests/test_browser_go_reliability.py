@@ -20,6 +20,7 @@ import os
 import tempfile
 import threading
 import time
+import types
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest import mock
@@ -264,6 +265,134 @@ class LifecycleUnits(unittest.TestCase):
             self.assertTrue(c._reconnect())
         self.assertEqual(made["url"], "ws://127.0.0.1/mine")
         self.assertEqual(c._target_id, "mine")
+
+
+class LaunchBudgetUnits(unittest.TestCase):
+    """Windows reaudit v0.10.10 flaky: full suite 683
+    tests, 1 error 'within 20s', browser module alone
+    green. Root: _launch hardcoded 20s per attempt and
+    killed a live slow Chromium, then relaunched cold,
+    so a 25s cold start could never succeed. One total
+    budget now; retry only an exited process."""
+
+    def run_launch(self, specs, env=None):
+        # specs: [(ready_delay_s or None, exit_code or
+        # None), ...] per Popen; fake clock, no real wait.
+        clock = {"t": 0.0}
+        fake_time = types.SimpleNamespace(
+            monotonic=lambda: clock["t"],
+            sleep=lambda s: clock.__setitem__(
+                "t", clock["t"] + s),
+            time=lambda: clock["t"])
+        launches = []
+
+        class FakeProc:
+            def __init__(self, *args, **kwargs):
+                delay, code = specs[min(
+                    len(launches), len(specs) - 1)]
+                self.ready_at = (
+                    None if delay is None
+                    else clock["t"] + delay)
+                self.code = code
+                launches.append(self)
+
+            def poll(self):
+                return self.code
+
+            def terminate(self):
+                if self.code is None:
+                    self.code = 1
+
+            def kill(self):
+                self.terminate()
+
+            def wait(self, timeout=None):
+                return self.code
+
+        def fake_http(url, timeout=5.0, method="GET"):
+            proc = launches[-1]
+            if url.endswith("/json/version"):
+                if proc.ready_at is not None \
+                        and clock["t"] >= proc.ready_at \
+                        and proc.code is None:
+                    return {"Browser": "Chromium/fake"}
+                raise OSError("not up yet")
+            if url.endswith("/json/list"):
+                return [{"type": "page", "id": "p1",
+                         "webSocketDebuggerUrl":
+                         "ws://127.0.0.1/devtools/page/p1"}]
+            raise AssertionError(url)
+
+        c = BrowserController(
+            tempfile.mkdtemp(prefix="ms-launch-test-"))
+        c._connect_cdp = lambda url, tab: mock.Mock()
+        clean_env = {
+            k: v for k, v in os.environ.items()
+            if k != "NEUGI_BROWSER_LAUNCH_TIMEOUT_S"}
+        clean_env.update(env or {})
+        error = None
+        with mock.patch.dict(os.environ, clean_env,
+                             clear=True), \
+                mock.patch.object(
+                    bc, "discover_browser_binary",
+                    return_value="/fake/chrome"), \
+                mock.patch.object(bc, "time", fake_time), \
+                mock.patch.object(
+                    bc.subprocess, "Popen", FakeProc), \
+                mock.patch.object(bc, "_http_json",
+                                  fake_http):
+            try:
+                c._launch()
+            except BrowserError as exc:
+                error = exc
+        return c, launches, clock["t"], error
+
+    def test_slow_live_chromium_not_killed_at_20s(self):
+        c, launches, elapsed, error = self.run_launch(
+            [(25.0, None)])
+        self.assertIsNone(error)
+        self.assertEqual(len(launches), 1)
+        self.assertGreaterEqual(elapsed, 25.0)
+        self.assertLess(elapsed, 26.0)
+        self.assertEqual(c._provider, "cdp-launched")
+
+    def test_exited_process_earns_retry_within_budget(self):
+        c, launches, elapsed, error = self.run_launch(
+            [(None, 7), (2.0, None)])
+        self.assertIsNone(error)
+        self.assertEqual(len(launches), 2)
+        self.assertLess(elapsed, 5.0)
+        self.assertEqual(c._provider, "cdp-launched")
+
+    def test_live_never_ready_one_launch_full_budget(self):
+        c, launches, elapsed, error = self.run_launch(
+            [(None, None)],
+            env={"NEUGI_BROWSER_LAUNCH_TIMEOUT_S": "5"})
+        self.assertIsNotNone(error)
+        self.assertEqual(error.status, 504)
+        self.assertIn("within 5s", str(error))
+        # No cold relaunch of a live slow process.
+        self.assertEqual(len(launches), 1)
+        self.assertGreaterEqual(elapsed, 5.0)
+        self.assertLess(elapsed, 6.0)
+        self.assertIsNotNone(launches[0].code)
+
+    def test_exited_twice_fails_fast_honest_code(self):
+        c, launches, elapsed, error = self.run_launch(
+            [(None, 7), (None, 9)])
+        self.assertIsNotNone(error)
+        self.assertEqual(error.status, 504)
+        self.assertIn("exited code 9", str(error))
+        self.assertEqual(len(launches), 2)
+        self.assertLess(elapsed, 5.0)
+
+    def test_launch_timeout_env_clamped(self):
+        cases = {"": 45.0, "abc": 45.0, "1": 5.0,
+                 "9999": 180.0, "60": 60.0}
+        for raw, want in cases.items():
+            with mock.patch.dict(os.environ, {
+                    "NEUGI_BROWSER_LAUNCH_TIMEOUT_S": raw}):
+                self.assertEqual(bc.launch_timeout_s(), want)
 
 
 FORM = """<title>Form</title>

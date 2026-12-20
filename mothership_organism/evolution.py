@@ -9,7 +9,7 @@ change only if the score holds or improves with zero regressions,
 and otherwise rolls back automatically to the checkpoint. Every
 cycle, kept or rolled back, is written to a hash-chained evolution
 log the user can audit. Scheduling is deliberately external (cron /
-systemd timer examples in ORGANISM.md): the organism never installs
+systemd timer examples in docs/USAGE.md): the organism never installs
 its own schedule, and publish/post/submit stay human-gated.
 """
 import hashlib
@@ -147,11 +147,12 @@ def checkpoint_tree(paths, dest, label=""):
     sums = {rel: _sha256(dest / rel) for rel in copied}
     (dest / "SHA256SUMS").write_text(
         "".join(f"{digest}  {rel}\n" for rel, digest in
-                sorted(sums.items())))
+                sorted(sums.items())), encoding="utf-8")
     manifest = {"label": label, "created_at": time.time(),
                 "files": copied, "sha256": sums,
                 "targets": targets}
-    (dest / "MANIFEST.json").write_text(json.dumps(manifest, indent=1))
+    (dest / "MANIFEST.json").write_text(json.dumps(manifest, indent=1),
+        encoding="utf-8")
     return manifest
 
 
@@ -366,7 +367,7 @@ class EvolutionGate:
                     "after_score": None, "regressions": 1})
                 (self.workdir / f"cycle-{cycle_id}.json"
                  ).write_text(json.dumps(report, indent=1,
-                                         default=str))
+                                         default=str), encoding="utf-8")
                 self._prune_checkpoints(checkpoint_dir)
                 return report
             after = measure_fn()
@@ -396,7 +397,7 @@ class EvolutionGate:
                 "baseline_score": (baseline or {}).get("score"),
                 "after_score": (after or {}).get("score")})
             (self.workdir / f"cycle-{cycle_id}.json").write_text(
-                json.dumps(report, indent=1, default=str))
+                json.dumps(report, indent=1, default=str), encoding="utf-8")
             raise
         # D-08 containment + secret mutation: anything changed
         # outside the declared targets (within the declared
@@ -431,7 +432,7 @@ class EvolutionGate:
                 "baseline_score": baseline["score"],
                 "after_score": after["score"], "regressions": 1})
             (self.workdir / f"cycle-{cycle_id}.json").write_text(
-                json.dumps(report, indent=1, default=str))
+                json.dumps(report, indent=1, default=str), encoding="utf-8")
             self._prune_checkpoints(checkpoint_dir)
             return report
         # Empty or uncounted held-out can never keep a change
@@ -487,7 +488,7 @@ class EvolutionGate:
             "after_score": after["score"],
             "regressions": after.get("regressions", 0)})
         (self.workdir / f"cycle-{cycle_id}.json").write_text(
-            json.dumps(report, indent=1, default=str))
+            json.dumps(report, indent=1, default=str), encoding="utf-8")
         self._prune_checkpoints(checkpoint_dir)
         return report
 
@@ -551,7 +552,7 @@ class EvolutionGate:
             # manifest on disk is the authority either way.
             manifest = json.loads(
                 (pathlib.Path(checkpoint_dir)
-                 / "MANIFEST.json").read_text())
+                 / "MANIFEST.json").read_text(encoding="utf-8"))
         by_key = {t["key"]: t for t in manifest.get("targets", [])}
         for target in targets:
             entry = by_key.get(_target_key(target))

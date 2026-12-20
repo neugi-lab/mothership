@@ -282,7 +282,7 @@ def _spend_nonce_persistent(nonce, expires_at, consume):
             mode = stat.S_IMODE(info.st_mode)
             if os.name != "nt" and mode & 0o077:
                 return False
-            data = json.loads(path.read_text())
+            data = json.loads(path.read_text(encoding="utf-8"))
             if not isinstance(data, dict) or not all(
                     isinstance(k, str)
                     and isinstance(v, (int, float))

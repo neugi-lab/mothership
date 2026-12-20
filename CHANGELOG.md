@@ -1,5 +1,191 @@
 # Changelog
 
+## v0.10.12 (audit residuals fix-all, PARTIAL)
+
+- Lane F1 core-security residuals:
+  Win32 alias spellings (key.pem. / vault.key / .git. /
+  .. / ADS colon / reserved device) are refused in the
+  confined workspace and judged by canonical name in
+  secret/sensitive checks, closing a secret-name bypass.
+  Bubblewrap RLIMIT_NPROC is applied inside the namespace
+  via prlimit (preexec application made the namespace
+  clone fail EAGAIN on any host uid with >256 threads;
+  probe now runs the exact run shape), and an interpreter
+  prefix that is/contains the operator home is refused
+  instead of auto-bound. Pre-body HTTP refusals in all
+  three loopback handlers (app, webhook, MCP) drain the
+  framed body bounded after replying, and Expect:
+  100-continue is held until guard/auth/cap pass.
+  PYTHONUTF8 is set by every ps1/bat/sh launcher and the
+  CLI/desktop/installer entries reconfigure stdio to
+  UTF-8/replace. M4 page egress gains DNS stage A
+  resolve-and-block for hostnames resolving to private/
+  metadata addresses in deny_list mode (cached, fake-IP
+  TUN answers treated as synthesized-public); explicitly
+  not DNS pinning. PARTIAL until physical Windows/macOS
+  reaudit.
+
+- Lane F2 product/docs/UI residuals:
+  prose redaction no longer eats public model names
+  (claude-sonnet-4-5, claude-opus-4, qwen3-235b), token
+  counts, or token-expiry talk, while secrets in label
+  position still die; docs/EXPERIMENTAL-FEATURES.md,
+  docs/MCP.md, docs/SNAP.md and docs/executor.md written,
+  dead .md references redirected, and a gate test fails on
+  any shipped docs reference that does not exist; Snap is
+  stated as remote advice with deterministic local
+  fallback, and the SWARAI Nano TTS voice pack as not
+  distributed yet (browser fallback is the public path);
+  placeholder email/calendar/media connectors are labelled
+  seams with no Enable and no key stored, and the custom
+  connector button that built nothing is gone; sample
+  Files/Editor/Terminal cards hide when connected and stay
+  whole in preview; editor gains one h1 + skip-link,
+  workspace/index one nav landmark at runtime, the app a
+  footer landmark, coarse-pointer primary targets reach
+  44px at the same 90% density, and Proof surface labels
+  follow Bahasa Indonesia.
+
+- R3 narrowed: launchers (desktop shell, `app` serve links,
+  Tauri shell) now hand the UI a single-use connect code
+  (120 s) in the URL fragment instead of the per-run token;
+  the UI exchanges it over loopback
+  (`POST /api/connect/exchange`), replay/expired codes are
+  refused, and the token never enters a browser command
+  line or a launcher terminal. Manual token paste in
+  Settings still works. Residual: a same-uid attacker who
+  reads the code from argv inside its window and wins the
+  exchange race holds the token; the theft is visible
+  because the real UI then fails to connect. PARTIAL.
+- MCP tools/call wired behind approval: chat proposes one
+  call against the enabled/scoped/descriptor-pinned
+  catalogue (or `POST /api/mcp/servers/{id}/call` mints the
+  same card), the single-use card binds tool name, argument
+  hash, and descriptor hash, approving runs that exact call
+  once through the registry gate with the receipt in Proof,
+  and stored arguments are scrubbed on resolve. Test still
+  lists tools only. PARTIAL until a live provider run.
+- Dead code removed (4,489 lines): the unimported
+  expansion/hard_sense/discipline/guardrails/multilingual
+  chain with swarm/multimodal/score, plus
+  mothership_trust/resilience; the stale trust/surfaces
+  voice/space/device stubs are retired (ArtifactRegistry
+  kept, real owners live in mothership_app/surfaces).
+  mothership_trust/connectors stays: the CLI patterns
+  listing still reads it, so it is not dead.
+
+- Encoding class fix (brutal re-audit v0.10.11 section
+  16/16b): ingest no longer crashes with UnicodeEncodeError
+  on non-UTF-8 locales (Windows cp1252) writing Cyrillic /
+  homoglyph text. All 139 locale-dependent text I/O sites
+  in product code and 25 subprocess text-mode sites now
+  carry explicit encoding="utf-8" (errors="replace" only
+  for foreign input: ingest/scan reads, subprocess output);
+  launchers (installer, install.sh fallback, desktop
+  shortcuts) set PYTHONUTF8=1 / -X utf8 as defence in
+  depth. New AST gate test fails on any new shipped text
+  I/O without explicit encoding, plus an ingest Cyrillic
+  regression test under a non-UTF-8 locale. PARTIAL until
+  physical Windows reaudit.
+
+- Oversize request bodies now get a readable 413 JSON
+  refusal (error, limit_bytes, received_bytes) instead of
+  a connection abort: the refusal is flushed, the write
+  side half-closed, and the declared body drained
+  (bounded 16 MiB / 5 s) before close, so the response is
+  not eaten by a reset. The same owner covers 401/404
+  refusals before the body is read; empty body is 400.
+  Caps unchanged. PARTIAL until physical Windows reaudit.
+- Tampered sealed store (settings and peers) fails closed
+  with a human message and exit 2 instead of a raw
+  traceback: SealedStoreError carries the path and the
+  check that failed, with restore/move-aside guidance;
+  the tampered file is never modified or repaired.
+- A11y minor: one nav landmark (surfaces is a labelled
+  group inside it), composer attach input labelled, and
+  switching language to Bahasa Indonesia now actually
+  relabels the rail (labels live in span.nav-text, which
+  applyLanguage previously never matched), including
+  Work/Proof and Collapse/Expand.
+- Approval badge fixes: pendingCount counts only real
+  decision cards ([data-decision]), so the empty-state
+  hint no longer reads as "1 waiting"; the collapsed
+  desktop rail shows the Proof badge (and Proof sheet)
+  again; and the periodic approvals reconciliation also
+  refreshes the badge, so one failed /api/review no
+  longer leaves it stale indefinitely (sequence token
+  shared with loadReview, latest read wins).
+- Workspace intro popup removed. The "A local workspace,
+  honestly labelled" card that covered the editor on
+  first open is gone entirely: markup, CSS, dismiss
+  state and JS owner deleted, no replacement overlay.
+  The editor placeholder and explorer guide the first
+  file open; honesty labels live in docs and Proof.
+
+- Browser launch flaky root cause (Windows reaudit
+  v0.10.10: full suite 683 tests with 1 error, browser
+  module green alone): `_launch` hardcoded 20s per
+  attempt, killed a live Chromium that was merely slow
+  to answer `/json/version` under load, and relaunched
+  cold, so a 25s cold start could never succeed despite
+  40s spent; the 45s navigation budget never applied
+  because CDP never came up. Fix on the existing
+  browser_control owner: one total launch budget
+  (default 45s, `NEUGI_BROWSER_LAUNCH_TIMEOUT_S`
+  clamped 5-180s like the navigation budget), retry
+  only when the process actually exited, honest error
+  wording for slow-live vs exited. Five regression
+  tests with a fake clock (25s slow-live succeeds in
+  one launch, exited earns retry, never-ready uses
+  the full budget once, exited twice fails fast,
+  env clamp). PARTIAL until physical Windows reaudit.
+- Browser egress (M4) gains opt-in page-egress interception,
+  born OFF (`page_egress=deny_list`, Settings toggle): the
+  existing CDP owner enables the Fetch domain per tab and
+  the existing policy owner judges each paused
+  page-initiated request. Deny rules and a
+  private/link-local/reserved literal + numeric-spelling
+  guard block before the network; the default is not
+  applied to subresources, and takeover is recorded, never
+  blocked. Measured on real Chromium: Document,
+  subresources, fetch/XHR, form posts, redirect hops and
+  dedicated-worker fetches pause; WebSocket handshakes,
+  service-worker fetches, WebRTC/UDP and DNS prefetch do
+  not. Fetch.disable and CDP disconnect release paused
+  requests (fail-open). DNS answers are not pinned: a
+  hostname that rebinds to a private address is judged by
+  hostname only.
+- Settings gains Browser egress (M4) and Browser skills
+  (M5) cards on the MCP-card pattern: rule list/add/remove,
+  default and page-egress toggle with counters and audit
+  tail; skill list with pin status/hash/scope, toggle,
+  re-approve, remove, run with held-approval resume status
+  and a stopped-browser guard that does not burn run quota.
+  PARTIAL.
+
+- Logo forced-colors P0: explicit logo-motion "on"
+  outranked the forced-colors block, so a High Contrast
+  user who had opted into motion got the screen-blended
+  WebM on a forced white background and the mandatory
+  logo vanished. The forced-colors block now sits after
+  the tri-state rules at equal specificity in the one
+  owner file, and theme.js treats forced colours as
+  no-motion for playback, not just display. WebM 404
+  (fast and slow) and corrupt-200 fall back to the
+  static monogram on all nine surfaces. PARTIAL until
+  physical Windows High Contrast / WebView2 reaudit.
+
+- Measured for this release: 778 tests OK (skipped=1),
+  package exact, secret scan clean, SBOM attached,
+  live Chromium probe green. Residuals: physical
+  Windows/macOS reaudit of this build, mic/ear gate,
+  signing/Gatekeeper/SmartScreen (unsigned), DNS pin
+  (stage A resolve-and-block only), R3 same-uid 120 s
+  connect-code race, MCP live provider, multi-project
+  switcher, full i18n, chat channels / BYOK local /
+  computer_use not product paths yet. Label PARTIAL,
+  not stable.
+
 ## v0.10.11 (composer send icon)
 
 - Composer send icon is now a right-facing arrow/play

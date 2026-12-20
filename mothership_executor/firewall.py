@@ -91,7 +91,11 @@ def is_sensitive_path(rel: str) -> bool:
     """True for paths whose write is a privileged action by itself."""
     if not isinstance(rel, str) or not rel:
         return True  # unclassifiable path: treat as sensitive
-    parts = Path(rel).parts
+    # Win32 alias spellings (key.pem. / vault.key / .git.)
+    # open the canonical name; judge that, never the raw
+    # spelling, or a sensitive write downgrades to WRITE.
+    parts = tuple(p.split(":", 1)[0].rstrip(". ")
+                  for p in Path(rel).parts)
     if any(p in _SENSITIVE_DIR_PARTS for p in parts):
         return True
     if len(parts) >= 2 and parts[0] == ".github" and parts[1] == "workflows":

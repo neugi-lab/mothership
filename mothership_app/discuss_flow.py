@@ -112,7 +112,7 @@ class DiscussFlow:
     # -- persistence -------------------------------------------------
     def _load(self):
         try:
-            data = json.loads(self.path.read_text())
+            data = json.loads(self.path.read_text(encoding="utf-8"))
             if isinstance(data, dict):
                 data.setdefault("options", {})
                 data.setdefault("choices", [])
@@ -127,7 +127,7 @@ class DiscussFlow:
 
     def _save(self):
         tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(self._store))
+        tmp.write_text(json.dumps(self._store), encoding="utf-8")
         tmp.replace(self.path)
 
     # -- discuss ------------------------------------------------------

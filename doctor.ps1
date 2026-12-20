@@ -68,7 +68,17 @@ if (-not (Test-Path $Installer)) {
 }
 
 $ErrorActionPreference = "Continue"
-& $Python $Installer doctor @args
+# UTF-8 stdio/file IO in Python regardless of the
+# console code page (cp1252 crash class, audit B9).
+# Saved/restored: dot-sourced runs must not leak env
+# into the caller's host.
+$SavedPythonUtf8 = $env:PYTHONUTF8
+$env:PYTHONUTF8 = "1"
+try { & $Python $Installer doctor @args } finally {
+    if ($null -eq $SavedPythonUtf8) {
+        Remove-Item Env:PYTHONUTF8 -ErrorAction SilentlyContinue
+    } else { $env:PYTHONUTF8 = $SavedPythonUtf8 }
+}
 $Code = $LASTEXITCODE
 if ($OwnProcess) { exit $Code }
 if ($Code -ne 0) {

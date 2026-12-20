@@ -28,10 +28,10 @@
 # Re-running is safe: the installer is idempotent and keeps
 # a rollback checkpoint. Your data folder is never touched.
 # Uninstall later with uninstall.bat from the installed
-# copy under %LOCALAPPDATA%\NeuGI\MotherShip\app\0.10.11
+# copy under %LOCALAPPDATA%\NeuGI\MotherShip\app\0.10.12
 # (data kept unless --purge-data).
 #
-# Overrides: NEUGI_VERSION (default v0.10.11), NEUGI_REPO
+# Overrides: NEUGI_VERSION (default v0.10.12), NEUGI_REPO
 # (default neugi-lab/mothership), NEUGI_BASE_URL (release
 # download base, for mirrors), NEUGI_EXPECTED_SHA256,
 # NEUGI_SKIP_SMOKE=1, NEUGI_NO_OPEN=1, NEUGI_NO_SHORTCUT=1.
@@ -47,7 +47,7 @@ $ErrorActionPreference = "Stop"
     [Net.ServicePointManager]::SecurityProtocol -bor
     [Net.SecurityProtocolType]::Tls12
 
-$Version = if ($env:NEUGI_VERSION) { $env:NEUGI_VERSION } else { "v0.10.11" }
+$Version = if ($env:NEUGI_VERSION) { $env:NEUGI_VERSION } else { "v0.10.12" }
 $Repo = if ($env:NEUGI_REPO) { $env:NEUGI_REPO } else { "neugi-lab/mothership" }
 $Base = if ($env:NEUGI_BASE_URL) { $env:NEUGI_BASE_URL }
         else { "https://github.com/$Repo/releases/download/$Version" }
@@ -63,6 +63,12 @@ function Fail($Message) {
     throw "error: $Message"
 }
 
+# UTF-8 stdio/file IO for every Python child below,
+# regardless of console code page (cp1252 crash class).
+# Saved here, restored in the finally: irm | iex runs in
+# the caller's host and must not leak env into it.
+$SavedPythonUtf8 = $env:PYTHONUTF8
+$env:PYTHONUTF8 = "1"
 $Tmp = Join-Path ([IO.Path]::GetTempPath()) `
     ("neugi-mothership-get-" + [Guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Path $Tmp | Out-Null
@@ -152,5 +158,8 @@ try {
         }
     }
 } finally {
+    if ($null -eq $SavedPythonUtf8) {
+        Remove-Item Env:PYTHONUTF8 -ErrorAction SilentlyContinue
+    } else { $env:PYTHONUTF8 = $SavedPythonUtf8 }
     Remove-Item -Recurse -Force $Tmp -ErrorAction SilentlyContinue
 }

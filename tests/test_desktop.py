@@ -44,7 +44,7 @@ class PlanAndCheck(unittest.TestCase):
         self.assertFalse(plan["signed"])
         self.assertEqual(plan["window"],
                          "default-browser-fallback")
-        self.assertIn("fragment handoff", plan["token"])
+        self.assertIn("connect-code fragment", plan["token"])
 
     def test_plan_with_browser_builds_app_mode_command(self):
         plan = desktop.plan(
@@ -345,7 +345,12 @@ class TauriScaffold(unittest.TestCase):
         self.assertIn("neugi-mothership", main)
         self.assertIn('"app", "--port", "0"', main)
         self.assertIn("127.0.0.1", main)
-        self.assertIn("sessionStorage", main)
+        # R3: the shell navigates to the connect-code URL;
+        # the token never reaches it (no sessionStorage
+        # injection, no token parse from stdout).
+        self.assertIn("connect code", main)
+        self.assertNotIn("sessionStorage", main)
+        self.assertNotIn("Local token", main)
         self.assertIn("kill_server", main)
         self.assertTrue(
             (ROOT / "src-tauri" / "build.rs").is_file())

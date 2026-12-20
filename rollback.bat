@@ -4,6 +4,9 @@ rem run from a terminal: rollback.bat
 rem Hands over to rollback.ps1, which finds Python 3.10 or newer
 rem and runs installer.py. No administrator rights needed.
 setlocal
+rem UTF-8 stdio/file IO in Python regardless of the
+rem console code page (cp1252 crash class, audit B9).
+set PYTHONUTF8=1
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0rollback.ps1" %*
 set RC=%ERRORLEVEL%
 if not "%RC%"=="0" (

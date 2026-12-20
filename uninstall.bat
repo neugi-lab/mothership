@@ -6,6 +6,9 @@ rem and runs installer.py, which prints the exact removal
 rem plan. Your data folder is kept unless --purge-data is
 rem given. No administrator rights needed. See INSTALL.md.
 setlocal
+rem UTF-8 stdio/file IO in Python regardless of the
+rem console code page (cp1252 crash class, audit B9).
+set PYTHONUTF8=1
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0uninstall.ps1" %*
 set RC=%ERRORLEVEL%
 if not "%RC%"=="0" (

@@ -188,7 +188,7 @@ def packer_from_run(run_dir):
     packer = ContextPacker()
     board_path = run / "blackboard.json"
     if board_path.is_file():
-        board = json.loads(board_path.read_text())
+        board = json.loads(board_path.read_text(encoding="utf-8"))
         for i, entry in enumerate(board.get("accepted", [])):
             packer.add(f"evidence-{i}", "evidence",
                        f"{entry.get('claim', '')} "
@@ -200,5 +200,5 @@ def packer_from_run(run_dir):
         path = run / name
         if path.is_file():
             packer.add(f"note-{name}", "working_note",
-                       path.read_text(errors="replace"))
+                       path.read_text(errors="replace", encoding="utf-8"))
     return packer

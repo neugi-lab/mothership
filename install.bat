@@ -7,6 +7,9 @@ rem copy, SHA256SUMS package check, rollback checkpoint,
 rem launcher, manifest, doctor). No administrator rights,
 rem no network, Python standard library only. See INSTALL.md.
 setlocal
+rem UTF-8 stdio/file IO in Python regardless of the
+rem console code page (cp1252 crash class, audit B9).
+set PYTHONUTF8=1
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0install.ps1" %*
 set RC=%ERRORLEVEL%
 if not "%RC%"=="0" (

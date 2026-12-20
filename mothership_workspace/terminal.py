@@ -518,7 +518,7 @@ class WorkspaceTerminal:
             proc = subprocess.run(
                 exec_argv, cwd=str(self.workspace.root), env=env,
                 shell=False, capture_output=True, text=True,
-                timeout=TIMEOUT_SECONDS)
+                timeout=TIMEOUT_SECONDS, encoding="utf-8", errors="replace")
             output = (proc.stdout or "") + (proc.stderr or "")
             exit_code, timed_out = proc.returncode, False
         except subprocess.TimeoutExpired as exc:

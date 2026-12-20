@@ -49,15 +49,54 @@ agent external action fails closed; a manual action still
 proceeds and the failure is surfaced to the caller instead
 of being silent.
 
-Honest residual: this is an action gate, not a network
-proxy. Page-initiated egress (subresources, fetch/XHR, form
-posts the page itself makes, redirects after an allowed
-navigation) is not intercepted; the network ring buffer (M3)
-observes it read-only. DNS answers are not pinned here --
-the browser resolves, so a host that rebinds to a private
-address is the browser's resolution, judged only by the
-hostname the agent asked for. Numeric address spellings
-(2130706433) can never match an allow rule.
+Page-initiated egress can be intercepted without a network
+proxy, via the CDP Fetch domain in BrowserController (the
+existing CDP owner; this module stays the only policy
+owner). That interception is opt-in and born OFF
+(page_egress="off" in the egress file). In "deny_list" mode
+every paused page request is judged here: a matching deny
+rule blocks it before it reaches the network, and a
+page-initiated request to a private/link-local/reserved
+literal address or a numeric address spelling (2130706433)
+is blocked unless it is the direct main-frame navigation
+the human/agent already gated. The default (approval/deny)
+is deliberately NOT applied to page subresources: approval
+per subresource is impossible and default-deny would break
+every page, so deny_list enforces explicit deny rules only.
+Manual takeover is never blocked; would-be blocks are
+audited. Measured coverage (real Chromium, 20 Dec 2026):
+Document, subresources, fetch/XHR, form posts, redirect
+hops and dedicated-worker fetches pause on the page target;
+WebSocket handshakes and service-worker fetches do not, and
+WebRTC/UDP, DNS prefetch and popup tabs adopted after load
+are outside it. Fetch.disable and CDP disconnect release
+paused requests (fail-open), so a dead app cannot lock a
+tab, but also cannot claim enforcement while dead.
+
+DNS stage A (resolve-and-block, NOT pinning): in
+deny_list mode a paused hostname request is resolved here
+(reusing check_egress_host's poison rule: one non-global
+answer blocks) before it continues, so a hostname that
+consistently rebinds to a private/metadata address is
+blocked even though the URL spelling is public. Answers
+are cached per host for seconds, not per subresource.
+Honest residual: this is not a pin. Chromium resolves
+again at connect, so a TTL-0 answer that flips between
+this check and connect (or a Chromium DoH answer that
+differs from the system resolver) can still rebind; a
+name that does not resolve here is let through to fail
+(or not) in Chromium rather than blocked on our resolver's
+say-so. Fake-IP TUN answers (198.18.0.0/15 only) are
+treated as synthesized-public and continue: on such a
+network every public name answers that way and the TUN
+routes the connect to the real public address, so
+blocking them would break all browsing in deny_list mode
+while stopping no private connect; a fake-IP answer
+mixed with a genuinely private one still blocks.
+Real pinning needs a local CONNECT proxy (launched mode
+only); that is a documented next-dev design, not shipped
+here. Numeric address spellings can never match an allow
+rule.
 
 M5 skills are declarative step lists over the one existing
 BROWSER_TOOL_SCHEMA. A skill descriptor is pinned by hash;
@@ -78,16 +117,19 @@ step exactly as to a direct agent action; a skill cannot
 bypass any of them.
 """
 import errno
+import ipaddress
 import json
 import os
 import pathlib
 import re
 import secrets
+import socket
 import threading
 import time
 from urllib.parse import urlparse
 
-from mothership_executor.isolation import normalise_egress_host
+from mothership_executor.isolation import (
+    check_egress_host, normalise_egress_host)
 from mothership_mcp.client import PinStore, pin_stamp_payload
 from mothership_mcp.protocol import descriptor_hash
 from mothership_portable_lock import flock_exclusive
@@ -109,6 +151,16 @@ MAX_DESCRIPTION = 500
 RUN_QUOTA = 10    # skill runs per skill per RUN_WINDOW
 RUN_WINDOW = 60
 METHODS = ("GET", "INTERACT")
+PAGE_EGRESS_MODES = ("off", "deny_list")
+# Resolve-and-block cache: long enough to cover a page's
+# subresource burst to one host, short enough that a
+# flipped answer is re-judged within seconds. Unresolved
+# names retry sooner (transient resolver failure must not
+# stick). Bounded: oldest entries evicted past the cap.
+_DNS_CACHE_TTL_S = 15.0
+_DNS_UNRESOLVED_TTL_S = 5.0
+_DNS_CACHE_MAX = 512
+_DNS_RESOLVE_TIMEOUT_S = 2.0
 ACTION_METHOD = {
     "navigate": "GET", "tab_open": "GET", "back": "GET",
     "forward": "GET", "reload": "GET",
@@ -203,12 +255,24 @@ class BrowserPolicy:
     atomic replace under in-process + portable file locks,
     corrupt files fail closed and are never overwritten."""
 
-    def __init__(self, home):
+    def __init__(self, home, resolver=None):
+        # resolver(host) -> iterable of IP strings, for
+        # tests; default is a deadline-bounded getaddrinfo.
+        self._resolver = resolver
+        self._dns_cache = {}
         self.home = pathlib.Path(home).expanduser()
         self.egress_path = self.home / EGRESS_FILE
         self.skills_path = self.home / SKILLS_FILE
         self.pin_path = self.home / PIN_FILE
         self._lock = threading.RLock()
+        # Egress read cache keyed by (mtime_ns, size): page
+        # egress decides per paused request, so re-reading
+        # and re-parsing the file per subresource would tax
+        # every page load. Mutations change mtime/size and
+        # are picked up on the next decide; a same-size,
+        # same-nanosecond external edit is the accepted
+        # residual of any mtime cache.
+        self._egress_cache = None
 
     # -- persistence ------------------------------------------
     def _load(self, path, empty, validate, label):
@@ -343,13 +407,15 @@ class BrowserPolicy:
     @staticmethod
     def _empty_egress():
         return {"version": 1, "default": "approval",
-                "rules": []}
+                "page_egress": "off", "rules": []}
 
     @staticmethod
     def _validate_egress(data):
         if not isinstance(data, dict) \
                 or data.get("default") not in (
                     "approval", "deny") \
+                or data.get("page_egress", "off") not in (
+                    PAGE_EGRESS_MODES) \
                 or not isinstance(data.get("rules"), list) \
                 or not all(
                     isinstance(r, dict)
@@ -367,23 +433,53 @@ class BrowserPolicy:
                 status=500, code="browser.policy_corrupt")
 
     def _egress(self):
-        return self._read(self.egress_path, self._empty_egress,
-                          self._validate_egress,
-                          "browser egress policy")
+        with self._lock:
+            try:
+                stat = self.egress_path.stat()
+                key = (stat.st_mtime_ns, stat.st_size)
+            except OSError:
+                key = None
+            if key is not None and self._egress_cache \
+                    and self._egress_cache[0] == key:
+                return self._egress_cache[1]
+            data = self._load(self.egress_path,
+                              self._empty_egress,
+                              self._validate_egress,
+                              "browser egress policy")
+            data.setdefault("page_egress", "off")
+            if key is not None:
+                self._egress_cache = (key, data)
+            return data
+
+    def page_egress_mode(self):
+        return self._egress().get("page_egress", "off")
 
     def egress_view(self):
         data = self._egress()
         return {
             "default": data["default"],
+            "page_egress": data.get("page_egress", "off"),
+            "page_egress_modes": list(PAGE_EGRESS_MODES),
             "rules": [dict(r) for r in data["rules"]],
             "methods": list(METHODS),
             "note": "allow skips the approval card for that "
                     "host/method, deny refuses even with a "
                     "card, default approval asks the human "
                     "(pre-M4 behaviour). Human takeover is "
-                    "recorded, never blocked. Page-initiated "
-                    "subresource egress is observed in the "
-                    "network buffer, not intercepted.",
+                    "recorded, never blocked. Page egress "
+                    "interception is opt-in (born off): in "
+                    "deny_list mode deny rules and the "
+                    "private-literal guard also block "
+                    "page-initiated requests (subresources, "
+                    "fetch/XHR, form posts, redirect hops, "
+                    "worker fetches) before they reach the "
+                    "network, and a hostname resolving to a "
+                    "private/metadata address is blocked "
+                    "(resolve-and-block, not DNS pinning: "
+                    "Chromium re-resolves at connect). The "
+                    "default is not applied to subresources. "
+                    "WebSocket, service-worker and WebRTC "
+                    "egress are not intercepted.",
             "audit_tail": self.audit_tail(20),
         }
 
@@ -477,6 +573,247 @@ class BrowserPolicy:
             self._validate_egress, "browser egress policy", fn)
         self.audit("egress_default_changed", detail=default)
         return result
+
+    def set_page_egress_mode(self, body):
+        """Opt-in page-egress interception mode. Born OFF;
+        "deny_list" is the only enforcing mode (see module
+        docstring for why the default is not applied to
+        page subresources)."""
+        if not isinstance(body, dict) \
+                or set(body) != {"mode"}:
+            raise BrowserPolicyError(
+                "page egress mode needs exactly {mode}")
+        mode = body["mode"]
+        if mode not in PAGE_EGRESS_MODES:
+            raise BrowserPolicyError(
+                "mode must be 'off' or 'deny_list'")
+
+        def fn(data):
+            data["page_egress"] = mode
+            return {"page_egress": mode}
+        result = self._mutate(
+            self.egress_path, self._empty_egress,
+            self._validate_egress, "browser egress policy", fn)
+        with self._lock:
+            self._egress_cache = None
+        self.audit("page_egress_mode_changed", detail=mode)
+        return result
+
+    @staticmethod
+    def _is_ip_literal(host):
+        try:
+            ipaddress.ip_address(host)
+            return True
+        except ValueError:
+            return False
+
+    @staticmethod
+    def _private_literal(host):
+        """True for a literal IP that is not a public
+        unicast address (private, link-local incl. cloud
+        metadata, reserved, multicast, unspecified).
+        Loopback never reaches here (not external)."""
+        try:
+            address = ipaddress.ip_address(host)
+        except ValueError:
+            return False
+        return not address.is_global
+
+    def _resolve_answers(self, host):
+        """DNS answers for host, deadline-bounded.
+
+        getaddrinfo has no timeout parameter and a hung
+        resolver must not pin a Fetch worker (paused page
+        requests queue behind it), so the default lookup
+        runs on a daemon thread joined for
+        _DNS_RESOLVE_TIMEOUT_S; a timeout is "unresolved",
+        never a silent public verdict."""
+        if self._resolver is not None:
+            return list(self._resolver(host))
+        answers = []
+        failures = []
+
+        def lookup():
+            try:
+                answers.extend(
+                    info[4][0] for info in socket.getaddrinfo(
+                        host, 443, type=socket.SOCK_STREAM))
+            except OSError as exc:
+                failures.append(exc)
+
+        worker = threading.Thread(target=lookup, daemon=True)
+        worker.start()
+        worker.join(_DNS_RESOLVE_TIMEOUT_S)
+        if worker.is_alive():
+            raise TimeoutError(
+                f"DNS lookup for {host} exceeded "
+                f"{_DNS_RESOLVE_TIMEOUT_S}s")
+        if failures:
+            raise failures[0]
+        return answers
+
+    def _dns_verdict(self, host):
+        """'public' | 'private' | 'unresolved' for a
+        hostname, cached per host (stage A resolve-and-
+        block; see module docstring for why this is not a
+        pin). The poison rule is check_egress_host's: any
+        non-global answer (private, loopback, link-local/
+        metadata, reserved, mapped/teredo-embedded) makes
+        the whole name private. Fake-IP-only answers are
+        synthesized-public (see module docstring); mixed
+        with a private answer they still block."""
+        now = time.monotonic()
+        with self._lock:
+            cached = self._dns_cache.get(host)
+            if cached and cached[0] > now:
+                return cached[1]
+        answers = []
+
+        def resolver(_host):
+            answers.extend(self._resolve_answers(host))
+            return answers
+
+        allowed, reason = check_egress_host(
+            host, [host], resolver=resolver,
+            allow_fake_ip=True)
+        if allowed:
+            verdict = "public"
+        elif "does not resolve" in reason:
+            # NXDOMAIN/timeout/empty: our resolver failing
+            # is not proof the name is private, and
+            # Chromium (possibly DoH) judges it again.
+            # Blocking here would break every name our
+            # resolver cannot see; a rebinding name, by
+            # contrast, resolves -- to the private answer
+            # that blocks below.
+            verdict = "unresolved"
+        else:
+            verdict = "private"
+        ttl = (_DNS_UNRESOLVED_TTL_S
+               if verdict == "unresolved"
+               else _DNS_CACHE_TTL_S)
+        with self._lock:
+            if len(self._dns_cache) >= _DNS_CACHE_MAX:
+                for stale in sorted(
+                        self._dns_cache,
+                        key=lambda h: self._dns_cache[h][0]
+                        )[:len(self._dns_cache)
+                           - _DNS_CACHE_MAX + 1]:
+                    del self._dns_cache[stale]
+            self._dns_cache[host] = (now + ttl, verdict)
+        return verdict
+
+    def page_egress_decide(self, url, http_method,
+                           resource_type=None,
+                           redirected=False, source="agent"):
+        """Decision for one paused page-initiated request.
+
+        Returns {external, host, method, decision, rule_id,
+        reason, would_be}; decision is "continue", "block"
+        or "not_external". Only called when interception is
+        enabled, but mode "off" still answers continue so a
+        stale enable can never block by accident. Corrupt
+        policy raises; the controller fails the request
+        closed for the agent and lets manual through.
+        """
+        method = "GET" if (http_method or "GET").upper() \
+            in ("GET", "HEAD") else "INTERACT"
+        if not is_external_url(url or ""):
+            return {"external": False, "host": None,
+                    "method": method,
+                    "decision": "not_external",
+                    "rule_id": None, "reason": "not_external",
+                    "would_be": None}
+        data = self._egress()
+        host = action_host(url)
+        if host is None:
+            # action_host normalisation rejects ':' so an
+            # IPv6 literal host arrives as None; judge the
+            # literal itself instead of failing every IPv6
+            # page request closed as unparseable.
+            try:
+                raw = urlparse(url or "").hostname or ""
+                host = ipaddress.ip_address(raw).compressed
+            except ValueError:
+                host = None
+        # The direct main-frame navigation was already gated
+        # by approval/takeover at the action layer; blocking
+        # it here for a private/numeric literal would break
+        # an approved navigation. A redirect hop into the
+        # same literal was gated by nobody, so it blocks.
+        direct_navigation = (
+            resource_type == "Document" and not redirected)
+        decision, rule_id, reason = "continue", None, \
+            "no_deny_rule"
+        if data.get("page_egress", "off") != "deny_list":
+            reason = "page_egress_off"
+        elif host is None:
+            decision, reason = "block", "unparseable_host"
+        else:
+            for rule in data["rules"]:
+                if rule["effect"] == "deny" \
+                        and method in rule["methods"] \
+                        and host_matches(rule["host"], host):
+                    decision, rule_id, reason = \
+                        "block", rule["id"], "deny_rule"
+                    break
+            if decision == "continue" \
+                    and not direct_navigation:
+                if self._private_literal(host):
+                    decision, reason = \
+                        "block", "private_literal"
+                elif _numeric_spelling(host) and not \
+                        self._is_ip_literal(host):
+                    # Exotic spellings only (2130706433,
+                    # 0x7f000001, 127.1): a plain dotted
+                    # quad / IPv6 literal was judged above
+                    # and a public one may continue.
+                    decision, reason = \
+                        "block", "numeric_host"
+                elif not self._is_ip_literal(host) and \
+                        self._dns_verdict(host) == "private":
+                    # Stage A resolve-and-block: a public
+                    # spelling that resolves to a private/
+                    # metadata address (naive rebinding)
+                    # blocks before connect. Not a pin:
+                    # Chromium re-resolves at connect.
+                    decision, reason = \
+                        "block", "dns_private"
+        if source == "manual":
+            # Takeover is never blocked; record would-be.
+            return {"external": True, "host": host,
+                    "method": method, "decision": "continue",
+                    "rule_id": rule_id, "reason": reason,
+                    "would_be": decision}
+        return {"external": True, "host": host,
+                "method": method, "decision": decision,
+                "rule_id": rule_id, "reason": reason,
+                "would_be": None}
+
+    def audit_page_decision(self, decision, http_method,
+                            resource_type, source,
+                            tab_id=None):
+        """Audit blocks and manual would-be blocks only:
+        auditing every continued subresource would flood the
+        bounded log and fsync per image. Counters for
+        continues live in the controller status."""
+        blocked = decision.get("decision") == "block"
+        would_block = decision.get("would_be") == "block"
+        if not decision.get("external") \
+                or not (blocked or would_block):
+            return
+        self.audit(
+            "page_egress_decision",
+            action=(resource_type or "request")[:32],
+            method=decision.get("method"),
+            host=decision.get("host") or "unparseable",
+            decision=decision.get("decision"),
+            rule_id=decision.get("rule_id"), source=source,
+            tab_id=tab_id,
+            detail=(f"{decision.get('reason')}"
+                    f":{(http_method or '')[:16]}"
+                    + (":would_be_block"
+                       if would_block else "")))
 
     def egress_decide(self, url, action, source="agent"):
         """Decision dict for one action on url. Pure read of

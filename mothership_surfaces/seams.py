@@ -42,7 +42,7 @@ MAX_JOBS = 500
 def _seam_lock(path):
     lock_path = pathlib.Path(str(path) + ".seam.lock")
     lock_path.parent.mkdir(parents=True, exist_ok=True)
-    with open(lock_path, "a+") as lock:
+    with open(lock_path, "a+", encoding="utf-8") as lock:
         flock_exclusive(lock)
         yield
 

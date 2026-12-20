@@ -4,7 +4,8 @@ app.html died because its inline script outgrew the CSP hash.
 The app logic now lives in mothership-app.js under script-src
 'self'; every remaining inline script in ui/*.html must match
 its page CSP hash exactly. First run must connect automatically
-via URL-fragment token handoff, never manual paste.
+via URL-fragment single-use connect code exchanged
+for the token over loopback, never manual paste.
 """
 import base64
 import hashlib
@@ -54,7 +55,8 @@ class CspTest(unittest.TestCase):
 class FirstRunTest(unittest.TestCase):
     def test_fragment_handoff_and_scrub(self):
         js = (UI / "mothership-app.js").read_text(encoding="utf-8")
-        self.assertIn("fragmentToken", js)
+        self.assertIn("fragmentHandoff", js)
+        self.assertIn("/api/connect/exchange", js)
         self.assertIn("location.hash", js)
         self.assertIn("history.replaceState", js)
         self.assertIn('sessionStorage.setItem("neugi-token"', js)
@@ -66,15 +68,18 @@ class FirstRunTest(unittest.TestCase):
     def test_launcher_opens_fragment_url(self):
         desktop = (ROOT / "mothership_desktop.py").read_text(
             encoding="utf-8")
-        self.assertIn('open_url = f"{url}#token={app.token}"',
-                      desktop)
+        self.assertIn(
+            'open_url = f"{url}#connect={app.mint_connect_code()}"',
+            desktop)
+        self.assertNotIn("#token=", desktop)
         self.assertIn("window_command(browser, open_url, profile)",
                       desktop)
         self.assertIn("webbrowser.open(open_url)", desktop)
         server = (ROOT / "mothership_app" / "app_server.py"
                   ).read_text(encoding="utf-8")
-        self.assertIn("/app.html#token={app.token}", server)
-        self.assertIn("/editor.html#token={app.token}", server)
+        self.assertIn("/app.html", server)
+        self.assertIn("#connect={app.mint_connect_code()}", server)
+        self.assertNotIn("#token=", server)
 
     def test_manual_paste_is_fallback_only(self):
         html = (UI / "app.html").read_text(encoding="utf-8")

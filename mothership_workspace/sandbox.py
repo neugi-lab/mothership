@@ -132,7 +132,8 @@ def wrap_code_argv(argv, workspace_root, env, extra_ro_binds=()):
                 "on this host; refusing to run code same-uid "
                 "(fail closed)", status=503)
         return list(argv), POLICY_ONLY, None
-    from mothership_executor.isolation import build_bwrap_argv
+    from mothership_executor.isolation import (
+        backend_label, build_bwrap_argv)
     argv = list(argv)
     # An interpreter outside /usr (e.g. a home venv) does not
     # exist inside the namespace; use the system python3
@@ -155,7 +156,7 @@ def wrap_code_argv(argv, workspace_root, env, extra_ro_binds=()):
         if mode == "bwrap":
             raise
         return list(argv), POLICY_ONLY, None
-    return wrapped, "bwrap", scratch
+    return wrapped, backend_label("bwrap"), scratch
 
 
 def cleanup(scratch):

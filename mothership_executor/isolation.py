@@ -121,26 +121,118 @@ def _base_argv(bwrap):
     return argv
 
 
+# Fork-bomb fence for sandboxed code. It must be applied
+# INSIDE the namespace (prlimit wrapping the command), never
+# via preexec_fn before bwrap clones: RLIMIT_NPROC counts
+# processes per real uid, so a host uid with more than the
+# limit in threads (any normal desktop: a browser alone
+# passes 256) made the namespace clone itself fail EAGAIN
+# and every code run died (audit lane C, measured). Inside,
+# uid is nobody with almost no processes, so 256 is the
+# meaningful bound it was always meant to be.
+BWRAP_NPROC_LIMIT = 256
+
+
+def _prlimit_path():
+    """prlimit visible inside the namespace, or None.
+
+    Only /usr is bound read-only, so a prlimit outside /usr
+    would not exist inside; /usr/bin/prlimit (util-linux) is
+    the honest candidate. Absence is not fatal to isolation
+    (namespaces still hold) but the NPROC fence is then not
+    enforced inside, and backend_label says so."""
+    candidate = Path("/usr/bin/prlimit")
+    return str(candidate) if candidate.is_file() and \
+        os.access(candidate, os.X_OK) else None
+
+
+def bwrap_nproc_enforced():
+    return _prlimit_path() is not None
+
+
+def _argv0_prefix(argv):
+    """Install prefix an absolute argv[0] would widen to, or
+    None when no widening is needed (relative name, /usr)."""
+    if not argv:
+        return None
+    exe = Path(str(argv[0]))
+    if not exe.is_absolute() or exe.parts[1:2] == ("usr",):
+        return None
+    return exe.parent.parent \
+        if exe.parent.name == "bin" else exe.parent
+
+
+def argv0_prefix_refused(argv, extra_ro_binds=()):
+    """Prefix that must not be auto-bound/read-granted, or
+    None. ``~/bin/python`` widens to the operator's whole
+    home (every credential in it readable by sandboxed
+    code); an ancestor of home, ``/``, ``/home`` and
+    ``/Users`` widen further. An explicit operator
+    extra_ro_bind of exactly that prefix is consent and
+    clears the refusal. A venv under home
+    (``~/proj/.venv/bin/python`` -> ``~/proj/.venv``) is a
+    descendant, not home itself, and stays allowed."""
+    prefix = _argv0_prefix(argv)
+    if prefix is None:
+        return None
+    try:
+        resolved = prefix.resolve()
+    except OSError:
+        resolved = prefix
+    if any(str(Path(bind).resolve()) == str(resolved)
+           for bind in extra_ro_binds):
+        return None
+    home = Path.home().resolve()
+    if resolved in (Path("/"), Path("/home"), Path("/Users"),
+                    Path("/root")) \
+            or resolved == home or resolved in home.parents:
+        return resolved
+    # Another account's home (/home/<user>, /Users/<user>)
+    # is a home too, whoever the operator is.
+    if len(resolved.parts) == 3 and \
+            resolved.parts[1] in ("home", "Users"):
+        return resolved
+    return None
+
+
+def _refuse_prefix(argv, extra_ro_binds):
+    refused = argv0_prefix_refused(argv, extra_ro_binds)
+    if refused is not None:
+        raise ValueError(
+            f"interpreter prefix {refused} is the operator "
+            "home or an ancestor of it; auto-binding it "
+            "would expose the whole home to sandboxed code. "
+            "Use a system/venv interpreter, or bind the "
+            "prefix explicitly via isolation_ro_binds / "
+            "extra_ro_binds if that exposure is intended")
+    return refused
+
+
 def bwrap_available():
     """Probe once: does bubblewrap + userns actually work here?
 
     A present binary is not proof (user namespaces may be
     disabled, proc mounting restricted, seccomp in the way), so
     the probe runs a real minimal sandbox and checks the uid
-    inside is nobody.
+    inside is nobody. The probe goes through build_bwrap_argv
+    itself -- the exact shape a real run takes, prlimit
+    wrapper included -- so a probe pass cannot diverge from
+    run behaviour again (the preexec-NPROC bug was exactly
+    that divergence: probe green, every run EAGAIN).
     """
     global _PROBE_CACHE
     if _PROBE_CACHE is not None:
         return _PROBE_CACHE
-    bwrap = shutil.which("bwrap")
     ok = False
-    if bwrap and os.path.isdir("/usr"):
+    if shutil.which("bwrap") and os.path.isdir("/usr"):
         try:
-            proc = subprocess.run(
-                _base_argv(bwrap) + [
-                    "--setenv", "PATH", "/usr/bin:/bin",
-                    "/usr/bin/id", "-u"],
-                capture_output=True, text=True, timeout=10)
+            with tempfile.TemporaryDirectory() as td:
+                proc = subprocess.run(
+                    build_bwrap_argv(
+                        ["/usr/bin/id", "-u"], td, td, td,
+                        {"PATH": "/usr/bin:/bin"}),
+                    capture_output=True, text=True, timeout=10,
+                    encoding="utf-8", errors="replace")
             ok = proc.returncode == 0 \
                 and proc.stdout.strip() == "65534"
         except Exception:
@@ -162,6 +254,7 @@ def build_bwrap_argv(argv, repo, home, tmp, env, extra_ro_binds=()):
     bwrap = shutil.which("bwrap")
     if not bwrap:
         raise RuntimeError("bubblewrap (bwrap) not found on PATH")
+    _refuse_prefix(argv, extra_ro_binds)
     wrapped = _base_argv(bwrap)
     # An absolute argv[0] outside the binds (a CI/toolcache
     # or venv interpreter under /opt or a home prefix) does
@@ -169,14 +262,12 @@ def build_bwrap_argv(argv, repo, home, tmp, env, extra_ro_binds=()):
     # exec. Bind its install prefix read-only: the parent
     # of a bin/ directory (so lib/ comes along), else the
     # executable's own directory. /usr is already bound.
-    if argv:
-        exe = Path(str(argv[0]))
-        if exe.is_absolute() and exe.parts[1:2] != ("usr",):
-            prefix = exe.parent.parent \
-                if exe.parent.name == "bin" else exe.parent
-            if prefix != Path("/") and prefix.is_dir():
-                wrapped += ["--ro-bind", str(prefix),
-                            str(prefix)]
+    # A prefix that is/contains the operator home is
+    # refused above, never auto-bound.
+    prefix = _argv0_prefix(argv)
+    if prefix is not None and prefix != Path("/") \
+            and prefix.is_dir():
+        wrapped += ["--ro-bind", str(prefix), str(prefix)]
     for bind in extra_ro_binds:
         wrapped += ["--ro-bind", str(bind), str(bind)]
     for directory in (repo, home, tmp):
@@ -185,6 +276,13 @@ def build_bwrap_argv(argv, repo, home, tmp, env, extra_ro_binds=()):
     for key in sorted(env):
         wrapped += ["--setenv", key, str(env[key])]
     wrapped += ["--chdir", str(Path(repo).resolve()), "--"]
+    # RLIMIT_NPROC inside the namespace, after the clone
+    # and uid switch (see BWRAP_NPROC_LIMIT). Callers must
+    # NOT also set it in preexec_fn before bwrap.
+    prlimit = _prlimit_path()
+    if prlimit is not None:
+        wrapped += [prlimit,
+                    f"--nproc={BWRAP_NPROC_LIMIT}", "--"]
     wrapped += list(argv)
     return wrapped
 
@@ -235,6 +333,10 @@ def select_backend(mode, platform=None, probes=None):
 
 def backend_label(backend):
     """Honest result label for a backend (never overclaims)."""
+    if backend == "bwrap" and not bwrap_nproc_enforced():
+        return ("bwrap (RLIMIT_NPROC not enforced inside: "
+                "/usr/bin/prlimit missing, fork-bomb "
+                "residual)")
     return {
         "bwrap": "bwrap",
         "sandbox-exec": "sandbox-exec (deny-default profile, "
@@ -273,7 +375,10 @@ def build_sandbox_profile(argv, repo, home, tmp,
     ro = list(_SANDBOX_EXEC_RO) + list(extra_ro_binds)
     # An absolute argv[0] outside the RO roots (homebrew/venv
     # interpreter) cannot exec unless its prefix is readable;
-    # same opt-in widening as the bwrap prefix bind.
+    # same widening as the bwrap prefix bind, including the
+    # refusal when the prefix is/contains the operator home
+    # (~/bin/python would grant file-read* on all of home).
+    _refuse_prefix(argv, extra_ro_binds)
     if argv:
         exe = Path(str(argv[0]))
         if exe.is_absolute() and not any(

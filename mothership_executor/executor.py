@@ -83,9 +83,11 @@ except ImportError:  # Windows: no rlimits, no preexec_fn
 from mothership_portable_lock import ConfinedDir
 
 from .isolation import (
+    BWRAP_NPROC_LIMIT,
     ISOLATION_MODES,
     WindowsJobObject,
     backend_label,
+    _prlimit_path,
     build_bwrap_argv,
     build_sandbox_exec_argv,
     select_backend,
@@ -374,7 +376,8 @@ class GitSandbox:
             ["git", "-c", "core.hooksPath=/dev/null",
              "-c", "protocol.ext.allow=never", *args],
             cwd=self.repo, env=self._env(),
-                           capture_output=True, text=True, timeout=60)
+                           capture_output=True, text=True, timeout=60,
+                               encoding="utf-8", errors="replace")
         if check and p.returncode != 0:
             raise SandboxError(f"git {' '.join(args)} failed: {p.stderr.strip()}")
         return p
@@ -386,13 +389,15 @@ class GitSandbox:
                 raise SandboxError(f"source is not a git repo: {src}")
             p = subprocess.run(
                 ["git", "clone", "--no-hardlinks", "--quiet", str(src), str(self.repo)],
-                env=self._env(), capture_output=True, text=True, timeout=120)
+                env=self._env(), capture_output=True, text=True, timeout=120,
+                    encoding="utf-8", errors="replace")
             if p.returncode != 0:
                 raise SandboxError(f"clone failed: {p.stderr.strip()}")
         else:
             self.repo.mkdir(parents=True, exist_ok=True)
             self._git("init", "--quiet", "-b", "main")
-            (self.repo / "README.md").write_text("# MotherShip sandbox\n")
+            (self.repo / "README.md").write_text("# MotherShip sandbox\n",
+                encoding="utf-8")
             self._git("add", "-A")
             self._git("commit", "--quiet", "-m", "sandbox init")
         branch = f"mothership/{self.task_id}"
@@ -745,7 +750,7 @@ class GitSandbox:
                 cmd = build_bwrap_argv(
                     argv, self.repo, self.home, self.tmp, run_env,
                     extra_ro_binds=self.policy.isolation_ro_binds)
-            except RuntimeError as e:
+            except (RuntimeError, ValueError) as e:
                 return ExecResult(
                     ok=False, argv=argv,
                     rejected=f"isolation unavailable: {e}",
@@ -801,13 +806,34 @@ class GitSandbox:
         elif not is_code:
             isolation = "not-applicable (non-code, confined)"
         elif self._netns:
-            cmd = ["unshare", "--map-root-user", "--net", "--", *argv]
-            isolation = "netns-only (same-uid residual)"
+            # Same clone-order rule as bwrap: NPROC goes
+            # inside the namespace via prlimit, never in
+            # preexec before unshare clones.
+            prlimit = _prlimit_path()
+            inner = ([prlimit,
+                      f"--nproc={BWRAP_NPROC_LIMIT}", "--"]
+                     if prlimit else []) + list(argv)
+            cmd = ["unshare", "--map-root-user", "--net",
+                   "--", *inner]
+            isolation = "netns-only (same-uid residual)" \
+                if prlimit else \
+                "netns-only (same-uid residual; " \
+                "RLIMIT_NPROC not enforced: prlimit missing)"
         else:
             isolation = "policy-only (same-uid residual)"
         out_path = self.tmp / "stdout.bin"
         err_path = self.tmp / "stderr.bin"
         policy = self.policy
+
+        # NPROC in preexec would run before bwrap/unshare
+        # clones its namespace; RLIMIT_NPROC counts per real
+        # uid, so a busy host uid (>256 threads) made the
+        # clone fail EAGAIN and every isolated run died.
+        # Those backends apply it inside via prlimit
+        # (build_bwrap_argv / netns wrap above).
+        nproc_inside = backend == "bwrap" or (
+            backend is None and is_code and self._netns
+            and self.policy.isolation in ("auto", "none"))
 
         def limits():
             if resource is None:
@@ -815,10 +841,13 @@ class GitSandbox:
             resource.setrlimit(resource.RLIMIT_CPU, (policy.cpu_seconds, policy.cpu_seconds + 5))
             resource.setrlimit(resource.RLIMIT_FSIZE, (policy.max_file_bytes, policy.max_file_bytes))
             resource.setrlimit(resource.RLIMIT_NOFILE, (policy.max_open_files, policy.max_open_files))
-            try:
-                resource.setrlimit(resource.RLIMIT_NPROC, (256, 256))
-            except (ValueError, OSError):
-                pass
+            if not nproc_inside:
+                try:
+                    resource.setrlimit(
+                        resource.RLIMIT_NPROC,
+                        (BWRAP_NPROC_LIMIT, BWRAP_NPROC_LIMIT))
+                except (ValueError, OSError):
+                    pass
 
         timed_out = False
         job = None

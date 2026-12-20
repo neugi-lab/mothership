@@ -73,7 +73,17 @@ if (-not (Test-Path $Installer)) {
 # and exit code; PowerShell must not turn its stderr into
 # a terminating error before the code is read.
 $ErrorActionPreference = "Continue"
-& $Python $Installer uninstall @args
+# UTF-8 stdio/file IO in Python regardless of the
+# console code page (cp1252 crash class, audit B9).
+# Saved/restored: dot-sourced runs must not leak env
+# into the caller's host.
+$SavedPythonUtf8 = $env:PYTHONUTF8
+$env:PYTHONUTF8 = "1"
+try { & $Python $Installer uninstall @args } finally {
+    if ($null -eq $SavedPythonUtf8) {
+        Remove-Item Env:PYTHONUTF8 -ErrorAction SilentlyContinue
+    } else { $env:PYTHONUTF8 = $SavedPythonUtf8 }
+}
 $Code = $LASTEXITCODE
 if ($OwnProcess) { exit $Code }
 if ($Code -ne 0) {

@@ -148,7 +148,7 @@ class MemoryStore:
                     f"citation source file not found: {source_ref}")
             if path.stat().st_size > 2_000_000:
                 raise MemoryGateError("citation source exceeds 2 MB cap")
-            source_text = path.read_text(errors="replace")
+            source_text = path.read_text(errors="replace", encoding="utf-8")
         if source_text is None:
             raise MemoryGateError(
                 "unverifiable citation: pass source_text or "

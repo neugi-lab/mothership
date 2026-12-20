@@ -199,23 +199,30 @@ Working with the card:
 2. **Test.** Test connects once and runs `tools/list` only.
    You get the tool names the server offers, or a plain error
    (command not found, connection refused, bad response).
-   Test never runs a tool: the UI does not send `tools/call`,
-   here or anywhere else.
+   Test never runs a tool.
 3. **Toggle.** Switch a server off to keep its configuration
-   without connecting to it. Switch it back on to make it
-   eligible for the future agent tools/call lane.
+   without connecting to it. Switch it back on to pin the
+   reviewed descriptors and make its scoped tools callable.
 4. **Remove.** Deletes the entry from the card. Removing a
    custom server does not uninstall the program or stop a
    remote server; it only forgets the connection here. The
    built-in evidence server can be toggled but not removed.
 
-Agent execution of MCP tools is not wired yet. Today the card
-adds, tests (tools/list only), toggles, scopes, and removes
-servers, and the hash-bound approval gate a future tools/call
-lane must pass already exists in code; no agent path issues
-tools/call yet, so an enabled server's tools are listed and
-pinned, not run. That residual is stated here rather than
-promised away.
+Agent execution of MCP tools is wired behind approval. In
+chat, the model sees only enabled, scoped-on,
+descriptor-pinned tools and proposes one call at a time;
+MotherShip mints a single-use approval card bound to the
+tool name, the argument hash, and the pinned descriptor
+hash. Approving runs that exact `tools/call` once through
+the registry gate (enabled, scope, pin re-checked against a
+fresh listing, per-server quota) and records the receipt
+in Proof; rejecting, expiry, or a descriptor change runs
+nothing. The same card can be minted directly with
+`POST /api/mcp/servers/{id}/call` `{tool, arguments}` on
+the token-authenticated loopback API; that route only
+mints the card, it never calls the tool itself. Tool
+results are untrusted data, labelled as such, and stored
+arguments are scrubbed from the card once it resolves.
 
 Warning, stdio commands: a stdio entry is a program that runs
 on your machine with your permissions the moment it connects
@@ -248,8 +255,13 @@ start, local streaming voice-activity detection ends the turn
 when you stop speaking (tap again to stop sooner), then
 SWARAI ASR Nano transcribes through the redaction gate into
 the composer for you to send, and replies are spoken by
-SWARAI Nano TTS in the synthetic voice you pick in Settings,
-with a browser fallback otherwise. It is not always-listening
+the browser/OS speech fallback. That fallback is the public
+path today: the local SWARAI Nano TTS voice pack is not
+distributed with MotherShip and there is no download
+command for it, so the synthetic voice you pick in Settings
+only takes effect on a machine where that pack was
+installed locally by hand; everywhere else the browser/OS
+voice speaks. It is not always-listening
 full duplex. SWARAI ASR Nano is
 NeuGI packaging of Whisper tiny weights by OpenAI (MIT),
 ggml conversion via whisper.cpp (MIT); NeuGI did not train

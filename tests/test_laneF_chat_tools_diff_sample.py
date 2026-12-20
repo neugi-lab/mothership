@@ -625,7 +625,9 @@ class DisconnectSampleTest(unittest.TestCase):
             self.skipTest("node not available")
         still = re.findall(r"data-still-demo>([^<]+)<",
                            APP_HTML)
-        self.assertGreaterEqual(len(still), 8)
+        # Lane F2 removed the custom-connector demo
+        # badge together with its button: 8 -> 7.
+        self.assertGreaterEqual(len(still), 7)
         spec = {
             "stillDemo": still,
             "setConnectedLabels": slice_fn(

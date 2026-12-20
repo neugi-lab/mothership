@@ -95,7 +95,8 @@ class TerminalSession:
         try:
             proc = subprocess.run(argv, cwd=str(self.cwd), env=env,
                                   shell=False, capture_output=True,
-                                  text=True, timeout=self.timeout)
+                                  text=True, timeout=self.timeout,
+                                      encoding="utf-8", errors="replace")
             output = (proc.stdout or "") + (proc.stderr or "")
             entry = {"label": label, "argv": argv,
                      "exit_code": proc.returncode, "timed_out": False}

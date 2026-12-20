@@ -79,6 +79,23 @@ body.app-shell details{margin-top:8px}
   body.app-shell.sidebar-collapsed nav.thumb .nav-text,
   body.app-shell.sidebar-collapsed .nav-label,
   body.app-shell.sidebar-collapsed .nav-proof{display:none}
+  /* Collapsed desktop keeps the Proof rail button (and its
+     pending-approval badge): at >=900px styles.css hides
+     #nav-more because the expanded sidebar shows the Proof
+     cluster inline, but collapsed hides that cluster too,
+     which left no Proof entry and no visible badge at all.
+     The button toggles the same proof-open sheet the
+     <=899px layout uses, anchored beside the rail. */
+  body.app-shell.sidebar-collapsed #nav-more{display:flex}
+  body.app-shell.sidebar-collapsed nav.thumb.proof-open
+    .nav-proof{display:block;position:fixed;left:64px;
+    bottom:16px;min-width:220px;background:var(--surface);
+    border:1px solid var(--line2,var(--border));
+    border-radius:14px;padding:14px 16px 18px;z-index:11;
+    box-shadow:var(--shadow)}
+  body.app-shell.sidebar-collapsed nav.thumb.proof-open
+    .nav-label{display:block;color:var(--muted);
+    font-size:.8rem;margin:0 0 8px}
 }
 .sidebar-toggle svg{transition:transform 230ms var(--shell-ease)}
 body.app-shell.sidebar-collapsed .sidebar-toggle svg{
@@ -364,6 +381,24 @@ html[data-logo-motion="off"] body header
 html[data-logo-motion="off"] body header
   .header-logo-static.header-wordmark{
   display:block!important}
+/* Forced colours beat explicit logo motion "on" (20 Dec
+   2026 lane B probe): the tri-state rules above outranked
+   the forced-colors block, so a Windows High Contrast user
+   who had opted into motion got the screen-blended WebM
+   on a forced white background and the mandatory logo
+   vanished entirely. Motion consent is not contrast
+   consent: the monogram static wins in forced colours,
+   whatever the motion setting says. Same specificity as
+   the "on" rules, later in the one owner file. */
+@media(forced-colors:active){
+  html[data-logo-motion] body header
+    video.header-logo.header-logo-video{
+    display:none!important}
+  html[data-logo-motion] body header
+    img.header-logo.header-logo-static,
+  html[data-logo-motion] body header
+    .header-logo-static.header-wordmark{
+    display:block!important}}
 
 @media(prefers-reduced-motion:reduce){
   .about-popover{transition:none}}
@@ -737,6 +772,28 @@ body.app-shell .mcp-form :disabled{opacity:.45;cursor:not-allowed}
   body.app-shell .mcp-form #mcp-add{grid-column:2}
   body.app-shell .mcp-actions .icon-btn{width:42px;height:42px;
     min-height:42px}}
+body.app-shell .bp-form{display:flex;gap:7px;margin-top:12px;
+  flex-wrap:wrap;align-items:center}
+body.app-shell .bp-form input[type="text"],
+body.app-shell .bp-form select,body.app-shell .bp-form textarea{
+  min-width:0;min-height:var(--ctl-h);padding:7px 10px;
+  border-radius:9px;border:1px solid var(--border);
+  background:var(--surface2);color:var(--text);font-size:.92rem}
+body.app-shell .bp-form #egress-host{flex:1 1 160px}
+body.app-shell .bp-form select{cursor:pointer}
+body.app-shell .bp-form .icon-btn{width:var(--ctl-h);
+  height:var(--ctl-h);min-height:var(--ctl-h);border-radius:9px}
+body.app-shell .bp-form :disabled{opacity:.45;cursor:not-allowed}
+body.app-shell .bp-check{display:inline-flex;gap:5px;
+  align-items:center;font-size:.88rem;color:var(--muted)}
+body.app-shell .bp-skill-form{display:grid;
+  grid-template-columns:minmax(0,1fr) auto}
+body.app-shell .bp-skill-form #skill-description,
+body.app-shell .bp-skill-form #skill-hosts,
+body.app-shell .bp-skill-form #skill-steps{grid-column:1/-1}
+body.app-shell .bp-skill-form textarea{
+  font-family:ui-monospace,monospace;font-size:.84rem;
+  resize:vertical}
 body.app-shell .nav-label .proof-badge{position:static;
   margin-left:7px;vertical-align:2px}
 
@@ -764,3 +821,30 @@ body.app-shell .setting>div:first-child{flex:1 1 240px;min-width:0}
 body.app-shell .setting select,
 body.app-shell .setting input[type="text"]{
   flex:0 1 220px;max-width:220px;width:100%}
+
+/* Lane F2 (audit sisa 20 Dec 2026): sample cards, footer
+   landmark, skip-link alias, coarse-pointer touch targets.
+   Density stays 90% (rem base untouched); only coarse
+   pointers get 44px primary targets. */
+body.ms-connected .demo-surface-card{display:none}
+.app-footer{max-width:1280px;margin:0 auto;padding:10px 16px
+  18px;color:var(--muted);font-size:.82rem}
+.skip-link{position:absolute;left:-9999px;top:0;z-index:99;
+  background:var(--accent);color:var(--on-accent,var(--accent-ink));
+  font-weight:700;padding:12px 18px;border-radius:0 0 12px 0}
+.skip-link:focus{left:0}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;
+  clip:rect(0 0 0 0);white-space:nowrap}
+@media(pointer:coarse){
+  body button,body .btn,body summary,body input,
+  body select,body .surfaces a,body nav.thumb button,
+  body .mode-switch button,body .main-nav button,
+  body .site-nav a{min-height:44px}
+  body .icon-btn,body .hdr-icon-btn,body .rail button,
+  body .head-btn{min-width:44px;min-height:44px}
+  body .composer-send-slot{width:44px;height:44px}
+  body .composer-send-slot .icon-btn{width:44px;height:44px;
+    min-height:44px}
+  body.app-shell .composer-controls .icon-btn{width:44px;
+    height:44px;min-height:44px}
+}

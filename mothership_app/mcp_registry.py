@@ -39,6 +39,13 @@ Flow is deliberately staged so no step silently grants the next:
   off until the human enables that tool, and enabling a scope
   requires a pinned descriptor. A descriptor change resets
   scopes to the defaults (all off while needs_reapprove).
+- call: tools/call runs only through ``call_tool`` here, which
+  re-checks enabled/scope/pin/quota (``authorize_tool_call``),
+  builds the client through the same transport owner as test,
+  and requires a digest-bound approver verdict from the app
+  layer (the hash-bound approval card) before the client will
+  issue the call. The registry itself never approves: no
+  approver, no call. Result receipts are audited secret-free.
 - quota + audit: tests and tool-call authorizations are
   rate-limited per server over a rolling window (persisted
   event stamps, bounded), and every registry act appends one
@@ -61,6 +68,7 @@ id, so they can never bless a different server; the stdio
 launch-descriptor hash (existing launch.py) runs before spawn
 and is not bounded by the per-request timeout.
 """
+import hashlib
 import json
 import os
 import pathlib
@@ -72,7 +80,8 @@ import time
 import urllib.parse
 
 from mothership_mcp.client import (
-    HttpTransport, McpClient, PinStore, StdioTransport,
+    ApprovalRequired, HttpTransport, McpClient, McpError,
+    PinStore, StdioTransport, ToolPoisoningError,
     launch_authorize_stamp_payload, pin_stamp_payload, tool_risk)
 from mothership_mcp.evidence import (
     build_evidence_server, evidence_paths_from_home)
@@ -91,6 +100,9 @@ MAX_TOOLS = 200
 MAX_DESCRIPTION = 500
 MAX_DESCRIPTOR_BYTES = 64 * 1024
 TEST_TIMEOUT = 5  # per JSON-RPC request; initialize + list only
+CALL_TIMEOUT = 15  # per JSON-RPC request on a tools/call
+MAX_CALL_ARGUMENT_BYTES = 64 * 1024
+MAX_CATALOGUE_TOOLS = 50
 AUDIT_FILE = "mcp-audit.jsonl"
 AUDIT_MAX_BYTES = 256 * 1024  # plus one rotated generation
 TEST_QUOTA = 10   # tests per server per TEST_WINDOW seconds
@@ -148,6 +160,17 @@ def _clean_error(exc):
     text = "".join(c if ord(c) >= 32 and ord(c) != 127 else " "
                    for c in text).strip()
     return text[:240] or type(exc).__name__
+
+
+def arguments_hash(arguments):
+    """Canonical sha256 of one tools/call argument object.
+
+    The one owner of this hash: the approval card binds it,
+    the approver verdict re-checks it, and the Proof receipt
+    records it, so all three name the exact same call."""
+    return hashlib.sha256(json.dumps(
+        arguments, sort_keys=True, ensure_ascii=False,
+        separators=(",", ":")).encode()).hexdigest()
 
 
 def _validate_name(name):
@@ -698,61 +721,88 @@ class McpRegistry:
                     detail="enabled" if enabled else "disabled")
         return view
 
+    def _gate_tool_call(self, current, server_id, tool_name,
+                        now, consume):
+        """Enabled/scope/pin/quota gate over one entry.
+
+        ``consume`` records the call against the quota (the
+        execution path); without it this is a read-only check
+        (the approval-card mint path), which still refuses
+        when the quota is already full so a card is never
+        minted for a call that cannot run."""
+        if not current.get("enabled"):
+            raise McpRegistryError(
+                "server is disabled; tool calls are "
+                "refused", status=409)
+        tools = {t["name"]: t
+                 for t in current.get("tools") or []}
+        if tool_name not in tools:
+            raise McpRegistryError(
+                f"unknown tool {tool_name!r}", status=404)
+        descriptor = next(
+            (d for d in current.get("descriptors") or []
+             if d["name"] == tool_name), None)
+        pin_status = self._pin_status(server_id, descriptor)
+        if pin_status != "pinned":
+            raise McpRegistryError(
+                f"{pin_status}: descriptor is not pinned "
+                "as reviewed; tool call refused",
+                status=409)
+        scope = current.get("tool_scope") or {}
+        scoped = bool(scope[tool_name]) \
+            if tool_name in scope else \
+            tools[tool_name].get("risk") == "read"
+        if not scoped:
+            raise McpRegistryError(
+                f"tool {tool_name!r} is scoped off; a "
+                "human must enable its scope first",
+                status=409)
+        events = [t for t in
+                  current.get("call_events") or []
+                  if now - t < CALL_WINDOW]
+        if len(events) >= CALL_QUOTA:
+            if consume:
+                current["call_events"] = events
+            raise McpRegistryError(
+                f"call quota exceeded ({CALL_QUOTA} per "
+                f"{CALL_WINDOW}s for this server)",
+                status=429)
+        if consume:
+            events.append(now)
+            current["call_events"] = events[-CALL_QUOTA:]
+        return {
+            "server_id": server_id, "tool": tool_name,
+            "risk": tools[tool_name].get("risk", "write"),
+            "descriptor_hash": descriptor_hash(descriptor),
+            "pin_status": pin_status,
+            "scope_enabled": True}
+
+    def check_tool_call(self, server_id, tool_name):
+        """Read-only gate for minting an approval card.
+
+        Executes nothing, consumes no quota, writes no
+        audit line: the card mint is not an authorization."""
+        if not isinstance(tool_name, str) or not tool_name:
+            raise McpRegistryError("tool name is required")
+        current = self._find(self._read(), server_id)
+        return self._gate_tool_call(
+            current, server_id, tool_name, time.time(),
+            consume=False)
+
     def authorize_tool_call(self, server_id, tool_name):
-        """Gate a future tools/call lane must pass: server
+        """Gate the tools/call lane must pass: server
         enabled, tool known, scope on, descriptor pinned, and
-        inside the per-server call quota. Executes nothing."""
+        inside the per-server call quota. Consumes one quota
+        slot; executes nothing by itself."""
         if not isinstance(tool_name, str) or not tool_name:
             raise McpRegistryError("tool name is required")
         now = time.time()
 
         def fn(data):
             current = self._find(data, server_id)
-            if not current.get("enabled"):
-                raise McpRegistryError(
-                    "server is disabled; tool calls are "
-                    "refused", status=409)
-            tools = {t["name"]: t
-                     for t in current.get("tools") or []}
-            if tool_name not in tools:
-                raise McpRegistryError(
-                    f"unknown tool {tool_name!r}", status=404)
-            descriptor = next(
-                (d for d in current.get("descriptors") or []
-                 if d["name"] == tool_name), None)
-            pin_status = self._pin_status(
-                server_id, descriptor)
-            if pin_status != "pinned":
-                raise McpRegistryError(
-                    f"{pin_status}: descriptor is not pinned "
-                    "as reviewed; tool call refused",
-                    status=409)
-            scope = current.get("tool_scope") or {}
-            scoped = bool(scope[tool_name]) \
-                if tool_name in scope else \
-                tools[tool_name].get("risk") == "read"
-            if not scoped:
-                raise McpRegistryError(
-                    f"tool {tool_name!r} is scoped off; a "
-                    "human must enable its scope first",
-                    status=409)
-            events = [t for t in
-                      current.get("call_events") or []
-                      if now - t < CALL_WINDOW]
-            if len(events) >= CALL_QUOTA:
-                current["call_events"] = events
-                raise McpRegistryError(
-                    f"call quota exceeded ({CALL_QUOTA} per "
-                    f"{CALL_WINDOW}s for this server)",
-                    status=429)
-            events.append(now)
-            current["call_events"] = events[-CALL_QUOTA:]
-            return {
-                "server_id": server_id, "tool": tool_name,
-                "risk": tools[tool_name].get("risk", "write"),
-                "descriptor_hash": descriptor_hash(descriptor),
-                "pin_status": pin_status,
-                "scope_enabled": True}
+            return self._gate_tool_call(
+                current, server_id, tool_name, now,
+                consume=True)
         try:
             result = self._mutate(fn)
         except McpRegistryError as exc:
@@ -766,6 +816,116 @@ class McpRegistry:
         self._audit("tool_call_authorized", server_id,
                     tool=tool_name,
                     descriptor=result["descriptor_hash"])
+        return result
+
+    def catalogue(self):
+        """Callable tools for the chat prompt: enabled
+        server, scope on, descriptor pinned. Descriptions
+        and schemas are untrusted server text; the caller
+        fences them as data. Capped, least-privilege only."""
+        out = []
+        for entry in self._read()["servers"]:
+            if not entry.get("enabled"):
+                continue
+            view = self._view(entry)
+            descriptors = {d["name"]: d for d in
+                           entry.get("descriptors") or []}
+            for tool in view["tools"]:
+                if not tool["scope_enabled"] or \
+                        tool["pin_status"] != "pinned":
+                    continue
+                schema = (descriptors.get(tool["name"])
+                          or {}).get("inputSchema") or {}
+                if len(json.dumps(schema).encode()) > 2000:
+                    schema = {"type": "object",
+                              "note": "schema too large to "
+                                      "list; properties: "
+                                      + ", ".join(sorted(
+                                          (schema.get(
+                                              "properties")
+                                           or {}).keys())[:20])}
+                out.append({
+                    "server_id": entry["id"],
+                    "server_name": entry["name"],
+                    "tool": tool["name"],
+                    "description": tool["description"],
+                    "risk": tool["risk"],
+                    "descriptor_hash":
+                        tool["descriptor_hash"],
+                    "input_schema": schema})
+                if len(out) >= MAX_CATALOGUE_TOOLS:
+                    return out
+        return out
+
+    def call_tool(self, server_id, tool_name, arguments,
+                  stamp_factory, approver):
+        """Run ONE tools/call behind every gate.
+
+        Order: argument shape, registry gate (quota
+        consumed), client through the same transport owner
+        as test, fresh descriptor pin check inside the
+        client, digest-bound approver verdict (the app's
+        hash-bound approval card), then the wire call.
+        ``approver`` is mandatory: without a human verdict
+        bound to this exact call, nothing runs."""
+        if not isinstance(arguments, dict):
+            raise McpRegistryError(
+                "tool arguments must be a JSON object")
+        try:
+            raw = json.dumps(arguments, ensure_ascii=False,
+                             allow_nan=False).encode()
+        except (TypeError, ValueError):
+            raise McpRegistryError(
+                "tool arguments must be JSON values") from None
+        if len(raw) > MAX_CALL_ARGUMENT_BYTES:
+            raise McpRegistryError(
+                f"tool arguments exceed "
+                f"{MAX_CALL_ARGUMENT_BYTES} bytes",
+                status=413)
+        if approver is None:
+            raise McpRegistryError(
+                "tools/call requires a hash-bound human "
+                "approval verdict; none was supplied, "
+                "nothing ran", status=403)
+        gate = self.authorize_tool_call(server_id, tool_name)
+        entry = dict(self._find(self._read(), server_id))
+        client = self._client_for(
+            entry, stamp_factory, approver=approver,
+            timeout=CALL_TIMEOUT)
+        try:
+            client.connect()
+            result = client.call_tool(tool_name, arguments)
+        except ApprovalRequired as exc:
+            self._audit("tool_call_denied", server_id,
+                        tool=tool_name, detail="approval")
+            raise McpRegistryError(
+                _clean_error(exc), status=403) from None
+        except ToolPoisoningError as exc:
+            self._audit("tool_call_denied", server_id,
+                        tool=tool_name, detail="pin")
+            raise McpRegistryError(
+                _clean_error(exc), status=409) from None
+        except McpRegistryError:
+            raise
+        except Exception as exc:
+            try:
+                self._audit("tool_call_failed", server_id,
+                            tool=tool_name, detail="error")
+            except McpRegistryError:
+                pass  # failure refusal stands if log failed
+            raise McpRegistryError(
+                f"tools/call failed: {_clean_error(exc)}",
+                status=502) from None
+        finally:
+            client.close()
+        result = dict(result)
+        result["descriptor_hash"] = gate["descriptor_hash"]
+        result["arguments_hash"] = arguments_hash(arguments)
+        self._audit(
+            "tool_called", server_id, tool=tool_name,
+            descriptor=gate["descriptor_hash"],
+            detail="is_error" if result.get("is_error")
+            else "ok")
         return result
 
     def remove_server(self, server_id):
@@ -873,7 +1033,13 @@ class McpRegistry:
         self._audit("server_tested", server_id, detail=detail)
         return view
 
-    def _probe(self, entry, stamp_factory):
+    def _client_for(self, entry, stamp_factory,
+                    approver=None, timeout=TEST_TIMEOUT):
+        """The one transport/client owner for test and call.
+
+        Stdio launch keeps its stamp-bound launch approver;
+        ``approver`` here is the per-tool-call verdict the
+        client demands before tools/call."""
         server_id = entry["id"]
         pins = PinStore(self.pin_path)
         provenance = None
@@ -900,9 +1066,15 @@ class McpRegistry:
                     "action_digest": request["action_digest"]})
         # McpClient stamps its own provenance onto the stdio
         # transport, so the bound stamp must ride both.
-        client = McpClient(
+        return McpClient(
             server_id, transport, pin_store=pins,
-            provenance=provenance, timeout=TEST_TIMEOUT)
+            provenance=provenance, approver=approver,
+            timeout=timeout)
+
+    def _probe(self, entry, stamp_factory):
+        server_id = entry["id"]
+        pins = PinStore(self.pin_path)
+        client = self._client_for(entry, stamp_factory)
         try:
             client.connect()          # initialize only
             listed = client.list_tools()  # tools/list only

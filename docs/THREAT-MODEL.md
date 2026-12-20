@@ -1,6 +1,6 @@
 # Threat Model
 
-Status: written against v0.10.11. This document states what MotherShip defends, what it
+Status: written against v0.10.12. This document states what MotherShip defends, what it
 does not, and where the residual risk sits. A control is only
 listed as present if it exists in the code at that version;
 anything planned is labelled planned. If this document and the
@@ -207,27 +207,41 @@ the home directory at rest. The sections below walk each one.
   (CSRF defence). API calls need the per-run token
   (`secrets.token_urlsafe(32)`, compared in constant time); the
   token is never written to disk.
-- Handoff: the launcher passes the token once in the URL fragment
-  (`#token=...`). Fragments are not sent to the server or written
-  to server logs; the UI moves it to tab `sessionStorage` and
-  scrubs the address bar with `history.replaceState` immediately.
-- **Residual (argv)**: in app-mode launch the fragment URL is part
-  of the browser command line (`--app=http://127.0.0.1:<port>/app.html#token=...`).
-  Process command lines are visible to other processes: on Linux
-  `/proc/<pid>/cmdline` is world-readable by default (unless
-  `hidepid` is set), on macOS `ps` shows other users' arguments,
-  and on Windows the command line is readable by same-user and
-  elevated processes. A local attacker who reads it during the
-  run holds the full local API token until the app exits. The
-  token is also printed to the launcher terminal as a manual
-  fallback, so terminal scrollback and screen sharing expose it.
-  Mitigations not yet implemented: one-time-code exchange (short
-  code in argv, real token fetched over loopback), passing the
-  URL via stdin/pipe where the browser supports it, or the Tauri
-  shell injecting the token without a command line. Until one
-  lands, treat "another local account on this machine" as able
-  to reach the running app, and do not share the launcher
-  terminal.
+- Handoff: the launcher passes a single-use connect code
+  (120 s, `secrets.token_urlsafe(24)`, only its sha256 kept
+  server-side) once in the URL fragment (`#connect=...`).
+  Fragments are not sent to the server or written to server
+  logs; the UI exchanges the code for the token over loopback
+  (`POST /api/connect/exchange`, Host/Origin guard still
+  applied), moves the token to tab `sessionStorage`, and
+  scrubs the address bar with `history.replaceState`
+  immediately. A matching code is burned on first exchange,
+  so replay and expired codes are refused identically. The
+  token itself never enters a browser command line and is
+  never printed to the launcher terminal; the manual paste
+  field in Settings still accepts a token a human holds.
+- **Residual (argv, narrowed)**: in app-mode launch the
+  fragment URL is part of the browser command line
+  (`--app=http://127.0.0.1:<port>/app.html#connect=...`).
+  Process command lines are visible to other processes: on
+  Linux `/proc/<pid>/cmdline` is world-readable by default
+  (unless `hidepid` is set), on macOS `ps` shows other
+  users' arguments, and on Windows the command line is
+  readable by same-user and elevated processes. What leaks
+  now is only the connect code: a local attacker who reads
+  it inside its 120 s window and wins the race to exchange
+  it before the real UI holds the full local API token
+  until the app exits, and the real UI then fails to
+  connect (its code is already burned), which makes the
+  theft visible. After exchange or expiry the argv value
+  is worthless. This narrows R3 from "token readable for
+  the whole run" to a short race window; it does not close
+  it against a same-uid attacker already watching process
+  creation. Passing the URL via stdin/pipe where the
+  browser supports it, or the Tauri shell injecting without
+  a command line, remain possible further narrowings (the
+  Tauri shell today navigates to the same connect-code URL
+  it reads from the server child's stdout pipe).
 - `sessionStorage` is per-tab and cleared with the tab, but any
   script running in the app origin can read it; the CSP on app
   pages is the control that keeps foreign script out of that
@@ -342,7 +356,7 @@ still runs as somebody. Honest per-OS state:
 |---|---|---|---|
 | R1 | POSIX `vault.key` plaintext 0600; home-dir copy opens vault | A4 | documented; Keychain/libsecret planned |
 | R2 | DPAPI unproven on physical Windows | n/a | test exists, runs only on Windows |
-| R3 | Token in browser argv + launcher terminal | A3/A5 local | documented; one-time-code exchange planned |
+| R3 | Single-use connect code in browser argv (120 s race window); token never in argv/terminal | A3/A5 local | narrowed by one-time-code exchange; same-uid race residual documented |
 | R4 | macOS sandbox-exec / Windows Job Object implemented, probe-gated, unproven on physical hardware; Windows stays same-user filesystem | A1 via approved commands | documented; AppContainer planned |
 | R5 | Image pixels sent unredacted to provider | A1/A2 | procedural mitigation only |
 | R6 | Redaction is pattern-based; novel secret formats pass | A1 | accepted, layered with vault gating |

@@ -41,7 +41,7 @@ def run_tests(workdir):
         capture_output=True,
         text=True,
         timeout=120,
-    )
+     encoding="utf-8", errors="replace")
     output = proc.stdout + proc.stderr
     total = output.count(" ... ok") + output.count(" ... FAIL") \
         + output.count(" ... ERROR")
@@ -69,7 +69,7 @@ def main(argv):
             [sys.executable, str(HERE / "audit_checks.py"),
              str(work / "ledger.py")],
             capture_output=True, text=True, timeout=60,
-        )
+         encoding="utf-8", errors="replace")
         result["findings"] = audit.stdout.strip().splitlines()[-1] \
             if audit.stdout.strip() else "findings: 0/4"
         result["audit_exit"] = audit.returncode

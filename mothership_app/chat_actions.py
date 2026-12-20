@@ -301,6 +301,62 @@ def parse_browser_tool_calls(answer, schema):
              "arguments": dict(arguments)}], []
 
 
+# ```mothership-mcp
+# {"server": "<server_id>", "tool": "<tool>", "arguments": {}}
+# ```
+# Exactly one block per answer. Parsing only: the caller
+# mints a hash-bound approval card through the MCP registry
+# gate; nothing here executes a tool.
+_MCP_BLOCK = re.compile(
+    r"```mothership-mcp[ \t]*\r?\n(.*?)```", re.DOTALL)
+
+
+def parse_mcp_tool_calls(answer):
+    """MCP tool call proposed in one assistant answer.
+
+    Returns (calls, refused): calls holds at most one
+    {server, tool, arguments}. Server/tool validity, scope,
+    pin, and quota belong to the registry gate at card
+    mint; a malformed or secret-shaped block is refused
+    whole here and mints nothing."""
+    blocks = _MCP_BLOCK.findall(answer or "")
+    if not blocks:
+        return [], []
+    if len(blocks) > 1:
+        return [], [{"reason": "more than one mothership-"
+                               "mcp block in one answer; "
+                               "propose one call at a time"}]
+    raw = blocks[0].strip()
+    if "[redacted]" in raw.lower():
+        return [], [{"reason": "the MCP call contains a "
+                               "redacted secret-shaped "
+                               "value; secrets belong in "
+                               "the vault, never in a tool "
+                               "argument"}]
+    try:
+        payload = json.loads(raw)
+    except (ValueError, RecursionError):
+        return [], [{"reason": "mothership-mcp block is "
+                               "not valid JSON"}]
+    if not isinstance(payload, dict) or \
+            not set(payload) <= {"server", "tool",
+                                 "arguments"} or \
+            not isinstance(payload.get("server"), str) or \
+            not payload["server"].strip() or \
+            not isinstance(payload.get("tool"), str) or \
+            not payload["tool"].strip():
+        return [], [{"reason": "mothership-mcp block must "
+                               "be a JSON object with "
+                               "server, tool, and arguments"}]
+    arguments = payload.get("arguments", {})
+    if not isinstance(arguments, dict):
+        return [], [{"reason": "MCP arguments must be a "
+                               "JSON object"}]
+    return [{"server": payload["server"].strip(),
+             "tool": payload["tool"].strip(),
+             "arguments": arguments}], []
+
+
 def proposal_diff(path, existing_text, proposed_text):
     """Unified diff for one file-write proposal.
 

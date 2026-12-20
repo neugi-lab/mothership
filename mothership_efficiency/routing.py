@@ -169,7 +169,13 @@ def load_config(path=None):
     """Load + validate a user routing config JSON (defaults if None)."""
     if path is None:
         return validate_config(None)
-    text = pathlib.Path(path).expanduser().read_text()
+    try:
+        text = pathlib.Path(path).expanduser().read_text(
+            encoding="utf-8")
+    except UnicodeDecodeError:
+        raise RoutingConfigError(
+            "routing config is not UTF-8 text; "
+            "re-save it as UTF-8") from None
     try:
         raw = json.loads(text)
     except json.JSONDecodeError as exc:

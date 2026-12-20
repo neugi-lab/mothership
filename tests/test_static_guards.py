@@ -156,18 +156,17 @@ class TokenGuardTest(unittest.TestCase):
         self.assertIn('os.environ.get("NEUGI_APP_DEBUG")',
                       server)
         self.assertNotRegex(server, r"logging\.\w+\([^)]*token")
-        # The fragment-token URL is constructed only for the
-        # serve() open-links printed to the starter's own
-        # terminal (app + editor); nowhere else in the server.
-        self.assertEqual(server.count("#token="), 2)
+        # R3: no fragment-token URL is constructed anywhere
+        # in the server; launchers hand over a single-use
+        # connect code instead.
+        self.assertEqual(server.count("#token="), 0)
+        self.assertIn("#connect=", server)
 
     def test_token_print_sites_are_allowlisted(self):
-        # The token is printed only to the terminal of the
-        # human who started the server: serve() open-links +
-        # manual fallback, and the desktop launcher fallback.
-        # Any new print site is a leak to review, so the exact
-        # allowlist is pinned via AST (multi-line prints
-        # included). logging.* with a token is never allowed.
+        # R3: the token is printed nowhere. Any print site
+        # touching .token is a leak, pinned via AST
+        # (multi-line prints included). logging.* with a
+        # token is never allowed.
         import ast
         hits = []
         for path in sorted(ROOT.rglob("*.py")):
@@ -192,10 +191,7 @@ class TokenGuardTest(unittest.TestCase):
                     if ".token" in seg:
                         hits.append(
                             path.relative_to(ROOT).as_posix())
-        self.assertEqual(
-            hits,
-            ["mothership_app/app_server.py"] * 3 +
-            ["mothership_desktop.py"], hits)
+        self.assertEqual(hits, [], hits)
 
 
 class WindowsGuardTest(unittest.TestCase):

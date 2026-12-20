@@ -458,7 +458,8 @@ class TestLintLoop:
         try:
             proc = subprocess.run(
                 argv, cwd=str(self.root), env=env, shell=False,
-                capture_output=True, text=True, timeout=timeout)
+                capture_output=True, text=True, timeout=timeout,
+                    encoding="utf-8", errors="replace")
             output = (proc.stdout or "") + (proc.stderr or "")
             result = {"label": label, "exit_code": proc.returncode,
                       "passed": proc.returncode == 0,

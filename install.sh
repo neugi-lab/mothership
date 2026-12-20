@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# NeuGI MotherShip v0.10.11 one-command install for Linux and macOS.
+# NeuGI MotherShip v0.10.12 one-command install for Linux and macOS.
 # Usage: bash install.sh
 #
 # Finds a Python 3.10 or newer and hands over to installer.py,
@@ -14,6 +14,10 @@
 # command substitution installs a launcher that runs the CLI,
 # not the directory name.
 set -euo pipefail
+# UTF-8 stdio/file IO in Python regardless of locale
+# (cp1252/C-locale crash class, audit B9).
+PYTHONUTF8=1
+export PYTHONUTF8
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 find_python() {
@@ -68,6 +72,8 @@ mkdir -p "$BIN_DIR"
   printf '%s\n' '#!/bin/sh'
   printf '%s\n' 'PYTHONDONTWRITEBYTECODE=1'
   printf '%s\n' 'export PYTHONDONTWRITEBYTECODE'
+  printf '%s\n' 'PYTHONUTF8=1'
+  printf '%s\n' 'export PYTHONUTF8'
   printf 'exec %q %q "$@"\n' "$PYTHON" "$HERE/neugi_cli.py"
 } > "$BIN_DIR/neugi-mothership"
 chmod +x "$BIN_DIR/neugi-mothership"

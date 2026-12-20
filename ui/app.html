@@ -24,7 +24,7 @@
   <h1 class="sr-only">NeuGI MotherShip</h1>
   <div class="hdr-meta">
     <span class="hdr-state" id="hdr-state" role="status">Preview</span>
-    <span class="hdr-version" id="hdr-version">v0.10.11</span>
+    <span class="hdr-version" id="hdr-version">v0.10.12</span>
   </div>
   <div class="header-actions">
     <button type="button" class="hdr-icon-btn" id="about-open"
@@ -50,7 +50,7 @@
       </button>
     </div>
     <p class="about-tagline">A proof-carrying mothership powered by
-    SubQ Savant + Snap reflex · <span id="about-version">v0.10.11</span></p>
+    SubQ Savant + Snap reflex · <span id="about-version">v0.10.12</span></p>
     <div class="status-line" id="status-line">
       <p class="about-status"><span class="status-dot" aria-hidden="true"></span><span id="demo-badge">Not connected, nothing here is stored, connected, or sent.</span></p>
       <p id="demo-detail">Opened as a file this page is a labelled preview. Run
@@ -190,7 +190,7 @@
     <div class="row composer-attachments" id="composer-attachments" aria-live="polite"></div>
     <form class="composer" id="composer">
       <button type="button" class="icon-btn ghost-btn" id="composer-attach-btn" aria-label="Attach text files" aria-describedby="composer-attach-hint" data-tip="Attach text files (max 5)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12.5l-8.2 8.2a5 5 0 0 1-7-7L13 5.5a3.3 3.3 0 0 1 4.7 4.7l-8.2 8.2a1.7 1.7 0 0 1-2.4-2.4l7.4-7.4"/></svg><span class="sr-only">Attach</span></button>
-      <input id="composer-attach" type="file" multiple hidden tabindex="-1" aria-hidden="true" accept="text/*,.md,.py,.js,.json,.csv,.log,.txt">
+      <input id="composer-attach" type="file" multiple hidden tabindex="-1" aria-hidden="true" aria-label="Attach text files" accept="text/*,.md,.py,.js,.json,.csv,.log,.txt">
       <span class="sr-only" id="composer-attach-hint">Max 5 text files, sent as fenced data. PDF/image attach is not wired: raw pixels bypass the text redactor, so secret screenshots need transcript plus redaction or explicit approval.</span>
       <textarea id="composer-text" rows="1" autocomplete="off"
              placeholder="Type a message…" aria-label="Message"
@@ -287,8 +287,10 @@
   </div>
   <div class="card demo-surface-card">
     <h2 id="files-title">Files <span class="demo-badge" data-still-demo>Preview, not connected</span></h2>
-    <p class="hint">Sample files, even when settings are connected.
-    Tap a file to open it in the sample editor.</p>
+    <p class="hint">Sample files, preview only: this card
+    hides once connected, when real files live in the
+    Workspace IDE above. Tap a file to open it in the
+    sample editor.</p>
     <ul class="tree" id="file-tree"></ul>
   </div>
 </section>
@@ -308,8 +310,9 @@
       <span class="badge on" id="editor-state">sample file, unmodified</span>
     </div>
     <p class="hint"><span class="demo-badge" data-still-demo>Demo preview</span>
-    Sample editor, even when settings are connected: Propose change
-    shows a local diff. Nothing is written or saved anywhere.</p>
+    Sample editor, preview only: this card hides once
+    connected. Propose change shows a local diff. Nothing
+    is written or saved anywhere.</p>
     <div class="editor">
       <div class="lines" id="editor-lines" aria-hidden="true">1</div>
       <textarea id="editor-text" aria-label="Editor" wrap="off"
@@ -337,9 +340,10 @@ Budget ceiling: 2,000,000.
   </div>
   <div class="card demo-surface-card">
     <h2 id="terminal-title">Terminal (advanced) <span class="demo-badge" data-still-demo>Preview, not connected</span></h2>
-    <p class="hint">Sample terminal, even when settings are
-    connected: commands here run nothing. For power users;
-    everything real is also available as buttons elsewhere.</p>
+    <p class="hint">Sample terminal, preview only: this card
+    hides once connected, and commands here run nothing.
+    For power users; everything real is also available as
+    buttons elsewhere.</p>
     <div class="terminal" id="terminal-out" role="log" aria-label="Terminal output"><span
       class="prompt">mothership&gt;</span> help
 Commands: help · status · roles · clear
@@ -571,20 +575,17 @@ Commands: help · status · roles · clear
     connected, Enable stores the key in the encrypted vault
     (never displayed, removable any time) and records connector
     consent on this machine; connectors whose provider host is
-    still a placeholder call no live provider.</p>
+    still a placeholder are seams only, with no Enable and no
+    key asked for or stored.</p>
     <div class="conn-list" id="connector-cards"></div>
     <details>
       <summary>Advanced: add a custom connector</summary>
-      <p class="hint"><span class="demo-badge" data-still-demo>Demo preview</span>
-      This button builds nothing in the page, connected or not.
-      Custom connectors are built from the CLI today
+      <p class="hint">There is no build button here because
+      custom connectors are built from the CLI today
       (<code>neugi-mothership settings</code> / connector builder):
       draft, quarantine, mock test, then your approval. Once
       active on this machine, a custom connector row appears
       above from the server payload and can be turned off here.</p>
-      <div class="row">
-        <button class="icon-btn" id="custom-connector" aria-label="Build from document" data-tip="Build connector from document (CLI today)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M12 12v6M9 15h6"/></svg><span class="sr-only">Build from document</span></button>
-      </div>
     </details>
   </div>
   <div class="card" id="mcp-card">
@@ -598,7 +599,10 @@ Commands: help · status · roles · clear
     <p class="hint">Built-in servers are read-only. Custom
     servers are yours: test, toggle, or remove them here.
     Test runs the command you chose on this machine and only
-    lists its tools; this UI never calls tools/call.</p>
+    lists its tools. A tool itself runs only from chat (or
+    the registry call route) behind a single-use approval
+    card bound to the tool name and argument hash, with the
+    receipt in Proof.</p>
     <div class="mcp-list" id="mcp-list" aria-live="polite">
       <p class="hint">Preview: connect the local app to see
       built-in and custom MCP servers. Nothing is listed,
@@ -620,6 +624,109 @@ Commands: help · status · roles · clear
       <button type="submit" class="primary icon-btn"
         id="mcp-add" disabled aria-label="Add custom MCP server"
         data-tip="Add custom MCP server"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span class="sr-only">Add custom MCP server</span></button>
+    </form>
+  </div>
+  <div class="card" id="egress-card">
+    <div class="mcp-head">
+      <h2>Browser egress (M4)</h2>
+      <span class="demo-badge" id="egress-mode">Preview</span>
+      <button type="button" class="icon-btn ghost-btn"
+        id="egress-refresh" aria-label="Refresh browser egress policy"
+        data-tip="Refresh egress rules"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg><span class="sr-only">Refresh browser egress policy</span></button>
+    </div>
+    <p class="hint">Rules judge agent browser actions per
+    host and method: allow skips the approval card for that
+    host/method, deny refuses even with a card, the default
+    asks you. Human takeover is recorded, never blocked.</p>
+    <div class="setting"><label for="egress-default">Default
+      for external agent actions</label>
+    <select id="egress-default" disabled
+      aria-label="Egress default">
+      <option value="approval">approval (ask me)</option>
+      <option value="deny">deny</option>
+    </select></div>
+    <div class="setting"><div><strong>Page egress
+      interception</strong>
+      <div class="hint">Experimental, born OFF. When on,
+      deny rules and the private-address guard also block
+      page-initiated requests (subresources, fetch, form
+      posts, redirects, worker fetches) before they reach
+      the network. The default above is not applied to
+      subresources. WebSocket, service-worker and WebRTC
+      egress are not intercepted, and DNS answers are not
+      pinned: a hostname that rebinds to a private address
+      is judged by hostname only.</div></div>
+      <label class="toggle"><input type="checkbox"
+        id="egress-page-mode" disabled
+        aria-label="Page egress interception"><span></span>
+      </label></div>
+    <p class="hint" id="egress-status" role="status">Preview:
+    connect the local app to see egress rules. Nothing is
+    listed or stored here.</p>
+    <div class="mcp-list" id="egress-list" aria-live="polite">
+    </div>
+    <form class="bp-form" id="egress-form">
+      <select id="egress-effect" disabled
+        aria-label="Rule effect">
+        <option value="deny">deny</option>
+        <option value="allow">allow</option>
+      </select>
+      <input id="egress-host" type="text" maxlength="260"
+        autocomplete="off" disabled
+        placeholder="host or *.domain"
+        aria-label="Rule host pattern">
+      <label class="bp-check"><input type="checkbox"
+        id="egress-method-get" checked disabled> GET</label>
+      <label class="bp-check"><input type="checkbox"
+        id="egress-method-interact" checked disabled>
+        INTERACT</label>
+      <button type="submit" class="primary icon-btn"
+        id="egress-add" disabled aria-label="Add egress rule"
+        data-tip="Add egress rule"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span class="sr-only">Add egress rule</span></button>
+    </form>
+    <details><summary>Recent egress decisions</summary>
+      <div class="mcp-list" id="egress-audit"></div>
+    </details>
+  </div>
+  <div class="card" id="skills-card">
+    <div class="mcp-head">
+      <h2>Browser skills (M5)</h2>
+      <span class="demo-badge" id="skills-mode">Preview</span>
+      <button type="button" class="icon-btn ghost-btn"
+        id="skills-refresh" aria-label="Refresh browser skills"
+        data-tip="Refresh skill list"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg><span class="sr-only">Refresh browser skills</span></button>
+    </div>
+    <p class="hint">Declarative step lists over the existing
+    browser tools. Skills are born disabled; enabling pins
+    the descriptor hash, and editing a skill disables it
+    until you re-approve. Every step re-enters the same
+    takeover, approval and egress gates as a direct agent
+    action, so a skill cannot bypass them. Running needs
+    experimental browser control ON.</p>
+    <div class="mcp-list" id="skills-list" aria-live="polite">
+      <p class="hint">Preview: connect the local app to see
+      browser skills. Nothing is listed, run, or stored
+      here.</p>
+    </div>
+    <p class="hint" id="skill-run-status" role="status"></p>
+    <form class="bp-form bp-skill-form" id="skill-form">
+      <input id="skill-name" type="text" maxlength="64"
+        autocomplete="off" disabled placeholder="skill-name"
+        aria-label="Skill name">
+      <input id="skill-description" type="text"
+        maxlength="500" autocomplete="off" disabled
+        placeholder="What this skill does"
+        aria-label="Skill description">
+      <input id="skill-hosts" type="text" maxlength="500"
+        autocomplete="off" disabled
+        placeholder="Scope hosts, comma separated (empty = none)"
+        aria-label="Skill scope hosts">
+      <textarea id="skill-steps" rows="4" disabled
+        aria-label="Skill steps as JSON"
+        placeholder='Steps JSON, e.g. [{"tool":"browser_navigate","arguments":{"url":"https://example.com/"}}]'></textarea>
+      <button type="submit" class="primary icon-btn"
+        id="skill-add" disabled aria-label="Add browser skill"
+        data-tip="Add browser skill (born disabled)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span class="sr-only">Add browser skill</span></button>
     </form>
   </div>
   <div class="card">
@@ -681,7 +788,7 @@ Commands: help · status · roles · clear
   <div class="ide-frame-wrap proof-frame-wrap">
     <div class="ide-frame-bar">
       <h2 id="proof-title" class="proof-title">Proof</h2>
-      <p class="hint">Proof surfaces open inside MotherShip; chat,
+      <p class="hint" id="proof-hint">Proof surfaces open inside MotherShip; chat,
       status and token stay alive.</p>
       <a class="btn" id="proof-expand" href="index.html"
         data-tip="Open full page">Expand</a>
@@ -696,6 +803,12 @@ Commands: help · status · roles · clear
   </div>
 </section>
 </main>
+<footer class="app-footer">
+  <p>NeuGI MotherShip: the model proposes, deterministic code
+  disposes. Sample surfaces are labelled preview until you
+  connect the local app; connected, real files, editor and
+  terminal live in the Workspace IDE.</p>
+</footer>
 
 <div class="toast" id="toast" role="status" aria-live="polite"><span id="toast-text"></span><button id="toast-close" aria-label="Dismiss message" data-tip="Dismiss"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
 
@@ -704,7 +817,7 @@ Commands: help · status · roles · clear
     aria-expanded="true" aria-controls="thumb"
     aria-label="Collapse sidebar" data-tip="Collapse sidebar ( [ )">
     <span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16M16 10l-3 2 3 2"/></svg></span><span class="nav-text" id="sidebar-toggle-text">Collapse</span></button>
-  <p class="nav-label">Work</p>
+  <p class="nav-label" data-nav-label="work">Work</p>
   <button data-view-link="chat" aria-pressed="false" aria-label="Chat" data-tip="Chat">
     <span class="ico"><svg viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-8 8H4l2-3a8 8 0 1 1 15-5z"/></svg></span><span class="nav-text">Chat</span></button>
   <button data-view-link="files" aria-pressed="false" aria-label="Files" data-tip="Files">
@@ -722,9 +835,11 @@ Commands: help · status · roles · clear
   <button id="nav-more" aria-expanded="false" aria-controls="nav-proof" aria-label="Proof surfaces" data-tip="Proof surfaces">
     <span class="ico"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg></span><span class="nav-text">Proof</span><span class="proof-badge" id="proof-badge" hidden></span></button>
   <div class="nav-proof" id="nav-proof">
-    <p class="nav-label">Proof<span class="proof-badge"
+    <p class="nav-label" data-nav-label="proof">Proof<span class="proof-badge"
       id="proof-badge-side" hidden></span></p>
-    <nav class="surfaces" aria-label="MotherShip surfaces">
+    <!-- Proof links are a labelled group inside the one nav
+         landmark, not a second nested nav (a11y audit). -->
+    <div class="surfaces" role="group" aria-label="MotherShip surfaces">
       <a href="index.html" data-proof="index.html">Overview</a>
       <a href="app.html" aria-current="page">App</a>
       <a href="feed.html" data-proof="feed.html">Feed</a>
@@ -733,7 +848,7 @@ Commands: help · status · roles · clear
       <a href="memory.html" data-proof="memory.html">Memory</a>
       <a href="meter.html" data-proof="meter.html">Meter</a>
       <a href="v050.html" data-proof="v050.html">Measured leaps</a>
-    </nav>
+    </div>
   </div>
 </nav>
 

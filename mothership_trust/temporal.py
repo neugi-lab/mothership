@@ -189,7 +189,7 @@ class ClaimGraph:
             dir=str(anchor.parent), prefix=anchor.name + ".",
             suffix=".tmp")
         try:
-            with os.fdopen(fd, "w") as handle:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
                 if hasattr(os, "fchmod"):  # absent on Windows
                     os.fchmod(handle.fileno(), 0o600)
                 handle.write(json.dumps(body, sort_keys=True))
@@ -218,7 +218,7 @@ class ClaimGraph:
             return
         from .firewall import hmac_verify, store_hmac_key
         try:
-            anchor = json.loads(anchor_path.read_text())
+            anchor = json.loads(anchor_path.read_text(encoding="utf-8"))
             key = store_hmac_key(self.path, create=False)
         except Exception as exc:
             raise ClaimGateError(
@@ -257,7 +257,7 @@ class ClaimGraph:
                 raise ClaimGateError(f"citation source not found: {source_ref}")
             if p.stat().st_size > 2_000_000:
                 raise ClaimGateError("citation source exceeds 2 MB cap")
-            source_text = p.read_text(errors="replace")
+            source_text = p.read_text(errors="replace", encoding="utf-8")
         if source_text is None:
             raise ClaimGateError(
                 "unverifiable citation: pass source_text or source_path")

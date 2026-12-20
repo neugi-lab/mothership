@@ -6,7 +6,7 @@ proof-carrying core: frugal routing, approval-risk scoring,
 contested-claim recommendation, curiosity ranking, file selection
 and heartbeat triage. Deterministic code keeps every gate; a
 probability authorizes nothing. Every reflex has a deterministic
-fallback for when the API or the key is unavailable. See SNAP.md.
+fallback for when the API or the key is unavailable. See docs/SNAP.md.
 """
 from .client import (CONTEXT_TOKENS, ENDPOINT, MAX_CHOICE_OPTIONS,
                      MAX_IMAGES, MAX_QUESTIONS, MODEL, SnapClient,

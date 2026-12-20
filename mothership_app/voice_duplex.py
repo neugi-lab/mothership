@@ -18,7 +18,7 @@ to spoken words BEFORE chunking, so chunk length is the
 spoken length (raw "Rp1.500.000" is 11 chars, spoken is 32;
 chunking raw text ballooned chunks 2-3x and broke long
 paragraph tails). Expansion follows the ear-locked Nano
-rules (INFERENCE-CONFIG.md): scale word before "rupiah",
+rules (internal inference config, not shipped): scale word before "rupiah",
 comma after a money nominal dropped, decimal comma read
 "koma ...". Words produced here pass through g2p.normalize
 unchanged (idempotent), so the worker needs no change.

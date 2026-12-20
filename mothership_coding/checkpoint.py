@@ -61,7 +61,8 @@ class ShadowCheckpoints:
             "git", f"--git-dir={self.shadow}",
             f"--work-tree={self.workspace}"]
         proc = subprocess.run(cmd + list(args), capture_output=True,
-                              text=True, env=env, timeout=120)
+                              text=True, env=env, timeout=120,
+                                  encoding="utf-8", errors="replace")
         if check and proc.returncode != 0:
             raise CodingError(
                 f"shadow git {' '.join(args[:2])} failed: "

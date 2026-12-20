@@ -240,7 +240,9 @@ class DynamicLabelsNoNativeTitle(unittest.TestCase):
     def test_setlabel_is_the_dynamic_writer(self):
         self.assertEqual(
             self.js.count("function setLabel("), 1)
-        for needle in ('setLabel(t,collapsed?"Expand sidebar"',
+        for needle in (
+                'setLabel(t,collapsed?d.expandSidebar'
+                ':d.collapseSidebar',
                        'setLabel(btn,chipText().fillLabel',
                        'setLabel(b,on?"Stop voice note"',
                        'setLabel(send,"Send"',

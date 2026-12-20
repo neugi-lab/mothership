@@ -21,13 +21,15 @@ input, memory provenance (experimental, OFF), plan annotation
 One MCP card in Settings owns every Model Context Protocol
 server: the built-in evidence server (read-only) plus custom
 servers over stdio or HTTP. Test connects and runs
-`tools/list` only, then lists the tool names found. The UI
-never sends `tools/call`. Agent execution of MCP tools is not
-wired yet; the existing hash-bound approval gate is the door a
-future tools/call lane must pass, with tool name and arguments
-on the approval card. Toggle keeps
-the configuration without connecting; remove forgets the
-entry; the built-in server can be toggled, not removed.
+`tools/list` only, then lists the tool names found.
+Execution is wired behind the hash-bound approval gate:
+chat proposes one call against the enabled, scoped,
+descriptor-pinned catalogue, the approval card binds tool
+name, argument hash, and descriptor hash, and approving
+runs that exact `tools/call` once with the receipt in
+Proof. Toggle keeps the configuration without connecting;
+remove forgets the entry; the built-in server can be
+toggled, not removed.
 
 Why this shape: stdio fits local single-user tools, Streamable
 HTTP fits hosted servers, and a tool surface the model picks

@@ -30,10 +30,12 @@ Usage:
 
 Security posture is inherited, not weakened: the server still binds
 loopback only, every API call still needs the per-run token. The launcher
-passes it once in the URL fragment (#token=...), which browsers
-never send to the server or write to server logs; the UI moves it
-to tab sessionStorage and scrubs the fragment immediately. The
-token is never written to disk by this module.
+passes a single-use connect code (120 s) once in the URL fragment
+(#connect=...), which browsers never send to the server or write to
+server logs; the UI exchanges it for the token over loopback, moves the
+token to tab sessionStorage, and scrubs the fragment immediately. The
+token itself never enters the browser command line, is never printed
+to this terminal, and is never written to disk by this module.
 """
 import argparse
 import json
@@ -51,7 +53,7 @@ import webbrowser
 try:
     from version import __version__
 except ImportError:  # pragma: no cover - packaged tree has it
-    __version__ = "0.10.11"
+    __version__ = "0.10.12"
 
 APP_NAME = "NeuGI MotherShip"
 WINDOW_SIZE = "1440,920"
@@ -138,7 +140,9 @@ def plan(home=None, workspace=None, port=0, system=None,
         "command": (window_command(browser, url, profile)
                     if browser else None),
         "profile_dir": str(profile),
-        "token": "per-run, fragment handoff to UI, never on disk",
+        "token": "per-run; single-use connect-code fragment "
+                 "handoff to UI, token never in argv, "
+                 "terminal, or on disk",
     }
 
 
@@ -173,7 +177,7 @@ def launch(home=None, workspace=None, port=0, seconds=None,
     server = make_server(app, port=port)
     bound = server.server_address[1]
     url = f"http://127.0.0.1:{bound}/app.html"
-    open_url = f"{url}#token={app.token}"
+    open_url = f"{url}#connect={app.mint_connect_code()}"
     thread = threading.Thread(target=server.serve_forever,
                               kwargs={"poll_interval": 0.1},
                               daemon=True)
@@ -203,7 +207,9 @@ def launch(home=None, workspace=None, port=0, seconds=None,
         print(f"Window: {window}"
               + (f" ({browser})" if browser else
                  " (no Chromium-family browser found)"), flush=True)
-        print("Connected automatically in the app window; manual token fallback: "+app.token,
+        print("Connected automatically in the app window "
+              "(single-use connect code exchanged over "
+              "loopback; the token is never printed).",
               flush=True)
         print("Loopback only, unsigned desktop shell, not a native "
               "IDE. Ctrl-C stops.", flush=True)
@@ -310,7 +316,7 @@ def shortcut_files(out_dir, package_dir=None, python=None,
             "\"$env:APPDATA\\Microsoft\\Windows\\Start Menu\\"
             "Programs\\NeuGI MotherShip.lnk\")\n"
             f"$link.TargetPath = '{python}'\n"
-            f"$link.Arguments = '\"{shell_py}\"'\n"
+            f"$link.Arguments = '-X utf8 \"{shell_py}\"'\n"
             f"$link.IconLocation = '{package / 'assets' / 'favicon.ico'}'\n"
             "$link.Save()\n")
         written.append(_write_new(
@@ -376,7 +382,7 @@ def _linux_entry(python, shell_py, icon):
         f"Name={APP_NAME}\n"
         "Comment=Local agent workspace desktop shell "
         "(loopback, unsigned)\n"
-        f'Exec="{python}" "{shell_py}"\n'
+        f'Exec=env PYTHONUTF8=1 "{python}" "{shell_py}"\n'
         f"Icon={icon}\n"
         "Terminal=false\n"
         "Categories=Development;\n"
@@ -384,7 +390,8 @@ def _linux_entry(python, shell_py, icon):
 
 
 def _windows_bat(python, shell_py):
-    return f'@echo off\r\n"{python}" "{shell_py}" %*\r\n'
+    return (f'@echo off\r\nset PYTHONUTF8=1\r\n'
+            f'"{python}" "{shell_py}" %*\r\n')
 
 
 def _write_mac_bundle(app, package, python, shell_py, force):
@@ -421,6 +428,8 @@ def _write_mac_bundle(app, package, python, shell_py, force):
         f"{icon_key}"
         "</dict></plist>\n")
     launcher = ("#!/bin/sh\n"
+                "PYTHONUTF8=1\n"
+                "export PYTHONUTF8\n"
                 f'exec "{python}" "{shell_py}" "$@"\n')
     written.append(_write_new(
         app / "Contents" / "Info.plist", plist, force))
@@ -493,7 +502,7 @@ def install_shortcut(package_dir=None, python=None, system=None,
             "$link = $shell.CreateShortcut("
             "$env:NEUGI_SHORTCUT_PATH); "
             "$link.TargetPath = $env:NEUGI_SHORTCUT_PYTHON; "
-            "$link.Arguments = '\"' + "
+            "$link.Arguments = '-X utf8 \"' + "
             "$env:NEUGI_SHORTCUT_SCRIPT + '\"'; "
             "$link.IconLocation = $env:NEUGI_SHORTCUT_ICON; "
             "$link.Description = 'NeuGI MotherShip desktop "
@@ -509,7 +518,7 @@ def install_shortcut(package_dir=None, python=None, system=None,
         })
         run = runner or (lambda argv, env: subprocess.run(
             argv, env=env, capture_output=True, text=True,
-            timeout=60))
+            timeout=60, encoding="utf-8", errors="replace"))
         try:
             proc = run([powershell, "-NoProfile",
                         "-NonInteractive", "-Command", script],
@@ -535,9 +544,9 @@ def open_detached(package_dir=None, python=None, system=None,
     """Open the desktop shell detached; return its pid at once.
 
     The child keeps the caller's stdout on POSIX (and gets its
-    own console on Windows) so the per-run token the shell
-    prints once stays visible to the user; it is never written
-    to a log file. stdin is closed so a piped one-liner
+    own console on Windows) so launch status stays visible to
+    the user; the per-run token is never printed, and nothing
+    secret is written to a log file. stdin is closed so a piped one-liner
     (curl | sh) cannot feed the child. The installer/get script
     exits immediately; the shell keeps serving until its window
     process is stopped with Ctrl-C in that terminal/console.
@@ -564,7 +573,23 @@ def open_detached(package_dir=None, python=None, system=None,
             "detached": True, "signed": False}
 
 
+def _reconfigure_stdio_utf8():
+    """UTF-8 stdout/stderr with replace, whatever the
+    console code page: printing a Cyrillic filename under
+    cp1252 must degrade, never UnicodeEncodeError (audit
+    B9; launchers also set PYTHONUTF8, this covers direct
+    ``python neugi_cli.py`` runs). Captured/redirected
+    streams without reconfigure are left alone."""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8",
+                               errors="replace")
+        except (AttributeError, ValueError, OSError):
+            pass
+
+
 def main(argv=None):
+    _reconfigure_stdio_utf8()
     parser = argparse.ArgumentParser(
         description="NeuGI MotherShip desktop shell: chromeless "
                     "app-mode window over the loopback workspace "
@@ -634,8 +659,19 @@ def main(argv=None):
               "automatically. Unsigned shell, loopback only.",
               flush=True)
         return 0
-    report = launch(home=args.home, workspace=args.workspace,
-                    port=args.port, seconds=args.seconds)
+    from mothership_trust._patterns import (
+        SealedStoreError, describe_sealed_store_failure)
+    try:
+        report = launch(home=args.home,
+                        workspace=args.workspace,
+                        port=args.port, seconds=args.seconds)
+    except SealedStoreError as exc:
+        # Tampered/corrupt sealed store: human refusal,
+        # fail-closed, no traceback (audit v0.10.11).
+        print("error: "
+              + describe_sealed_store_failure(exc),
+              file=sys.stderr)
+        return 2
     print(json.dumps(report, indent=1))
     return 0
 

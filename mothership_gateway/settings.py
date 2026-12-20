@@ -211,12 +211,16 @@ SETTINGS_SCHEMA = {
                       "default": False,
                       "help": "Speak chat replies aloud.",
                       "wired": "wired keyless, SWARAI "
-                               "Duplex Nano System: local "
-                               "SWARAI Nano TTS (chunked, "
-                               "barge-in cancels) when the "
-                               "voice pack is installed "
-                               "locally, else browser/OS "
-                               "speechSynthesis; only while "
+                               "Duplex Nano System: browser/OS "
+                               "speechSynthesis is the public "
+                               "path today (the local SWARAI "
+                               "Nano TTS voice pack is not "
+                               "distributed with MotherShip "
+                               "and has no download command; "
+                               "chunked local TTS with "
+                               "barge-in only on a machine "
+                               "where that pack was installed "
+                               "by hand); only while "
                                "experimental voice control "
                                "is ON. Models are not in the "
                                "repo and never download "
@@ -260,10 +264,12 @@ SETTINGS_SCHEMA = {
         "wired": "wired as an opt-in gate only, generation "
                  "not wired yet: this toggle alone enables "
                  "no generation and "
-                 "makes no call; the seam is not live until "
-                 "the media_generation connector is enabled "
-                 "with your vault key and each generation "
-                 "is approved (spending scope)"},
+                 "makes no call; the media_generation "
+                 "connector is a placeholder seam (no "
+                 "Enable, no key stored) until a real "
+                 "provider is connected, and each "
+                 "generation would still need approval "
+                 "(spending scope)"},
     # Experimental surfaces (owner rule): born OFF, opt-in is
     # recorded here, warning shown in UI/docs. Recording the
     # opt-in never fabricates a provider: the app reports
@@ -1777,14 +1783,18 @@ BUILTIN_CONNECTORS = {
         "label": "Email", "scopes": ["read", "send"],
         "auth": "api_key", "vault_key": "email_api_key",
         "hosts": ["api.mail.example"],
-        "setup": ["Connect your mailbox",
-                  "Reading is on; sending always asks first"]},
+        "setup": ["Seam only: no mail provider is "
+                  "connected yet",
+                  "No key is asked for or stored for a "
+                  "placeholder host"]},
     "calendar": {
         "label": "Calendar", "scopes": ["read", "write"],
         "auth": "api_key", "vault_key": "calendar_api_key",
         "hosts": ["api.calendar.example"],
-        "setup": ["Connect your calendar",
-                  "Changes always ask first"]},
+        "setup": ["Seam only: no calendar provider is "
+                  "connected yet",
+                  "No key is asked for or stored for a "
+                  "placeholder host"]},
     "files": {
         "label": "Files", "scopes": ["read", "write"],
         "auth": "none", "vault_key": None, "hosts": [],
@@ -1842,14 +1852,11 @@ BUILTIN_CONNECTORS = {
         "auth": "api_key",
         "vault_key": "media_generation_api_key",
         "hosts": ["api.media-generation.example"],
-        "setup": ["Optional: get a key from your own "
-                  "image/TTS/video generation provider",
-                  "Paste it once — it goes into the vault "
-                  "and is never displayed",
-                  "Tap Enable and approve spending scope; "
-                  "each generation still asks approval",
-                  "Default off and not live until connected; "
-                  "never required for input multimodal"]},
+        "setup": ["Seam only: no generation provider is "
+                  "connected yet",
+                  "No key is asked for or stored for a "
+                  "placeholder host",
+                  "Never required for input multimodal"]},
 }
 
 # Builtin operations and the scope each one needs, so secret use
@@ -2614,7 +2621,11 @@ class ConnectorCatalog:
                 "granted_scopes": _granted,
                 "hosts": list(spec["hosts"]),
                 "setup": list(spec["setup"]),
-                "needs_key": spec["auth"] == "api_key",
+                # Placeholder seam: never ask for a key
+                # for a host that does not exist.
+                "needs_key": spec["auth"] == "api_key"
+                and not any(h.endswith(".example")
+                            for h in spec["hosts"]),
                 "key_stored": bool(
                     spec["vault_key"] and self.vault
                     and spec["vault_key"] in self.vault.names()),
@@ -2632,7 +2643,12 @@ class ConnectorCatalog:
                 ("connector-runtime"
                  if not any(h.endswith(".example")
                             for h in spec["hosts"]) else None),
-                "wiring": "built-in keyless; live public APIs"
+                "wiring": "seam only: provider host is a "
+                "placeholder, nothing to enable and no key "
+                "is asked for or stored"
+                if any(h.endswith(".example")
+                       for h in spec["hosts"]) else
+                "built-in keyless; live public APIs"
                 if name == "websearch" else
                 "your vault key drives chat when Other API "
                 "is the brain and config is complete; "
@@ -2754,6 +2770,13 @@ class ConnectorCatalog:
                 "custom connectors activate through quarantine "
                 "test + approval, not one-tap enable")
         spec = BUILTIN_CONNECTORS[name]
+        if any(h.endswith(".example")
+               for h in spec["hosts"]):
+            raise SettingsError(
+                f"{spec['label']} is a seam only: its "
+                "provider host is a placeholder, so there "
+                "is nothing to enable and no key is "
+                "asked for or stored")
         if scopes is None:
             granted = list(spec["scopes"])
         else:

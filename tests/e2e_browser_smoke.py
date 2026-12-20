@@ -137,7 +137,7 @@ class BrowserSmokeTest(unittest.TestCase):
     def _connected_page(self):
         page, problems = self._page()
         page.goto(f"{self.base}/app.html"
-                  f"#token={self.app.token}")
+                  f"#connect={self.app.mint_connect_code()}")
         page.wait_for_selector("body.ms-connected",
                                timeout=15000)
         return page, problems
@@ -190,6 +190,54 @@ class BrowserSmokeTest(unittest.TestCase):
                 paused = video.evaluate("v => v.paused")
                 self.assertFalse(paused, name)
                 self.assertNotEqual(t0, t1, name)
+                self.assertEqual(problems, [], name)
+                page.close()
+
+    def test_logo_forced_colors_and_webm_404_fallback(self):
+        # Lane B residual audit (20 Dec 2026): forced-colors
+        # monogram swap and WebM 404 static fallback, the
+        # two states the Windows reaudit could not simulate.
+        # Explicit motion "on" must not defeat forced
+        # colours (screen-blended WebM vanished on forced
+        # white), and a 404 WebM must land on the visible
+        # static logo, never a frozen poster or blank.
+        for scheme, monogram in (
+                ("light", "mothership-black-monogram"),
+                ("dark", "mothership-white-monogram")):
+            with self.subTest(forced=scheme):
+                page, problems = self._page()
+                page.emulate_media(
+                    forced_colors="active", color_scheme=scheme)
+                page.add_init_script(
+                    "localStorage.setItem("
+                    "'ms-logo-motion', 'on')")
+                page.goto(f"{self.base}/app.html")
+                static = page.locator("img.header-logo-static")
+                static.wait_for(state="visible", timeout=15000)
+                self.assertFalse(page.locator(
+                    "video.header-logo-video").is_visible())
+                content = static.evaluate(
+                    "el => getComputedStyle(el).content")
+                self.assertIn(monogram, content)
+                self.assertTrue(page.locator(
+                    "video.header-logo-video").evaluate(
+                        "v => v.paused"))
+                self.assertEqual(problems, [])
+                page.close()
+        for name in SURFACES:
+            with self.subTest(webm404=name):
+                page, problems = self._page()
+                page.route(
+                    "**/mothership-header-dot-pixel.webm",
+                    lambda route: route.fulfill(
+                        status=404, body="not found"))
+                page.goto(f"{self.base}/{name}")
+                static = page.locator("img.header-logo-static")
+                static.wait_for(state="visible", timeout=15000)
+                self.assertFalse(page.locator(
+                    "video.header-logo-video").is_visible(), name)
+                self.assertGreater(static.evaluate(
+                    "el => el.naturalWidth"), 0, name)
                 self.assertEqual(problems, [], name)
                 page.close()
 

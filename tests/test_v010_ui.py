@@ -20,9 +20,11 @@ class McpCard(unittest.TestCase):
                       html)
         self.assertIn('<option value="stdio">stdio</option>', html)
         self.assertIn('<option value="http">http</option>', html)
-        # honest one-line warning, tools/call never from UI
+        # honest warning: Test lists only; a tool runs only
+        # behind its approval card, never from this card
         self.assertIn("Test runs the command you chose", html)
-        self.assertIn("never calls tools/call", html)
+        self.assertIn("approval", html.split('id="mcp-card"')[1]
+                      .split('id="mcp-list"')[0])
 
     def test_mcp_js_contract_and_no_innerhtml(self):
         js = read("ui/mothership-app.js")
@@ -125,10 +127,60 @@ class ProofBadge(unittest.TestCase):
         css = read("ui/app-shell.css")
         self.assertIn(".proof-badge", css)
 
+    def test_badge_reconciles_on_periodic_refresh(self):
+        # Regression (badge audit, 20 Dec 2026): one failed
+        # /api/review during an event refresh left the badge
+        # stale forever, because refreshApprovals (periodic
+        # tick, visibilitychange, float) refreshed the cards
+        # but not the badge, and the event was already seen.
+        js = read("ui/mothership-app.js")
+        self.assertEqual(js.count("function refreshProofBadge("), 1)
+        self.assertEqual(js.count("function setProofBadge("), 1)
+        approvals = js.split("async function refreshApprovals(){")[1] \
+            .split("}")[0]
+        self.assertIn("refreshProofBadge()", approvals)
+        # badge-only fetch: no review-strip re-render, so the
+        # periodic tick cannot clobber plan-annotation drafts
+        badge_fn = js.split("async function refreshProofBadge(){")[1] \
+            .split("function setProofBadge(")[0]
+        self.assertIn('api("/api/review",null)', badge_fn)
+        self.assertNotIn("review-strip", badge_fn)
+        self.assertNotIn("innerHTML", badge_fn)
+        # sequence token: only the latest-issued review read
+        # may write the badge (loadReview shares the token)
+        self.assertIn("const seq=++proofBadgeSeq", badge_fn)
+        self.assertIn("seq===proofBadgeSeq", badge_fn)
+        review_fn = js.split("async function loadReview(){")[1] \
+            .split("document.addEventListener")[0]
+        self.assertIn("const badgeSeq=++proofBadgeSeq", review_fn)
+        self.assertIn("badgeSeq===proofBadgeSeq", review_fn)
+        # hidden at zero / preview, both placements one owner
+        self.assertIn('$$(".proof-badge")', js)
+        css = read("ui/app-shell.css")
+        self.assertIn(".proof-badge[hidden]{display:none}", css)
+
+    def test_badge_visible_when_sidebar_collapsed(self):
+        # Regression (badge audit, 20 Dec 2026): at >=900px
+        # styles.css hides #nav-more (expanded sidebar shows
+        # the Proof cluster inline) while the collapsed rules
+        # hide that cluster, so collapsed desktop had no
+        # Proof entry and no visible pending badge at all.
+        css = read("ui/app-shell.css")
+        self.assertIn(
+            "body.app-shell.sidebar-collapsed #nav-more"
+            "{display:flex}", css)
+        self.assertIn(
+            "body.app-shell.sidebar-collapsed nav.thumb"
+            ".proof-open", css)
+        # the expanded-desktop rule it overrides still exists,
+        # so expanded layout is unchanged
+        styles = read("ui/styles.css")
+        self.assertIn("#nav-more{display:none}", styles)
+
 class NoRegressions(unittest.TestCase):
     def test_version_and_logo_untouched(self):
         html = read("ui/app.html")
-        self.assertIn('id="hdr-version">v0.10.11<', html)
+        self.assertIn('id="hdr-version">v0.10.12<', html)
         self.assertIn("mothership-header-dot-pixel.webm", html)
     def test_composer_still_fixed(self):
         css = read("ui/app-shell.css")

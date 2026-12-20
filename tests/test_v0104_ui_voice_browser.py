@@ -43,7 +43,12 @@ class VoiceUiHonesty(unittest.TestCase):
 
 class DrawerLoadingHonesty(unittest.TestCase):
     def test_go_shows_loading_and_locks(self):
-        self.assertIn("slow pages can take up to 20s", APP_JS)
+        # No hard-coded seconds: the navigation budget is
+        # server-side (45s default, env-tunable), so a 20s
+        # promise in the copy would be a lie.
+        self.assertIn("slow pages can take a while", APP_JS)
+        self.assertNotIn("slow pages can take up to 20s",
+                         APP_JS)
         self.assertIn("go.disabled=true", APP_JS)
 
     def test_ready_loading_shown(self):

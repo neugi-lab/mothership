@@ -11,9 +11,13 @@ or a BYOK model) is third-party; NeuGI did not train that brain.
 - **Savant** (SubQ) is the mind: discussion, planning, and
   whole-codebase reasoning in a single long-context request.
   Image input joins the same conversation.
-- **Snap** is the reflex layer: fast local routing, secret
-  redaction, and approval decisions. Snap never speaks; it decides
-  what needs the big brain and what never leaves the machine.
+- **Snap** is the reflex layer: a remote decision model
+  (SubQ, on your key) advising on routing and approval
+  risk, with secret redaction before egress and a
+  deterministic local fallback for every reflex when the
+  API or key is unavailable. Snap never speaks and a
+  probability authorizes nothing; deterministic code
+  decides what needs the big brain. Detail: docs/SNAP.md.
 
 Other providers plug in per lane through settings (BYOK), with keys
 held in a local vault. Savant is the default.
@@ -54,8 +58,11 @@ A pro-grade workspace outside, a companion inside: chat with
 streaming and one-tap options, floating drawer for activity,
 approvals, browser, and background progress, compact on mobile.
 Voice (experimental, off by default) is the SWARAI Duplex Nano
-System: local SWARAI Nano TTS plus SWARAI ASR Nano listening,
-tap-to-talk half-duplex today with a browser fallback. SWARAI
+System: SWARAI ASR Nano listening, tap-to-talk half-duplex
+today, and spoken replies through the browser/OS speech
+fallback, which is the public path today because the local
+SWARAI Nano TTS voice pack is not distributed with
+MotherShip and has no download command yet. SWARAI
 ASR Nano is NeuGI packaging of Whisper tiny weights by OpenAI
 (MIT), ggml conversion via whisper.cpp (MIT); NeuGI did not
 train the ASR weights. Models are not in the repo and never

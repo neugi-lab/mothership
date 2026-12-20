@@ -133,6 +133,10 @@ def _is_secret_rel(parts):
     .env.example/.sample/.template stay readable but still pass
     the content scan below.
     """
+    # Canonical Win32 name: key.pem. / key.pem:ads open
+    # key.pem there, so the alias spelling is secret too.
+    parts = tuple(part.split(":", 1)[0].rstrip(". ")
+                  for part in parts)
     if any(part in _SECRET_DIRS for part in parts):
         return True
     name = parts[-1].lower() if parts else ""

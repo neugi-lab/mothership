@@ -135,13 +135,14 @@ class OrganismEvolution:
 
     def profile(self):
         try:
-            return json.loads(self.profile_path.read_text())
+            return json.loads(self.profile_path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return None  # corrupt profile: measure counts a regression
 
     def _write_profile(self, config):
         tmp = self.profile_path.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps(config, indent=1, sort_keys=True))
+        tmp.write_text(json.dumps(config, indent=1, sort_keys=True),
+            encoding="utf-8")
         tmp.replace(self.profile_path)
 
     def measure(self):
@@ -599,7 +600,7 @@ class OrganismEvolution:
             sha_before = _sha256_file(clone.profile_path)
 
             def crash_apply():
-                clone.profile_path.write_text('{"partial": ')
+                clone.profile_path.write_text('{"partial": ', encoding="utf-8")
                 raise RuntimeError("injected crash mid-apply")
 
             report = clone._gated("drill-crash", [clone.profile_path],
@@ -618,17 +619,18 @@ class OrganismEvolution:
 
             # 3. Tampered log copy is detected; original verifies.
             tampered_path = clone_root / "tampered-log.jsonl"
-            lines = self.log.path.read_text().splitlines() \
+            lines = self.log.path.read_text(encoding="utf-8").splitlines() \
                 if self.log.path.exists() else []
             if not lines:
                 self.log.append("drill_anchor", {"purpose": "tamper "
                                                  "detection drill"})
-                lines = self.log.path.read_text().splitlines()
+                lines = self.log.path.read_text(encoding="utf-8").splitlines()
             record = json.loads(lines[-1])
             record["detail"] = dict(record.get("detail") or {},
                                     injected="tamper")
             tampered_path.write_text(
-                "\n".join(lines[:-1] + [json.dumps(record)]) + "\n")
+                "\n".join(lines[:-1] + [json.dumps(record)]) + "\n",
+                    encoding="utf-8")
             drills.append({
                 "name": "evolution_log_tamper_detected",
                 "passed": not HashChainLog(tampered_path).verify()

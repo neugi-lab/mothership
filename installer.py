@@ -339,7 +339,8 @@ def run_package_check(staging):
         return "absent", "no SHA256SUMS/package_check.py in package"
     proc = subprocess.run(
         [sys.executable, str(checker), str(staging)],
-        capture_output=True, text=True, timeout=600)
+        capture_output=True, text=True, timeout=600,
+            encoding="utf-8", errors="replace")
     detail = (proc.stdout + proc.stderr).strip()
     if proc.returncode == 0:
         return "ok", detail.splitlines()[-1] if detail else "ok"
@@ -384,6 +385,7 @@ def launcher_text(python_exe, app_dir):
                 "installer.py. Do not edit; reinstall instead.\r\n"
                 "chcp 65001 >nul\r\n"
                 "set PYTHONDONTWRITEBYTECODE=1\r\n"
+                "set PYTHONUTF8=1\r\n"
                 f"{cmd_quote(python_exe)} {cmd_quote(cli)} %*\r\n")
     return ("#!/bin/sh\n"
             "# NeuGI MotherShip launcher, written by installer.py.\n"
@@ -393,6 +395,8 @@ def launcher_text(python_exe, app_dir):
             "package.\n"
             "PYTHONDONTWRITEBYTECODE=1\n"
             "export PYTHONDONTWRITEBYTECODE\n"
+            "PYTHONUTF8=1\n"
+            "export PYTHONUTF8\n"
             f"exec {_posix_quote(python_exe)} "
             f"{_posix_quote(cli)} \"$@\"\n")
 
@@ -1521,7 +1525,8 @@ def cmd_doctor(args, after_install=False):
         try:
             proc = subprocess.run(
                 launcher_probe_command(launcher),
-                capture_output=True, text=True, timeout=60)
+                capture_output=True, text=True, timeout=60,
+                    encoding="utf-8", errors="replace")
             out = (proc.stdout + proc.stderr).strip()
             if proc.returncode == 0 and out:
                 add(f"launcher runs: {out.splitlines()[0]}", "ok")
@@ -1931,7 +1936,23 @@ def build_parser():
     return parser
 
 
+def _reconfigure_stdio_utf8():
+    """UTF-8 stdout/stderr with replace, whatever the
+    console code page: printing a Cyrillic filename under
+    cp1252 must degrade, never UnicodeEncodeError (audit
+    B9; launchers also set PYTHONUTF8, this covers direct
+    ``python neugi_cli.py`` runs). Captured/redirected
+    streams without reconfigure are left alone."""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8",
+                               errors="replace")
+        except (AttributeError, ValueError, OSError):
+            pass
+
+
 def main(argv=None):
+    _reconfigure_stdio_utf8()
     args = build_parser().parse_args(argv)
     try:
         return args.func(args)

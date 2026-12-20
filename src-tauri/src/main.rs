@@ -3,13 +3,12 @@
 // Honest architecture: this binary is only a native window. It
 // spawns the installed Python app server
 // (`neugi-mothership app --port 0`, loopback-only, token-gated),
-// reads the ephemeral URL and per-run token from that child's
-// stdout, polls until the server answers, then navigates the
-// webview to 127.0.0.1. The token is injected into the page's
-// sessionStorage ("neugi-token", the key ui/app.html already
-// uses) by an eval after page load; it is never put in the URL,
-// never written to disk by this shell, and no Tauri IPC commands
-// are exposed to the page. The child is killed when the window
+// reads the ephemeral URL from that child's stdout, polls until
+// the server answers, then navigates the webview to 127.0.0.1.
+// The URL fragment carries a single-use connect code (120 s);
+// the page exchanges it for the per-run token over loopback,
+// so the token itself never reaches this shell, a command
+// line, or disk. No Tauri IPC commands are exposed to the page. The child is killed when the window
 // is destroyed or the app exits.
 //
 // What this is NOT: it does not embed a Python runtime or the
@@ -33,7 +32,6 @@ use tauri::{Manager, RunEvent, WebviewWindow, WindowEvent};
 #[derive(Default)]
 struct ServerState {
     child: Mutex<Option<Child>>,
-    token: Mutex<Option<String>>,
 }
 
 /// One way to start the app server: program + leading args,
@@ -116,7 +114,8 @@ fn spawn_server(spec: &LaunchSpec) -> std::io::Result<Child> {
     {
         use std::os::windows::process::CommandExt;
         // CREATE_NO_WINDOW: the server must not flash a console;
-        // its token reaches us over the stdout pipe instead.
+        // its URL (with single-use connect code) reaches us
+        // over the stdout pipe instead.
         cmd.creation_flags(0x0800_0000);
     }
     cmd.spawn()
@@ -190,43 +189,33 @@ fn start_server(window: WebviewWindow) {
                     if let Some(out) = stdout {
                         // Keep draining stdout for the child's
                         // whole life so it never blocks on a
-                        // full pipe; navigate once URL + token
-                        // are known and the server answers.
+                        // full pipe; navigate once the URL
+                        // (fragment = single-use connect code)
+                        // is known and the server answers.
                         for line in BufReader::new(out).lines() {
                             let Ok(line) = line else { break };
-                            if let Some(found) = parse_app_url(&line) {
-                                url = Some(found);
-                            }
-                            if let Some(tok) = line
-                                .split("Local token (paste once in Settings): ")
-                                .nth(1)
-                            {
-                                *state.token.lock().unwrap() =
-                                    Some(tok.trim().to_string());
+                            if url.is_none() {
+                                url = parse_app_url(&line);
                             }
                             if let Some(found) = &url {
-                                let have_token =
-                                    state.token.lock().unwrap().is_some();
-                                if have_token {
-                                    if let Some(port) = parse_port(found) {
-                                        if wait_healthy(
-                                            port,
-                                            Duration::from_secs(30),
-                                        ) {
-                                            if let Ok(parsed) =
-                                                found.parse::<tauri::Url>()
-                                            {
-                                                let _ =
-                                                    window.navigate(parsed);
-                                            }
-                                        } else {
-                                            show_status(
-                                                &window,
-                                                "The local server started \
-                                                 but never answered. Run: \
-                                                 neugi-mothership doctor",
-                                            );
+                                if let Some(port) = parse_port(found) {
+                                    if wait_healthy(
+                                        port,
+                                        Duration::from_secs(30),
+                                    ) {
+                                        if let Ok(parsed) =
+                                            found.parse::<tauri::Url>()
+                                        {
+                                            let _ =
+                                                window.navigate(parsed);
                                         }
+                                    } else {
+                                        show_status(
+                                            &window,
+                                            "The local server started \
+                                             but never answered. Run: \
+                                             neugi-mothership doctor",
+                                        );
                                     }
                                     url = None; // navigate once
                                 }
@@ -270,29 +259,6 @@ fn kill_server(app: &tauri::AppHandle) {
 fn main() {
     let app = tauri::Builder::default()
         .manage(ServerState::default())
-        .on_page_load(|window, payload| {
-            // Inject the per-run token into the loopback page's
-            // sessionStorage (never the URL), then reload once
-            // so the page boots authenticated. The equality
-            // check makes the reload converge instead of loop.
-            let url = payload.url().as_str();
-            if url.starts_with("http://127.0.0.1:") {
-                let state = window.state::<ServerState>();
-                if let Some(token) =
-                    state.token.lock().unwrap().clone()
-                {
-                    let escaped = token
-                        .replace('\\', "\\\\")
-                        .replace('\'', "\\'");
-                    let _ = window.eval(format!(
-                        "if(sessionStorage.getItem('neugi-token')\
-                         !=='{escaped}'){{\
-                         sessionStorage.setItem('neugi-token',\
-                         '{escaped}');location.reload();}}"
-                    ));
-                };
-            }
-        })
         .setup(|app| {
             if let Some(window) = app.get_webview_window("main") {
                 start_server(window);

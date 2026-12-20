@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/neugi-lab/mothership/releases/tag/v0.10.11"><img alt="Release v0.10.11" src="https://img.shields.io/badge/release-v0.10.11-orange"></a>
+  <a href="https://github.com/neugi-lab/mothership/releases/tag/v0.10.12"><img alt="Release v0.10.12" src="https://img.shields.io/badge/release-v0.10.12-orange"></a>
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-blue"></a>
   <img alt="Linux, macOS, Windows" src="https://img.shields.io/badge/platform-Linux%20%7C%20macOS%20%7C%20Windows-lightgrey">
   <img alt="Python 3.10+" src="https://img.shields.io/badge/python-3.10%2B-yellow">
@@ -38,7 +38,7 @@ Windows (PowerShell):
 irm https://raw.githubusercontent.com/neugi-lab/mothership/main/get.ps1 | iex
 ```
 
-No administrator rights. The installer downloads the pinned v0.10.11
+No administrator rights. The installer downloads the pinned v0.10.12
 release archive, verifies its SHA-256 checksum, installs per-user,
 runs a health check, finishes with an offline smoke test, installs a
 desktop shortcut with the MotherShip icon (applications menu on Linux,
@@ -51,7 +51,7 @@ Re-running is safe: installs are idempotent, your data folder is
 never touched, and uninstall keeps your data unless you purge it.
 
 Prefer to inspect first? Download the archive and its `.sha256`
-sidecar from the [v0.10.11 release](https://github.com/neugi-lab/mothership/releases/tag/v0.10.11)
+sidecar from the [v0.10.12 release](https://github.com/neugi-lab/mothership/releases/tag/v0.10.12)
 and run the bundled installer yourself. Full details in
 [docs/INSTALL.md](docs/INSTALL.md).
 
@@ -99,9 +99,12 @@ Five things work from the one shell, no second app to open:
   single MCP card: the built-in evidence server (read-only) plus
   your own custom servers over stdio or HTTP. Test runs
   `tools/list` only, so you see exactly which tools a server
-  offers. The UI never calls `tools/call`, and agent execution
-  of MCP tools is not wired yet: the approval gate for a future
-  tools/call lane exists, but today Test lists tools only.
+  offers. Test itself never calls a tool. Execution is wired
+  behind approval: chat proposes one call, MotherShip mints a
+  single-use card bound to the tool name and argument hash
+  (enabled, scoped, descriptor-pinned, quota-checked), and
+  approving runs that exact `tools/call` once with the
+  receipt recorded in Proof.
 - **Talk, and cut in.** With voice on (experimental, off by
   default), a state pill always shows Listening, Thinking, or
   Speaking. Speak over a reply and barge-in stops playback;
@@ -225,9 +228,13 @@ drawer, so the main view stays clean on desktop and mobile alike.
 - Workspace files, terminal, and browser control behind the approval
   gate, with race-safe writes and idempotent dispatch
 - Voice in and out (experimental, off by default): SWARAI Duplex
-  Nano System, local SWARAI Nano TTS + SWARAI ASR Nano, tap-to-talk
-  half-duplex today with local streaming voice-activity endpointing
-  and a choice of synthetic voices, browser fallback otherwise.
+  Nano System, tap-to-talk half-duplex today with local
+  streaming voice-activity endpointing. Spoken replies use
+  the browser/OS speech fallback today: the local SWARAI
+  Nano TTS voice pack is not distributed with MotherShip
+  and has no download command yet, so the synthetic-voice
+  choice only takes effect on a machine where that pack
+  was installed locally by hand.
   SWARAI ASR Nano is
   based on Whisper tiny by OpenAI (MIT), ggml conversion via
   whisper.cpp (MIT); NeuGI did not train the ASR weights, and
@@ -256,16 +263,20 @@ MotherShip is built around Savant's long context:
 4. Any fix is presented for approval, bound by hash to the exact
    change, then applied and re-tested.
 
-Snap handles the fast path locally so Savant is spent where depth
-matters: whole-project reasoning in a single pass.
+Snap handles the fast path as a remote decision model
+(SubQ, on your key; state is secret-redacted before it
+leaves this machine, and every reflex has a deterministic
+local fallback when the API or key is unavailable), so
+Savant is spent where depth matters: whole-project
+reasoning in a single pass. Detail: docs/SNAP.md.
 
 ## Source
 
 The full source is in this repository: the harness, Snap reflex
 layer, Wingman and Drone lanes, UI, installer, and examples.
-The same source ships in the v0.10.11 release archive
-(`mothership-v0.10.11.tar.xz` for Linux/macOS,
-`mothership-v0.10.11-windows.zip` for Windows), version-pinned;
+The same source ships in the v0.10.12 release archive
+(`mothership-v0.10.12.tar.xz` for Linux/macOS,
+`mothership-v0.10.12-windows.zip` for Windows), version-pinned;
 the archive is verified against its release `.sha256` sidecar
 (same origin: proves an intact download, not the publisher)
 and every installed file against SHA256SUMS. Pin

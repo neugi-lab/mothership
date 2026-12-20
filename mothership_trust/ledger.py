@@ -143,7 +143,7 @@ class OutcomeLedger:
                     from exc
             yield
             return
-        with os.fdopen(fd, "r+") as lock:
+        with os.fdopen(fd, "r+", encoding="utf-8") as lock:
             flock_exclusive(lock)
             yield
 
@@ -160,7 +160,7 @@ class OutcomeLedger:
             f"{threading.get_ident()}")
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC
                      | O_NOFOLLOW, 0o600)
-        with os.fdopen(fd, "w") as handle:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
             handle.write(json.dumps(doc, sort_keys=True))
             handle.flush()
             os.fsync(handle.fileno())
@@ -184,7 +184,7 @@ class OutcomeLedger:
             # when no log file existed at all.
             return False
         try:
-            doc = json.loads(self.anchor_path.read_text())
+            doc = json.loads(self.anchor_path.read_text(encoding="utf-8"))
         except (ValueError, UnicodeDecodeError, OSError):
             return False
         if not isinstance(doc, dict):
@@ -242,7 +242,7 @@ class OutcomeLedger:
                     "anchor missing or no HMAC key; recovery "
                     "refused (deletion has no prefix evidence)")
             try:
-                doc = json.loads(self.anchor_path.read_text())
+                doc = json.loads(self.anchor_path.read_text(encoding="utf-8"))
             except (ValueError, UnicodeDecodeError,
                     OSError) as exc:
                 raise LedgerError(

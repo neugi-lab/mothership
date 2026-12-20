@@ -54,6 +54,20 @@ canonical redactor and labelled untrusted. Egress policy
 the gate that enforces them before approval, and the skill
 runner that re-enters browser_action per step, live in
 app_server. This controller remains the only CDP driver.
+
+Page-egress interception (M4, opt-in born OFF): when the
+policy mode is deny_list, each tab enables the CDP Fetch
+domain and page-initiated requests pause here. The event
+recorder runs on the CDP reader thread and must never call
+CDP back (the response is read by that same thread, so a
+synchronous continueRequest would deadlock); it only
+enqueues onto a bounded queue drained by worker threads
+that ask the injected policy decider and then continue or
+fail the request. Workers never take the controller action
+lock: a navigation holds it while its subresources pause.
+Measured limits: WebSocket and service-worker egress do
+not pause on the page target; Fetch.disable and CDP
+disconnect release paused requests (fail-open).
 """
 import base64
 import contextlib
@@ -63,6 +77,7 @@ import json
 import math
 import os
 import platform
+import queue
 import re
 import pathlib
 import secrets
@@ -79,6 +94,15 @@ LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 VIEWPORT = (1280, 800)
 
 
+def _timeout_env_s(name):
+    raw = os.environ.get(name, "")
+    try:
+        value = float(raw) if raw.strip() else 45.0
+    except ValueError:
+        value = 45.0
+    return min(180.0, max(5.0, value))
+
+
 def nav_timeout_s():
     """Total navigation budget (ack + commit evidence).
 
@@ -90,12 +114,25 @@ def nav_timeout_s():
     NEUGI_BROWSER_NAV_TIMEOUT_S overrides, clamped so a
     typo cannot hang the drawer forever or starve it.
     """
-    raw = os.environ.get("NEUGI_BROWSER_NAV_TIMEOUT_S", "")
-    try:
-        value = float(raw) if raw.strip() else 45.0
-    except ValueError:
-        value = 45.0
-    return min(180.0, max(5.0, value))
+    return _timeout_env_s("NEUGI_BROWSER_NAV_TIMEOUT_S")
+
+
+def launch_timeout_s():
+    """Total launch budget (spawn + CDP readiness).
+
+    Windows reaudit v0.10.10: under full-suite load a cold
+    Chromium can need >20s before /json/version answers,
+    while the same browser module passes alone. The old
+    hardcoded 20s per attempt killed that live, slow
+    process and relaunched cold, so a machine needing
+    25s could never start despite 40s spent. One budget
+    now covers the whole launch; a retry happens only
+    when the process actually exited (crash/port race),
+    never merely because a live process is slow.
+    NEUGI_BROWSER_LAUNCH_TIMEOUT_S overrides, clamped
+    like the navigation budget.
+    """
+    return _timeout_env_s("NEUGI_BROWSER_LAUNCH_TIMEOUT_S")
 # Keys a human may send as keys (not text): name ->
 # (CDP key, code, windowsVirtualKeyCode). Printable text
 # goes through human_type / Input.insertText instead, so
@@ -791,7 +828,7 @@ class _Tab:
                  "snapshot", "console", "network",
                  "console_dropped", "network_dropped",
                  "console_enabled", "network_enabled",
-                 "_net_by_id")
+                 "fetch_enabled", "_net_by_id")
 
     def __init__(self, tab_id, target_id=None, cdp=None):
         self.tab_id = tab_id
@@ -808,6 +845,7 @@ class _Tab:
         self.network_dropped = 0
         self.console_enabled = False
         self.network_enabled = False
+        self.fetch_enabled = False
         self._net_by_id = {}
 
 
@@ -845,6 +883,17 @@ class BrowserController:
         # checks; returns are redacted.
         self._gen_counter = 0
         self._lock = threading.RLock()
+        # Page-egress interception state. Mode/decider are
+        # injected by app_server from browser_policy (the
+        # policy owner); this controller only drives CDP.
+        self._page_egress_mode = "off"
+        self._page_egress_decider = None
+        self._fetch_queue = queue.Queue(maxsize=4096)
+        self._fetch_workers_started = False
+        self._fetch_counter_lock = threading.Lock()
+        self._fetch_counters = {
+            "paused": 0, "continued": 0, "blocked": 0,
+            "errors": 0, "overflow": 0, "released": 0}
 
     # -- active-tab proxies (M1 surface) ---------------------
     def _active_tab(self):
@@ -1038,7 +1087,19 @@ class BrowserController:
         stored; text/URLs are capped here and redacted
         on read. Never raises, never blocks on _lock."""
         try:
-            if method == "Runtime.consoleAPICalled":
+            if method == "Fetch.requestPaused":
+                # Reader thread: enqueue only. Calling CDP
+                # here would deadlock (this thread reads the
+                # response). Overflow leaves the request
+                # paused; Fetch.disable / disconnect / tab
+                # close releases it, and the counter says so
+                # instead of the stall being silent.
+                self._fetch_count("paused")
+                try:
+                    self._fetch_queue.put_nowait((tab, params))
+                except queue.Full:
+                    self._fetch_count("overflow")
+            elif method == "Runtime.consoleAPICalled":
                 parts = []
                 for arg in params.get("args") or []:
                     if not isinstance(arg, dict):
@@ -1131,6 +1192,134 @@ class BrowserController:
                     getattr(tab, dropped_attr) + 1)
             if evict is not None:
                 evict.pop(old.get("request_id"), None)
+
+    # -- page-egress interception (M4 Fetch domain) ----------
+    def _fetch_count(self, name):
+        with self._fetch_counter_lock:
+            self._fetch_counters[name] += 1
+
+    def _start_fetch_workers(self):
+        if self._fetch_workers_started:
+            return
+        self._fetch_workers_started = True
+        for index in range(2):
+            threading.Thread(
+                target=self._fetch_worker, daemon=True,
+                name=f"mothership-fetch-{index}").start()
+
+    def _fetch_worker(self):
+        """Drain paused page requests: policy decides, CDP
+        continues or fails. Never takes the action _lock
+        (a navigation holds it while subresources pause).
+        Decider failure fails closed for the agent and lets
+        manual takeover through, mirroring the action gate.
+        """
+        while True:
+            tab, params = self._fetch_queue.get()
+            try:
+                self._resolve_paused(tab, params)
+            except Exception:
+                self._fetch_count("errors")
+            finally:
+                self._fetch_queue.task_done()
+
+    def _resolve_paused(self, tab, params):
+        request = params.get("request") or {}
+        request_id = params.get("requestId")
+        url = request.get("url") or ""
+        http_method = request.get("method") or "GET"
+        resource_type = params.get("resourceType")
+        redirected = bool(params.get("redirectedRequestId"))
+        source = "manual" if self.mode == "takeover" \
+            else "agent"
+        decider = self._page_egress_decider
+        try:
+            if decider is None:
+                raise BrowserError(
+                    "page egress decider not wired", 500)
+            decision = decider(
+                url, http_method, resource_type, redirected,
+                source, tab.tab_id)
+            block = decision.get("decision") == "block"
+        except Exception:
+            # Corrupt policy / audit failure: agent requests
+            # fail closed, the human's hand never does.
+            block = source != "manual"
+            self._fetch_count("errors")
+        cdp = tab.cdp
+        if cdp is None or cdp._dead is not None:
+            self._fetch_count("released")
+            return
+        try:
+            if block:
+                cdp.call("Fetch.failRequest", {
+                    "requestId": request_id,
+                    "errorReason": "BlockedByClient"},
+                    timeout=5)
+                self._fetch_count("blocked")
+            else:
+                cdp.call("Fetch.continueRequest",
+                         {"requestId": request_id},
+                         timeout=5)
+                self._fetch_count("continued")
+        except BrowserError as exc:
+            # Fetch.disable / tab close released the pause
+            # first: the request is no longer ours to judge.
+            if "invalid" in str(exc).lower() \
+                    or cdp._dead is not None:
+                self._fetch_count("released")
+            else:
+                self._fetch_count("errors")
+
+    def set_page_egress(self, mode, decider):
+        """Apply policy mode to the controller and every
+        live tab. Returns per-tab interception state so a
+        tab that refused Fetch.enable is visible, never a
+        silent claim of enforcement."""
+        with self._lock:
+            self._page_egress_mode = mode
+            self._page_egress_decider = decider
+            tabs = []
+            for tab in self._tabs.values():
+                error = None
+                if tab.cdp is not None \
+                        and tab.cdp._dead is None:
+                    try:
+                        if mode == "deny_list":
+                            self._enable_fetch(tab, timeout=5)
+                        elif tab.fetch_enabled:
+                            tab.cdp.call("Fetch.disable",
+                                         timeout=5)
+                            tab.fetch_enabled = False
+                    except BrowserError as exc:
+                        error = str(exc)[:200]
+                        if mode != "deny_list":
+                            tab.fetch_enabled = False
+                tabs.append({
+                    "tab_id": tab.tab_id,
+                    "fetch_enabled": tab.fetch_enabled,
+                    "error": error})
+            return {"mode": mode, "tabs": tabs}
+
+    def _enable_fetch(self, tab, timeout=10):
+        tab.cdp.call("Fetch.enable", {
+            "patterns": [{"urlPattern": "*",
+                          "requestStage": "Request"}],
+            "handleAuthRequests": False}, timeout=timeout)
+        tab.fetch_enabled = True
+        self._start_fetch_workers()
+
+    def page_egress_status(self):
+        with self._fetch_counter_lock:
+            counters = dict(self._fetch_counters)
+        tabs = list(self._tabs.values())
+        return {
+            "mode": self._page_egress_mode,
+            "intercepted_tabs": sum(
+                1 for t in tabs if t.fetch_enabled),
+            "total_tabs": len(tabs),
+            "queued": self._fetch_queue.qsize(),
+            **counters}
 
     def _sync_launched_tabs(self):
         """Launched mode only: adopt page targets the
@@ -1248,7 +1437,8 @@ class BrowserController:
             try:
                 tab.cdp = self._connect_cdp(
                     target["webSocketDebuggerUrl"], tab)
-                self._enable_page(tab=tab, timeout=5)
+                self._enable_page(tab=tab, timeout=5,
+                                  strict_fetch=True)
             except Exception:
                 self._tabs.pop(tab.tab_id, None)
                 raise
@@ -1438,6 +1628,7 @@ class BrowserController:
             "external": is_external_url(self._url or ""),
             "human_input_counts": dict(
                 self._human_input_counts),
+            "page_egress": self.page_egress_status(),
             "log": list(self._log[-12:]),
             "label": (
                 "Browser is live over loopback CDP; "
@@ -1474,7 +1665,7 @@ class BrowserController:
                     self._attach(url)
                 else:
                     self._launch()
-                self._enable_page()
+                self._enable_page(strict_fetch=True)
                 self._refresh_state()
             except Exception:
                 # Never leave a half-live session behind:
@@ -1487,7 +1678,8 @@ class BrowserController:
                        self._browser_name or self._provider)
             return self.status()
 
-    def _enable_page(self, timeout=10, tab=None):
+    def _enable_page(self, timeout=10, tab=None,
+                     strict_fetch=False):
         tab = tab or self._active_tab()
         cdp = tab.cdp if tab else self._cdp
         cdp.call("Page.enable", timeout=timeout)
@@ -1511,6 +1703,29 @@ class BrowserController:
             # console capture is on either way; Log only
             # adds browser-level entries.
             tab.console_enabled = True
+        if tab is not None \
+                and self._page_egress_mode == "deny_list":
+            # Enable interception before any navigation on
+            # this tab, so the first document and its
+            # subresources pause. Strict callers (start,
+            # tab_open) refuse the tab rather than claim
+            # enforcement that is not live; adopted popup
+            # tabs keep the registry honest with
+            # fetch_enabled=False in status instead.
+            try:
+                self._enable_fetch(tab, timeout=timeout)
+            except BrowserError as exc:
+                tab.fetch_enabled = False
+                if strict_fetch:
+                    raise BrowserError(
+                        "page egress interception is on "
+                        "but Fetch.enable failed "
+                        f"({exc}); tab not started rather "
+                        "than run unintercepted", 502,
+                        code="browser.page_egress_unavailable"
+                    ) from None
+                self._note("system", "page_egress_unavailable",
+                           f"{tab.tab_id}: {exc}")
         try:
             cdp.call(
                 "Emulation.setDeviceMetricsOverride",
@@ -1569,6 +1784,13 @@ class BrowserController:
         # read never completed on the reaudit Windows machine
         # (Chrome launched, port file unread within 20s);
         # an explicit loopback port is observable directly.
+        # One total launch budget (launch_timeout_s) covers
+        # spawn + readiness across attempts: a live but slow
+        # process keeps its full budget instead of being
+        # killed at 20s and relaunched cold, and only an
+        # exited process (crash/port race) earns the retry.
+        budget = launch_timeout_s()
+        deadline = time.monotonic() + budget
         last_error = None
         for attempt in (1, 2):
             for stale in ("DevToolsActivePort", "SingletonLock",
@@ -1603,35 +1825,51 @@ class BrowserController:
             finally:
                 log_handle.close()
             base = f"http://127.0.0.1:{port}"
-            deadline = time.monotonic() + 20
             version = None
             while time.monotonic() < deadline:
                 if self._proc.poll() is not None:
                     break
+                remaining = deadline - time.monotonic()
                 try:
                     version = _http_json(
-                        base + "/json/version", timeout=1.0)
+                        base + "/json/version",
+                        timeout=max(0.1, min(1.0, remaining)))
                     break
                 except Exception:
-                    time.sleep(0.15)
+                    time.sleep(min(
+                        0.15,
+                        max(0.0, deadline - time.monotonic())))
             if version is not None:
                 break
             tail = ""
             try:
                 tail = log_path.read_text(
-                    errors="replace")[-400:].strip()
+                    errors="replace", encoding="utf-8")[-400:].strip()
             except OSError:
                 pass  # log tail is best-effort diagnostics
             exited = self._proc.poll()
-            last_error = BrowserError(
-                "local Chromium did not answer loopback CDP "
-                f"on port {port} within 20s"
-                + (f" (exited code {exited})"
-                   if exited is not None else "")
-                + (f"; browser log tail: {tail}" if tail
-                   else ""), 504)
+            if exited is None:
+                last_error = BrowserError(
+                    "local Chromium did not answer loopback "
+                    f"CDP on port {port} within {budget:g}s"
+                    + (f"; browser log tail: {tail}" if tail
+                       else ""), 504)
+            else:
+                last_error = BrowserError(
+                    "local Chromium exited code "
+                    f"{exited} before answering loopback CDP "
+                    f"on port {port}"
+                    + (f"; browser log tail: {tail}" if tail
+                       else ""), 504)
             self._launched = True  # so close kills the proc
             self._close_locked(kill=True)
+            # Retry only an exited process with budget left.
+            # A live process that used the whole budget is
+            # slow, not a port race: relaunching cold would
+            # reset its startup and fail the same way.
+            if exited is None \
+                    or time.monotonic() >= deadline:
+                raise last_error
         else:
             raise last_error
         try:

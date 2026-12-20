@@ -411,6 +411,7 @@ class ProofRenderNodeTest(unittest.TestCase):
             esc + helpers + card_fn
             + "let localConnected=true;\n"
             + "function setProofBadge(n){}\n"
+            + "let proofBadgeSeq=0;\n"
             + "const box={innerHTML:\"\"};\n"
             + "const $=(s,r)=>s===\"#review-strip\"?box:null;\n"
             + "const spec=JSON.parse(require(\"fs\")"

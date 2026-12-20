@@ -121,7 +121,7 @@ class ProofHeaderTest(unittest.TestCase):
             self.assertIn("header-logo", head, name)
             self.assertIn('class="ms-page-name"', head, name)
             self.assertIn('class="ms-status"', head, name)
-            self.assertIn('class="ms-version">v0.10.11<', head,
+            self.assertIn('class="ms-version">v0.10.12<', head,
                           name)
             self.assertIn('class="ms-header-actions"', head, name)
             # Tagline never beside the logo again.
@@ -150,8 +150,8 @@ class ProofHeaderTest(unittest.TestCase):
 
     def test_one_nav_per_context_and_embedded(self):
         css = read("theme.css")
-        self.assertIn("body.ms-has-rail nav.site-nav", css)
-        self.assertIn("body.ms-has-rail nav.surfaces", css)
+        self.assertIn("body.ms-has-rail .site-nav", css)
+        self.assertIn("body.ms-has-rail .surfaces", css)
         self.assertIn("body.ms-embedded .ms-proof-header .brand",
                       css)
         self.assertIn("body.ms-embedded header.top .brand", css)
@@ -209,15 +209,19 @@ class TokenAndIconTest(unittest.TestCase):
         for name in ("workspace.html", "editor.html"):
             self.assertIn("MSSetLabel", read(name), name)
 
-    def test_workspace_empty_state_dismissible_compact(self):
+    def test_workspace_intro_popup_removed(self):
+        # Rangga 20 Dec 2026: the "A local workspace, honestly
+        # labelled" intro card blocked the finished app. Gone for
+        # good: no markup, no CSS, no dismiss state, no JS owner.
         text = read("editor.html")
-        self.assertIn('id="empty-close"', text)
-        self.assertIn('aria-label="Dismiss workspace introduction"', text)
-        self.assertIn('data-tip="Dismiss"', text)
-        self.assertIn("ms-workspace-empty-dismissed", text)
-        self.assertIn("pointer-events:none", text)
-        self.assertIn("width:min(440px,100%)", text)
-        self.assertNotIn("place-items:center;padding:20px", text)
+        self.assertNotIn("A local workspace, honestly labelled", text)
+        self.assertNotIn('id="empty"', text)
+        self.assertNotIn("empty-close", text)
+        self.assertNotIn("ms-workspace-empty-dismissed", text)
+        self.assertNotIn("renderEmpty", text)
+        self.assertNotIn(".empty .card", text)
+        # The editor itself still guides: placeholder stays.
+        self.assertIn("Open a file from the explorer", text)
 
 
 if __name__ == "__main__":

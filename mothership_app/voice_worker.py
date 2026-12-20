@@ -231,13 +231,14 @@ class VoiceWorker:
                  "-f", req["audio_path"], "-l",
                  req.get("language") or "auto", "-bs", "5",
                  "-t", "2", "-oj", "-of", out, "-np"],
-                capture_output=True, text=True, timeout=180)
+                capture_output=True, text=True, timeout=180,
+                    encoding="utf-8", errors="replace")
             if done.returncode != 0:
                 raise ValueError(
                     "whisper-cli failed: "
                     + done.stderr.strip()[-300:])
             data = json.loads(
-                Path(out + ".json").read_text())
+                Path(out + ".json").read_text(encoding="utf-8"))
         segs = [{"start": round(
                     t["offsets"]["from"] / 1000, 2),
                  "end": round(t["offsets"]["to"] / 1000, 2),

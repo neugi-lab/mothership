@@ -53,7 +53,7 @@ class SandboxExecutor:
         self._snapshot_dir = None
         self._prev_hash = "0" * 64
         if self.audit_path.exists():
-            lines = self.audit_path.read_text().splitlines()
+            lines = self.audit_path.read_text(encoding="utf-8").splitlines()
             if lines:
                 self._prev_hash = json.loads(lines[-1])["entry_hash"]
 
@@ -118,7 +118,7 @@ class SandboxExecutor:
         # Re-anchor the audit chain to the restored log.
         self._prev_hash = "0" * 64
         if self.audit_path.exists():
-            lines = self.audit_path.read_text().splitlines()
+            lines = self.audit_path.read_text(encoding="utf-8").splitlines()
             if lines:
                 self._prev_hash = json.loads(lines[-1])["entry_hash"]
 
@@ -133,7 +133,7 @@ class SandboxExecutor:
         fd = os.open(self.audit_path,
                      os.O_WRONLY | os.O_CREAT | os.O_APPEND
                      | getattr(os, "O_NOFOLLOW", 0), 0o600)
-        with os.fdopen(fd, "a") as fh:
+        with os.fdopen(fd, "a", encoding="utf-8") as fh:
             fh.write(json.dumps(entry, sort_keys=True) + "\n")
         self._prev_hash = entry["entry_hash"]
         return entry
@@ -143,7 +143,7 @@ class SandboxExecutor:
         if not self.audit_path.exists():
             return False
         prev = "0" * 64
-        for line in self.audit_path.read_text().splitlines():
+        for line in self.audit_path.read_text(encoding="utf-8").splitlines():
             entry = json.loads(line)
             if entry.get("prev_hash") != prev:
                 return False
@@ -253,7 +253,7 @@ class SandboxExecutor:
         state_path = self._safe_path("project-state.json")
         state = {}
         if state_path.exists():
-            state = json.loads(state_path.read_text())
+            state = json.loads(state_path.read_text(encoding="utf-8"))
         state[key] = value
         self._atomic_write("project-state.json", json.dumps(
             state, indent=1, sort_keys=True).encode())
@@ -262,7 +262,8 @@ class SandboxExecutor:
 
     def read_state(self):
         path = self._safe_path("project-state.json")
-        return json.loads(path.read_text()) if path.exists() else {}
+        return json.loads(path.read_text(
+            encoding="utf-8")) if path.exists() else {}
 
 
 def apply_plan_to_sandbox(plan, files, sandbox_root,

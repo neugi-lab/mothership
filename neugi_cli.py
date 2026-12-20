@@ -142,7 +142,11 @@ def _read_starter_config(path):
     human; a broken config is a fixable mistake, not a crash.
     """
     try:
-        text = pathlib.Path(path).expanduser().read_text()
+        text = pathlib.Path(path).expanduser().read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        return None, (f"config {path} is not UTF-8 text; "
+                      "re-save it as UTF-8 and re-run "
+                      "neugi-mothership init")
     except OSError as exc:
         return None, (f"cannot read config {path} "
                       f"({exc.strerror or exc})")
@@ -247,7 +251,7 @@ def routing_config(args):
             # load_config merged defaults in; only keys the
             # user actually set may override the starter layer.
             raw = json.loads(pathlib.Path(
-                args.routing_config).expanduser().read_text())
+                args.routing_config).expanduser().read_text(encoding="utf-8"))
             for key in raw:
                 layer[key] = explicit[key]
         cfg = validate_routing_config(layer)
@@ -318,7 +322,7 @@ def _write_no_follow(path, text):
     planted symlink at that name (O_NOFOLLOW, fail closed)."""
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC
                  | getattr(os, "O_NOFOLLOW", 0), 0o600)
-    with os.fdopen(fd, "w") as fh:
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
         fh.write(text)
 
 
@@ -348,7 +352,7 @@ def _read_text_bounded(path, max_chars):
     exceeds max_chars. Never holds more than max_chars + one
     chunk, so a multi-GB text file cannot OOM ingest."""
     chunks, total = [], 0
-    with path.open("r", errors="replace") as fh:
+    with path.open("r", errors="replace", encoding="utf-8") as fh:
         while True:
             chunk = fh.read(65536)
             if not chunk:
@@ -579,7 +583,7 @@ def read_key(args):
                 raise SystemExit(
                     f"key file mode {mode:03o} is broader than 600; "
                     "chmod 600 it first")
-            return path.read_text().strip()
+            return path.read_text(encoding="utf-8").strip()
     return os.environ.get("SUBQ_API_KEY", "").strip() or None
 
 
@@ -640,7 +644,8 @@ def _git_current_branch(repo):
     try:
         out = subprocess.run(
             ["git", "-C", str(repo), "branch", "--show-current"],
-            capture_output=True, text=True, timeout=10)
+            capture_output=True, text=True, timeout=10,
+                encoding="utf-8", errors="replace")
         name = out.stdout.strip()
         return name or None
     except Exception:
@@ -874,7 +879,13 @@ def cmd_fix(args):
     else:
         try:
             task = pathlib.Path(args.task_file).expanduser() \
-                .read_text()
+                .read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            say(f"Sorry: the task file {args.task_file} "
+                "is not UTF-8 text. Nothing was changed.")
+            say("What to try: re-save it as UTF-8, or "
+                "pass --task \"describe the fix\".")
+            return 2
         except OSError as exc:
             say(f"Sorry: I cannot read the task file "
                 f"{args.task_file} ({exc.strerror or exc}). "
@@ -890,7 +901,16 @@ def cmd_fix(args):
         # onto a fresh branch with no plan applied.
         try:
             mock_text = pathlib.Path(
-                args.mock_plan).expanduser().read_text()
+                args.mock_plan).expanduser().read_text(
+                    encoding="utf-8")
+        except UnicodeDecodeError:
+            say(f"Sorry: the mock plan file "
+                f"{args.mock_plan} is not UTF-8 text. "
+                "Nothing was changed and no branch "
+                "was made.")
+            say("What to try: re-save it as UTF-8, "
+                "then run fix again.")
+            return 2
         except OSError as exc:
             say(f"Sorry: I cannot read the mock plan file "
                 f"{args.mock_plan} ({exc.strerror or exc}). "
@@ -1095,7 +1115,16 @@ def cmd_fix(args):
     if args.context_file:
         try:
             _ctx_text = pathlib.Path(args.context_file) \
-                .expanduser().read_text()
+                .expanduser().read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            say(f"Sorry: the context file "
+                f"{args.context_file} is not UTF-8 "
+                "text. Nothing was changed.")
+            say("What to try: generate one with "
+                "`neugi-mothership ingest <repo> "
+                "--context-list list.txt`, trim it, "
+                "then pass --context-file list.txt.")
+            return 2
         except OSError as exc:
             say(f"Sorry: I cannot read the context file "
                 f"{args.context_file} ({exc.strerror or exc}). "
@@ -1251,7 +1280,8 @@ def cmd_fix(args):
             subprocess.run(
                 ["git", "-C", str(repo), "checkout", "-q",
                  original_branch],
-                capture_output=True, text=True, timeout=60)
+                capture_output=True, text=True, timeout=60,
+                    encoding="utf-8", errors="replace")
     say(f"Work branch {branch} from {executor.base_sha[:12]}. "
         "Your original branch is untouched.")
 
@@ -1666,7 +1696,7 @@ def cmd_fix(args):
             from mothership_trust.firewall import normalize_key
             import hashlib as _hashlib
             _text = (export / "learning.json").read_text(
-                errors="replace")
+                errors="replace", encoding="utf-8")
             _digest = _hashlib.sha256(
                 _text.encode()).hexdigest()
             registry.register(
@@ -1709,7 +1739,7 @@ def cmd_fix(args):
         indent=1))
     if executor.audit_path.exists():
         _write_no_follow((export / "audit.jsonl"), 
-            executor.audit_path.read_text())
+            executor.audit_path.read_text(encoding="utf-8"))
     say(f"Exported plan/diff/audit/report to {export}")
     _write_no_follow((export / "meter.json"), 
         json.dumps(meter.export(), indent=1))
@@ -1791,7 +1821,7 @@ def cmd_memory(args):
             import hashlib as _hashlib
             _text = pathlib.Path(
                 args.source_file).expanduser().read_text(
-                    errors="replace")
+                    errors="replace", encoding="utf-8")
             _digest = _hashlib.sha256(
                 _text.encode()).hexdigest()
             item = registry.register(
@@ -1881,10 +1911,11 @@ def cmd_memory(args):
                     pathlib.Path(args.out).expanduser() \
                         .write_text(
                             "window.NEUGI_MEMORY = "
-                            + json.dumps(payload) + ";\n")
+                            + json.dumps(payload) + ";\n", encoding="utf-8")
                 else:
                     pathlib.Path(args.out).expanduser() \
-                        .write_text(json.dumps(payload, indent=1))
+                        .write_text(json.dumps(payload, indent=1),
+                            encoding="utf-8")
             except OSError as exc:
                 say(f"Sorry: I cannot write {args.out} "
                     f"({exc.strerror or exc}).")
@@ -1922,7 +1953,8 @@ def cmd_skill(args):
         elif args.action == "propose":
             try:
                 record = json.loads(pathlib.Path(
-                    args.from_learning).expanduser().read_text())
+                    args.from_learning).expanduser().read_text(
+                        encoding="utf-8"))
             except (OSError, ValueError) as exc:
                 say(f"Sorry: I cannot read a learning record "
                     f"from {args.from_learning} ({exc}). "
@@ -2983,7 +3015,7 @@ def cmd_patterns(args):
             "ui/feed.html demo (sample content, nothing leaves "
             "the page); creating/operating these is library/host "
             "API only, no screen or command yet. Detail: "
-            "PRODUCT-PATTERNS.md and PRODUCT-PATTERNS-V057.md.")
+            "docs/INNOVATIONS.md.")
         return 0
     stores = {
         "connectors": lambda: v050_connectors.ConnectorRegistry(
@@ -3051,7 +3083,7 @@ def cmd_coding(args):
             "User surface today: fix (patch/test loop with your "
             "approval) and this status/demo; the rest is library "
             "API for a host, no screen or command yet. Detail: "
-            "CODING-HARNESS.md. Safe demo: "
+            "docs/ARCHITECTURE.md. Safe demo: "
             "neugi-mothership coding demo",
             getattr(args, "json", False))
     # demo: throwaway sample in a temp dir; nothing of yours touched
@@ -3059,7 +3091,7 @@ def cmd_coding(args):
         sample = pathlib.Path(tmp) / "sample.py"
         sample.write_text(
             "def greet(name):\n    return 'hello ' + name\n\n"
-            "def main():\n    print(greet('world'))\n")
+            "def main():\n    print(greet('world'))\n", encoding="utf-8")
         repo_map = build_repo_map(tmp, token_budget=256)
         review = review_diff(
             "--- a/sample.py\n+++ b/sample.py\n@@ -1 +1 @@\n"
@@ -3087,7 +3119,7 @@ def cmd_coding(args):
         say("  Specialists you can delegate to: "
             + ", ".join(result["specialists"]))
         say("  Real edits still need your approval on the exact "
-            "diff. Detail: CODING-HARNESS.md")
+            "diff. Detail: docs/ARCHITECTURE.md")
     return 0
 
 
@@ -3102,7 +3134,7 @@ def cmd_proactive(args):
             "cron or hook can be registered from the CLI/UI yet; "
             "a host calls tick() via the library. Spending/"
             "public/irreversible actions always ask. Detail: "
-            "PROACTIVE.md. Safe demo: "
+            "docs/ARCHITECTURE.md. Safe demo: "
             "neugi-mothership proactive demo",
             getattr(args, "json", False))
     # Lane D: the demo used to print the rule table only. Now a
@@ -3173,7 +3205,8 @@ def cmd_domains(args):
             f"{status['label']}; {status['seam_label']}. "
             f"Real-provider tests: {status['real_provider_tests']}. "
             "User surface today: status/demo only; operating a "
-            "domain is library/host API. Detail: DOMAINS.md. "
+            "domain is library/host API. Detail: "
+            "docs/ARCHITECTURE.md. "
             "Safe demo: neugi-mothership domains demo",
             getattr(args, "json", False))
     stats = domain_describe([2, 4, 6, 8])
@@ -3194,7 +3227,7 @@ def cmd_domains(args):
         say("  Domains available as gated decision layers: "
             + ", ".join(result["domains"]))
         say("  Anything needing a real provider says so instead "
-            "of pretending. Detail: DOMAINS.md")
+            "of pretending. Detail: docs/ARCHITECTURE.md")
     return 0
 
 
@@ -3222,8 +3255,8 @@ def cmd_evolution(args):
             f"Evolving organism: {EVOLUTION_LABEL}:", rows,
             "User surface today: status/demo only, plus skill/"
             "memory/session commands; the evolution loop itself "
-            "is library/host API. Detail: EVOLUTION.md / "
-            "ORGANISM-EVOLUTION.md. Safe demo: "
+            "is library/host API. Detail: "
+            "docs/ARCHITECTURE.md. Safe demo: "
             "neugi-mothership evolution demo",
             getattr(args, "json", False))
     with tempfile.TemporaryDirectory() as tmp:
@@ -3245,7 +3278,7 @@ def cmd_evolution(args):
             f"{result['heldout_after']['total']} "
             f"(regressions {result['heldout_after']['regressions']}).")
         say("  Changes that regress are rolled back automatically; "
-            "real testing stays held. Detail: EVOLUTION.md")
+            "real testing stays held. Detail: docs/ARCHITECTURE.md")
     return 0
 
 
@@ -3265,7 +3298,7 @@ def cmd_mcp(args):
             "connector,")
         say("          quarantined until human promotion")
         say("  OAuth 2.1 + PKCE client: loopback-proven; live held")
-        say("Detail and honest limits: MCP.md")
+        say("Detail and honest limits: docs/MCP.md")
         return 0
     if args.action == "serve-evidence":
         paths = evidence_paths_from_home(organism_home(args))
@@ -3322,12 +3355,12 @@ def cmd_mcp(args):
     if args.action == "scaffold":
         try:
             spec = json.loads(pathlib.Path(args.spec)
-                              .expanduser().read_text())
+                              .expanduser().read_text(encoding="utf-8"))
         except (OSError, ValueError) as exc:
             return _human_fail(
                 f"I cannot read an MCP spec from {args.spec} "
                 f"({exc}). Nothing was generated.",
-                "pass --spec <spec.json> (see MCP.md)")
+                "pass --spec <spec.json> (see docs/MCP.md)")
         try:
             manifest = mcp_generate(spec, args.out)
         except Exception as exc:
@@ -3345,7 +3378,7 @@ def cmd_mcp(args):
         try:
             _manifest = json.loads(
                 (pathlib.Path(args.dir) / "manifest.json")
-                .read_text())
+                .read_text(encoding="utf-8"))
         except (OSError, ValueError) as exc:
             return _human_fail(
                 f"I cannot read a scaffold manifest in "
@@ -3397,7 +3430,7 @@ def cmd_wiring(args):
             if args.allowlist_file:
                 allowlist = json.loads(pathlib.Path(
                     args.allowlist_file).expanduser()
-                    .read_text())
+                    .read_text(encoding="utf-8"))
         except Exception as exc:
             return _human_fail(
                 f"gateway did not start: {exc}.",
@@ -3507,7 +3540,7 @@ def cmd_snap(args):
         say("  CLI reflexes: route, risk, triage. Contested "
             "recommendation, curiosity ranking and file "
             "selection are library-only (no command yet).")
-        say("Detail and measured numbers: SNAP.md")
+        say("Detail and measured numbers: docs/SNAP.md")
         return 0
     client = None
     if args.live:
@@ -3538,7 +3571,14 @@ def cmd_snap(args):
 def _read_text_arg(path, flag):
     """(text, None) or (None, exit_code) with a human error."""
     try:
-        return pathlib.Path(path).expanduser().read_text(), None
+        return pathlib.Path(path).expanduser().read_text(
+            encoding="utf-8"), None
+    except UnicodeDecodeError:
+        say(f"Sorry: {flag} {path} is not UTF-8 "
+            "text. Nothing was sent anywhere.")
+        say(f"What to try: re-save the {flag} file "
+            "as UTF-8.")
+        return None, 2
     except OSError as exc:
         say(f"Sorry: I cannot read {flag} {path} "
             f"({exc.strerror or exc}). Nothing was sent "
@@ -4830,7 +4870,40 @@ def cmd_init(args):
     return 0
 
 
+def _reconfigure_stdio_utf8():
+    """UTF-8 stdout/stderr with replace, whatever the
+    console code page: printing a Cyrillic filename under
+    cp1252 must degrade, never UnicodeEncodeError (audit
+    B9; launchers also set PYTHONUTF8, this covers direct
+    ``python neugi_cli.py`` runs). Captured/redirected
+    streams without reconfigure are left alone."""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8",
+                               errors="replace")
+        except (AttributeError, ValueError, OSError):
+            pass
+
+
 def main():
+    """Entry point: a sealed store that fails verification at
+    load (tampered settings.json/vault.json, audit v0.10.11)
+    is a human refusal with exit 2, never a raw traceback,
+    whichever subcommand opened the store. Fail-closed is
+    unchanged: nothing loads from an unverified store."""
+    _reconfigure_stdio_utf8()
+    from mothership_trust._patterns import (
+        SealedStoreError, describe_sealed_store_failure)
+    try:
+        return _main_impl()
+    except SealedStoreError as exc:
+        return _human_fail(
+            describe_sealed_store_failure(exc),
+            "restore the named store from backup, or move it "
+            "aside and start again for a fresh store")
+
+
+def _main_impl():
     # Same-uid fence for keys held in env/memory: non-dumpable
     # process (Linux prctl), core dumps off. Best-effort and
     # recorded nowhere as a guarantee; see process_hardening.
@@ -5538,7 +5611,8 @@ def main():
     desktop_cmd.add_argument(
         "--detach", action="store_true",
         help="open detached and return at once (installer "
-             "auto-open); token prints in this terminal")
+             "auto-open); connects automatically, token "
+             "never printed")
     desktop_sub = desktop_cmd.add_subparsers(
         dest="desktop_command")
     _dsc = desktop_sub.add_parser(

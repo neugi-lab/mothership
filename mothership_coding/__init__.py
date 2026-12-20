@@ -3,7 +3,7 @@
 License-safe pattern absorption from Claude Code, Codex, Gemini
 CLI, Cursor, Aider, OpenHands, SWE-agent, Cline, Continue,
 smolagents, Hermes and FREEHAND — ideas reimplemented in original
-stdlib Python, no copied code. See CODING-HARNESS.md for the
+stdlib Python, no copied code. See docs/ARCHITECTURE.md for the
 per-harness map, what was taken, what was deliberately rejected,
 and the honest gaps. Approval/proof gates and fail-closed posture
 are inherited, never weakened: hash-bound human approvals,

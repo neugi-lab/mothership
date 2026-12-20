@@ -74,8 +74,8 @@ class DrawerSlider(unittest.TestCase):
         self.assertNotIn("M9 6h12M9 12h12M9 18h12", js)
         self.assertIn("M8 5h11a2 2 0 0 1 2 2v6", js)
     def test_version(self):
-        self.assertIn('__version__ = "0.10.11"', read("version.py"))
-        self.assertIn("shell-v0.10.11", read("ui/sw.js"))
+        self.assertIn('__version__ = "0.10.12"', read("version.py"))
+        self.assertIn("shell-v0.10.12", read("ui/sw.js"))
 
 if __name__ == "__main__":
     unittest.main()

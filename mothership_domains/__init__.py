@@ -18,7 +18,7 @@ No existing file is edited by this lane; integration is Lane G's.
 Providers (fetch, execution, browser, speech, OCR, connectors)
 stay labelled seams.  Nothing here spends, publishes, posts or
 submits, and no domain may weaken the proof-carrying core: see
-DOMAINS.md for the explicit rejections.
+docs/ARCHITECTURE.md for the explicit rejections.
 """
 from ._common import DOMAIN_LABEL, SEAM_LABEL, PatternError
 from .browser_use import ACTIONS, BrowserGate

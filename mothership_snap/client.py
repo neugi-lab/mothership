@@ -18,7 +18,7 @@ Vendor claims (labelled, not measured here): 384K-token context
 (393,216), Decision Index 77, 136 ms/task, list price $0.04/1M text
 input tokens and $0.08/1M image input tokens, output free
 (``output_tokens`` is always 0). What this repo measures itself is in
-``SNAP.md`` / ``results/snap-live.json``.
+``docs/SNAP.md`` / ``docs/MEASURED.md``.
 
 The API key comes from the caller, the ``SUBQ_API_KEY`` environment
 variable, or a key file the caller names. It is never logged, never
@@ -230,7 +230,7 @@ def parse_answers(data, questions):
             # Savant run2 P2: a choice answer with NO
             # probabilities was accepted (the sum check ran
             # only when the object was non-empty), while
-            # SNAP.md documents a probability per option
+            # docs/SNAP.md documents a probability per option
             # plus confidence. Require exactly that: every
             # offered option present, no unoffered keys,
             # sum ~1, confidence present. Anything less is
@@ -315,7 +315,7 @@ def _load_key(api_key=None, key_file=None):
     if key_file:
         path = pathlib.Path(key_file).expanduser()
         try:
-            return path.read_text().strip() or None
+            return path.read_text(encoding="utf-8").strip() or None
         except OSError:
             return None
     return None

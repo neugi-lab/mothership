@@ -144,7 +144,7 @@ class SkillStore:
             return
         fd = os.open(lock_path,
                      os.O_RDWR | os.O_CREAT | O_NOFOLLOW, 0o600)
-        with os.fdopen(fd, "r+") as lock:
+        with os.fdopen(fd, "r+", encoding="utf-8") as lock:
             flock_exclusive(lock)
             held[key] = 1
             try:
@@ -170,7 +170,7 @@ class SkillStore:
         if not path.exists():
             return {}
         try:
-            doc = json.loads(path.read_text())
+            doc = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError) as exc:
             raise SkillGateError(
                 f"evidence registry unreadable: {exc}") from exc
@@ -196,7 +196,7 @@ class SkillStore:
             dir=str(self.root), prefix=".evidence-registry-",
             suffix=".tmp")
         try:
-            with os.fdopen(fd, "w") as handle:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
                 fchmod_if_available(handle.fileno(), 0o600)
                 handle.write(json.dumps(doc, indent=1,
                                         sort_keys=True))
@@ -434,7 +434,7 @@ class SkillStore:
             raise SkillGateError(
                 f"cannot create temp file beside {filename}")
         try:
-            with os.fdopen(fd, "w") as handle:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
                 handle.write(text)
                 handle.flush()
                 os.fsync(handle.fileno())
@@ -625,7 +625,7 @@ class SkillStore:
         for meta_path in sorted(
                 (self.root / "skills").glob("*/meta.json")):
             try:
-                meta = json.loads(meta_path.read_text())
+                meta = json.loads(meta_path.read_text(encoding="utf-8"))
                 state = meta["state"]
             except (OSError, ValueError, KeyError, TypeError):
                 # v0.6.3: corrupt meta is tampered, not a crash

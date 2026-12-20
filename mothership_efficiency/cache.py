@@ -85,7 +85,7 @@ class ContentCache:
     def _load_stats(self):
         if self.stats_path.exists():
             try:
-                stats = json.loads(self.stats_path.read_text())
+                stats = json.loads(self.stats_path.read_text(encoding="utf-8"))
                 if isinstance(stats, dict):
                     return stats
             except (json.JSONDecodeError, ValueError):
@@ -93,7 +93,8 @@ class ContentCache:
         return {}
 
     def _save_stats(self):
-        self.stats_path.write_text(json.dumps(self.stats, indent=1))
+        self.stats_path.write_text(json.dumps(self.stats, indent=1),
+            encoding="utf-8")
 
     def _bump(self, namespace, field):
         bucket = self.stats.setdefault(
@@ -118,7 +119,7 @@ class ContentCache:
             self._bump(namespace, "misses")
             return None
         try:
-            entry = json.loads(path.read_text())
+            entry = json.loads(path.read_text(encoding="utf-8"))
             payload = entry["payload"]
             if entry.get("key") != key or entry.get("payload_sha256") \
                     != sha256_text(json.dumps(payload, sort_keys=True)):
@@ -140,7 +141,7 @@ class ContentCache:
                 json.dumps(payload, sort_keys=True)),
             "payload": payload,
         }
-        path.write_text(json.dumps(entry))
+        path.write_text(json.dumps(entry), encoding="utf-8")
         self._bump(namespace, "puts")
         return key
 

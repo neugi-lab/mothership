@@ -1145,7 +1145,7 @@ def ingest_candidate_worker(task):
     path, max_chars = task
     try:
         chunks, total = [], 0
-        with open(path, "r", errors="replace") as fh:
+        with open(path, "r", errors="replace", encoding="utf-8") as fh:
             while True:
                 chunk = fh.read(65536)
                 if not chunk:

@@ -96,7 +96,7 @@ class HashChainLog:
         try:
             stat = self.path.stat()
             anchor = json.loads(self.path.with_suffix(
-                self.path.suffix + ".anchor").read_text())
+                self.path.suffix + ".anchor").read_text(encoding="utf-8"))
             return (stat.st_size, stat.st_mtime_ns,
                     anchor.get("head"), anchor.get("count"))
         except (OSError, ValueError):
@@ -111,7 +111,7 @@ class HashChainLog:
         # target (v0.5.9 P1-9). Mode 600 on lock and log.
         fd = os.open(lock_path,
                      os.O_RDWR | os.O_CREAT | O_NOFOLLOW, 0o600)
-        with os.fdopen(fd, "r+") as lock:
+        with os.fdopen(fd, "r+", encoding="utf-8") as lock:
             flock_exclusive(lock)
             return self._append_locked(event, detail, ts)
 
@@ -155,7 +155,7 @@ class HashChainLog:
         fd = os.open(self.path,
                      os.O_WRONLY | os.O_CREAT | os.O_APPEND
                      | O_NOFOLLOW, 0o600)
-        with os.fdopen(fd, "a") as handle:
+        with os.fdopen(fd, "a", encoding="utf-8") as handle:
             handle.write(json.dumps(record) + "\n")
             handle.flush()
             os.fsync(handle.fileno())
@@ -192,7 +192,7 @@ class HashChainLog:
             tmp.unlink()
         _fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC
                       | O_NOFOLLOW, 0o600)
-        with os.fdopen(_fd, "w") as _h:
+        with os.fdopen(_fd, "w", encoding="utf-8") as _h:
             _h.write(json.dumps(anchor))
             _h.flush()
             os.fsync(_h.fileno())
@@ -203,14 +203,16 @@ class HashChainLog:
     def _count(self):
         if not self.path.exists():
             return 0
-        return sum(1 for ln in self.path.read_text().splitlines()
+        return sum(1 for ln in self.path.read_text(
+            encoding="utf-8").splitlines()
                    if ln.strip())
 
     def entries(self):
         if not self.path.exists():
             return []
         return [json.loads(ln) for ln in
-                self.path.read_text().splitlines() if ln.strip()]
+                self.path.read_text(
+                    encoding="utf-8").splitlines() if ln.strip()]
 
     def chain_entries(self):
         """Entries iff the hash chain itself recomputes exactly
@@ -267,7 +269,7 @@ class HashChainLog:
         if not anchor_path.exists():
             return "refused", None
         try:
-            anchor = json.loads(anchor_path.read_text())
+            anchor = json.loads(anchor_path.read_text(encoding="utf-8"))
         except (ValueError, UnicodeDecodeError, OSError):
             return "refused", None
         if not isinstance(anchor, dict):
@@ -310,7 +312,7 @@ class HashChainLog:
             self.path.suffix + ".lock")
         fd = os.open(lock_path,
                      os.O_RDWR | os.O_CREAT | O_NOFOLLOW, 0o600)
-        with os.fdopen(fd, "r+") as lock:
+        with os.fdopen(fd, "r+", encoding="utf-8") as lock:
             flock_exclusive(lock)
             entries = self.chain_entries()
             if entries is None or not entries:

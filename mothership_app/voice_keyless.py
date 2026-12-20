@@ -561,7 +561,7 @@ class VoiceKeyless:
         try:
             done = subprocess.run(
                 [python, "-c", _PROBE], capture_output=True,
-                text=True, timeout=30)
+                text=True, timeout=30, encoding="utf-8", errors="replace")
             if done.returncode == 0:
                 result = json.loads(
                     done.stdout.strip().splitlines()[-1])
@@ -736,7 +736,8 @@ class VoiceKeyless:
         self._proc = subprocess.Popen(
             [python, str(worker)],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL, text=True, bufsize=1)
+            stderr=subprocess.DEVNULL, text=True, bufsize=1,
+                encoding="utf-8", errors="replace")
         self._proc_python = python
         self._replies = queue.Queue()
         replies, proc = self._replies, self._proc

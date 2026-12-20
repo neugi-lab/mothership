@@ -276,7 +276,8 @@ class ScaffoldTest(unittest.TestCase):
         proc = subprocess.run(
             [sys.executable, str(HERE / "server.py")],
             input="\\n".join(json.dumps(m) for m in messages) + "\\n",
-            capture_output=True, text=True, timeout=20)
+            capture_output=True, text=True, timeout=20,
+            encoding="utf-8", errors="replace")
         self.assertEqual(proc.returncode, 0, proc.stderr)
         return [json.loads(line) for line in
                 proc.stdout.splitlines() if line.strip()]
@@ -342,12 +343,12 @@ def generate(spec, out_dir, generated_by="neugi-mothership"):
         server_json=json.dumps({"name": spec["name"],
                                 "version": "0.1.0"}),
         tools_json=json.dumps(tools, indent=1))
-    (out / "server.py").write_text(server_py)
+    (out / "server.py").write_text(server_py, encoding="utf-8")
     first = tools[0]
     (out / "test_server.py").write_text(_TEST_TEMPLATE.format(
         name=spec["name"], first_tool=first["name"],
         sample_args=json.dumps(
-            _SAMPLE_ARGS[first["handler"]])))
+            _SAMPLE_ARGS[first["handler"]])), encoding="utf-8")
     (out / "README.md").write_text(
         f"# MCP server scaffold: {spec['name']}\n\n"
         f"{spec.get('description') or ''}\n\n"
@@ -358,7 +359,8 @@ def generate(spec, out_dir, generated_by="neugi-mothership"):
         "Run: `python3 server.py` (stdio JSON-RPC). "
         "Test: `python3 -m unittest test_server -v`.\n\n"
         "Status lives in `manifest.json`: quarantined until a "
-        "human promotes it after tests pass and hashes verify.\n")
+        "human promotes it after tests pass and hashes verify.\n",
+            encoding="utf-8")
     manifest = {
         "name": spec["name"], "origin": spec.get("origin") or "spec",
         "status": "quarantined", "generated_by": generated_by,
@@ -369,7 +371,7 @@ def generate(spec, out_dir, generated_by="neugi-mothership"):
     }
     manifest["manifest_sha256"] = manifest_digest(manifest)
     (out / "manifest.json").write_text(
-        json.dumps(manifest, indent=1) + "\n")
+        json.dumps(manifest, indent=1) + "\n", encoding="utf-8")
     return manifest
 
 
@@ -384,7 +386,7 @@ def manifest_digest(manifest):
 
 def verify_manifest(out_dir):
     out = pathlib.Path(out_dir)
-    manifest = json.loads((out / "manifest.json").read_text())
+    manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
     mismatched = [name for name, digest in manifest["files"].items()
                   if not (out / name).exists()
                   or _sha256(out / name) != digest]
@@ -471,7 +473,7 @@ def promote(out_dir, promoted_by, provenance=None, timeout=60,
             [sys.executable, "-I", "-m", "unittest", "discover",
              "-s", tmp, "-t", tmp, "-p", "test_server.py"],
             cwd=tmp, env=env, capture_output=True, text=True,
-            timeout=timeout)
+            timeout=timeout, encoding="utf-8", errors="replace")
     if proc.returncode != 0:
         raise ScaffoldError(
             "generated tests failed; scaffold stays quarantined: "
@@ -489,7 +491,7 @@ def promote(out_dir, promoted_by, provenance=None, timeout=60,
           "manifest_sha256")})
     manifest["manifest_sha256"] = manifest_digest(manifest)
     (out / "manifest.json").write_text(
-        json.dumps(manifest, indent=1) + "\n")
+        json.dumps(manifest, indent=1) + "\n", encoding="utf-8")
     return manifest
 
 

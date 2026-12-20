@@ -264,7 +264,7 @@ class BreakpointSnapshot:
             stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=subprocess.PIPE, text=True,
             pass_fds=(write_fd,) if use_fd else (),
-            start_new_session=True)
+            start_new_session=True, encoding="utf-8", errors="replace")
         if use_fd:
             os.close(write_fd)
         timed_out = False

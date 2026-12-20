@@ -31,6 +31,32 @@ class PatternError(ValueError):
     """A pattern-store operation was refused (fail-closed)."""
 
 
+class SealedStoreError(PatternError):
+    """A sealed store failed verification at load (tamper,
+    corruption, missing key/anchor): fail-closed, and the one
+    type entry points catch to answer with a human message
+    instead of a raw traceback (audit v0.10.11 error UX)."""
+
+
+def describe_sealed_store_failure(exc):
+    """Human wording for a SealedStoreError, one owner for the
+    CLI and the desktop shell. The technical detail (store
+    path + which check failed, never secret material) stays in
+    the message so the user can act on the exact file."""
+    return (
+        "MotherShip refused to start: a sealed local store "
+        "failed its integrity check, so its contents are not "
+        "trusted and nothing was loaded from it. This usually "
+        "means the file was edited, corrupted, or copied "
+        "without its key/anchor files. Detail: "
+        f"{exc}. Restore the store (and its .anchor.json / "
+        ".audit.jsonl companions) from a backup, or move the "
+        "named file aside and start again to create a fresh "
+        "store; moving it aside loses what was in it (for "
+        "settings.json your settings, for vault.json your "
+        "stored keys).")
+
+
 class _AnchoredAuditLog(HashChainLog):
     """Audit log whose appends keep the store anchor in step.
 
@@ -104,7 +130,7 @@ def verify_citations(citations, required=True,
                 raise PatternError(f"citation source not found: {source_ref}")
             if path.stat().st_size > 2_000_000:
                 raise PatternError("citation source exceeds 2 MB cap")
-            source_text = path.read_text(errors="replace")
+            source_text = path.read_text(errors="replace", encoding="utf-8")
         if source_text is None:
             raise PatternError(
                 "unverifiable citation: pass source_text or source_path")
@@ -154,7 +180,13 @@ class JsonStore:
         # observe the mid-transaction store/anchor pair and
         # refuse a legitimate write as a rollback.
         with self._locked():
-            self._load_or_create(hmac_key, key_path)
+            try:
+                self._load_or_create(hmac_key, key_path)
+            except PatternError as exc:
+                # Load-time verification failures get the typed
+                # subclass entry points turn into a human
+                # message; still fail-closed, same detail.
+                raise SealedStoreError(str(exc)) from exc
 
     def _load_or_create(self, hmac_key, key_path):
         kind = self.kind
@@ -198,7 +230,7 @@ class JsonStore:
         recovery stands on exactly the load-time evidence."""
         kind = self.kind
         try:
-            doc = json.loads(self.path.read_text())
+            doc = json.loads(self.path.read_text(encoding="utf-8"))
         except (ValueError, UnicodeDecodeError,
                 OSError) as exc:
             raise PatternError(
@@ -304,7 +336,7 @@ class JsonStore:
                     f"{kind} anchor missing; recovery refused "
                     "(anchor deletion has no prefix evidence)")
             try:
-                anchor = json.loads(anchor_path.read_text())
+                anchor = json.loads(anchor_path.read_text(encoding="utf-8"))
             except (ValueError, UnicodeDecodeError,
                     OSError) as exc:
                 raise PatternError(
@@ -397,7 +429,7 @@ class JsonStore:
             tmp.unlink()
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC
                      | O_NOFOLLOW, 0o600)
-        with os.fdopen(fd, "w") as handle:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
             handle.write(json.dumps(body, sort_keys=True))
         tmp.replace(self._anchor_path())
 
@@ -413,24 +445,24 @@ class JsonStore:
             # must not launder a rolled-back store or truncated
             # audit into a freshly anchored one. A brand-new
             # store writes its anchor at creation in _save().
-            raise PatternError(
+            raise SealedStoreError(
                 f"{self.kind} anchor missing; refusing load "
                 "(anchor deletion is not a migration)")
         try:
-            anchor = json.loads(anchor_path.read_text())
+            anchor = json.loads(anchor_path.read_text(encoding="utf-8"))
         except (ValueError, UnicodeDecodeError) as exc:
-            raise PatternError(
+            raise SealedStoreError(
                 f"corrupt {self.kind} anchor: {exc}") from exc
         body = {k: v for k, v in anchor.items()
                 if k != "anchor_hmac"}
         if not hmac_verify(self._key,
                            f"jsonstore-anchor:{self.kind}", body,
                            anchor.get("anchor_hmac")):
-            raise PatternError(
+            raise SealedStoreError(
                 f"tampered {self.kind} anchor; refusing load")
         if anchor.get("store_sha256") != \
                 self.data.get("content_sha256"):
-            raise PatternError(
+            raise SealedStoreError(
                 f"{self.kind} store rolled back or replaced: "
                 "content hash does not match sealed anchor")
         # Full audit-chain verification at load (lane A item 4),
@@ -446,21 +478,21 @@ class JsonStore:
             chain_ok = self.audit.verify()
             entries = self.audit.entries()
         except (ValueError, UnicodeDecodeError, OSError) as exc:
-            raise PatternError(
+            raise SealedStoreError(
                 f"{self.kind} audit log unreadable: {exc}; "
                 "refusing load") from exc
         if not chain_ok:
-            raise PatternError(
+            raise SealedStoreError(
                 f"{self.kind} audit chain invalid; refusing load")
         count = anchor.get("audit_count", 0)
         if len(entries) != count:
-            raise PatternError(
+            raise SealedStoreError(
                 f"{self.kind} audit log length {len(entries)} "
                 f"does not match sealed anchor count {count} "
                 "(truncation or unanchored tail)")
         head = entries[-1]["hash"] if entries else "0" * 64
         if head != anchor.get("audit_head"):
-            raise PatternError(
+            raise SealedStoreError(
                 f"{self.kind} audit head does not match anchor")
         return True
 
@@ -470,7 +502,7 @@ class JsonStore:
         if not self.path.exists():
             return
         try:
-            doc = json.loads(self.path.read_text())
+            doc = json.loads(self.path.read_text(encoding="utf-8"))
         except (ValueError, UnicodeDecodeError):
             return
         if not isinstance(doc, dict) or \
@@ -481,7 +513,7 @@ class JsonStore:
                 if k != "content_hmac"}
         if not hmac_verify(self._key, f"jsonstore:{self.kind}",
                            body, doc.get("content_hmac")):
-            raise PatternError(
+            raise SealedStoreError(
                 f"tampered {self.kind} store on reload")
         counter = max(doc.get("counter", 0),
                       self.data.get("counter", 0))
@@ -576,7 +608,7 @@ class JsonStore:
             tmp.unlink()
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT
                      | os.O_TRUNC | O_NOFOLLOW, 0o600)
-        with os.fdopen(fd, "w") as handle:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
             handle.write(json.dumps(self.data, indent=1,
                                     sort_keys=True))
             # fsync before the atomic replace (lane B): a
@@ -602,7 +634,7 @@ class JsonStore:
     def verify_seal(self):
         """Re-read the document from disk and verify its seal."""
         try:
-            doc = json.loads(self.path.read_text())
+            doc = json.loads(self.path.read_text(encoding="utf-8"))
         except (OSError, ValueError, UnicodeDecodeError):
             return False
         if not isinstance(doc, dict) or not doc.get("content_hmac") \
@@ -646,7 +678,7 @@ class JsonStore:
             raise PatternError(
                 f"{self.kind} lock cannot be opened safely: "
                 f"{exc}") from exc
-        with os.fdopen(_lfd, "r+") as lock:
+        with os.fdopen(_lfd, "r+", encoding="utf-8") as lock:
             flock_exclusive(lock)
             self._lock_local.depth = 1
             try:
@@ -797,7 +829,7 @@ class JsonStore:
                 return False
             try:
                 # Re-read store hash from disk for anchor check.
-                doc = json.loads(self.path.read_text())
+                doc = json.loads(self.path.read_text(encoding="utf-8"))
                 saved = self.data
                 self.data = doc
                 try:

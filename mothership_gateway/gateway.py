@@ -612,7 +612,7 @@ def load_channel_secrets(path):
         return out
 
     try:
-        data = json.loads(path.read_text(),
+        data = json.loads(path.read_text(encoding="utf-8"),
                           object_pairs_hook=_no_duplicates)
     except GatewayError:
         raise
@@ -1102,7 +1102,7 @@ class ChannelGateway:
                 raise
             path.unlink()
             fd = os.open(path, flags | os.O_EXCL, 0o600)
-        with os.fdopen(fd, "a+") as lock_file:
+        with os.fdopen(fd, "a+", encoding="utf-8") as lock_file:
             try:
                 fchmod_if_available(lock_file.fileno(), 0o600)
             except OSError:

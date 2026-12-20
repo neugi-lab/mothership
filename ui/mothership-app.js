@@ -26,6 +26,9 @@ const state = {settings:{language:"English",
    the connect code below). connectorServer/vaultKeys mirror the
    loopback API; in demo mode they stay empty and cards are demo. */
 let localConnected=false;
+/* Rail wording for the active language, set by applyLanguage
+   (I18N is declared further down; setSidebar runs at load). */
+let navDict=null;
 let connectorServer={};
 let vaultKeys=[];
 let toastTimer=null;
@@ -62,6 +65,18 @@ function show(view){
       if(list&&localConnected)list.replaceChildren(
         mcpEl("p","hint","MCP servers not loaded: "+
           err.message+". Use refresh to retry."));});
+  if(view==="settings"&&typeof loadEgress==="function")
+    loadEgress().catch(err=>{
+      const status=$("#egress-status");
+      if(status&&localConnected)status.textContent=
+        "Egress policy not loaded: "+err.message+
+        ". Use refresh to retry.";});
+  if(view==="settings"&&typeof loadSkills==="function")
+    loadSkills().catch(err=>{
+      const list=$("#skills-list");
+      if(list&&localConnected)list.replaceChildren(
+        mcpEl("p","hint","Browser skills not loaded: "+
+          err.message+". Use refresh to retry."));});
   window.scrollTo(0,0);
   const head=$("#view-"+view+" h2, #view-"+view+" h3");
   if(head){head.setAttribute("tabindex","-1");
@@ -74,10 +89,13 @@ function setSidebar(collapsed){
   document.body.classList.toggle("sidebar-collapsed",collapsed);
   const t=$("#sidebar-toggle");
   if(t){t.setAttribute("aria-expanded",collapsed?"false":"true");
-    setLabel(t,collapsed?"Expand sidebar":"Collapse sidebar",
-      (collapsed?"Expand":"Collapse")+" sidebar ( [ )");
+    const d=navDict||{collapse:"Collapse",expand:"Expand",
+      collapseSidebar:"Collapse sidebar",
+      expandSidebar:"Expand sidebar"};
+    setLabel(t,collapsed?d.expandSidebar:d.collapseSidebar,
+      (collapsed?d.expandSidebar:d.collapseSidebar)+" ( [ )");
     const tx=$("#sidebar-toggle-text");
-    if(tx)tx.textContent=collapsed?"Expand":"Collapse";}
+    if(tx)tx.textContent=collapsed?d.expand:d.collapse;}
   try{localStorage.setItem("ms-sidebar",
     collapsed?"collapsed":"expanded");}catch(e){}}
 try{setSidebar(localStorage.getItem("ms-sidebar")==="collapsed");}
@@ -175,17 +193,19 @@ const CONNECTORS=[
   setup:["Tap Enable",
    "MotherShip asks before opening pages for you"],
   help:"Open pages for you. Asks before browsing."},
- {name:"email",label:"Email",needsKey:true,
+ {name:"email",label:"Email",needsKey:false,placeholder:true,
   vaultKey:"email_api_key",scopes:["read","send"],
   hosts:["api.mail.example"],
-  setup:["Connect your mailbox",
-   "Reading is on; sending always asks first"],
-  help:"Read your mail. Sending always asks first."},
- {name:"calendar",label:"Calendar",needsKey:true,
+  setup:["Seam only: no mail provider is connected yet",
+   "No key is asked for or stored for a placeholder host"],
+  help:"Seam only: no mail provider is connected yet."},
+ {name:"calendar",label:"Calendar",needsKey:false,
+  placeholder:true,
   vaultKey:"calendar_api_key",scopes:["read","write"],
   hosts:["api.calendar.example"],
-  setup:["Connect your calendar","Changes always ask first"],
-  help:"See your schedule. Changes always ask first."},
+  setup:["Seam only: no calendar provider is connected yet",
+   "No key is asked for or stored for a placeholder host"],
+  help:"Seam only: no calendar provider is connected yet."},
  {name:"files",label:"Files",needsKey:false,vaultKey:null,
   scopes:["read","write"],hosts:[],
   setup:["Pick a folder","MotherShip only sees that folder"],
@@ -210,18 +230,17 @@ const CONNECTORS=[
    "Choose Other API as the brain to drive chat with it; incomplete BYOK blocks Savant instead of silently using it"],
   help:"BYOK other model. Default API stays SubQ. Key in vault, never displayed; drives chat when Other API is the brain and config is complete, allowlisted hosts only."},
  {name:"media_generation",
-  label:"Media generation (optional, your key)",needsKey:true,
+  label:"Media generation (optional, your key)",
+  needsKey:false,placeholder:true,
   vaultKey:"media_generation_api_key",scopes:["spending"],
   hosts:["api.media-generation.example"],
-  setup:["Optional: get a key from your own image/TTS/video "+
-   "generation provider",
-   "Paste it once, it goes into the vault and is never displayed",
-   "Tick spending scope and tap Enable; each generation "+
-   "still asks approval"],
-  help:"Default off, not live until connected with your own "+
-   "key. Never required for core or input multimodal. "+
-   "Generation is spending scope; sending/publishing "+
-   "generated media needs its own send/public approval."}];
+  setup:["Seam only: no generation provider is connected yet",
+   "No key is asked for or stored for a placeholder host"],
+  help:"Seam only: no generation provider is connected "+
+   "yet. Never required for core or input multimodal. "+
+   "Generation would be spending scope; sending or "+
+   "publishing generated media would need its own "+
+   "send/public approval."}];
 /* Consent facts shown before Enable (v0.7.0 lane B P1-2):
    scopes offered, provider hosts, setup steps. Enable grants
    read-only by default; send/write are separate opt-ins. */
@@ -279,34 +298,48 @@ function connectorCard(c){
     const on=!!srv.enabled;
     const keyStored=!!srv.key_stored||
       (c.vaultKey&&vaultKeys.includes(c.vaultKey));
-    const wiring=srv.placeholder
-      ? "Provider host is still a placeholder: enabling records "+
-        "consent and stores the key in the vault on this "+
-        "machine, but no live provider is called yet."
+    const seam=!!(c.placeholder||srv.placeholder);
+    const wiring=seam
+      ? "Seam only: the provider host is a placeholder, so "+
+        "there is nothing to enable here and no key is "+
+        "asked for or stored."
       : "Loopback-proven; live held: enabling records consent "+
         "on this machine, no live provider is called yet.";
     return `<article class="conn-row"><div class="conn-main"><h3>${esc(c.label)}
-     <span class="badge ${on?"on":""}">${on?"enabled":"off"}</span>
+     <span class="badge ${on?"on":""}">${seam?"seam, not connected":on?"enabled":"off"}</span>
      ${srv.custom?`<span class="badge">custom</span>`:""}
      ${srv.needs_retest?`<span class="badge">needs retest</span>`:""}
      ${c.needsKey?`<span class="badge ${keyStored?"on":""}">${keyStored?"key in vault":"no key"}</span>`:""}</h3>
      <p class="hint">${esc(c.help)} ${esc(wiring)}${srv.needs_retest&&srv.reason?" "+esc(srv.reason):""}</p>
      ${consentHtml(c,srv)}
-     ${on||srv.custom?"":scopeOptIns(c,srv)}</div><div class="conn-side">
-     ${c.needsKey&&!on?`<input type="password" autocomplete="new-password"
+     ${on||srv.custom||seam?"":scopeOptIns(c,srv)}</div><div class="conn-side">
+     ${seam&&!on?`<p class="hint">Not available yet: no `+
+        `provider is connected, so there is no Enable `+
+        `and no key to paste.</p>`
+       :c.needsKey&&!on?`<input type="password" autocomplete="new-password"
        data-key-for="${esc(c.name)}"
        placeholder="${keyStored?"Key already in vault, paste to replace":"Paste API key, stored in the encrypted vault"}"
        aria-label="${esc(c.label)} API key">`:""}
-     ${srv.custom&&!on&&!srv.needs_retest
+     ${seam&&!on?""
+       :srv.custom&&!on&&!srv.needs_retest
        ?`<p class="hint">Custom connectors activate only `+
         `through the CLI quarantine test + your approval; `+
         `there is no one-tap enable here.</p>`
        :`<button data-connector="${esc(c.name)}" aria-label="${on||srv.needs_retest?"Turn off ":"Enable "}${esc(c.label)}">
      ${on||srv.needs_retest?"Turn off":"Enable"}</button>`}
-     ${c.needsKey&&keyStored?`<button data-vault-revoke="${esc(c.name)}">
+     ${c.vaultKey&&keyStored?`<button data-vault-revoke="${esc(c.name)}">
      Remove key</button>`:""}</div></article>`;
   }
   const on=state.connectors[c.name];
+  if(c.placeholder){
+    return `<article class="conn-row"><div class="conn-main"><h3>${esc(c.label)}
+     <span class="badge">seam, not connected</span></h3>
+     <p class="hint">${esc(c.help)} Preview: nothing is enabled
+     or stored, and no key is asked for a placeholder host.</p>
+     ${consentHtml(c,null)}</div><div class="conn-side">
+     <p class="hint">Not available yet: no provider is
+     connected, so there is no Enable and no key to paste.</p>
+     </div></article>`;}
   return `<article class="conn-row"><div class="conn-main"><h3>${esc(c.label)}
    <span class="badge ${on?"on":""}">${on?"preview on":"off"}</span></h3>
    <p class="hint">${esc(c.help)} Preview: nothing is enabled or stored.
@@ -513,7 +546,21 @@ const I18N={
  "Bahasa Indonesia":{
   nav:{chat:"Obrolan",files:"Berkas",editor:"Editor",
    terminal:"Terminal",artifacts:"Artefak",roles:"Peran",
-   settings:"Pengaturan"},
+   settings:"Pengaturan",proof:"Bukti",work:"Kerja",
+   collapse:"Ciutkan",expand:"Lebarkan",
+   proofSurfaces:"Permukaan bukti",
+   collapseSidebar:"Ciutkan bilah sisi",
+   expandSidebar:"Lebarkan bilah sisi"},
+  proof:{title:"Bukti",
+   hint:"Permukaan bukti terbuka di dalam MotherShip; "+
+    "obrolan, status, dan token tetap hidup.",
+   expand:"Perluas",expandTip:"Buka halaman penuh",
+   links:{"index.html":"Ringkasan","feed.html":"Umpan",
+    "editor.html":"IDE Workspace",
+    "workspace.html":"Workspace terekam",
+    "inspector.html":"Inspektur bukti",
+    "memory.html":"Memori","meter.html":"Meteran",
+    "v050.html":"Lompatan terukur"}},
   wizardStep:["Langkah "," dari 3, "],
   wizard:{1:"Selamat datang, sambungkan",
    2:"Persetujuan konektor, cakupan dan host",
@@ -558,7 +605,21 @@ const I18N={
  English:{
   nav:{chat:"Chat",files:"Files",editor:"Editor",
    terminal:"Terminal",artifacts:"Artifacts",roles:"Roles",
-   settings:"Settings"},
+   settings:"Settings",proof:"Proof",work:"Work",
+   collapse:"Collapse",expand:"Expand",
+   proofSurfaces:"Proof surfaces",
+   collapseSidebar:"Collapse sidebar",
+   expandSidebar:"Expand sidebar"},
+  proof:{title:"Proof",
+   hint:"Proof surfaces open inside MotherShip; chat, "+
+    "status and token stay alive.",
+   expand:"Expand",expandTip:"Open full page",
+   links:{"index.html":"Overview","feed.html":"Feed",
+    "editor.html":"Workspace IDE",
+    "workspace.html":"Recorded workspace",
+    "inspector.html":"Evidence inspector",
+    "memory.html":"Memory","meter.html":"Meter",
+    "v050.html":"Measured leaps"}},
   wizardStep:["Step "," of 3, "],
   wizard:{1:"Welcome, connect",
    2:"Connector consent: scopes and hosts",
@@ -601,12 +662,43 @@ function applyLanguage(){
   const dict=I18N[lang]||I18N.English;
   document.documentElement.lang=
     lang==="Bahasa Indonesia"?"id":"en";
+  navDict=dict.nav;
+  /* Rail labels live in span.nav-text (the old code searched
+     for a direct text node, found none, and the rail never
+     changed language: audit v0.10.11). Visible text,
+     aria-label and tooltip move together via setLabel. */
   $$("nav.thumb button[data-view-link]").forEach(b=>{
     const label=dict.nav[b.dataset.viewLink];
     if(!label)return;
-    const text=[...b.childNodes].find(
+    const text=b.querySelector(".nav-text");
+    if(text)text.textContent=label;
+    setLabel(b,label,label);});
+  $$("[data-nav-label]").forEach(el=>{
+    const label=dict.nav[el.dataset.navLabel];
+    if(!label)return;
+    const text=[...el.childNodes].find(
       n=>n.nodeType===3&&n.textContent.trim());
     if(text)text.textContent=label;});
+  const more=$("#nav-more");
+  if(more){const text=more.querySelector(".nav-text");
+    if(text)text.textContent=dict.nav.proof;
+    setLabel(more,dict.nav.proofSurfaces,
+      dict.nav.proofSurfaces);}
+  /* Proof surfaces follow the language too (lane F2):
+     rail links, the Proof view title/hint/expand. */
+  if(dict.proof){
+    $$("[data-proof]").forEach(a=>{
+      const label=dict.proof.links[a.dataset.proof];
+      if(label)a.textContent=label;});
+    const pt=$("#proof-title");
+    if(pt)pt.textContent=dict.proof.title;
+    const ph=$("#proof-hint");
+    if(ph)ph.textContent=dict.proof.hint;
+    const pe=$("#proof-expand");
+    if(pe){pe.textContent=dict.proof.expand;
+      pe.dataset.tip=dict.proof.expandTip;}}
+  setSidebar(document.body.classList
+    .contains("sidebar-collapsed"));
   const title=$("#settings-title");
   if(title)title.textContent=dict.settingsTitle;
   /* Chips follow the language too; dataset mode is set by
@@ -677,9 +769,11 @@ const SETTINGS=[
  {key:"voice_replies",label:"Voice replies",kind:"toggle",
   badge:"Keyless local voice, experimental-gated",
   wired:"Wired keyless, SWARAI Duplex Nano System: "+
-   "replies are spoken by local SWARAI Nano TTS when "+
-   "present on this machine, else "+
-   "browser/OS speechSynthesis, only while experimental "+
+   "replies are spoken by browser/OS speechSynthesis, "+
+   "the public path today (the local SWARAI Nano TTS "+
+   "voice pack is not distributed yet and has no "+
+   "download command; local TTS only where that pack "+
+   "was installed by hand), only while experimental "+
    "voice control is ON; the status card names the "+
    "provider that will speak.",
   help:"Speak chat replies aloud."},
@@ -764,8 +858,10 @@ const SETTINGS=[
   badge:"Gate only, generation not wired yet",
   wired:"Wired as an opt-in gate only, generation not "+
    "wired yet: toggle alone enables nothing, makes no "+
-   "call; live only with your vault key on the connector "+
-   "+ per-generation approval (spending scope).",
+   "call; the connector is a placeholder seam (no Enable, "+
+   "no key stored) until a real provider is connected, "+
+   "and each generation would still need approval "+
+   "(spending scope).",
   help:"Optional BYO-key plug for image / speech (TTS) / video "+
    "generation. Not required for core or input multimodal. "+
    "Key goes to the vault and is never displayed; each "+
@@ -823,20 +919,31 @@ function storeToken(v){try{
   if(v)sessionStorage.setItem("neugi-token",v);
   else sessionStorage.removeItem("neugi-token");}
   catch(e){}}
-/* First-run handoff: launcher opens app.html#token=... Fragment is
-   never sent to server or logged. Consume once, keep only in this
-   tab sessionStorage, then scrub address bar/history entry. */
-function fragmentToken(){
+/* First-run handoff: launcher opens app.html#connect=<code>.
+   The fragment is never sent to the server or logged; the
+   code is single-use and short-lived, and the UI exchanges
+   it for the real token over loopback, so the token never
+   rides the browser command line. A legacy fragment token
+   (manual paste flow) is still honoured. Either way the
+   fragment is scrubbed from the address bar at once and
+   only the token lands in tab sessionStorage. */
+function fragmentHandoff(){
   try{
     const params=new URLSearchParams(location.hash.slice(1));
+    const code=params.get("connect")||"";
     const v=params.get("token")||"";
-    if(v){
+    if(code||v)
       history.replaceState(null,"",location.pathname+location.search);
-      if(/^[A-Za-z0-9_-]{16,200}$/.test(v))return v;
-    }
+    if(/^[A-Za-z0-9_-]{16,200}$/.test(code))
+      return {code:code,token:""};
+    if(/^[A-Za-z0-9_-]{16,200}$/.test(v))
+      return {code:"",token:v};
   }catch(e){}
-  return "";}
-let localToken=fragmentToken()||storedToken();
+  return {code:"",token:""};}
+let pendingConnectCode="";
+let localToken=(()=>{const h=fragmentHandoff();
+  pendingConnectCode=h.code;
+  return h.token||storedToken();})();
 if(localToken)storeToken(localToken);
 let connectInFlight=false;
 async function api(path,body,token,timeoutMs){
@@ -975,7 +1082,8 @@ function setConnectedLabels(version,keys){
   if(ch)ch.textContent="Connected: Enable stores the key in "+
     "the encrypted vault (never displayed, removable any time) "+
     "and records connector consent on this machine. "+
-    "Placeholder-host connectors call no live provider yet.";
+    "Placeholder-host connectors are seams only: no Enable, "+
+    "no key asked for or stored.";
   const chan=$("#channels-hint");
   if(chan)chan.textContent="Not wired yet, cannot be saved: "+
     "no chat transport, controls disabled, backend refuses "+
@@ -996,7 +1104,7 @@ function setConnectedLabels(version,keys){
     "offered and provider hosts before Enable. Enable grants "+
     "read-only by default, stores keys in the encrypted "+
     "vault, and records consent; placeholder-host connectors "+
-    "call no live provider yet.";
+    "are seams only, with no Enable and no key stored.";
   const w3=$("#wizard-3-hint");
   if(w3)w3.textContent="Connected: granted scopes below come "+
     "from the server payload. Chat channels are not wired "+
@@ -1099,7 +1207,11 @@ function setDemoLabels(){
   if(chatBadge)chatBadge.textContent="Preview";
   if(typeof setProofBadge==="function")setProofBadge(0);
   if(typeof renderMcpPreview==="function")
-    renderMcpPreview();}
+    renderMcpPreview();
+  if(typeof renderEgressPreview==="function")
+    renderEgressPreview();
+  if(typeof renderSkillsPreview==="function")
+    renderSkillsPreview();}
 async function refreshConnectedState(){
   const health=await api("/api/health",null);
   const data=await api("/api/settings",null);
@@ -1119,6 +1231,8 @@ async function refreshConnectedState(){
   catch(err){/* persona display is cosmetic; chat still works */}
   loadComposerState().catch(()=>{});
   loadMcpServers().catch(()=>{});
+  loadEgress().catch(()=>{});
+  loadSkills().catch(()=>{});
   loadReview().catch(()=>{});
   loadApprovalRules().catch(()=>{});
   loadApprovalHistory().catch(()=>{});
@@ -1180,6 +1294,22 @@ async function connectLocal(opts){
     toast("Connect failed: "+e.message);
   }finally{connectInFlight=false;btn.disabled=false;}}
 $("#connect-local").addEventListener("click",connectLocal);
+async function exchangeConnectCode(code){
+  /* Trade the single-use code for the token, then connect.
+     A refused code (replayed/expired) changes nothing: a
+     token this tab already holds stays untouched. */
+  try{
+    const r=await fetch("/api/connect/exchange",{method:"POST",
+      headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({code:code})});
+    const data=await r.json().catch(()=>({}));
+    if(!r.ok||typeof data.token!=="string"||!data.token)
+      throw new Error(data.error||("HTTP "+r.status));
+    localToken=data.token;storeToken(localToken);
+    if(location.protocol.startsWith("http"))
+      connectLocal({auto:true});
+  }catch(e){
+    toast("Connect code refused: "+e.message);}}
 function markTokenStale(){
   localConnected=false;localToken="";storeToken("");
   connectorServer={};vaultKeys=[];
@@ -1190,12 +1320,15 @@ function markTokenStale(){
     "Relaunch MotherShip from its shortcut to reconnect.";
   toast("Local token stale after server restart; "+
     "relaunch MotherShip to reconnect.");}
-/* Same-tab relaunch: launcher opens app.html#token=... in the
+/* Same-tab relaunch: launcher opens app.html with a fresh
+   connect code (or a legacy fragment token) in the
    already-open tab, which fires hashchange, not a reload.
-   Consume the fresh fragment token and reconnect instead of
+   Consume the fresh handoff and reconnect instead of
    leaving the stale token (and stale Connected badge). */
 window.addEventListener("hashchange",()=>{
-  const fresh=fragmentToken();
+  const h=fragmentHandoff();
+  if(h.code){exchangeConnectCode(h.code);return;}
+  const fresh=h.token;
   if(!fresh||fresh===localToken)return;
   localToken=fresh;storeToken(fresh);
   if(location.protocol.startsWith("http"))
@@ -1220,7 +1353,10 @@ async function persistSetting(key){
       throw new Error("server did not confirm the save");
     toast("Saved on this machine.");return "saved";
   }catch(e){toast("Not saved: "+e.message);return "failed";}}
-if(localToken&&location.protocol.startsWith("http"))
+if(pendingConnectCode&&location.protocol.startsWith("http")){
+  const code=pendingConnectCode;pendingConnectCode="";
+  exchangeConnectCode(code);}
+else if(localToken&&location.protocol.startsWith("http"))
   connectLocal({auto:true});
 document.addEventListener("change", e=>{
   const multi=e.target.closest("[data-setting-multi]");
@@ -1540,6 +1676,14 @@ return `<details open><summary>Diff: `+
 (fw.diff_truncated?", diff truncated for display":"")+
 (fw.existing_bom?", existing file has a BOM the proposal does not":"")+
 `</summary><pre class="diff">${esc(fw.diff||"(no line changes)")}</pre></details>`;}
+/* MCP call summary on the approval card: tool name plus
+   argument/descriptor hashes, never argument values. */
+function mcpCallHtml(mc){
+if(!mc)return "";
+return `<p class="hint">MCP tool ${esc(mc.tool||"")} on `+
+`${esc(mc.server_id||"")} (risk ${esc(mc.risk||"")}), `+
+`arguments sha256 ${esc(String(mc.arguments_hash||"").slice(0,16))}..., `+
+`descriptor sha256 ${esc(String(mc.descriptor_hash||"").slice(0,16))}...</p>`;}
 /* One Proof summary: exact call, outcome state, evidenced
    requirements and the hash-chained ledger size. */
 function proofSummaryHtml(d){
@@ -1572,7 +1716,7 @@ return `<div class="card" style="margin:12px 0" `+
 `<i style="--ttl:${Math.max(0,Math.min(1,left/Math.max(1,(d.expires_at||0)-(d.created_at||(d.expires_at||0)-300)))).toFixed(3)}"></i></div>`:"")+
 `<p class="hint">${esc(d.effect||"")}</p>`+
 (d.call_hash?`<p class="hint">${proofSummaryHtml(d)}</p>`:"")+
-diffDetailsHtml(d.file_write)+
+diffDetailsHtml(d.file_write)+mcpCallHtml(d.mcp_call)+
 (d.plan&&Array.isArray(d.plan.lines)
 ?`<div class="plan-lines"><p class="hint">Frozen plan `+
 `v${esc(d.plan.version)} · hash `+
@@ -2017,8 +2161,15 @@ async function submitComposer(intent){
    can never show a created/approved card as missing. */
 async function refreshApprovals(){
   if(!localConnected)return;
+  /* Badge included: this is the periodic/visibility/float
+     reconciliation owner, and the badge must heal here
+     even when an event-driven loadReview was lost. The
+     badge-only fetch does not re-render the review strip,
+     so plan-annotation drafts in Proof are never clobbered
+     by the periodic tick. */
   await Promise.allSettled([refreshLiveState(),
-    loadApprovalRules(),loadApprovalHistory()]);}
+    loadApprovalRules(),loadApprovalHistory(),
+    refreshProofBadge()]);}
 async function loadApprovalRules(){
   const box=$("#approval-rules");if(!box)return;
   if(!localConnected){
@@ -2065,7 +2216,7 @@ async function loadApprovalHistory(){
     `${esc(d.detail||"")} · card ${esc(d.id)} · `+
     `${esc(new Date(d.created_at*1000).toLocaleString())}`+
     (d.call_hash?` · ${proofSummaryHtml(d)}`:"")+
-    `</div>`+diffDetailsHtml(d.file_write)+
+    `</div>`+diffDetailsHtml(d.file_write)+mcpCallHtml(d.mcp_call)+mcpCallHtml(d.mcp_call)+
     (d.outcome_state==="uncertain"
     ?`<div class="hint">Outcome uncertain: this card is `+
     `spent and cannot replay. Reconcile it with evidence `+
@@ -2443,6 +2594,8 @@ function renderChatApprovalCard(card,label,browserTool){
         toast(status.textContent);
         if(typeof refreshApprovals==="function")
           refreshApprovals().catch(()=>{});
+        if(typeof loadReview==="function")
+          loadReview().catch(()=>{});
         return;}
       status.textContent=result.saved
         ?"Written: "+result.path+" ("+result.size+
@@ -2791,12 +2944,20 @@ document.addEventListener("click",async e=>{
 /* Review strip (one door in Proof): aggregates existing
    approval cards, history and discuss handoffs from
    GET /api/review. Approve/revise reuse the existing
-   single-use decision endpoint; plan revise annotates. */
+   single-use decision endpoint; plan revise annotates.
+   proofBadgeSeq is the badge write token shared with
+   refreshProofBadge below: only the latest-issued review
+   read may write the pending badge. */
+let proofBadgeSeq=0;
 async function loadReview(){
   const box=$("#review-strip");
   if(!box||!localConnected){setProofBadge(0);return;}
+  const badgeSeq=++proofBadgeSeq;
   const data=await api("/api/review",null);
-  setProofBadge(data.pending_count);
+  /* Same sequence token as refreshProofBadge: only the
+     latest-issued review read may write the badge. */
+  if(badgeSeq===proofBadgeSeq)
+    setProofBadge(data.pending_count);
   const items=Array.isArray(data.items)?data.items:[];
   const head=(data.decision_store_error
    ?`<p class="hint">${esc(data.decision_store_error)}</p>`:"")+
@@ -2834,7 +2995,7 @@ async function loadReview(){
         :`<br>Approving here only authorises; this card `+
          `carries no stored action, so approve it where `+
          `it was raised (chat or drawer) to run it.`):"")+
-     `</div>`+diffDetailsHtml(card.file_write)+
+     `</div>`+diffDetailsHtml(card.file_write)+mcpCallHtml(card.mcp_call)+
      (plan?`<div class="plan-lines">`+plan.lines.map((line,i)=>{
        const note=(plan.annotations||[]).find(a=>a.line===i+1);
        return `<div class="plan-line"><span>${i+1}. `+
@@ -2898,7 +3059,7 @@ document.addEventListener("click",async e=>{
    /api/mcp/servers/{id}/test|toggle|remove (toggle body is
    exactly {enabled:boolean}; test/remove take {}).
    Server data is rendered with DOM nodes + textContent only,
-   never innerHTML. */
+   never HTML strings. */
 function chipText(){
   return (I18N[state.settings.language]||I18N.English).chips;}
 function starterChips(){return chipText().starter;}
@@ -2973,9 +3134,25 @@ renderStarterChips();
 
 /* Proof badge: pending approvals from the same GET /api/review
    payload the review strip renders (pending_count). Hidden at
-   zero and in preview; refreshed when Proof opens (existing
-   loadReview call), after an approval decision (existing
-   loadReview calls) and once on connect. */
+   zero and in preview. Refresh owners: loadReview (Proof
+   opens, approval decisions, connect) and refreshProofBadge,
+   which rides refreshApprovals so the periodic poll tick,
+   visibilitychange and the approvals float reconcile the
+   badge too. Without that, one failed /api/review (or a
+   consumed event whose refresh failed) left the badge stale
+   forever while the decision cards beside it refreshed:
+   the event was already marked seen, so nothing retried
+   the badge. Badge writes carry a sequence token so a slow
+   older response can never overwrite a newer count. */
+async function refreshProofBadge(){
+  if(!localConnected){setProofBadge(0);return;}
+  const seq=++proofBadgeSeq;
+  try{
+    const data=await api("/api/review",null);
+    if(seq===proofBadgeSeq)setProofBadge(data.pending_count);
+  }catch(e){/* Keep the last known count; the periodic
+    refreshApprovals tick retries. A 401 already cleared
+    the badge via markTokenStale inside api(). */}}
 function setProofBadge(count){
   const n=Number(count)||0;
   const showBadge=localConnected&&n>0;
@@ -3059,8 +3236,9 @@ function askAboutPage(){
 
 /* MCP servers card (Settings). Built-in rows get Test/Toggle, never Remove.
    Custom rows get all three icon actions with
-   tooltip + aria. Test only lists tools server-side; this UI
-   never calls tools/call. */
+   tooltip + aria. Test only lists tools server-side; a tool
+   runs only behind its approval card (chat proposal or the
+   registry call route), never from this card directly. */
 const MCP_ICONS={
  test:["M9 3H7a2 2 0 0 0-2 2v4a2 2 0 0 1-2 2 2 2 0 0 1 2 2v4a2 2 0 0 0 2 2h2",
        "M15 3h2a2 2 0 0 1 2 2v4a2 2 0 0 0 2 2 2 2 0 0 0-2 2v4a2 2 0 0 1-2 2h-2"],
@@ -3318,6 +3496,442 @@ if(mcpRefreshEl)mcpRefreshEl.addEventListener("click",()=>{
     .catch(err=>toast(
       "MCP servers not loaded: "+err.message));});
 renderMcpPreview();
+/* Browser egress (M4) + skills (M5) cards (Settings). One
+   owner for both surfaces, reusing api()/toast()/mcpEl()/
+   svgIcon() from the MCP card above; server data renders
+   with DOM nodes + textContent only, never HTML strings.
+   Contract: GET /api/browser/egress, POST .../egress/rules,
+   .../egress/rules/{id}/remove, .../egress/default,
+   .../egress/page-mode; GET /api/browser/skills, POST
+   .../skills, .../skills/{id}/toggle|reapprove|remove|run.
+   Preview state mirrors the MCP card: controls disabled,
+   nothing listed or stored. */
+const BP_RUN_ICON=["M7 4l13 8-13 8z"];
+function bpIconButton(action,id,label,tip,pressed){
+  const btn=mcpEl("button","icon-btn"+
+    (action==="remove"?" danger":""));
+  btn.type="button";
+  btn.dataset.bpAction=action;
+  btn.dataset.bpId=String(id);
+  btn.setAttribute("aria-label",label);
+  btn.dataset.tip=tip;
+  if(pressed!=null)btn.setAttribute("aria-pressed",
+    pressed?"true":"false");
+  btn.appendChild(svgIcon(action==="run"?BP_RUN_ICON
+    :MCP_ICONS[action]));
+  btn.appendChild(mcpEl("span","sr-only",label));
+  return btn;}
+function setEgressFormEnabled(on){
+  for(const id of ["#egress-default","#egress-page-mode",
+      "#egress-effect","#egress-host","#egress-method-get",
+      "#egress-method-interact","#egress-add"]){
+    const el=$(id);if(el)el.disabled=!on;}}
+function renderEgressPreview(){
+  const mode=$("#egress-mode");
+  if(mode)mode.textContent="Preview";
+  setEgressFormEnabled(false);
+  const status=$("#egress-status");
+  if(status)status.textContent="Preview: connect the "+
+    "local app to see egress rules. Nothing is listed or "+
+    "stored here.";
+  const list=$("#egress-list");
+  if(list)list.replaceChildren();
+  const audit=$("#egress-audit");
+  if(audit)audit.replaceChildren(mcpEl("p","hint",
+    "No decisions to show in preview."));}
+function renderEgress(view,counters){
+  const mode=$("#egress-mode");
+  if(mode)mode.textContent="Connected · this machine";
+  setEgressFormEnabled(true);
+  const def=$("#egress-default");
+  if(def)def.value=view.default==="deny"?"deny":"approval";
+  const pageMode=$("#egress-page-mode");
+  if(pageMode)pageMode.checked=
+    view.page_egress==="deny_list";
+  const status=$("#egress-status");
+  if(status){
+    const c=counters||{};
+    status.textContent=view.page_egress==="deny_list"
+      ?"Page egress interception ON: "+
+       (c.intercepted_tabs||0)+"/"+(c.total_tabs||0)+
+       " tabs intercepted, "+(c.paused||0)+" paused, "+
+       (c.continued||0)+" continued, "+(c.blocked||0)+
+       " blocked this session."
+      :"Page egress interception OFF: page-initiated "+
+       "requests are observed in the network buffer, "+
+       "not blocked.";}
+  const list=$("#egress-list");
+  if(list){
+    list.replaceChildren();
+    const rules=Array.isArray(view.rules)?view.rules:[];
+    if(!rules.length)list.appendChild(mcpEl("p","hint",
+      "No egress rules yet. Agent actions follow the "+
+      "default above; add a deny rule to refuse a host "+
+      "outright, or an allow rule to skip its approval "+
+      "card."));
+    for(const rule of rules){
+      const row=mcpEl("div","mcp-row");
+      const dot=mcpEl("span","mcp-status-dot"+
+        (rule.effect==="deny"?" error":" on"));
+      dot.setAttribute("aria-hidden","true");
+      row.appendChild(dot);
+      const main=mcpEl("div","mcp-main");
+      const nameRow=mcpEl("div","mcp-name");
+      nameRow.appendChild(mcpEl("span",null,
+        String(rule.host||"")));
+      nameRow.appendChild(mcpEl("span","badge",
+        String(rule.effect||"")));
+      main.appendChild(nameRow);
+      main.appendChild(mcpEl("div","mcp-meta",
+        (Array.isArray(rule.methods)
+          ?rule.methods.join(" + "):"")+
+        " · "+String(rule.id||"")));
+      row.appendChild(main);
+      const actions=mcpEl("div","mcp-actions");
+      actions.appendChild(bpIconButton("remove",rule.id,
+        "Remove egress rule for "+rule.host,
+        "Remove this egress rule"));
+      row.appendChild(actions);
+      list.appendChild(row);}}
+  const audit=$("#egress-audit");
+  if(audit){
+    audit.replaceChildren();
+    const tail=Array.isArray(view.audit_tail)
+      ?view.audit_tail.slice(-8).reverse():[];
+    if(!tail.length)audit.appendChild(mcpEl("p","hint",
+      "No egress decisions recorded yet."));
+    for(const entry of tail){
+      const row=mcpEl("div","mcp-row");
+      const main=mcpEl("div","mcp-main");
+      main.appendChild(mcpEl("div","mcp-meta",
+        [entry.event,entry.host,entry.method,
+         entry.decision,entry.detail]
+          .filter(Boolean).join(" · ")));
+      row.appendChild(main);
+      audit.appendChild(row);}}}
+async function loadEgress(){
+  if(!localConnected){renderEgressPreview();return;}
+  const view=await api("/api/browser/egress",null);
+  let counters=null;
+  try{
+    const browser=await api("/api/browser",null);
+    counters=browser.page_egress||null;
+  }catch(err){/* counters are status only */}
+  renderEgress(view,counters);}
+const egressListEl=$("#egress-list");
+if(egressListEl)egressListEl.addEventListener("click",
+  async e=>{
+    const btn=e.target.closest("[data-bp-action]");
+    if(!btn||btn.disabled)return;
+    if(!localConnected){toast(
+      "Preview: connect the local app first; nothing ran.");
+      return;}
+    btn.disabled=true;
+    try{
+      await api("/api/browser/egress/rules/"+
+        encodeURIComponent(btn.dataset.bpId)+"/remove",
+        {},null,15000);
+      toast("Egress rule removed.");
+      await loadEgress();
+    }catch(err){
+      btn.disabled=false;
+      toast("Egress rule not removed: "+err.message);}});
+const egressFormEl=$("#egress-form");
+if(egressFormEl)egressFormEl.addEventListener("submit",
+  async e=>{
+    e.preventDefault();
+    if(!localConnected){toast(
+      "Preview: connect the local app to add an egress "+
+      "rule; nothing was stored.");return;}
+    const host=$("#egress-host").value.trim();
+    const methods=[];
+    if($("#egress-method-get").checked)methods.push("GET");
+    if($("#egress-method-interact").checked)
+      methods.push("INTERACT");
+    if(!host||!methods.length){toast(
+      "Host and at least one method are required.");return;}
+    const add=$("#egress-add");add.disabled=true;
+    try{
+      await api("/api/browser/egress/rules",
+        {effect:$("#egress-effect").value,host:host,
+         methods:methods},null,15000);
+      $("#egress-host").value="";
+      toast("Egress rule added.");
+      await loadEgress();
+    }catch(err){toast("Egress rule not added: "+
+      err.message);}
+    finally{add.disabled=!localConnected;}});
+const egressDefaultEl=$("#egress-default");
+if(egressDefaultEl)egressDefaultEl.addEventListener(
+  "change",async ()=>{
+    if(!localConnected){renderEgressPreview();return;}
+    try{
+      await api("/api/browser/egress/default",
+        {default:egressDefaultEl.value},null,15000);
+      toast("Egress default set to "+
+        egressDefaultEl.value+".");
+      await loadEgress();
+    }catch(err){
+      toast("Egress default not changed: "+err.message);
+      loadEgress().catch(()=>{});}});
+const egressPageModeEl=$("#egress-page-mode");
+if(egressPageModeEl)egressPageModeEl.addEventListener(
+  "change",async ()=>{
+    if(!localConnected){renderEgressPreview();return;}
+    const on=egressPageModeEl.checked;
+    egressPageModeEl.disabled=true;
+    try{
+      const data=await api(
+        "/api/browser/egress/page-mode",
+        {mode:on?"deny_list":"off"},null,15000);
+      const tabs=Array.isArray(data.tabs)?data.tabs:[];
+      const failed=tabs.filter(t=>t.error);
+      toast(on
+        ?"Page egress interception ON (deny rules + "+
+         "private-address guard). WebSocket and "+
+         "service-worker egress are not intercepted."
+         +(failed.length?" "+failed.length+" tab(s) "+
+           "refused interception; see status.":"")
+        :"Page egress interception OFF.");
+      await loadEgress();
+    }catch(err){
+      toast("Page egress mode not changed: "+err.message);
+      loadEgress().catch(()=>{});}
+    finally{egressPageModeEl.disabled=!localConnected;}});
+const egressRefreshEl=$("#egress-refresh");
+if(egressRefreshEl)egressRefreshEl.addEventListener(
+  "click",()=>{
+    if(!localConnected){renderEgressPreview();toast(
+      "Preview: connect the local app to list egress "+
+      "rules.");return;}
+    loadEgress()
+      .then(()=>toast("Egress policy refreshed."))
+      .catch(err=>toast(
+        "Egress policy not loaded: "+err.message));});
+renderEgressPreview();
+
+function setSkillFormEnabled(on){
+  for(const id of ["#skill-name","#skill-description",
+      "#skill-hosts","#skill-steps","#skill-add"]){
+    const el=$(id);if(el)el.disabled=!on;}}
+function renderSkillsPreview(){
+  const mode=$("#skills-mode");
+  if(mode)mode.textContent="Preview";
+  setSkillFormEnabled(false);
+  const list=$("#skills-list");
+  if(list)list.replaceChildren(mcpEl("p","hint",
+    "Preview: connect the local app to see browser "+
+    "skills. Nothing is listed, run, or stored here."));}
+let skillRunHeld=null;
+function renderSkillRunStatus(text){
+  const el=$("#skill-run-status");
+  if(el)el.textContent=text||"";}
+function renderSkills(skills){
+  const mode=$("#skills-mode");
+  if(mode)mode.textContent="Connected · this machine";
+  setSkillFormEnabled(true);
+  const list=$("#skills-list");
+  if(!list)return;
+  list.replaceChildren();
+  if(!skills.length){
+    list.appendChild(mcpEl("p","hint",
+      "No browser skills yet. Add one below; it is born "+
+      "disabled until you review and enable it."));return;}
+  for(const skill of skills){
+    const enabled=skill.enabled===true;
+    const pin=String(skill.pin_status||"unpinned");
+    const row=mcpEl("div","mcp-row");
+    const dot=mcpEl("span","mcp-status-dot"+
+      (pin==="needs_reapprove"?" error"
+        :enabled?" on":""));
+    dot.setAttribute("aria-hidden","true");
+    row.appendChild(dot);
+    const main=mcpEl("div","mcp-main");
+    const nameRow=mcpEl("div","mcp-name");
+    nameRow.appendChild(mcpEl("span",null,
+      String(skill.name||skill.id||"unnamed")));
+    nameRow.appendChild(mcpEl("span","badge",
+      enabled?"Enabled":"Disabled"));
+    nameRow.appendChild(mcpEl("span","badge",pin));
+    main.appendChild(nameRow);
+    if(skill.description)main.appendChild(
+      mcpEl("div","mcp-meta",String(skill.description)));
+    const scope=skill.scope||{};
+    const steps=Array.isArray(skill.steps)
+      ?skill.steps.length:0;
+    main.appendChild(mcpEl("div","mcp-meta",
+      [steps+" step"+(steps===1?"":"s"),
+       "tools: "+(Array.isArray(scope.tools)
+         ?scope.tools.join(", "):""),
+       "hosts: "+(Array.isArray(scope.hosts)
+         &&scope.hosts.length
+         ?scope.hosts.join(", "):"none"),
+       "sha256:"+String(skill.descriptor_hash||"")
+         .slice(0,12)].join(" · ")));
+    row.appendChild(main);
+    const actions=mcpEl("div","mcp-actions");
+    const runBtn=bpIconButton("run",skill.id,
+      "Run skill "+(skill.name||skill.id),
+      enabled?"Run this skill step by step through "+
+        "the same approval and egress gates"
+        :"Enable the skill before running it");
+    runBtn.disabled=!enabled;
+    actions.appendChild(runBtn);
+    const toggleBtn=bpIconButton("toggle",skill.id,
+      (enabled?"Disable ":"Enable ")+
+        (skill.name||skill.id),
+      enabled?"Disable this skill"
+        :"Enable: pin the reviewed descriptor hash",
+      enabled);
+    toggleBtn.dataset.bpEnabled=enabled?"1":"0";
+    actions.appendChild(toggleBtn);
+    if(pin==="needs_reapprove")
+      actions.appendChild(bpIconButton("reapprove",
+        skill.id,
+        "Re-approve changed descriptor for "+
+          (skill.name||skill.id),
+        "Re-approve: pin the reviewed descriptor; the "+
+        "skill stays disabled until you enable it"));
+    actions.appendChild(bpIconButton("remove",skill.id,
+      "Remove skill "+(skill.name||skill.id),
+      "Remove this browser skill"));
+    row.appendChild(actions);
+    list.appendChild(row);}}
+async function loadSkills(){
+  if(!localConnected){renderSkillsPreview();return;}
+  const data=await api("/api/browser/skills",null);
+  const skills=Array.isArray(data.skills)?data.skills:[];
+  renderSkills(skills.filter(
+    s=>s&&typeof s==="object"));}
+async function skillRun(skillId,body,btn){
+  if(btn)btn.disabled=true;
+  /* A run against a stopped browser fails its first step
+     and still consumes run quota server-side, so check
+     first and say what to do instead. Resuming a held run
+     skips the check: its browser was running when held. */
+  if(!body.run_id){
+    try{
+      const browser=await api("/api/browser",null);
+      if(!browser.running){
+        renderSkillRunStatus("Browser not started: open "+
+          "the browser drawer, start the browser, then "+
+          "run the skill. Nothing ran.");
+        toast("Start the browser in the drawer first; "+
+          "nothing ran.");
+        if(btn)btn.disabled=false;
+        return;}
+    }catch(err){/* server run will report honestly */}}
+  renderSkillRunStatus("Running skill…");
+  try{
+    const data=await api("/api/browser/skills/"+
+      encodeURIComponent(skillId)+"/run",body,null,120000);
+    const results=Array.isArray(data.results)
+      ?data.results:[];
+    const summary=results.map(r=>
+      "step "+r.step+": "+r.status+
+      (r.error?" ("+r.error+")":"")).join("; ");
+    if(data.status==="needs_approval"){
+      skillRunHeld={skillId:skillId,runId:data.run_id,
+        approvalId:data.card&&data.card.id};
+      renderSkillRunStatus(
+        "Held for approval at step "+
+        (results.length)+". Approve the card in Proof, "+
+        "then press Run again to resume; earlier steps "+
+        "will not re-run. "+summary);
+      toast("Skill held for approval. Approve the card "+
+        "in Proof, then resume from here.");
+    }else{
+      skillRunHeld=null;
+      renderSkillRunStatus("Run "+data.status+
+        (summary?": "+summary:"."));
+      toast("Skill run "+data.status+".");}
+    await loadSkills();
+    loadEgress().catch(()=>{});
+  }catch(err){
+    renderSkillRunStatus("Run failed: "+err.message);
+    toast("Skill run failed: "+err.message);
+  }finally{if(btn)btn.disabled=false;}}
+const skillsListEl=$("#skills-list");
+if(skillsListEl)skillsListEl.addEventListener("click",
+  async e=>{
+    const btn=e.target.closest("[data-bp-action]");
+    if(!btn||btn.disabled)return;
+    if(!localConnected){toast(
+      "Preview: connect the local app first; nothing ran.");
+      return;}
+    const action=btn.dataset.bpAction;
+    const id=btn.dataset.bpId;
+    if(action==="run"){
+      if(skillRunHeld&&skillRunHeld.skillId===id
+          &&skillRunHeld.runId&&skillRunHeld.approvalId){
+        const held=skillRunHeld;skillRunHeld=null;
+        skillRun(id,{run_id:held.runId,
+          approval_id:held.approvalId},btn);
+      }else skillRun(id,{},btn);
+      return;}
+    btn.disabled=true;
+    const body=action==="toggle"
+      ?{enabled:btn.dataset.bpEnabled!=="1"}:{};
+    try{
+      await api("/api/browser/skills/"+
+        encodeURIComponent(id)+"/"+action,body,null,15000);
+      toast(action==="remove"?"Browser skill removed."
+        :action==="reapprove"
+        ?"Descriptor re-approved and pinned; the skill "+
+         "stays disabled until you enable it."
+        :"Browser skill "+
+         (body.enabled?"enabled":"disabled")+".");
+      await loadSkills();
+    }catch(err){
+      btn.disabled=false;
+      toast("Skill "+action+" failed: "+err.message);}});
+const skillFormEl=$("#skill-form");
+if(skillFormEl)skillFormEl.addEventListener("submit",
+  async e=>{
+    e.preventDefault();
+    if(!localConnected){toast(
+      "Preview: connect the local app to add a browser "+
+      "skill; nothing was stored.");return;}
+    const name=$("#skill-name").value.trim();
+    const description=$("#skill-description").value.trim();
+    const hosts=$("#skill-hosts").value.split(",")
+      .map(h=>h.trim()).filter(Boolean);
+    let steps;
+    try{steps=JSON.parse($("#skill-steps").value);}
+    catch(err){toast("Steps must be a JSON list: "+
+      err.message);return;}
+    if(!Array.isArray(steps)||!steps.length){
+      toast("Steps must be a non-empty JSON list.");return;}
+    const tools=[...new Set(steps.map(
+      s=>s&&s.tool).filter(t=>typeof t==="string"))];
+    const add=$("#skill-add");add.disabled=true;
+    try{
+      await api("/api/browser/skills",
+        {name:name,description:description,steps:steps,
+         scope:{tools:tools,hosts:hosts,
+                max_steps:steps.length}},null,15000);
+      $("#skill-name").value="";
+      $("#skill-description").value="";
+      $("#skill-hosts").value="";
+      $("#skill-steps").value="";
+      toast("Browser skill added, born disabled. Review "+
+        "its scope and hash, then enable it.");
+      await loadSkills();
+    }catch(err){toast("Browser skill not added: "+
+      err.message);}
+    finally{add.disabled=!localConnected;}});
+const skillsRefreshEl=$("#skills-refresh");
+if(skillsRefreshEl)skillsRefreshEl.addEventListener(
+  "click",()=>{
+    if(!localConnected){renderSkillsPreview();toast(
+      "Preview: connect the local app to list browser "+
+      "skills.");return;}
+    loadSkills()
+      .then(()=>toast("Browser skill list refreshed."))
+      .catch(err=>toast(
+        "Browser skills not loaded: "+err.message));});
+renderSkillsPreview();
+
 let voiceStatusCache=null,voiceRecorder=null,voiceChunks=[];
 let voiceDiscardRecording=false;
 let voiceStarting=false,voiceRec=null,voicePcmStop=null;
@@ -4825,14 +5439,16 @@ function wireBrowserDrawer(){
   on("#drawer-go",async ()=>{
     const url=browserEl("#drawer-address").value.trim();
     if(!url){toast("Type an address first.");return;}
-    /* Honest loading state: Go can take up to the 20s
-       navigation deadline on a slow page; say so and
-       lock Go instead of looking dead. */
+    /* Honest loading state: Go can take the whole
+       navigation budget (45s default, env-tunable) on a
+       slow page; say so and lock Go instead of looking
+       dead. No hard-coded seconds in the copy: the
+       budget is server-side configuration. */
     const go=browserEl("#drawer-go");
     const status=browserEl("#drawer-status");
     if(go)go.disabled=true;
     if(status)status.textContent=
-      "Loading "+url+" … (slow pages can take up to 20s)";
+      "Loading "+url+" … (slow pages can take a while)";
     try{
       const data=await browserAction(
         {action:"navigate",source:"manual",url:url},
@@ -4975,10 +5591,9 @@ document.addEventListener("click",e=>{
   if(a)toast("Preview: "+a.dataset.artifact+
     " does not open here; nothing was loaded.");});
 renderDemoDynamic();
-$("#custom-connector").addEventListener("click",()=>toast(
-  "Preview: no connector was built here, connected or not. "
-  +"Custom connectors are built from the CLI today: draft, "
-  +"quarantine, mock test, then your approval."));
+/* No custom connector button: building one is CLI-only
+   today, and the card says so instead of offering a button
+   that builds nothing (lane F2). */
 document.addEventListener("keydown", e=>{
   if(e.key==="Escape"){$("#toast").style.display="none";}
 });

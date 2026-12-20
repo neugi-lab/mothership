@@ -185,8 +185,8 @@ h1,h2,h3,.display{font-family:var(--font-display);font-weight:400;letter-spacing
   border-radius:6px;width:118px;max-width:118px}
 .theme-quick:focus-within{outline:2px solid var(--accent);outline-offset:2px}
 @media(max-width:759px){.theme-quick select{max-width:118px;min-height:42px}}
-nav.site-nav{align-items:center}
-nav.site-nav a{padding:8px 9px;min-height:38px}
+.site-nav{align-items:center}
+.site-nav a{padding:8px 9px;min-height:38px}
 .page-head .brand{width:100%}
 
 /* Floating sidepanel bridge (20 Dec 2026, Rangga): one minimal
@@ -329,10 +329,10 @@ body{font-size:.94rem;line-height:1.45}
 .ms-about-close svg{width:16px;height:16px;fill:none;
   stroke:currentColor;stroke-width:1.8;stroke-linecap:round}
 /* Top surfaces nav: one nav per context. */
-.ms-proof-header nav.site-nav{order:3;flex:1 1 100%;margin:2px 0 0;
+.ms-proof-header .site-nav{order:3;flex:1 1 100%;margin:2px 0 0;
   padding-top:6px;border-top:1px solid var(--line,var(--border))}
-body.ms-has-rail nav.site-nav,
-body.ms-has-rail nav.surfaces{display:none}
+body.ms-has-rail .site-nav,
+body.ms-has-rail .surfaces{display:none}
 body.ms-has-rail .ms-proof-header{flex-wrap:nowrap}
 /* Embedded in the app proof frame: no header-in-header.
    Brand/status/version/About/picker hide, the slim nav row
@@ -342,7 +342,7 @@ body.ms-embedded .ms-proof-header .brand,
 body.ms-embedded .ms-proof-header .ms-status,
 body.ms-embedded .ms-proof-header .ms-version,
 body.ms-embedded .ms-proof-header .ms-header-actions{display:none}
-body.ms-embedded .ms-proof-header nav.site-nav{border-top:0;
+body.ms-embedded .ms-proof-header .site-nav{border-top:0;
   padding-top:0;margin:0}
 /* Editor/workspace embedded in the shell IDE frame: brand and
    surfaces menu hide, working controls stay. */

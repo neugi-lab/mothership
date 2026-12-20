@@ -10,8 +10,12 @@ the sealed SettingsStore, encrypted Vault, and ConnectorCatalog.
 
 Security shape (fail-closed):
 - binds 127.0.0.1 only; non-loopback bind is refused;
-- every API call needs the per-run token (printed once by the
-  CLI for the human who started it) in ``X-Neugi-Token``;
+- every API call needs the per-run token in
+  ``X-Neugi-Token``; the token itself is never printed and
+  never rides a browser command line -- launchers hand the
+  UI a single-use connect code (120 s) in the URL fragment
+  and the UI exchanges it for the token over loopback
+  (``POST /api/connect/exchange``);
 - Host header must be loopback (DNS-rebinding defence) and any
   Origin header must be same-origin loopback (CSRF defence);
 - writes mint a payload-bound human stamp server-side only
@@ -30,9 +34,11 @@ models are BYOK in Settings. This server
 needs no key to run; the vault stores keys the user chooses
 to save, and local models are a privacy opt-in.
 
-Honest residual: a same-uid local process that can read the
-terminal output can read the token; loopback is not a sandbox
-against the user's own machine. Live channels stay held.
+Honest residual: a same-uid local process that reads the
+browser command line inside the 120 s window and wins the
+race to exchange the single-use code holds the token; the
+code is burned on first exchange either way, and loopback
+is not a sandbox against the user's own machine. Live channels stay held.
 One live path is wired: approving a ``frigate:agent-run``
 card runs exactly one capped Savant call on the user's own
 vault key (BYOK, see frigate_agent.py); without that key and
@@ -66,6 +72,10 @@ from mothership_workspace import (
     BreakpointSnapshot, ConfinedWorkspace, DebugAdapter,
     PythonLanguageServer, WorkspaceError, WorkspaceTerminal,
     debugger_status)
+from mothership_http_refusal import (
+    MAX_REFUSED_DRAIN_BYTES, MAX_REFUSED_DRAIN_SECONDS,
+    drain_refused_body, hold_expect_100,
+    send_expect_100_if_pending)
 from version import __version__
 
 from . import chat_actions, chat_transport
@@ -79,11 +89,21 @@ from .voice_keyless import SPEAKERS as VOICE_SPEAKERS
 from .voice_keyless import VoiceError, VoiceKeyless
 from .browser_policy import (
     BrowserPolicy, BrowserPolicyError)
-from .mcp_registry import McpRegistry, McpRegistryError
+from .mcp_registry import (
+    McpRegistry, McpRegistryError, arguments_hash)
 
 MAX_BODY = 64 * 1024
 # Editor save / LSP bridge carry file text; still capped.
 MAX_BODY_WORKSPACE = 768 * 1024
+# Refusing a POST before its body is read (413 oversize, 401,
+# 404): the reply is sent first, then the already-declared body
+# is drained and discarded within these bounds before close.
+# Closing a socket with unread received bytes sends RST, which
+# ate the 413 JSON on Windows (audit v0.10.11: body 2 MB to
+# /api/browser aborted with WinError 10053, no response seen).
+# The drain is capped in bytes and seconds so a trickling or
+# huge declared body cannot pin the handler thread.
+# (values owned by mothership_http_refusal, imported above)
 # Dynamic UI (v0.7.1): bounded event ring + decision cards.
 # Events come only from real actions on this server (settings
 # save, vault put/revoke by name, connector enable/revoke,
@@ -96,6 +116,8 @@ MAX_DECISIONS = 50
 # a model loop cannot drive the browser forever.
 MAX_CHAT_TOOL_ROUNDS = 4
 DECISION_TTL_SECONDS = 300
+CONNECT_CODE_TTL_SECONDS = 120
+MAX_CONNECT_CODES = 8
 # Polling budget for /api/state + /api/events: generous for a
 # 2-second UI poll, hard cap against a runaway local client.
 POLL_LIMIT = 240
@@ -121,6 +143,8 @@ _EVENT_ROLE = {
     "workspace.saved": "Executor",
     "workspace.write_failed": "Critic",
     "proof.file_write": "Executor",
+    "proof.mcp_call": "Executor",
+    "mcp.call_proposed": "Executor",
     "browser.egress": "Executor",
     "browser.skill": "Executor",
     "chat.drone_dispatched": "Executor",
@@ -346,6 +370,13 @@ class MotherShipApp:
         self.chat_memory = chat_transport.MemoryFTS(
             self.home / "chat-memory.sqlite3")
         self.token = secrets.token_urlsafe(32)
+        # Single-use connect codes (R3): sha256(code) ->
+        # expiry (monotonic). Only the hash is kept, the
+        # code is burned on first exchange attempt that
+        # matches it, and the real token never enters a
+        # browser argv or a launcher terminal.
+        self._connect_codes = {}
+        self._connect_lock = threading.Lock()
         self._lock = threading.Lock()
         self._event_lock = threading.Lock()
         self._events = collections.deque(maxlen=MAX_EVENTS)
@@ -424,12 +455,66 @@ class MotherShipApp:
         # files under the home; defaults preserve pre-M4
         # approval behaviour and no skills exist until added.
         self.browser_policy = BrowserPolicy(self.home)
+        # Page-egress interception: policy decides, the
+        # controller drives CDP Fetch. Sync the persisted
+        # mode now so a browser started later intercepts
+        # from its first tab; a corrupt policy file leaves
+        # interception off and status shows the error.
+        try:
+            _page_mode = self.browser_policy \
+                .page_egress_mode()
+        except BrowserPolicyError:
+            _page_mode = "off"
+        self._browser.set_page_egress(
+            _page_mode, self._page_egress_decide)
         # In-memory skill runs held for approval (bounded,
         # expiring; a restart forgets them fail-closed, like
         # decision cards).
         self._skill_runs = {}
 
     # -- API ------------------------------------------------------
+    def mint_connect_code(self, ttl=CONNECT_CODE_TTL_SECONDS):
+        """One single-use, short-lived connect code.
+
+        Launchers put this (never the token) in the URL
+        fragment, so a browser command line or terminal
+        scrollback holds only a code that dies on first
+        exchange or after ``ttl`` seconds. Bounded: minting
+        prunes expired codes and refuses past the cap
+        instead of growing without limit."""
+        code = secrets.token_urlsafe(24)
+        digest = hashlib.sha256(code.encode()).hexdigest()
+        now = time.monotonic()
+        with self._connect_lock:
+            self._connect_codes = {
+                k: v for k, v in self._connect_codes.items()
+                if v > now}
+            if len(self._connect_codes) >= MAX_CONNECT_CODES:
+                raise AppServerError(
+                    "too many unused connect codes; open the "
+                    "app window or wait for them to expire",
+                    429)
+            self._connect_codes[digest] = now + ttl
+        return code
+
+    def exchange_connect_code(self, code):
+        """Trade a connect code for the per-run token once.
+
+        Returns the token, or None for an unknown, expired,
+        or replayed code. A matching code is burned before
+        the expiry check, so replay after a successful or
+        an expired exchange is refused identically."""
+        if not isinstance(code, str) or not code \
+                or len(code) > 200:
+            return None
+        digest = hashlib.sha256(
+            code.encode("utf-8", "surrogatepass")).hexdigest()
+        with self._connect_lock:
+            expiry = self._connect_codes.pop(digest, None)
+        if expiry is None or time.monotonic() >= expiry:
+            return None
+        return self.token
+
     def health(self):
         # Measured, not constant (v0.6.5 anti-stub gate): UI
         # bundle present, settings store readable, vault listed.
@@ -976,6 +1061,61 @@ class MotherShipApp:
         return events
 
 
+    def _mcp_proposal_events(self, answer, mcp_tools):
+        """MCP block in a final answer -> approval card.
+
+        Same shape as file proposals: parse, refuse whole
+        on malformed/secret-shaped input, mint through the
+        one registry gate + card owner, execute nothing.
+        A block in a turn that offered no MCP catalogue is
+        refused honestly, like browser tools."""
+        calls, refused = chat_actions.parse_mcp_tool_calls(
+            answer)
+        events = []
+        for item in refused:
+            events.append({"type": "token", "text": (
+                "\n\nMCP tool call refused: "
+                + item["reason"]
+                + ". Nothing was executed.")})
+        if not calls:
+            return events
+        call = calls[0]
+        if not mcp_tools:
+            events.append({"type": "token", "text": (
+                "\n\nMCP tool " + call["tool"]
+                + " was not run: no enabled, scoped, "
+                "pinned MCP tools are available in this "
+                "turn. Nothing was executed.")})
+            return events
+        try:
+            card = self.mcp_call_card(
+                call["server"],
+                {"tool": call["tool"],
+                 "arguments": call["arguments"]})
+        except (McpRegistryError, SettingsError,
+                AppServerError) as exc:
+            events.append({"type": "token", "text": (
+                "\n\nMCP tool call refused: " + str(exc)
+                + ". Nothing was executed.")})
+            return events
+        events.append({
+            "type": "approval", "card": card,
+            "label": (
+                f"Approval card for MCP tool "
+                f"{call['tool']}: approve to run this one "
+                "call, reject to run nothing.")})
+        events.append({"type": "token", "text": (
+            "\n\nApproval card created for MCP tool "
+            + call["tool"] + " on " + call["server"]
+            + " (arguments sha256 "
+            + card["mcp_call"]["arguments_hash"][:12]
+            + "...). The card shows the tool name and "
+            "argument hash; approve it in chat or Proof "
+            "and MotherShip runs exactly that call once "
+            "through the MCP registry gate, with the "
+            "receipt in Proof; until then nothing ran.")})
+        return events
+
     def _run_chat_browser_tool(self, call):
         """One validated chat tool call -> (events, payload).
 
@@ -1211,6 +1351,20 @@ class MotherShipApp:
             and composer_mode not in ("discuss", "plan")
             and self.settings.get(
                 "experimental_browser_control")) else None
+        # MCP catalogue rides the same direct-chat gate
+        # (no experimental toggle: enablement + scope + pin
+        # in the registry are the opt-in, and every call
+        # still needs its approval card). A registry read
+        # failure offers no tools rather than killing chat.
+        mcp_tools = None
+        if allow_browser_tools and brain_override is None \
+                and memory_scope is None and \
+                composer_mode not in ("discuss", "plan"):
+            try:
+                mcp_tools = self.mcp_registry.catalogue() \
+                    or None
+            except McpRegistryError:
+                mcp_tools = None
         collected = []
         completed = False
         tool_rounds = 0
@@ -1235,7 +1389,8 @@ class MotherShipApp:
                         self.workspace.root.name
                         if self.workspace is not None
                         else None),
-                    browser_tools=browser_tools)
+                    browser_tools=browser_tools,
+                    mcp_tools=mcp_tools)
                 answer_parts = []
                 done_event = None
                 failed = False
@@ -1336,6 +1491,9 @@ class MotherShipApp:
                 if composer_mode != "discuss":
                     extras = extras + \
                         self._file_proposal_events(answer)
+                    extras = extras + \
+                        self._mcp_proposal_events(
+                            answer, mcp_tools)
                 for extra in extras:
                     if request_id is not None \
                             and len(collected) < 2000:
@@ -1583,6 +1741,190 @@ class MotherShipApp:
                    f"MCP server removed: {server_id}")
         return result
 
+    def mcp_call_card(self, server_id, body):
+        """Mint the approval card for ONE MCP tools/call.
+
+        Executes nothing: the registry gate is checked
+        read-only (enabled, scope, pin, quota headroom),
+        then the exact call (server, tool, argument hash,
+        descriptor hash) is bound into a single-use card.
+        Approving the card is the only path that runs it
+        (resolve_decision -> _run_approved_mcp_card)."""
+        if not isinstance(body, dict) or \
+                not set(body) <= {"tool", "arguments"} or \
+                "tool" not in body:
+            raise McpRegistryError(
+                "call needs exactly {tool, arguments}")
+        tool = body.get("tool")
+        arguments = body.get("arguments") or {}
+        if not isinstance(arguments, dict):
+            raise McpRegistryError(
+                "tool arguments must be a JSON object")
+        gate = self.mcp_registry.check_tool_call(
+            server_id, tool)
+        args_hash = arguments_hash(arguments)
+        card = self.create_decision(
+            f"MCP tool {tool}",
+            f"Call MCP tool {tool!r} on server "
+            f"{server_id} (risk {gate['risk']}, arguments "
+            f"sha256 {args_hash[:16]}..., descriptor "
+            f"sha256 {gate['descriptor_hash'][:16]}...)",
+            "mcp:tool-call",
+            mcp_call={
+                "server_id": server_id, "tool": tool,
+                "arguments": arguments,
+                "arguments_hash": args_hash,
+                "descriptor_hash": gate["descriptor_hash"],
+                "risk": gate["risk"]})
+        self._emit(
+            "mcp.call_proposed",
+            f"MCP tool call proposed: {tool} on "
+            f"{server_id} (card {card['id']}, arguments "
+            f"sha256 {args_hash[:12]}...); nothing ran yet")
+        return card
+
+    def _run_approved_mcp_card(self, decision_id, view):
+        """Run the exact MCP call one approved card binds.
+
+        The card is already spent before the wire call, so
+        a failure can never replay into a second call. The
+        approver verdict handed to the MCP client re-checks
+        server, tool, and argument hash against the card:
+        a call that drifted from what the human approved
+        gets no verdict and the client refuses it. The
+        receipt (hashes + scrubbed, capped result preview)
+        lands on the card as Proof; stored arguments are
+        scrubbed at terminal state."""
+        with self._event_lock:
+            stored = self._decisions.get(decision_id)
+            proposal = dict(
+                (stored or {}).get("_mcp_call") or {})
+        uncertain = False
+        try:
+            if not proposal:
+                raise McpRegistryError(
+                    "approval card carries no MCP call; "
+                    "nothing was called", status=409)
+            arguments = proposal.get("arguments") or {}
+            if not hmac.compare_digest(
+                    arguments_hash(arguments),
+                    str(proposal.get("arguments_hash")
+                        or "")):
+                raise McpRegistryError(
+                    "MCP arguments no longer match the "
+                    "hash the human approved; nothing was "
+                    "called", status=409)
+
+            def approver(request):
+                if request.get("server") != \
+                        proposal["server_id"] or \
+                        request.get("tool") != \
+                        proposal["tool"] or not \
+                        hmac.compare_digest(
+                            arguments_hash(
+                                request.get("arguments")
+                                or {}),
+                            proposal["arguments_hash"]):
+                    return None
+                return {"approved_by": "local-ui",
+                        "action_digest":
+                            request["action_digest"]}
+
+            result = self.mcp_registry.call_tool(
+                proposal["server_id"], proposal["tool"],
+                arguments, self._mcp_stamp, approver)
+            preview = chat_transport.scrub_chunk(json.dumps(
+                {"content": result.get("content"),
+                 "structured": result.get("structured")},
+                ensure_ascii=False, default=str))[:8000]
+            receipt = {
+                "server": result.get("server"),
+                "tool": result.get("tool"),
+                "risk": result.get("risk"),
+                "is_error": bool(result.get("is_error")),
+                "descriptor_hash":
+                    result.get("descriptor_hash"),
+                "arguments_hash":
+                    result.get("arguments_hash"),
+                "receipt_hash": self._hash_payload({
+                    "server": result.get("server"),
+                    "tool": result.get("tool"),
+                    "arguments_hash":
+                        result.get("arguments_hash"),
+                    "descriptor_hash":
+                        result.get("descriptor_hash"),
+                    "is_error":
+                        bool(result.get("is_error")),
+                    "preview": preview}),
+                "result_preview": preview,
+                "trusted": False,
+                "proof": "tools/call ran once after "
+                         "approval card " + decision_id}
+            self._emit(
+                "proof.mcp_call",
+                f"Proof: MCP tool {receipt['tool']} on "
+                f"{receipt['server']} ran once "
+                f"(is_error={receipt['is_error']}, "
+                f"receipt {receipt['receipt_hash'][:12]}"
+                "...)")
+        except McpRegistryError as exc:
+            receipt = {"error": str(exc), "saved": False,
+                       "server": proposal.get("server_id"),
+                       "tool": proposal.get("tool")}
+            self._emit(
+                "mcp.call_failed",
+                "Approved MCP call failed: "
+                + str(exc)[:160])
+        except Exception as exc:
+            uncertain = True
+            receipt = {
+                "error": "MCP call outcome uncertain: "
+                         + str(exc)[:160],
+                "saved": None,
+                "server": proposal.get("server_id"),
+                "tool": proposal.get("tool")}
+            self._emit(
+                "decision.uncertain",
+                "MCP call outcome uncertain for "
+                + str(proposal.get("tool"))
+                + "; card spent, reconcile with evidence")
+        with self._event_lock:
+            stored = self._decisions.get(decision_id)
+            if stored is not None:
+                stored["agent_result"] = receipt
+                if stored.get("_mcp_call") is not None:
+                    stored["_mcp_call"]["arguments"] = {}
+                    stored["_mcp_call"][
+                        "arguments_scrubbed"] = True
+                if uncertain:
+                    stored["outcome_state"] = "uncertain"
+                elif receipt.get("saved") is False or \
+                        receipt.get("is_error"):
+                    stored["outcome_state"] = "failed"
+                else:
+                    self._add_evidence(
+                        stored, "mcp_call_completed",
+                        "tools/call "
+                        + str(receipt.get("tool"))
+                        + " on "
+                        + str(receipt.get("server"))
+                        + " completed, is_error=False")
+                    self._add_evidence(
+                        stored, "mcp_receipt_recorded",
+                        "receipt sha256 "
+                        + str(receipt.get(
+                            "receipt_hash"))[:16]
+                        + ", arguments sha256 "
+                        + str(receipt.get(
+                            "arguments_hash"))[:16]
+                        + ", descriptor sha256 "
+                        + str(receipt.get(
+                            "descriptor_hash"))[:16])
+                    self._set_outcome(stored, "succeeded")
+                view = self._decision_view(stored)
+                self._persist_decisions()
+        return view
+
     def _decision_view(self, record):
         if record["scope"] == "frigate:agent-run":
             effect = (
@@ -1607,6 +1949,22 @@ class MotherShipApp:
                       "where it was raised (chat or drawer) "
                       "so that surface can run the exact "
                       "action once. Rejecting runs nothing.")
+        elif record["scope"] == "mcp:tool-call":
+            proposal = record.get("_mcp_call") or {}
+            effect = (
+                "approving runs this ONE MCP tools/call ("
+                + str(proposal.get("tool") or "tool")
+                + " on "
+                + str(proposal.get("server_id") or "server")
+                + ", arguments sha256 "
+                + str(proposal.get("arguments_hash")
+                      or "")[:16]
+                + "...) once through the MCP registry gate "
+                "(enabled, scope, pinned descriptor, quota), "
+                "then the card is consumed and the receipt "
+                "is recorded in Proof; rejecting calls "
+                "nothing. It cannot approve a different "
+                "tool or different arguments.")
         elif record["scope"] == "workspace:file-write":
             proposal = record.get("_file_write") or {}
             effect = (
@@ -1672,6 +2030,19 @@ class MotherShipApp:
                 "diff": proposal.get("diff") or "",
                 "diff_truncated": bool(
                     proposal.get("truncated"))}
+        if record.get("_mcp_call") is not None:
+            # Hashes only: argument values never enter a
+            # view payload, the human approves the exact
+            # hash-bound call the card names.
+            proposal = record["_mcp_call"]
+            view["mcp_call"] = {
+                "server_id": proposal.get("server_id"),
+                "tool": proposal.get("tool"),
+                "risk": proposal.get("risk"),
+                "arguments_hash":
+                    proposal.get("arguments_hash"),
+                "descriptor_hash":
+                    proposal.get("descriptor_hash")}
         for key in ("connector", "policy_action", "risk",
                     "always_allowable", "always_granted",
                     "auto_approved",
@@ -2049,6 +2420,22 @@ class MotherShipApp:
                 "base_sha256": proposal.get("base_sha256"),
                 "is_new": bool(proposal.get("is_new"))}
         plan = record.get("plan") or {}
+        mcp = record.get("_mcp_call") or {}
+        mcp_call = None
+        if record.get("_mcp_call") is not None:
+            # Hash-bound, not value-bound: scrubbing the
+            # stored arguments at terminal state must not
+            # change the exact-call hash. Argument tamper
+            # before approval is caught by re-hashing the
+            # stored arguments against arguments_hash in
+            # the run path.
+            mcp_call = {
+                "server_id": mcp.get("server_id"),
+                "tool": mcp.get("tool"),
+                "arguments_hash": mcp.get("arguments_hash"),
+                "descriptor_hash":
+                    mcp.get("descriptor_hash"),
+                "risk": mcp.get("risk")}
         return {
             "action": record.get("action"),
             "detail": record.get("detail"),
@@ -2058,6 +2445,7 @@ class MotherShipApp:
             "risk": record.get("risk"),
             "binding": record.get("_binding"),
             "file_write": file_write,
+            "mcp_call": mcp_call,
             "plan_hash": plan.get("hash")}
 
     @classmethod
@@ -2092,6 +2480,16 @@ class MotherShipApp:
                  "label": "Agent run result recorded on "
                           "the card",
                  "evidence": None})
+        elif record.get("scope") == "mcp:tool-call":
+            reqs += [
+                {"id": "mcp_call_completed",
+                 "label": "MCP tools/call completed "
+                          "without is_error",
+                 "evidence": None},
+                {"id": "mcp_receipt_recorded",
+                 "label": "Receipt hash recorded for the "
+                          "exact arguments and descriptor",
+                 "evidence": None}]
         elif record.get("scope") == "browser:external":
             reqs += [
                 {"id": "exact_binding_consumed",
@@ -2157,7 +2555,8 @@ class MotherShipApp:
     def create_decision(self, action, detail, scope,
                         connector=None, policy_action=None,
                         risk=None, binding=None, plan=None,
-                        file_write=None, browser_action=None):
+                        file_write=None, browser_action=None,
+                        mcp_call=None):
         self._require_decision_store()
         for label, value, cap in (("action", action, 120),
                                   ("detail", detail, 400),
@@ -2176,8 +2575,10 @@ class MotherShipApp:
         # single-use approval on a promise it cannot keep
         # (Predator2 deep play, 20 Dec 2026).
         if scope.strip() in ("workspace:file-write",
-                             "browser:external") and \
-                file_write is None and binding is None:
+                             "browser:external",
+                             "mcp:tool-call") and \
+                file_write is None and binding is None and \
+                mcp_call is None:
             raise SettingsError(
                 f"scope {scope.strip()!r} is internal; "
                 "generic decision cards cannot mint it")
@@ -2265,6 +2666,51 @@ class MotherShipApp:
             record["_file_write"] = dict(
                 file_write, sha256=digest,
                 bytes=len(content.encode()))
+        if mcp_call is not None:
+            # Internal only (registry/chat mint it; the HTTP
+            # decisions route never passes it): the exact
+            # server/tool/arguments one approval authorises.
+            # Arguments never enter the card view; the card
+            # binds their hash plus the pinned descriptor
+            # hash, and they are scrubbed at terminal state.
+            if scope.strip() != "mcp:tool-call" or \
+                    not isinstance(mcp_call, dict) or \
+                    not isinstance(
+                        mcp_call.get("server_id"), str) or \
+                    not isinstance(
+                        mcp_call.get("tool"), str) or \
+                    not isinstance(
+                        mcp_call.get("arguments"), dict):
+                raise SettingsError(
+                    "mcp_call proposal is malformed")
+            try:
+                args_hash = arguments_hash(
+                    mcp_call["arguments"])
+            except (TypeError, ValueError):
+                raise SettingsError(
+                    "mcp_call arguments must be JSON "
+                    "values") from None
+            if mcp_call.get("arguments_hash") is not None \
+                    and not hmac.compare_digest(
+                        str(mcp_call["arguments_hash"]),
+                        args_hash):
+                raise SettingsError(
+                    "mcp_call arguments_hash does not "
+                    "match its arguments; refusing a card "
+                    "whose proof would lie")
+            descriptor_hash = mcp_call.get("descriptor_hash")
+            if not isinstance(descriptor_hash, str) or \
+                    len(descriptor_hash) != 64:
+                raise SettingsError(
+                    "mcp_call needs the pinned descriptor "
+                    "hash")
+            record["_mcp_call"] = {
+                "server_id": mcp_call["server_id"],
+                "tool": mcp_call["tool"],
+                "arguments": mcp_call["arguments"],
+                "arguments_hash": args_hash,
+                "descriptor_hash": descriptor_hash,
+                "risk": mcp_call.get("risk")}
         if connector is not None or policy_action is not None \
                 or risk is not None:
             from mothership_trust.approvals import (
@@ -2327,6 +2773,7 @@ class MotherShipApp:
                 "approved" if record["scope"] in (
                     "browser:external",
                     "workspace:file-write",
+                    "mcp:tool-call",
                     "frigate:agent-run") else "succeeded")
         elif record["status"] == "rejected":
             record["outcome_state"] = "not_executed"
@@ -2628,12 +3075,17 @@ class MotherShipApp:
                     record,
                     "executing" if record["scope"] in (
                         "workspace:file-write",
+                        "mcp:tool-call",
                         "frigate:agent-run")
                     else "approved" if record["scope"]
                     == "browser:external" else "succeeded")
             else:
                 record["outcome_state"] = "not_executed"
                 record.pop("_browser_action", None)
+                if record.get("_mcp_call") is not None:
+                    record["_mcp_call"]["arguments"] = {}
+                    record["_mcp_call"][
+                        "arguments_scrubbed"] = True
             if record["status"] == "approved" \
                     and record.get("plan") is not None \
                     and record["plan"]["annotation_hash"]:
@@ -2819,6 +3271,10 @@ class MotherShipApp:
         if verdict in ("approve", "always") \
                 and view["scope"] == "browser:external":
             view = self._run_approved_browser_card(
+                decision_id, view)
+        if verdict in ("approve", "always") \
+                and view["scope"] == "mcp:tool-call":
+            view = self._run_approved_mcp_card(
                 decision_id, view)
         return view
 
@@ -3037,6 +3493,7 @@ class MotherShipApp:
             view = self.browser_policy.egress_view()
             status["egress"] = {
                 "default": view["default"],
+                "page_egress": view["page_egress"],
                 "rules": len(view["rules"])}
             status["skills"] = len(
                 self.browser_policy.list_skills()["skills"])
@@ -3572,6 +4029,41 @@ class MotherShipApp:
         self._emit("browser.egress",
                    f"Egress rule removed: {rule_id}")
         return result
+
+    def _page_egress_decide(self, url, http_method,
+                            resource_type, redirected,
+                            source, tab_id):
+        """Decider injected into BrowserController: policy
+        judgment plus audit of blocks. Raises on corrupt
+        policy / audit failure; the controller then fails
+        agent requests closed and lets takeover through."""
+        decision = self.browser_policy.page_egress_decide(
+            url, http_method, resource_type, redirected,
+            source=source)
+        self.browser_policy.audit_page_decision(
+            decision, http_method, resource_type, source,
+            tab_id=tab_id)
+        return decision
+
+    def browser_egress_set_page_mode(self, body):
+        result = self.browser_policy.set_page_egress_mode(
+            body)
+        applied = self._browser.set_page_egress(
+            result["page_egress"], self._page_egress_decide)
+        self._emit(
+            "browser.egress",
+            "Page egress interception "
+            + ("ON (deny_list): deny rules, the "
+               "private-literal guard and DNS "
+               "resolve-and-block (not pinning) now block "
+               "page-initiated requests; WebSocket and "
+               "service-worker egress are not intercepted"
+               if result["page_egress"] == "deny_list"
+               else "OFF: page-initiated egress is "
+               "observed in the network buffer only"))
+        return {**result, "tabs": applied["tabs"],
+                "page_egress_status":
+                    self._browser.page_egress_status()}
 
     def browser_egress_set_default(self, body):
         result = self.browser_policy.set_egress_default(body)
@@ -4193,7 +4685,10 @@ class MotherShipApp:
             path = body.get("path")
             if not isinstance(path, str) or not path.strip():
                 raise SettingsError("artifact path is required")
-            name = pathlib.Path(path).name.lower()
+            # Canonical Win32 name (vault.key. opens
+            # vault.key there); judge that spelling.
+            name = pathlib.Path(path).name.lower() \
+                .split(":", 1)[0].rstrip(". ")
             if name.startswith(".env") or name in (
                     "vault.json", "vault.key",
                     "settings.json") or name.endswith(
@@ -4651,6 +5146,11 @@ class MotherShipApp:
 def make_server(app, port=0):
     class Handler(BaseHTTPRequestHandler):
         timeout = 10
+        # HTTP/1.1 so handle_expect_100 is actually invoked
+        # (stdlib skips it for HTTP/1.0 handlers, leaving
+        # Expect clients waiting on a body invitation that
+        # never comes). Every reply still closes.
+        protocol_version = "HTTP/1.1"
         server_version = "NeuGI-MotherShip"
         sys_version = ""
 
@@ -4659,6 +5159,21 @@ def make_server(app, port=0):
             if os.environ.get("NEUGI_APP_DEBUG"):
                 BaseHTTPRequestHandler.log_message(
                     self, *args)
+
+        def handle_expect_100(self):
+            # Never invite the body before guard/auth/cap
+            # have judged the headers; do_POST sends the
+            # 100 itself once the request is accepted.
+            return hold_expect_100(self)
+
+        def send_error(self, code, message=None,
+                       explain=None):
+            # Stdlib errors (501 unknown method, malformed
+            # request line) also reply before any body is
+            # read: close + bounded drain, same class.
+            self.close_connection = True
+            super().send_error(code, message, explain)
+            drain_refused_body(self)
 
         def _send(self, code, body, ctype="application/json",
                   head_only=False, csp=_CSP_API):
@@ -4685,6 +5200,21 @@ def make_server(app, port=0):
                 # Browser cancelled/navigated away (WinError
                 # 10053 on Windows): client is gone, stay quiet.
                 return
+            # Any reply sent before the request body was
+            # consumed (guard refusal, 401, 404, bad length,
+            # 413, a GET carrying a body) drains the framed
+            # body bounded, so close is FIN not RST eating
+            # the reply. No-op after body read / no body /
+            # held Expect: 100-continue.
+            drain_refused_body(self)
+
+        def _send_refused(self, code, payload):
+            """Pre-body refusal reply. _send drains the
+            framed body bounded after replying (one owner:
+            mothership_http_refusal), so every refusal --
+            guard, auth, bad length, oversize -- closes
+            clean instead of RST eating the JSON."""
+            self._send(code, payload)
 
         def _browser_policy_route(self, app, path, body):
             """M4 egress + M5 skill POST routes (token auth
@@ -4695,6 +5225,10 @@ def make_server(app, port=0):
             if path == "/api/browser/egress/default":
                 return self._send(
                     200, app.browser_egress_set_default(body))
+            if path == "/api/browser/egress/page-mode":
+                return self._send(
+                    200,
+                    app.browser_egress_set_page_mode(body))
             parts = path.split("/")
             # ['', 'api', 'browser', 'egress', 'rules',
             #  <id>, 'remove']
@@ -4968,16 +5502,24 @@ def make_server(app, port=0):
                 return
             path = urlparse(self.path).path
             if not path.startswith("/api/"):
-                return self._send(404, {"error": "not found"})
-            if not self._authed():
-                return self._send(401, {"error": "token required"})
+                return self._send_refused(
+                    404, {"error": "not found"})
+            if not self._authed() and \
+                    path != "/api/connect/exchange":
+                # The exchange is the one unauthenticated
+                # POST: its credential is the single-use
+                # connect code in the body, checked below.
+                # Host/Origin guard above still applies.
+                return self._send_refused(
+                    401, {"error": "token required"})
             length = (self.headers.get("Content-Length")
                       or "").strip()
             # ASCII digits only: int() accepted "+5"/"5_0".
             if length and not (length.isascii()
                                and length.isdigit()
                                and len(length) <= 10):
-                return self._send(400, {"error": "bad length"})
+                return self._send_refused(
+                    400, {"error": "bad length"})
             size = int(length) if length else 0
             cap = (9 * 1024 * 1024
                    if path == "/api/voice/stt"
@@ -4988,9 +5530,18 @@ def make_server(app, port=0):
                    else MAX_BODY_WORKSPACE if path in (
                        "/api/ws/file", "/api/ws/lsp")
                    else MAX_BODY)
-            if size <= 0 or size > cap:
-                return self._send(413, {"error": "body size refused"})
-            raw = self.rfile.read(size)
+            if size > cap:
+                return self._send_refused(413, {
+                    "error": "request body too large: "
+                             f"{size} bytes, the limit for "
+                             f"{path} is {cap} bytes",
+                    "limit_bytes": cap,
+                    "received_bytes": size})
+            send_expect_100_if_pending(self)
+            try:
+                raw = self.rfile.read(size)
+            finally:
+                self._body_consumed = True
             try:
                 body = json.loads(raw)
             except ValueError:
@@ -4998,6 +5549,17 @@ def make_server(app, port=0):
             if not isinstance(body, dict):
                 return self._send(400, {"error": "object required"})
             try:
+                if path == "/api/connect/exchange":
+                    token = app.exchange_connect_code(
+                        body.get("code"))
+                    if token is None:
+                        return self._send(401, {
+                            "error": "connect code unknown, "
+                                     "expired, or already "
+                                     "used; relaunch "
+                                     "MotherShip to get a "
+                                     "fresh code"})
+                    return self._send(200, {"token": token})
                 if path == "/api/chat":
                     try:
                         events = app.chat_events(body)
@@ -5082,7 +5644,8 @@ def make_server(app, port=0):
                         parts = path.split("/")
                         if len(parts) != 6 or parts[5] not in (
                                 "test", "toggle", "remove",
-                                "reapprove", "tool-scope"):
+                                "reapprove", "tool-scope",
+                                "call"):
                             return self._send(
                                 404, {"error": "unknown api"})
                         server_id = unquote(parts[4])
@@ -5098,6 +5661,14 @@ def make_server(app, port=0):
                             return self._send(
                                 200, app.mcp_test_server(
                                     server_id))
+                        if action == "call":
+                            # Mint only: the approval card
+                            # is the execution gate, so this
+                            # returns 201 + card and calls
+                            # nothing on the MCP server.
+                            return self._send(
+                                201, app.mcp_call_card(
+                                    server_id, body))
                         if action == "toggle":
                             return self._send(
                                 200, app.mcp_toggle_server(
@@ -5266,17 +5837,21 @@ def serve(home, port=8766, seconds=None, workspace_root=None):
             "already be running there") from None
     bound = server.server_address[1]
     print(f"NeuGI MotherShip v{__version__} app: "
-          f"http://127.0.0.1:{bound}/app.html#token={app.token}",
+          f"http://127.0.0.1:{bound}/app.html"
+          f"#connect={app.mint_connect_code()}",
           flush=True)
-    print("Open that link and the app connects automatically "
-          "(fragment is scrubbed by the UI; manual token "
-          f"fallback: {app.token})", flush=True)
+    print("Open that link within 2 minutes and the app "
+          "connects automatically (the single-use connect "
+          "code in the fragment is exchanged for the token "
+          "over loopback and scrubbed by the UI; the token "
+          "itself is never printed)", flush=True)
     print("Loopback only. Settings persist, keys go to the "
           "vault and are never shown. Ctrl-C stops.", flush=True)
     if app.workspace is not None:
         print(f"Workspace editor (confined to "
               f"{app.workspace.root}): "
-              f"http://127.0.0.1:{bound}/editor.html#token={app.token}",
+              f"http://127.0.0.1:{bound}/editor.html"
+              f"#connect={app.mint_connect_code()}",
               flush=True)
     try:
         if seconds:

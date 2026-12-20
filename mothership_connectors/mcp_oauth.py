@@ -308,7 +308,7 @@ class TokenStore:
                 f"token store mode {mode:03o} is broader than "
                 "600; refusing")
         try:
-            data = json.loads(self.path.read_text())
+            data = json.loads(self.path.read_text(encoding="utf-8"))
         except (ValueError, OSError):
             raise OAuthError("token store is corrupt") from None
         return data if isinstance(data, dict) else None
@@ -683,7 +683,7 @@ class McpOAuthClient:
                 lock_path.unlink()
                 _fd = os.open(lock_path, _flags | os.O_EXCL,
                               0o600)
-            with os.fdopen(_fd, "a+") as lock_file:
+            with os.fdopen(_fd, "a+", encoding="utf-8") as lock_file:
                 try:
                     fchmod_if_available(lock_file.fileno(), 0o600)
                 except OSError:

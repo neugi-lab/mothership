@@ -97,7 +97,7 @@ def ingest(root):
             continue
         if path.suffix.lower() not in (".md", ".txt", ".py", ".json", ".toml", ".yaml", ".yml"):
             continue
-        text = path.read_text(errors="replace")
+        text = path.read_text(errors="replace", encoding="utf-8")
         if not text.strip():
             continue
         files.append((rel.as_posix(), text.splitlines()))

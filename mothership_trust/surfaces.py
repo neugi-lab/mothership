@@ -1,44 +1,19 @@
-"""Artifact registry + honest stubs (personal-agent patterns: artifacts/spaces,
-voice, paired devices).
+"""Artifact registry (personal-agent patterns: artifacts).
 
-Implemented: a document/artifact registry — every artifact is
-hash-pinned with provenance, so a shared document can be checked
-byte-for-byte against what the hive produced. Not implemented, and
-labelled as such: live spaces (shared interactive surfaces), voice
-in/out, and paired-device access. Those need a host runtime, audio
-stack and device pairing this stdlib slice does not have; the stubs
-return an explicit unavailable status instead of pretending to work.
+Every artifact is hash-pinned with provenance, so a shared
+document can be checked byte-for-byte against what the hive
+produced. The old voice/space/device stubs that used to
+live here are retired: voice and spaces have real owners in
+mothership_app/ and mothership_surfaces/, and a stub that
+contradicts them is worse than no stub. This module is the
+registry only, used by the app surfaces state and the CLI
+patterns listing.
 """
 import hashlib
 import pathlib
 
-from ._patterns import JsonStore, PatternError, now
+from ._patterns import JsonStore, now
 from .authority import provenance_label
-
-STUBS = {
-    "space": "live shared space needs a host UI runtime; registry "
-             "below covers durable documents only",
-    "voice": "voice in/out needs an audio stack and speech models; "
-             "not bundled in this stdlib slice",
-    "paired_device": "device access needs pairing, transport and "
-                     "per-device grants; design only, no transport",
-}
-
-
-def surface_status(name):
-    if name == "artifact_registry":
-        return {"surface": name, "status": "implemented"}
-    if name in STUBS:
-        return {"surface": name, "status": "not_implemented",
-                "reason": STUBS[name]}
-    raise PatternError(f"unknown surface {name!r}")
-
-
-def require_surface(name):
-    status = surface_status(name)
-    if status["status"] != "implemented":
-        raise PatternError(f"{name} is not implemented: {status['reason']}")
-    return status
 
 
 class ArtifactRegistry:

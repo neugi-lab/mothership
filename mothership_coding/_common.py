@@ -1,6 +1,6 @@
 """Shared plumbing for mothership_coding (Lane I).
 
-Patterns absorbed (ideas only, original code — see CODING-HARNESS.md
+Patterns absorbed (ideas only, original code — see docs/ARCHITECTURE.md
 for the per-harness licence map): precision edits and approval-bound
 diffs (Claude Code / Codex / Cline), diagnostics on the mutation path
 (Hermes / Claude Code LSP), test/lint loops with budgets (Aider /
@@ -192,7 +192,8 @@ from mothership_security_core import (  # noqa: F401
     _V093_STRONG_CACHE, _v093_chunk_strong,
     _v093_chunk_strong_uncached, _is_code_identifier, _v093_digit_benign,
     _v093_digit_mini_spans, _v093_chunk_pass, _v093_prefix_cookie_pass,
-    _v093_wrap_piece, _v093_wrap, _v095_reserve_pass, _ansi_terminal_pass, _base64,
+    _v093_wrap_piece, _v093_wrap, _v095_reserve_pass, _ansi_terminal_pass,
+    _v096_prose_wrap, _base64,
     _binascii, _html, _unicodedata, _urlparse, _v090_base64,
     _v090_codecs, _v090_html, _v090_unquote)
 
@@ -200,7 +201,7 @@ from mothership_security_core import (  # noqa: F401
 def redact_secrets(text):
     if not isinstance(text, str):
         return text
-    return _ansi_terminal_pass(_v093_wrap(text, lambda t: _v091_wrap(t, lambda u: _adversarial_redact(u, _base_redact_secrets)[0])))
+    return _ansi_terminal_pass(_v096_prose_wrap(text, lambda t: _v093_wrap(t, lambda u: _v091_wrap(u, lambda v: _adversarial_redact(v, _base_redact_secrets)[0]))))
 
 
 def _base_redact_secrets(text):

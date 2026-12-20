@@ -2167,7 +2167,8 @@ from mothership_security_core import (  # noqa: F401
     _V093_STRONG_CACHE, _v093_chunk_strong,
     _v093_chunk_strong_uncached, _is_code_identifier, _v093_digit_benign,
     _v093_digit_mini_spans, _v093_chunk_pass, _v093_prefix_cookie_pass,
-    _v093_wrap_piece, _v093_wrap, _v095_reserve_pass, _ansi_terminal_pass, _base64,
+    _v093_wrap_piece, _v093_wrap, _v095_reserve_pass, _ansi_terminal_pass,
+    _v096_prose_wrap, _base64,
     _binascii, _html, _unicodedata, _urlparse, _v090_base64,
     _v090_codecs, _v090_html, _v090_unquote)
 
@@ -2177,7 +2178,7 @@ def redact_secrets(text, secrets=()):
     for secret in secrets:
         if secret:
             out = out.replace(secret, "[REDACTED]")
-    return _ansi_terminal_pass(_v093_wrap(out, lambda t: _v091_wrap(t, lambda u: _adversarial_redact(u, _base_redact_secrets)[0])))
+    return _ansi_terminal_pass(_v096_prose_wrap(out, lambda t: _v093_wrap(t, lambda u: _v091_wrap(u, lambda v: _adversarial_redact(v, _base_redact_secrets)[0]))))
 
 
 def _base_redact_secrets(text):
@@ -2217,7 +2218,7 @@ def load_scoped_key(key_file=None, env_value=None):
             if os.name != "nt" and mode & 0o077:
                 warning = (f"key file {path} is mode {mode:03o}; "
                            "chmod 600 recommended")
-            return path.read_text().strip(), warning
+            return path.read_text(encoding="utf-8").strip(), warning
     return (env_value or "").strip() or None, None
 
 
@@ -2344,7 +2345,8 @@ class SecurityLog:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._prev = "0" * 64
         if self.path.exists():
-            lines = [ln for ln in self.path.read_text().splitlines()
+            lines = [ln for ln in self.path.read_text(
+                encoding="utf-8").splitlines()
                      if ln.strip()]
             if lines:
                 self._prev = json.loads(lines[-1])["hash"]
@@ -2358,7 +2360,7 @@ class SecurityLog:
         }
         record["hash"] = hashlib.sha256(json.dumps(
             record, sort_keys=True).encode()).hexdigest()
-        with self.path.open("a") as handle:
+        with self.path.open("a", encoding="utf-8") as handle:
             handle.write(json.dumps(record) + "\n")
         self._prev = record["hash"]
         return record
@@ -2367,7 +2369,7 @@ class SecurityLog:
         prev = "0" * 64
         if not self.path.exists():
             return True
-        for line in self.path.read_text().splitlines():
+        for line in self.path.read_text(encoding="utf-8").splitlines():
             if not line.strip():
                 continue
             record = json.loads(line)

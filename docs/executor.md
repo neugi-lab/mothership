@@ -1,0 +1,26 @@
+# Executor: integration contract
+
+The executor is the bounded lane that applies an approved
+change and proves it: classify the command, confine writes
+to the workspace, run with a timeout, and record a receipt
+the Proof surfaces can show.
+
+Contract, in short:
+
+- Nothing runs without the approval gate: a write, a shell
+  command with side effects, or an irreversible action needs
+  a single-use approval bound by hash to the exact change.
+- Commands are classified before they run (`classify_argv`,
+  `classify_write`); sensitive paths are refused
+  (`is_sensitive_path`), and secret-shaped output is
+  redacted before it enters any transcript.
+- Isolation is labelled by what the host proves (bubblewrap
+  on Linux when available, otherwise policy-only), never
+  claimed stronger than measured. See docs/THREAT-MODEL.md
+  for the residuals, including the same-uid bound.
+- Every run leaves a receipt: what was approved, what ran,
+  and the test result after the change.
+
+The code lives in `mothership_executor/`; the user-facing
+flow is in docs/USAGE.md and the architecture overview in
+docs/ARCHITECTURE.md.

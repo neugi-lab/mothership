@@ -7,6 +7,10 @@
 # Works from the unpacked package folder or from the installed
 # copy. See INSTALL.md.
 set -euo pipefail
+# UTF-8 stdio/file IO in Python regardless of locale
+# (cp1252/C-locale crash class, audit B9).
+PYTHONUTF8=1
+export PYTHONUTF8
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 find_python() {

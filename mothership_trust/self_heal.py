@@ -121,7 +121,7 @@ class SelfHealingEvolution:
         state = None
         if self.state_path.exists():
             try:
-                state = json.loads(self.state_path.read_text())
+                state = json.loads(self.state_path.read_text(encoding="utf-8"))
             except (ValueError, UnicodeDecodeError):
                 state = None
         if fresh:
@@ -164,7 +164,7 @@ class SelfHealingEvolution:
         """Re-check before a cycle: an edit made while this
         instance was alive is caught too."""
         try:
-            on_disk = json.loads(self.state_path.read_text())
+            on_disk = json.loads(self.state_path.read_text(encoding="utf-8"))
         except (OSError, ValueError, UnicodeDecodeError):
             on_disk = None
         if _valid_state(on_disk) and self.log.verify() \
@@ -176,7 +176,8 @@ class SelfHealingEvolution:
         return not self.state_tampered
 
     def _save(self):
-        self.state_path.write_text(json.dumps(self.state, indent=1))
+        self.state_path.write_text(json.dumps(self.state, indent=1),
+            encoding="utf-8")
 
     def _log(self, event, detail):
         detail = dict(detail)

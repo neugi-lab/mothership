@@ -148,6 +148,31 @@ class LogoWebmConsistencyTest(unittest.TestCase):
         self.assertNotIn("mimetypes.guess_type(target.name)",
                          server)
 
+    def test_forced_colors_beats_explicit_motion_on(self):
+        """Lane B probe (20 Dec 2026): forced-colors light +
+        logo-motion "on" hid the monogram static and showed
+        the screen-blended WebM on forced white, so the
+        mandatory logo vanished. The forced-colors override
+        must sit AFTER the tri-state rules at equal-or-
+        higher specificity, and playback must pause too."""
+        css = read("app-shell.css")
+        on_block = css.index('html[data-logo-motion="on"]')
+        forced_block = css.rindex("@media(forced-colors:active)")
+        self.assertGreater(forced_block, on_block)
+        tail = css[forced_block:]
+        self.assertIn(
+            "html[data-logo-motion] body header\n"
+            "    video.header-logo.header-logo-video{\n"
+            "    display:none!important}", tail)
+        self.assertIn(
+            "img.header-logo.header-logo-static", tail)
+        js = read("theme.js")
+        self.assertIn(
+            'window.matchMedia("(forced-colors: active)")', js)
+        self.assertIn("if (forced.matches) return false;", js)
+        self.assertIn(
+            'forced.addEventListener("change", sync)', js)
+
     def test_webm_asset_is_real_webm(self):
         data = (UI / "assets"
                 / "mothership-header-dot-pixel.webm").read_bytes()

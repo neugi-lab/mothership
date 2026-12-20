@@ -9,6 +9,18 @@ touches is resolved inside that root or refused:
 - secret-shaped files are never read or written through the
   editor (``.env*``, keys, credentials, ``.git/`` internals),
   even when they live inside the root;
+- Win32 alias spellings are refused on every platform: a
+  component ending in a dot or space (``key.pem.``,
+  ``vault.key ``, ``.git.``, ``.. ``), an alternate-data-stream
+  colon (``key.pem:ads``), or a reserved device stem
+  (``CON``, ``NUL.txt``) is one name here and a different
+  file/device to Win32, which strips trailing dots/spaces
+  before opening. Refusing the spelling (instead of only
+  canonicalising the secret check) keeps one path meaning
+  one file on POSIX and Windows alike; such names cannot
+  exist on Windows at all. Ordinary names with interior
+  dots/spaces (``archive.tar.gz``, ``my notes.md``,
+  ``dir.with.dots/file.txt``) are unaffected;
 - text only: binary content and files over the size cap are
   refused with a plain reason, never truncated silently;
 - writes are atomic (temp file in the same directory +
@@ -44,6 +56,11 @@ _SECRET_NAME = re.compile(
     r"\.netrc|\.npmrc|\.pypirc|.*secret.*|.*token.*)$")
 _SKIP_DIRS = {".git", "__pycache__", "node_modules", ".venv",
               "venv", ".mypy_cache", ".pytest_cache"}
+# Win32 device names: CON.txt opens the console, not a file.
+_WIN_RESERVED = frozenset(
+    {"con", "prn", "aux", "nul"}
+    | {f"com{i}" for i in range(1, 10)}
+    | {f"lpt{i}" for i in range(1, 10)})
 
 
 class WorkspaceError(ValueError):
@@ -55,8 +72,34 @@ class WorkspaceError(ValueError):
         self.status = status
 
 
+def _canonical_name(name):
+    """The name Win32 would actually open for ``name``.
+
+    Trailing dots/spaces are stripped and anything after a
+    colon is an alternate data stream of the part before it,
+    so ``key.pem.``, ``vault.key `` and ``key.pem:ads`` all
+    name the secret file itself. Secret checks judge this
+    canonical form, never the raw spelling (audit P0: the
+    raw check let ``key.pem.`` through and Win32 opened
+    ``key.pem``)."""
+    base = (name or "").split(":", 1)[0]
+    return base.rstrip(". ")
+
+
 def is_secret_name(name):
-    return bool(_SECRET_NAME.match(name or ""))
+    return bool(_SECRET_NAME.match(_canonical_name(name)))
+
+
+def alias_component(part):
+    """True when Win32 would open a different name than
+    ``part`` spells (trailing dot/space, ADS colon, reserved
+    device stem). Such components are refused outright in
+    _resolve; is_secret_name canonicalisation above is the
+    second fence for callers that only ask about a name
+    (tree listing, LSP index)."""
+    if part != part.rstrip(". ") or ":" in part:
+        return True
+    return part.split(".", 1)[0].lower() in _WIN_RESERVED
 
 
 class ConfinedWorkspace:
@@ -74,11 +117,21 @@ class ConfinedWorkspace:
             raise WorkspaceError("path must be non-empty text")
         if "\x00" in relpath or "\\" in relpath:
             raise WorkspaceError("path contains refused characters")
-        rel = relpath.strip().lstrip("/")
+        # No strip(): "notes.md " is an alias spelling and
+        # must be refused below, not silently trimmed into
+        # notes.md. Leading "/" is the one tolerated form.
+        rel = relpath.lstrip("/")
         parts = [p for p in rel.split("/") if p not in ("", ".")]
         if not parts or any(p == ".." for p in parts):
             raise WorkspaceError(
                 "path escapes the workspace root", status=403)
+        if any(alias_component(p) for p in parts):
+            raise WorkspaceError(
+                "path component ends in a dot or space, "
+                "contains a colon, or is a reserved device "
+                "name; Windows would open a different file "
+                "than the name spells, so the spelling is "
+                "refused", status=403)
         if any(p in _SKIP_DIRS for p in parts[:-1]) or \
                 parts[0] == ".git":
             raise WorkspaceError(
@@ -157,7 +210,13 @@ class ConfinedWorkspace:
                         "kind": "symlink", "editable": False})
                     continue
                 if child.is_dir():
-                    if child.name in _SKIP_DIRS:
+                    # Alias-spelled dirs (.git. on POSIX) are
+                    # refused by _resolve, so listing/walking
+                    # them here would only advertise a path
+                    # the editor then rejects -- and .git.
+                    # contents must never be enumerated.
+                    if child.name in _SKIP_DIRS or \
+                            alias_component(child.name):
                         continue
                     entries.append({
                         "path": child_rel, "name": child.name,
