@@ -315,6 +315,14 @@ def proposal_diff(path, existing_text, proposed_text):
     # splitlines drops a final line without newline into the
     # list fine, but difflib needs each line terminated or
     # the last -/+ pair runs together in the rendered diff.
+    # Normalise CRLF/CR to LF for the rendered diff: a file
+    # written on Windows must not show every line changed
+    # when only one line differs. Approve still writes the
+    # exact proposed bytes; this is display/count only.
+    old_lines = [line.replace("\r\n", "\n").replace("\r", "\n")
+                 for line in old_lines]
+    new_lines = [line.replace("\r\n", "\n").replace("\r", "\n")
+                 for line in new_lines]
     old_lines = [line if line.endswith("\n") else line + "\n"
                  for line in old_lines]
     new_lines = [line if line.endswith("\n") else line + "\n"

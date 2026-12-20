@@ -1119,6 +1119,8 @@ function setDemoLabels(){
      after setConnectedLabels already ran. */
   $$("[data-still-demo]").forEach(el=>{
     el.style.display="";});
+  const exampleCard=$("#decision-card");
+  if(exampleCard)exampleCard.hidden=false;
   const chatBadge=$("#chat-mode-badge");
   if(chatBadge)chatBadge.textContent="Preview";
   if(typeof setProofBadge==="function")setProofBadge(0);

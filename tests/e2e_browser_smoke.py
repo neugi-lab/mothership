@@ -305,8 +305,8 @@ class BrowserSmokeTest(unittest.TestCase):
             self.assertEqual(
                 page.text_content(
                     "#chat-mode-badge").strip(), "Preview")
-            self.assertTrue(page.locator(
-                "#decision-card:visible").count() >= 1)
+            page.wait_for_selector(
+                "#decision-card:visible", timeout=15000)
             self.assertGreater(
                 page.locator(
                     "[data-still-demo]:visible").count(), 0)
