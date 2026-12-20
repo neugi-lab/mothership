@@ -138,7 +138,17 @@ def serve_http(port, token_env, log):
             self.end_headers()
             self.wfile.write(raw)
 
-    HTTPServer(("127.0.0.1", port), Handler).serve_forever()
+    class Server(HTTPServer):
+        def server_bind(self):
+            # HTTPServer.server_bind calls socket.getfqdn,
+            # whose reverse-DNS lookup hangs >10 s on macOS
+            # runners before the socket ever listens.
+            import socketserver
+            socketserver.TCPServer.server_bind(self)
+            self.server_name = "127.0.0.1"
+            self.server_port = self.server_address[1]
+
+    Server(("127.0.0.1", port), Handler).serve_forever()
 
 
 def main(argv=None):

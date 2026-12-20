@@ -45,13 +45,13 @@ class MultiProjectBase(unittest.TestCase):
         self.alpha.mkdir()
         self.beta.mkdir()
         (self.alpha / "note.txt").write_text(
-            "alpha note\n", encoding="utf-8")
+            "alpha note\n", encoding="utf-8", newline="\n")
         (self.beta / "note.txt").write_text(
-            "beta note\n", encoding="utf-8")
+            "beta note\n", encoding="utf-8", newline="\n")
         (self.alpha / "run.py").write_text(
-            "print('alpha')\n", encoding="utf-8")
+            "print('alpha')\n", encoding="utf-8", newline="\n")
         (self.beta / "run.py").write_text(
-            "print('beta')\n", encoding="utf-8")
+            "print('beta')\n", encoding="utf-8", newline="\n")
         self.apps = []
         self.addCleanup(self._close_apps)
 
@@ -124,7 +124,7 @@ class RegistryTest(MultiProjectBase):
     def test_corrupt_registry_fails_closed_untouched(self):
         self.home.mkdir(parents=True, exist_ok=True)
         path = self.home / "projects.json"
-        path.write_text("{not json", encoding="utf-8")
+        path.write_text("{not json", encoding="utf-8", newline="\n")
         registry = ProjectRegistry(self.home)
         for call in (registry.list,
                      lambda: registry.add(str(self.alpha)),
@@ -143,7 +143,7 @@ class RegistryTest(MultiProjectBase):
         path = self.home / "projects.json"
         path.write_text(json.dumps(
             {"version": 1, "active_id": "proj_ghost",
-             "projects": []}), encoding="utf-8")
+             "projects": []}), encoding="utf-8", newline="\n")
         with self.assertRaises(ProjectRegistryError):
             ProjectRegistry(self.home).list()
 
@@ -300,7 +300,7 @@ class AppSwitcherTest(MultiProjectBase):
     def test_corrupt_registry_app_fails_closed_human(self):
         self.home.mkdir(parents=True, exist_ok=True)
         path = self.home / "projects.json"
-        path.write_text("[broken", encoding="utf-8")
+        path.write_text("[broken", encoding="utf-8", newline="\n")
         app = self.make_app()
         status = app.ws_status()
         self.assertFalse(status["open"])
