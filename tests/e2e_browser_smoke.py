@@ -305,6 +305,13 @@ class BrowserSmokeTest(unittest.TestCase):
             self.assertEqual(
                 page.text_content(
                     "#chat-mode-badge").strip(), "Preview")
+            # Example card lives in the floating Approvals
+            # panel (theme.js moves it there); restored means
+            # unhidden there and visible once panel opens.
+            self.assertFalse(page.evaluate(
+                "document.querySelector('#decision-card')"
+                ".hidden"))
+            page.click("#float-open-approvals")
             page.wait_for_selector(
                 "#decision-card:visible", timeout=15000)
             self.assertGreater(
