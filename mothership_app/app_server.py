@@ -471,6 +471,20 @@ class MotherShipApp:
         # expiring; a restart forgets them fail-closed, like
         # decision cards).
         self._skill_runs = {}
+        self._closed = False
+
+    def close(self):
+        """Release file handles this app owns (idempotent).
+
+        The chat-memory sqlite connection is the one handle
+        held for the app's whole life; on Windows an open
+        handle blocks deleting/moving the app home
+        (WinError 32), so serve()/launch()/tests close the
+        app they created instead of leaking it to GC."""
+        if self._closed:
+            return
+        self._closed = True
+        self.chat_memory.close()
 
     # -- API ------------------------------------------------------
     def mint_connect_code(self, ttl=CONNECT_CODE_TTL_SECONDS):
@@ -5831,6 +5845,7 @@ def serve(home, port=8766, seconds=None, workspace_root=None):
         server = make_server(app, port=port)
     except OSError as exc:
         app.stop_proactive_daemon()
+        app.close()
         raise AppServerError(
             f"port {port} is already in use on this machine "
             f"({exc.strerror or exc}); another MotherShip may "
@@ -5866,4 +5881,5 @@ def serve(home, port=8766, seconds=None, workspace_root=None):
         app._browser.close(source="manual")
         app._voice.stop()
         server.server_close()
+        app.close()
     return 0

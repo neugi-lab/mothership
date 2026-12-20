@@ -175,7 +175,16 @@
   static monogram on all nine surfaces. PARTIAL until
   physical Windows High Contrast / WebView2 reaudit.
 
-- Measured for this release: 778 tests OK (skipped=1),
+- Cross-platform CI fixes before tagging: the argv0
+  prefix guard now judges the lexical prefix as well as
+  the resolved one (macOS /home firmlink and Windows
+  rooted-but-driveless paths slipped past the resolved
+  shape), and MotherShipApp.close() releases the
+  chat-memory sqlite handle, called by serve(), the
+  desktop launcher, and tests (Windows WinError 32 on
+  app-home cleanup).
+
+- Measured for this release: 779 tests OK (skipped=1),
   package exact, secret scan clean, SBOM attached,
   live Chromium probe green. Residuals: physical
   Windows/macOS reaudit of this build, mic/ear gate,

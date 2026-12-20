@@ -80,6 +80,8 @@ class ConnectCode(unittest.TestCase):
         self.app = MotherShipApp(self.home)
 
     def tearDown(self):
+        # Windows: sqlite handle must close before rmtree.
+        self.app.close()
         self.tmp.cleanup()
 
     def test_exchange_once_replay_and_wrong_code(self):
@@ -93,6 +95,13 @@ class ConnectCode(unittest.TestCase):
             self.app.token)
         # Replay of the same code is refused.
         self.assertIsNone(self.app.exchange_connect_code(code))
+
+    def test_app_close_idempotent(self):
+        # serve()/launch()/tearDown all close the app they
+        # own; a second close must not raise (Windows
+        # WinError 32 was the leak this prevents).
+        self.app.close()
+        self.app.close()
 
     def test_expired_code_refused_and_burned(self):
         code = self.app.mint_connect_code(ttl=-1)
@@ -199,6 +208,8 @@ class McpCallApproval(unittest.TestCase):
         self.log.write_text("", encoding="utf-8")
 
     def tearDown(self):
+        # Windows: sqlite handle must close before rmtree.
+        self.app.close()
         self.tmp.cleanup()
 
     def methods(self):

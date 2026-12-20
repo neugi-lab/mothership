@@ -230,6 +230,7 @@ def launch(home=None, workspace=None, port=0, seconds=None,
     finally:
         server.shutdown()
         server.server_close()
+        app.close()
 
 
 def check(home=None, system=None, which=shutil.which, exists=None):

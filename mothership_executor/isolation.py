@@ -156,7 +156,11 @@ def _argv0_prefix(argv):
     if not argv:
         return None
     exe = Path(str(argv[0]))
-    if not exe.is_absolute() or exe.parts[1:2] == ("usr",):
+    # Windows rooted-but-driveless ("\home\someone\...")
+    # is not is_absolute() yet still names a fixed place;
+    # judge it too instead of waving it through.
+    if not (exe.is_absolute() or exe.root) \
+            or exe.parts[1:2] == ("usr",):
         return None
     return exe.parent.parent \
         if exe.parent.name == "bin" else exe.parent
@@ -188,10 +192,18 @@ def argv0_prefix_refused(argv, extra_ro_binds=()):
             or resolved == home or resolved in home.parents:
         return resolved
     # Another account's home (/home/<user>, /Users/<user>)
-    # is a home too, whoever the operator is.
-    if len(resolved.parts) == 3 and \
-            resolved.parts[1] in ("home", "Users"):
-        return resolved
+    # is a home too, whoever the operator is. Judge the
+    # lexical prefix as well as the resolved one: macOS
+    # resolves /home/<user> through the firmlink to
+    # /System/Volumes/Data/home/<user>, and a Windows
+    # rooted prefix resolves onto the current drive, so
+    # the resolved shape alone misses both.
+    for candidate in (prefix, resolved):
+        parts = candidate.parts
+        if len(parts) >= 3 and parts[-2] in ("home", "Users") \
+                and (len(parts) == 3
+                     or parts[-3] in ("Data", "Volumes")):
+            return resolved
     return None
 
 

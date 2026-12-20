@@ -43,6 +43,7 @@ class OversizeBody413(unittest.TestCase):
     def tearDownClass(cls):
         cls.server.shutdown()
         cls.server.server_close()
+        cls.app.close()
         cls.tmp.cleanup()
 
     def post(self, path, body, token=None):
@@ -121,7 +122,7 @@ class TamperHumanMessage(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         home = pathlib.Path(tmp.name) / "home"
-        MotherShipApp(home)
+        MotherShipApp(home).close()
         settings = home / "settings.json"
         raw = bytearray(settings.read_bytes())
         idx = raw.find(b'"content_hmac"')

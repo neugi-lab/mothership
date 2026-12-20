@@ -99,7 +99,16 @@ class AliasConfinement(unittest.TestCase):
                    for e in self.ws.tree()["entries"]}
         self.assertNotIn(".git.", entries)
         self.assertNotIn(".git./config", entries)
-        self.assertFalse(entries["vault.key."]["editable"])
+        if os.name == "nt":
+            # Win32 strips trailing dots on create, so the
+            # alias names cannot exist on disk: what landed
+            # is .git/ and vault.key, and both must still be
+            # hidden / non-editable under their real names.
+            self.assertNotIn(".git", entries)
+            self.assertNotIn(".git/config", entries)
+            self.assertFalse(entries["vault.key"]["editable"])
+        else:
+            self.assertFalse(entries["vault.key."]["editable"])
         self.assertFalse(entries["key.pem"]["editable"])
         self.assertTrue(entries["notes.md"]["editable"])
 
@@ -127,6 +136,13 @@ class PrefixWideningGuard(unittest.TestCase):
                          "python"))],
                      [str(pathlib.Path(
                          "/", "Users", "someone", "bin",
+                         "python"))],
+                     # macOS firmlink shape of the home dir
+                     # of another account (built from parts
+                     # so secret_scan sees no home path).
+                     [str(pathlib.Path(
+                         "/", "System", "Volumes", "Data",
+                         "home", "someone", "bin",
                          "python"))],
                      ["/bin/python"]):
             # /bin/python prefix is / (refused); home cases
@@ -273,6 +289,8 @@ class AppRefusalDrain(unittest.TestCase):
     def tearDownClass(cls):
         cls.server.shutdown()
         cls.server.server_close()
+        cls.app.close()
+        shutil.rmtree(cls.tmp, ignore_errors=True)
 
     def test_guard_refusal_drains_large_body(self):
         body = b"x" * (2 * 1024 * 1024)
