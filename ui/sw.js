@@ -19,7 +19,7 @@
  * restart (connected UI, chat rejecting the token, fragment
  * not scrubbed). Bump with version.py every release; the
  * static guard test pins CACHE to __version__. */
-const CACHE = "neugi-mothership-shell-v0.10.9";
+const CACHE = "neugi-mothership-shell-v0.10.10";
 const SHELL = [
   "./app.html", "./editor.html", "./mothership-app.js", "./theme.css", "./theme.js", "./index.html", "./feed.html", "./workspace.html",
   "./inspector.html", "./v050.html", "./memory.html",
@@ -64,7 +64,10 @@ self.addEventListener("activate", (event) => {
 });
 
 function cacheable(response) {
-  if (!response || !response.ok) return false;
+  // 206 partial responses must never reach cache.put (it
+  // throws); the logo server answers 200 today, this keeps
+  // a future Range-capable server from breaking playback.
+  if (!response || response.status !== 200) return false;
   const control = (response.headers.get("Cache-Control") || "")
     .toLowerCase();
   // v0.6.4 lane B: a Set-Cookie (personalized) shell response

@@ -4983,7 +4983,6 @@ document.addEventListener("keydown", e=>{
   if(e.key==="Escape"){$("#toast").style.display="none";}
 });
 renderCards();renderDemoDynamic();
-if("serviceWorker" in navigator&&location.protocol!=="file:")navigator.serviceWorker.register("sw.js",{updateViaCache:"none"}).then(function(r){r.update();}).catch(function(){});
 /* New shell took control: reload once so this tab never runs
    a stale UI against a newer server (reaudit v0.9.6). Only
    when a previous controller existed, so first install does

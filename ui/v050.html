@@ -8,7 +8,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#f97002">
 
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-SlODXhspBUxRj9hgjj9Ipu37SX0riFDwFoqHnU8nN8A='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-lkCCE1zU9SAfoNRaejRMbiRjNMFiP0RiCVOs2viLhfE='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>NeuGI MotherShip, Measured leaps</title>
@@ -20,9 +20,9 @@
 <body>
 <a class="skip-link" href="#main">Skip to main content</a>
 <header class="ms-proof-header">
-  <div class="brand"><video class="header-logo header-logo-video" autoplay loop muted playsinline preload="metadata" poster="assets/mothership-header-64.png" width="512" height="64" role="img" aria-label="MotherShip"><source src="assets/mothership-header-dot-pixel.webm" type="video/webm"></video><img class="header-logo header-logo-static" src="assets/mothership-header-64.png" srcset="assets/mothership-header-64.png 521w, assets/mothership-header-96.png 781w" sizes="(max-width:759px) 225px, 260px" alt="MotherShip" width="521" height="64" decoding="async"><h1 class="sr-only">NeuGI MotherShip <span id="version"></span></h1><span class="ms-page-name">Measured leaps</span></div>
+  <div class="brand"><video class="header-logo header-logo-video" autoplay loop muted playsinline preload="auto" poster="assets/mothership-header-64.png" width="512" height="64" role="img" aria-label="MotherShip"><source src="assets/mothership-header-dot-pixel.webm" type="video/webm"></video><img class="header-logo header-logo-static" src="assets/mothership-header-64.png" srcset="assets/mothership-header-64.png 521w, assets/mothership-header-96.png 781w" sizes="(max-width:759px) 192px, 224px" alt="MotherShip" width="521" height="64" decoding="async"><h1 class="sr-only">NeuGI MotherShip <span id="version"></span></h1><span class="ms-page-name">Measured leaps</span></div>
   <span class="ms-status">Recorded run</span>
-  <span class="ms-version">v0.10.9</span>
+  <span class="ms-version">v0.10.10</span>
   <div class="ms-header-actions"></div>
   <nav class="site-nav" aria-label="MotherShip surfaces"><a href="index.html">Overview</a><a href="app.html">App</a><a href="feed.html">Feed</a><a href="editor.html">Workspace IDE</a><a href="workspace.html">Recorded workspace</a><a href="inspector.html">Evidence inspector</a><a href="memory.html">Memory</a><a href="meter.html">Meter</a><a href="v050.html" aria-current="page">Measured leaps</a></nav>
 </header>
@@ -61,7 +61,7 @@
   </section>
 </main>
 <footer class="wrap site-footer">
-  <p>NeuGI MotherShip v0.10.9, the model proposes, deterministic code disposes.</p>
+  <p>NeuGI MotherShip v0.10.10, the model proposes, deterministic code disposes.</p>
 </footer>
 <noscript><p class="wrap label-note">This page needs JavaScript to show the recorded gates. Nothing is sent anywhere.</p></noscript>
 <script src="v050-data.js"></script>
@@ -171,7 +171,7 @@
   }
 })();
 
-if("serviceWorker" in navigator&&location.protocol!=="file:")navigator.serviceWorker.register("sw.js",{updateViaCache:"none"}).then(function(r){r.update();}).catch(function(){});
+
 </script>
 <script src="theme.js"></script>
 </body>

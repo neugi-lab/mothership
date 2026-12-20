@@ -19,7 +19,7 @@ SURFACES = ["app.html", "editor.html", "workspace.html",
             "index.html", "feed.html", "inspector.html",
             "memory.html", "meter.html", "v050.html"]
 VIDEO = ('<video class="header-logo header-logo-video" '
-         'autoplay loop muted playsinline preload="metadata" '
+         'autoplay loop muted playsinline preload="auto" '
          'poster="assets/mothership-header-64.png" '
          'width="512" height="64" role="img" '
          'aria-label="MotherShip">'
@@ -78,7 +78,7 @@ class LogoWebmConsistencyTest(unittest.TestCase):
                       "IntersectionObserver",
                       "MutationObserver",
                       'canPlayType(\'video/webm; codecs="vp9"\')',
-                      'video.setAttribute("poster", src)',
+                      'video.setAttribute("poster", poster)',
                       "header-wordmark header-logo-static"):
             self.assertIn(token, js, token)
         # The app-only copy is gone, not duplicated.
@@ -98,6 +98,55 @@ class LogoWebmConsistencyTest(unittest.TestCase):
                     if asset.startswith("mothership-")
                     else UI / asset)
             self.assertTrue(path.is_file(), asset)
+
+    def test_audit_fix_all_logo(self):
+        """20 Dec 2026 logo audit fix-all regression pins."""
+        js = read("theme.js")
+        # Pre-init error race: state checked before first sync.
+        self.assertIn("video.networkState === 3", js)
+        self.assertIn("video.error", js)
+        # AbortError is our own pause, not an autoplay block.
+        self.assertIn('err.name === "AbortError"', js)
+        # Daylight poster must survive invert+multiply.
+        self.assertIn(
+            'theme === "daylight" || theme === "monogram"', js)
+        self.assertIn(
+            "mothership-white-monogram-header-96.png", js)
+        # Tri-state logo motion, default auto.
+        self.assertIn("ms-logo-motion", js)
+        self.assertIn("data-logo-motion", js)
+        self.assertIn("setLogoMotion", js)
+        # SW registration: one owner in theme.js, editor too.
+        self.assertIn('navigator.serviceWorker.register("sw.js"',
+                      js)
+        for name in SURFACES + ["mothership-app.js"]:
+            self.assertNotIn("serviceWorker.register",
+                             read(name), name)
+        css = read("app-shell.css")
+        # Blend backdrop for transformed .brand (editor/ws).
+        self.assertIn("body header.top .brand{background:", css)
+        self.assertIn('html[data-logo-motion="on"]', css)
+        self.assertIn('html[data-logo-motion="off"]', css)
+        self.assertIn("forced-colors:active", css)
+        self.assertIn(
+            "mothership-black-monogram-header-96.png", css)
+        # Honest sizes matching the 192/224 render box.
+        for name in SURFACES:
+            self.assertIn(
+                'sizes="(max-width:759px) 192px, 224px"',
+                read(name), name)
+        # Settings control exists in the app surface.
+        self.assertIn('id="logo-motion-picker"', read("app.html"))
+        # SW never caches a partial response.
+        self.assertIn("response.status !== 200", read("sw.js"))
+        # Deterministic static MIME on every OS (Windows
+        # registry must not decide the logo video type).
+        server = (ROOT / "mothership_app"
+                  / "app_server.py").read_text(encoding="utf-8")
+        self.assertIn('".webm": "video/webm"', server)
+        self.assertIn("_static_mime(target.name)", server)
+        self.assertNotIn("mimetypes.guess_type(target.name)",
+                         server)
 
     def test_webm_asset_is_real_webm(self):
         data = (UI / "assets"

@@ -208,6 +208,31 @@ def _page_csp(raw):
 
 _STATIC_EXT = {".html", ".js", ".css", ".webp", ".png", ".ico",
                ".webmanifest", ".svg", ".woff2", ".webm"}
+# Explicit static MIME map (20 Dec 2026 logo audit):
+# mimetypes.guess_type reads the Windows registry, which
+# can miss or mislabel .webm/.woff2/.webmanifest/.js;
+# with X-Content-Type-Options: nosniff a wrong type can
+# kill the header logo video or a script on exactly the
+# machines we cannot probe. Deterministic on every OS.
+_STATIC_MIME = {
+    ".html": "text/html; charset=utf-8",
+    ".js": "text/javascript; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".webp": "image/webp",
+    ".png": "image/png",
+    ".ico": "image/x-icon",
+    ".webmanifest": "application/manifest+json",
+    ".svg": "image/svg+xml",
+    ".woff2": "font/woff2",
+    ".webm": "video/webm",
+}
+
+
+def _static_mime(name):
+    suffix = pathlib.Path(name).suffix.lower()
+    return _STATIC_MIME.get(suffix) or \
+        mimetypes.guess_type(name)[0] or \
+        "application/octet-stream"
 _LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 
 
@@ -4911,8 +4936,7 @@ def make_server(app, port=0):
             target = app.static_path(path)
             if target is None:
                 return self._send(404, {"error": "not found"})
-            ctype = mimetypes.guess_type(target.name)[0] \
-                or "application/octet-stream"
+            ctype = _static_mime(target.name)
             raw = target.read_bytes()
             csp = _static_csp(target, raw)
             return self._send(200, raw, ctype, csp=csp)
@@ -4933,8 +4957,7 @@ def make_server(app, port=0):
             if target is None:
                 return self._send(404, {"error": "not found"},
                                   head_only=True)
-            ctype = mimetypes.guess_type(target.name)[0] \
-                or "application/octet-stream"
+            ctype = _static_mime(target.name)
             raw = target.read_bytes()
             csp = _static_csp(target, raw)
             return self._send(200, raw, ctype, head_only=True,

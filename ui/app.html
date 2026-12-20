@@ -19,12 +19,12 @@
 <body class="app-shell">
 <a class="skip-link" href="#main">Skip to main content</a>
 <header class="app-header">
-  <video class="header-logo header-logo-video" autoplay loop muted playsinline preload="metadata" poster="assets/mothership-header-64.png" width="512" height="64" role="img" aria-label="MotherShip"><source src="assets/mothership-header-dot-pixel.webm" type="video/webm"></video>
-  <img class="header-logo header-logo-static" src="assets/mothership-header-64.png" srcset="assets/mothership-header-64.png 521w, assets/mothership-header-96.png 781w" sizes="(max-width:759px) 225px, 260px" alt="MotherShip" width="521" height="64" decoding="async">
+  <video class="header-logo header-logo-video" autoplay loop muted playsinline preload="auto" poster="assets/mothership-header-64.png" width="512" height="64" role="img" aria-label="MotherShip"><source src="assets/mothership-header-dot-pixel.webm" type="video/webm"></video>
+  <img class="header-logo header-logo-static" src="assets/mothership-header-64.png" srcset="assets/mothership-header-64.png 521w, assets/mothership-header-96.png 781w" sizes="(max-width:759px) 192px, 224px" alt="MotherShip" width="521" height="64" decoding="async">
   <h1 class="sr-only">NeuGI MotherShip</h1>
   <div class="hdr-meta">
     <span class="hdr-state" id="hdr-state" role="status">Preview</span>
-    <span class="hdr-version" id="hdr-version">v0.10.9</span>
+    <span class="hdr-version" id="hdr-version">v0.10.10</span>
   </div>
   <div class="header-actions">
     <button type="button" class="hdr-icon-btn" id="about-open"
@@ -50,7 +50,7 @@
       </button>
     </div>
     <p class="about-tagline">A proof-carrying mothership powered by
-    SubQ Savant + Snap reflex · <span id="about-version">v0.10.9</span></p>
+    SubQ Savant + Snap reflex · <span id="about-version">v0.10.10</span></p>
     <div class="status-line" id="status-line">
       <p class="about-status"><span class="status-dot" aria-hidden="true"></span><span id="demo-badge">Not connected, nothing here is stored, connected, or sent.</span></p>
       <p id="demo-detail">Opened as a file this page is a labelled preview. Run
@@ -509,6 +509,15 @@ Commands: help · status · roles · clear
       <option value="beacon">Beacon Contrast</option>
       <option value="monogram">Black Monogram</option>
     </select></div>
+    <div class="setting"><label for="logo-motion-picker">Logo animation</label>
+    <select id="logo-motion-picker" aria-label="Logo animation">
+      <option value="auto">Auto (follow system)</option>
+      <option value="on">On (always animate)</option>
+      <option value="off">Off (static logo)</option>
+    </select></div>
+    <p class="hint">Auto follows your system reduced-motion
+    setting. On always animates the header logo, even when
+    system animation effects are off.</p>
     <div id="setting-list"></div>
   </div>
   <div class="card" id="memory-persona-card">

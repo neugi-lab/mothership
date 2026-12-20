@@ -273,17 +273,26 @@ body header .header-logo-static.header-wordmark{
   height:auto!important;aspect-ratio:8/1;object-fit:contain;
   display:block;flex:0 1 auto}
 body header video.header-logo.header-logo-video{
-  mix-blend-mode:screen}
+  mix-blend-mode:screen!important}
+/* Editor/workspace .brand is absolutely positioned with a
+   transform, which creates a stacking context: without a
+   background the blend backdrop is transparent and the
+   WebM's baked black/white box shows as a rectangle
+   (20 Dec 2026 logo audit). Painting .brand the header
+   panel colour gives screen/multiply the same backdrop
+   as every other surface; the seam is invisible because
+   it is the header's own colour. */
+body header.top .brand{background:var(--panel,var(--surface))}
 body header img.header-logo.header-logo-static,
 body header .header-logo-static.header-wordmark{
   display:none!important}
 html[data-theme="daylight"] body header
   video.header-logo.header-logo-video{
-  filter:invert(1) hue-rotate(180deg);
-  mix-blend-mode:multiply}
+  filter:invert(1) hue-rotate(180deg)!important;
+  mix-blend-mode:multiply!important}
 html[data-theme="monogram"] body header
   video.header-logo.header-logo-video{
-  filter:grayscale(1) contrast(1.1)}
+  filter:grayscale(1) contrast(1.1)!important}
 body header video.header-logo-video.logo-static-only{
   display:none!important}
 body header video.header-logo-video.logo-static-only
@@ -315,6 +324,46 @@ body.ms-reduced-motion header
   body header img.header-logo.header-logo-static,
   body header .header-logo-static.header-wordmark{
     display:block!important}}
+/* Forced-colors contrast (logo audit): the themed static
+   asset can be silver-on-white in a light High Contrast
+   scheme. Swap the glyph to the monogram that contrasts
+   with the forced scheme; alt text is unchanged. */
+@media(forced-colors:active) and (prefers-color-scheme:light){
+  body header img.header-logo.header-logo-static{
+    content:url("assets/mothership-black-monogram-header-96.png")}}
+@media(forced-colors:active) and (prefers-color-scheme:dark){
+  body header img.header-logo.header-logo-static{
+    content:url("assets/mothership-white-monogram-header-96.png")}}
+/* Logo motion tri-state (theme.js owns the setting):
+   explicit user "on" animates the mandatory header logo
+   even under OS/workspace reduced motion; "off" forces
+   static. "auto" (default) keeps the rules above. */
+html[data-logo-motion="on"] body header
+  video.header-logo.header-logo-video{
+  display:block!important}
+html[data-logo-motion="on"] body header
+  img.header-logo.header-logo-static,
+html[data-logo-motion="on"] body header
+  .header-logo-static.header-wordmark{
+  display:none!important}
+html[data-logo-motion="on"] body header
+  video.header-logo-video.logo-static-only{
+  display:none!important}
+html[data-logo-motion="on"] body header
+  video.header-logo-video.logo-static-only
+  + img.header-logo.header-logo-static,
+html[data-logo-motion="on"] body header
+  video.header-logo-video.logo-static-only
+  + .header-logo-static.header-wordmark{
+  display:block!important}
+html[data-logo-motion="off"] body header
+  video.header-logo.header-logo-video{
+  display:none!important}
+html[data-logo-motion="off"] body header
+  img.header-logo.header-logo-static,
+html[data-logo-motion="off"] body header
+  .header-logo-static.header-wordmark{
+  display:block!important}
 
 @media(prefers-reduced-motion:reduce){
   .about-popover{transition:none}}

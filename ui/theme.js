@@ -48,20 +48,71 @@
     /* Poster is the themed static logo too, so the first
        frame / blocked-autoplay state never shows the slim
        silver logo on Daylight or Monogram. */
+    /* Poster is filtered like the video (Daylight invert +
+       multiply): a black-monogram poster inverts to white
+       and multiplies away on the light panel, so Daylight
+       poster is the WHITE monogram (inverts to black,
+       visible). Monogram poster stays white (grayscale +
+       screen on near-black). */
+    var poster = theme === "daylight" || theme === "monogram"
+      ? "assets/mothership-white-monogram-header-96.png"
+      : src;
     document.querySelectorAll("video.header-logo-video")
       .forEach(function (video) {
-        if (video.getAttribute("poster") !== src)
-          video.setAttribute("poster", src);
+        if (video.getAttribute("poster") !== poster)
+          video.setAttribute("poster", poster);
       });
+  }
+  /* Logo motion tri-state (20 Dec 2026 logo audit): the
+     header logo is mandatory branding, but reduced-motion
+     OS settings (Windows animation effects off) made it
+     static with no in-app way back. Default "auto" keeps
+     honouring the OS; explicit user "on" is informed
+     consent to animate the logo only, "off" forces the
+     static logo everywhere. One owner here beside theme;
+     app-shell.css carries the matching display rules and
+     the playback IIFE below reads the same attribute. */
+  var LOGO_MOTION_KEY = "ms-logo-motion";
+  function logoMotionStored() {
+    try {
+      var value = localStorage.getItem(LOGO_MOTION_KEY);
+      return value === "on" || value === "off"
+        ? value : "auto";
+    } catch (e) { return "auto"; }
+  }
+  function applyLogoMotion(value) {
+    var mode = value === "on" || value === "off"
+      ? value : "auto";
+    document.documentElement.setAttribute(
+      "data-logo-motion", mode);
+    return mode;
+  }
+  function setLogoMotion(value) {
+    var mode = applyLogoMotion(value);
+    try { localStorage.setItem(LOGO_MOTION_KEY, mode); }
+    catch (e) {}
+    document.dispatchEvent(
+      new CustomEvent("ms-logo-motion", {detail: mode}));
+    return mode;
   }
   function set(name) {
     var theme = apply(name);
     try { localStorage.setItem(KEY, theme); } catch (e) {}
     return theme;
   }
+  applyLogoMotion(logoMotionStored());
   apply(stored());
   document.addEventListener("DOMContentLoaded", function () {
+    applyLogoMotion(logoMotionStored());
     apply(stored());
+    var motionPicker =
+      document.querySelector("#logo-motion-picker");
+    if (motionPicker) {
+      motionPicker.value = logoMotionStored();
+      motionPicker.addEventListener("change", function () {
+        setLogoMotion(motionPicker.value);
+      });
+    }
     /* Theme picker parity (reaudit D-2): any surface with a
        #theme-picker select gets the same five themes the
        workspace dropdown offers, persisted via MSTheme.set. */
@@ -173,7 +224,8 @@
       });
     }
   });
-  window.MSTheme = { themes: THEMES.slice(), get: stored, set: set, apply: apply };
+  window.MSTheme = { themes: THEMES.slice(), get: stored, set: set, apply: apply,
+    logoMotion: logoMotionStored, setLogoMotion: setLogoMotion };
 })();
 
 
@@ -1104,6 +1156,10 @@ document.addEventListener("DOMContentLoaded", function () {
       var visible = true;
       var retryArmed = false;
       function wantsMotion() {
+        var mode = document.documentElement.getAttribute(
+          "data-logo-motion");
+        if (mode === "on") return true;
+        if (mode === "off") return false;
         return !reduced.matches && !(document.body
           && document.body.classList
             .contains("ms-reduced-motion"));
@@ -1113,7 +1169,11 @@ document.addEventListener("DOMContentLoaded", function () {
         video.classList.add("logo-static-only");
         video.pause();
       }
-      function blocked() {
+      function blocked(err) {
+        /* pause() interrupting a pending play() rejects with
+           AbortError; that is our own sync, not an autoplay
+           block, and must not flash the static fallback. */
+        if (err && err.name === "AbortError") return;
         if (video.dataset.logoFailed || !wantsMotion()) return;
         video.classList.add("logo-static-only");
         if (retryArmed) return;
@@ -1146,6 +1206,19 @@ document.addEventListener("DOMContentLoaded", function () {
         fail();
         return;
       }
+      /* Error before init (20 Dec 2026 logo audit, probe-
+         proven): the <source> fetch starts at parse time,
+         long before DOMContentLoaded installs the error
+         listener, so a fast 404/corrupt WebM fired into
+         the void and play() on NETWORK_NO_SOURCE never
+         settles: logo froze on the poster forever and the
+         static fallback never showed. Check the state that
+         already happened before the first sync. */
+      if (video.error || video.networkState === 3) {
+        fail();
+        return;
+      }
+      document.addEventListener("ms-logo-motion", sync);
       video.addEventListener("playing", function () {
         if (!video.dataset.logoFailed)
           video.classList.remove("logo-static-only");
@@ -1299,3 +1372,20 @@ document.addEventListener("DOMContentLoaded", function () {
     }
   });
 });
+
+/* Service worker registration: ONE owner (20 Dec 2026 logo
+   audit). This was copy-pasted inline into 7 pages plus
+   mothership-app.js, and editor.html never registered at
+   all, so opening the editor first meant no offline shell
+   (and no cached logo) until another surface was visited.
+   theme.js loads on every surface; registration lives here
+   and nowhere else. */
+(function () {
+  if ("serviceWorker" in navigator
+      && location.protocol !== "file:") {
+    navigator.serviceWorker.register("sw.js",
+      {updateViaCache: "none"})
+      .then(function (r) { r.update(); })
+      .catch(function () {});
+  }
+})();

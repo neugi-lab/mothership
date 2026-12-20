@@ -112,9 +112,15 @@ class ComposerFixedAndSwFresh(unittest.TestCase):
         self.assertIn("skipWaiting",self.sw)
         self.assertIn("clients.claim",self.sw)
         self.assertIn('cache: "reload"',self.sw)
-        self.assertIn('updateViaCache:"none"',self.js)
         self.assertIn("controllerchange",self.js)
-        for page in ("feed","index","inspector","memory",
-                     "meter","v050","workspace"):
-            self.assertIn('updateViaCache:"none"',
-                (ROOT/f"ui/{page}.html").read_text(encoding="utf-8"),page)
+        # Registration has ONE owner in theme.js (logo audit
+        # 20 Dec): every surface incl. editor loads it, no
+        # inline/app copies remain.
+        theme=(ROOT/"ui/theme.js").read_text(encoding="utf-8")
+        self.assertIn('{updateViaCache: "none"}',theme)
+        self.assertNotIn("serviceWorker.register",self.js)
+        for page in ("app","editor","feed","index","inspector",
+                     "memory","meter","v050","workspace"):
+            html=(ROOT/f"ui/{page}.html").read_text(encoding="utf-8")
+            self.assertIn('src="theme.js"',html,page)
+            self.assertNotIn("serviceWorker.register",html,page)

@@ -169,6 +169,30 @@ class BrowserSmokeTest(unittest.TestCase):
                                  f"{name}: {problems}")
                 page.close()
 
+    def test_header_logo_animates_every_surface(self):
+        # Mandatory branding gate (20 Dec 2026 logo audit):
+        # the animated WebM, not the static fallback, is the
+        # visible header logo on every surface, and its
+        # clock actually advances.
+        for name in SURFACES:
+            with self.subTest(surface=name):
+                page, problems = self._page()
+                page.goto(f"{self.base}/{name}")
+                video = page.locator("video.header-logo-video")
+                video.wait_for(state="visible", timeout=15000)
+                self.assertFalse(
+                    page.locator(
+                        "img.header-logo-static").is_visible(),
+                    name)
+                t0 = video.evaluate("v => v.currentTime")
+                page.wait_for_timeout(700)
+                t1 = video.evaluate("v => v.currentTime")
+                paused = video.evaluate("v => v.paused")
+                self.assertFalse(paused, name)
+                self.assertNotEqual(t0, t1, name)
+                self.assertEqual(problems, [], name)
+                page.close()
+
     def test_auto_connect_scrubs_token(self):
         page, problems = self._connected_page()
         self.assertNotIn(self.app.token, page.url)

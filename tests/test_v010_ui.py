@@ -128,7 +128,7 @@ class ProofBadge(unittest.TestCase):
 class NoRegressions(unittest.TestCase):
     def test_version_and_logo_untouched(self):
         html = read("ui/app.html")
-        self.assertIn('id="hdr-version">v0.10.9<', html)
+        self.assertIn('id="hdr-version">v0.10.10<', html)
         self.assertIn("mothership-header-dot-pixel.webm", html)
     def test_composer_still_fixed(self):
         css = read("ui/app-shell.css")

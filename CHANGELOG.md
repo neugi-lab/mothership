@@ -1,5 +1,42 @@
 # Changelog
 
+## v0.10.10 (logo audit fix-all)
+
+- Header logo is mandatory branding; a two-lane audit
+  (serving/SW/playback and markup/CSS/theme) found and
+  fixed every confirmed defect on the existing owners,
+  no duplicate component. Pre-init WebM error race: a
+  fast 404/corrupt logo fired before theme.js installed
+  its error listener and froze on the poster forever
+  with the static fallback hidden; init now checks
+  video.error / NETWORK_NO_SOURCE before first sync.
+  AbortError from our own pause no longer flashes the
+  static fallback. Editor/workspace blend backdrop:
+  the transformed .brand stacking context showed the
+  WebM baked box as a rectangle; .brand now paints the
+  header panel colour so screen/multiply blends like
+  every other surface. Daylight poster is the white
+  monogram (black inverted to white and multiplied
+  away). Logo motion tri-state in Settings (Auto follow
+  system / On always animate / Off static, default
+  Auto): Windows animation-effects-off users can opt
+  the mandatory logo back in without changing the OS.
+  Forced-colors static glyph swaps black/white monogram
+  by scheme. Service worker registration has one owner
+  in theme.js (was 7 inline copies plus app JS, editor
+  never registered). Static MIME types are an explicit
+  server map, never the Windows registry. SW cache
+  refuses partial 206 responses. Logo preloads auto
+  (31 KB) and static sizes match the 192/224 render box.
+  New e2e gate asserts the animated logo clock advances
+  on all nine surfaces.
+
+- 683 tests OK skipped=1, package exact, secret scan
+  clean, SBOM attached. Residuals: physical Windows/
+  WebView2 and Mac reaudit, mic/ear gate, signing/
+  Gatekeeper/SmartScreen, AppContainer/sandbox-exec,
+  live-model tool run, drawer visual proof. PARTIAL.
+
 ## v0.10.9 (tabs registry race fix + measured resource usage)
 
 - Browser tabs registry race (v0.10.7 Windows stress
