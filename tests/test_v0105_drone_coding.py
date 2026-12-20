@@ -135,6 +135,9 @@ class ChatWiringTest(unittest.TestCase):
             str(home),
             workspace_root=str(ws) if workspace else None,
             chat_transport_seam=transport)
+        # Windows: sqlite handle must close before rmtree
+        # (addCleanup is LIFO, so this runs before tmp).
+        self.addCleanup(app.chat_memory.close)
         return app, ws
 
     def test_drone_chip_text_dispatches_and_hands_off(self):
