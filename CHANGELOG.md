@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.10.11 (composer send icon)
+
+- Composer send icon is now a right-facing arrow/play
+  (shaft + play head) in the same 24px stroke family as
+  every other icon, replacing the hull trapezoid that
+  read as neither arrow nor play. Unique from the Run
+  triangle; contract test pins the new paths and bans
+  the old trapezoid and arrow-up.
+
 ## v0.10.10 (logo audit fix-all)
 
 - Header logo is mandatory branding; a two-lane audit
