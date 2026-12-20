@@ -1,4 +1,4 @@
-"""v0.10.3 fix-all guards: scan speed semantics, default
+"""v0.10.4 fix-all guards: scan speed semantics, default
 English surface, fake-IP egress consent, MCP version, CSP."""
 import ast
 import pathlib

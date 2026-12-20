@@ -110,7 +110,7 @@ class AppShellTest(unittest.TestCase):
         self.assertNotIn('"X-Frame-Options", "DENY"', server)
         self.assertEqual(
             server.count('"X-Frame-Options", "SAMEORIGIN"'), 2)
-        # Full CSP header (v0.10.3): page policy + frame
+        # Full CSP header (v0.10.4): page policy + frame
         # ancestors, API deny-all; framing stays SAMEORIGIN.
         self.assertIn("_page_csp", server)
         self.assertIn("default-src 'none'; frame-ancestors "

@@ -809,6 +809,48 @@ def _compiled_patterns():
     return _COMPILED_PATTERNS
 
 
+_SECRET_PLAN = None
+
+
+def _secret_plan():
+    """(anchor groups, pattern plan) for has_secret_content.
+
+    Built once (v0.10.4 lane A scan speed): anchors sorted by
+    length with their substring relations, so a present anchor
+    proves its substrings present and an absent anchor proves
+    its superstrings absent, skipping full-text substring
+    scans either way. Pattern plan precomputes anchors and
+    windowed-haystack choice per pattern. Same PREFILTERS,
+    same pattern order, same results.
+    """
+    global _SECRET_PLAN
+    if _SECRET_PLAN is None:
+        anchors = set(_EXTRA_SECRET_ANCHORS)
+        for values in PREFILTERS.values():
+            anchors.update(values)
+        groups = []
+        for is_lower in (True, False):
+            group = sorted(
+                (a for a in anchors
+                 if (a == a.lower()) == is_lower), key=len)
+            subs = {a: tuple(o for o in group
+                             if len(o) < len(a) and o in a)
+                    for a in group}
+            groups.append((group, subs, is_lower))
+        plan = []
+        for name, pattern in _compiled_patterns().items():
+            if name not in _WINDOWED:
+                window = 0
+            elif name == "assigned-bare-key":
+                window = 2
+            else:
+                window = 1
+            plan.append((name, pattern,
+                         PREFILTERS.get(name, ()), window))
+        _SECRET_PLAN = (groups, plan)
+    return _SECRET_PLAN
+
+
 def _windowed_haystack(text, lowered, words):
     """Windows around assignment/header-shaped secret names.
 
@@ -886,34 +928,45 @@ def has_secret_content(text):
     if not body:
         return False
     lowered = body.lower()
-    windowed_cache = {}
+    groups, plan = _secret_plan()
     # Anchor presence once per unique anchor (C substring
-    # search), not one regex search per pattern per file.
-    present = set()
-    for anchors in PREFILTERS.values():
-        for anchor in anchors:
-            if anchor in present:
+    # search), not one regex search per pattern per file;
+    # substring relations skip scans already proved either way.
+    present, absent = set(), set()
+    for group, subs, is_lower in groups:
+        haystack = lowered if is_lower else body
+        for anchor in group:
+            if anchor in present or anchor in absent:
                 continue
-            haystack = lowered if anchor == anchor.lower() \
-                else body
+            if any(sub in absent for sub in subs[anchor]):
+                absent.add(anchor)
+                continue
             if anchor in haystack:
                 present.add(anchor)
-    for name, pattern in _compiled_patterns().items():
-        if not any(anchor in present
-                   for anchor in PREFILTERS.get(name, ())):
+                present.update(subs[anchor])
+            else:
+                absent.add(anchor)
+    windowed_main = windowed_key = None
+    for name, pattern, anchors, window in plan:
+        if not any(anchor in present for anchor in anchors):
             continue
-        haystack = body
-        if name in _WINDOWED:
-            words = ("key",) if name == "assigned-bare-key" \
-                else _WINDOW_WORDS
-            if words not in windowed_cache:
-                windowed_cache[words] = _windowed_haystack(
-                    body, lowered, words)
-            haystack = windowed_cache[words]
+        if window == 0:
+            haystack = body
+        elif window == 1:
+            if windowed_main is None:
+                windowed_main = _windowed_haystack(
+                    body, lowered, _WINDOW_WORDS)
+            haystack = windowed_main
+        else:
+            if windowed_key is None:
+                windowed_key = _windowed_haystack(
+                    body, lowered, ("key",))
+            haystack = windowed_key
         for match in pattern.finditer(haystack):
             if not placeholder_match(name, match.group(0)):
                 return True
-    if any(anchor in lowered for anchor in _EXTRA_SECRET_ANCHORS):
+    if any(anchor in present
+           for anchor in _EXTRA_SECRET_ANCHORS):
         if _EXTRA_SECRET_RE is None:
             _EXTRA_SECRET_RE = re.compile(
                 r"(sk-[A-Za-z0-9_\-]{16,}|AKIA[0-9A-Z]{16}|"

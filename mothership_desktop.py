@@ -51,7 +51,7 @@ import webbrowser
 try:
     from version import __version__
 except ImportError:  # pragma: no cover - packaged tree has it
-    __version__ = "0.10.3"
+    __version__ = "0.10.4"
 
 APP_NAME = "NeuGI MotherShip"
 WINDOW_SIZE = "1440,920"

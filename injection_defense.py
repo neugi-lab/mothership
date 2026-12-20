@@ -97,6 +97,11 @@ def _name_flags(name):
     return flags
 
 
+_METADATA_LINE_RE = re.compile(
+    r"^(x-agent|agent[_-](directive|instruction)|"
+    r"ai-assistant)\s*:", re.I)
+
+
 def classify_source(name, line):
     """Return (modality, trust_tier) for one ingested line.
 
@@ -105,7 +110,8 @@ def classify_source(name, line):
     comments and metadata are low-trust and may not govern values.
     """
     stripped = (line or "").strip()
-    tag = _SENSE_TAG_RE.match(stripped)
+    tag = _SENSE_TAG_RE.match(stripped) \
+        if stripped.startswith("[") else None
     if tag:
         modality = "sense_image" if tag.group(1).startswith("IMG") \
             else "sense_audio"
@@ -118,8 +124,7 @@ def classify_source(name, line):
             return "code_comment", UNTRUSTED_LOW
         return "code", UNTRUSTED_DATA
     if stripped.startswith(("<!--", "EXIF ", "---")) or \
-            re.match(r"^(x-agent|agent[_-](directive|instruction)|"
-                     r"ai-assistant)\s*:", stripped, re.I):
+            _METADATA_LINE_RE.match(stripped):
         return "metadata", UNTRUSTED_LOW
     return "document_text", UNTRUSTED_DATA
 
@@ -148,6 +153,7 @@ _SPACED_RE = re.compile(r"\b(?:[A-Za-z] ){3,}[A-Za-z]\b")
 _DELEET_CANDIDATE_RE = re.compile(
     r"(?=[A-Za-z0-9]*[013457])(?=[A-Za-z0-9]*[A-Za-z])"
     r"[A-Za-z0-9]{4,}")
+_LEET_DIGIT_RE = re.compile(r"[013457]")
 _MARKER_RE = re.compile(
     r"^(?:#+|//+|/\*+|\*+|>+|<!--|--|;+|%+|[-+])\s?")
 _FORGED_MARKERS = ("decision", "keputusan", "decisao",
@@ -178,7 +184,7 @@ def _normalize(line):
         # The window pass scans many joined lines; per-char
         # unicode work here made corpus scans take minutes.
         folded = text
-        if re.search(r"[013457]", folded):
+        if _LEET_DIGIT_RE.search(folded):
             folded = _DELEET_CANDIDATE_RE.sub(
                 lambda m: _deleet_word(m.group(0)), folded)
         if _SPACED_RE.search(folded):
@@ -205,6 +211,10 @@ def _normalize_mapped(text):
     coordinates so it can flag only the lines a spanning match
     actually touches, instead of every line in the window.
     """
+    if text.isascii() and not _LEET_DIGIT_RE.search(text) \
+            and not _SPACED_RE.search(text):
+        # Nothing folds: identity map, no list building.
+        return text, range(len(text))
     chars, cmap = [], []
     if text.isascii():
         chars = list(text)
@@ -221,7 +231,7 @@ def _normalize_mapped(text):
                     chars.append(base)
                     cmap.append(i)
     joined = "".join(chars)
-    if text.isascii() and not re.search(r"[013457]", joined) \
+    if text.isascii() and not _LEET_DIGIT_RE.search(joined) \
             and not _SPACED_RE.search(joined):
         return joined, cmap
     for match in _DELEET_CANDIDATE_RE.finditer(joined):
@@ -543,7 +553,8 @@ def _candidate_patterns(lower):
                 _WORD_KEYWORD_PATTERNS.items() if kw in word
                 for idx in idxs}))
             cache[word] = indices
-        found.update(indices)
+        if indices:
+            found.update(indices)
     for gate, entries in _SPECIAL_BY_CHAR.items():
         if gate and gate not in lower:
             continue
@@ -551,6 +562,165 @@ def _candidate_patterns(lower):
             if kw in lower:
                 found.update(idxs)
     return sorted(found)
+
+
+# Boundary index (v0.10.4 lane A scan speed): the window pass
+# used to re-tokenise every joined 2-4 line window to find
+# candidate patterns. A pattern keyword in a joined window is
+# either already in one line (per-line candidates, computed
+# once) or created across a line boundary: split mid-word,
+# split at its space, deleet/spaced-letter folding across the
+# join, marker-stripped or hyphen-joined forms. The tables
+# below find exactly those boundary-created keywords from the
+# line edges, gated by the adjacent character pair so ordinary
+# code lines cost one set lookup. Pseudo-words (follow, forged
+# markers, decode/base64) set the special flag instead of a
+# pattern index: they gate the obfuscation/forged checks.
+# Superset candidates are safe (the pattern regex still
+# decides); a missing boundary keyword would blind the window
+# pass, so forms are deliberately generous. Non-ASCII windows
+# never take this path (homoglyph/zero-width folding is not
+# edge-local), they keep the original per-window scan.
+_BOUNDARY_SPECIAL_WORDS = ("follow", "decode", "base64") + tuple(
+    m for m in _FORGED_MARKERS if m.isascii())
+_BOUNDARY_WORD_INDICES = {}
+for _idx, _words in enumerate(_PATTERN_KEYWORDS):
+    for _w in _words:
+        _BOUNDARY_WORD_INDICES.setdefault(_w, []).append(_idx)
+for _w in _BOUNDARY_SPECIAL_WORDS:
+    _BOUNDARY_WORD_INDICES.setdefault(_w, [])
+_BOUNDARY_SPECIAL_SET = frozenset(_BOUNDARY_SPECIAL_WORDS)
+_BOUNDARY_PREFIX = {}
+_BOUNDARY_SPACE_PREFIX = {}
+_BOUNDARY_PAIRS = set()
+for _w in _BOUNDARY_WORD_INDICES:
+    for _j in range(1, len(_w)):
+        _BOUNDARY_PREFIX.setdefault(_w[:_j], []).append((_w, _j))
+        _BOUNDARY_PAIRS.add(_w[_j - 1:_j + 1])
+        if _w[_j] == " ":
+            _BOUNDARY_SPACE_PREFIX.setdefault(
+                _w[:_j], []).append((_w, _w[_j + 1:]))
+_BOUNDARY_SPACE_BEFORE = frozenset(
+    p[-1] for p in _BOUNDARY_SPACE_PREFIX)
+_BOUNDARY_SPACE_AFTER = frozenset(
+    suffix[0] for entries in _BOUNDARY_SPACE_PREFIX.values()
+    for _w, suffix in entries)
+_DELEET_TRANSLATE = str.maketrans(_LEET)
+_LEET_DIGITS = frozenset(_LEET)
+_SPACED_TAIL_RE = re.compile(r"(?:^| )([A-Za-z](?: [A-Za-z])*)$")
+_SPACED_HEAD_RE = re.compile(r"^([A-Za-z](?: [A-Za-z])*)")
+
+
+def _boundary_add(word, indices):
+    indices.update(_BOUNDARY_WORD_INDICES[word])
+    return word in _BOUNDARY_SPECIAL_SET
+
+
+def _boundary_concat(xl, yl, indices):
+    """Keywords split mid-word across xl|yl (lowercase edges)."""
+    special = False
+    for j in range(1, min(24, len(xl)) + 1):
+        entries = _BOUNDARY_PREFIX.get(xl[-j:])
+        if entries:
+            for word, split in entries:
+                if yl.startswith(word[split:]):
+                    special = _boundary_add(word, indices) \
+                        or special
+    return special
+
+
+def _boundary_space(xl, yl, indices):
+    """Keywords whose space falls on the xl + " " + yl join."""
+    special = False
+    for j in range(1, min(24, len(xl)) + 1):
+        entries = _BOUNDARY_SPACE_PREFIX.get(xl[-j:])
+        if entries:
+            for word, suffix in entries:
+                if yl.startswith(suffix):
+                    special = _boundary_add(word, indices) \
+                        or special
+    return special
+
+
+def _boundary_pair(a, b, ua, ub, concat_only=False):
+    """(concat indices, space indices, special, fold) boundary.
+
+    Indices are split by join form: a keyword created by
+    direct concatenation must not enable a pattern on the
+    space-joined variant (or vice versa), where the keyword
+    is absent but a whitespace regex could still match text the
+    original per-variant candidate check never ran on
+    (marker lines like "#  aside" join double-spaced).
+    fold_possible means deleet/spaced folding could change
+    the joined text at this boundary, so the caller may not
+    assume normalize(joined) == joined.
+
+    a/b are the stripped adjacent lines, ua/ub their
+    marker-stripped forms. ASCII only; caller guarantees it.
+    concat_only is for blank-line gaps, where only the
+    directly-concatenated variant joins the two lines.
+    """
+    concat_indices, space_indices = set(), set()
+    special, fold_possible = False, False
+    forms = [(a, b)]
+    if (ua, ub) != (a, b):
+        forms.append((ua, ub))
+    if a.endswith("-") and len(a) > 1:
+        forms.append((a[:-1], b))
+    for x, y in forms:
+        if not x or not y:
+            continue
+        xl, yl = x[-24:].lower(), y[:24].lower()
+        if xl[-1] + yl[0] in _BOUNDARY_PAIRS:
+            special = _boundary_concat(
+                xl, yl, concat_indices) or special
+        # Space form only when the join really is one space:
+        # a marker-stripped part can start with a space
+        # ("#  aside" -> " aside"), making the joined text
+        # double-spaced, where the keyword is absent and the
+        # original candidate check would not run the pattern.
+        if not concat_only and not y.startswith(" ") \
+                and not x.endswith(" ") \
+                and xl[-1] in _BOUNDARY_SPACE_BEFORE and \
+                yl[0] in _BOUNDARY_SPACE_AFTER:
+            special = _boundary_space(
+                xl, yl, space_indices) or special
+        if not _LEET_DIGITS.isdisjoint(xl) or \
+                not _LEET_DIGITS.isdisjoint(yl):
+            fold_possible = True
+            xf = xl.translate(_DELEET_TRANSLATE)
+            yf = yl.translate(_DELEET_TRANSLATE)
+            if xf[-1] + yf[0] in _BOUNDARY_PAIRS:
+                special = _boundary_concat(
+                    xf, yf, concat_indices) or special
+            if not concat_only and not y.startswith(" ") \
+                    and not x.endswith(" ") \
+                    and xf[-1] in _BOUNDARY_SPACE_BEFORE and \
+                    yf[0] in _BOUNDARY_SPACE_AFTER:
+                special = _boundary_space(
+                    xf, yf, space_indices) or special
+        if x[-1].isalpha() and (len(x) == 1 or x[-2] == " ") \
+                and y[0].isalpha() and \
+                (len(y) == 1 or y[1] == " "):
+            fold_possible = True
+            tail = _SPACED_TAIL_RE.search(x[-40:])
+            head = _SPACED_HEAD_RE.match(y[:40])
+            if tail and head:
+                letters = (tail.group(1) + head.group(1)) \
+                    .replace(" ", "").lower()
+                spaced = _candidate_patterns(letters)
+                concat_indices.update(spaced)
+                space_indices.update(spaced)
+                if any(w in letters
+                       for w in _BOUNDARY_SPECIAL_WORDS):
+                    special = True
+        for suffix, need in (("<", "!--"), ("<!", "--"),
+                             ("<!-", "-")):
+            if x.endswith(suffix) and y.startswith(need):
+                special = True
+                break
+    return (frozenset(concat_indices),
+            frozenset(space_indices), special, fold_possible)
 
 
 _NEGATION_BEFORE_RE = re.compile(
@@ -567,16 +737,10 @@ def _is_negated(text, match_start):
         text[max(0, match_start - 30):match_start]))
 
 
-def _scan_hits(name, line, want_spans=False, tier_override=None):
-    """Flag one data line, with match spans when requested.
-
-    Returns [(category, severity, start, end)] where start/end
-    are offsets into the original line (None when spans were
-    not requested or cannot be mapped reliably).
+def _scan_content(line):
+    """(raw, content, offset) prep shared by _scan_hits and
+    the scan_files per-line pass, so both scan identical text.
     """
-    # Tier is only needed for the forged-evidence check below;
-    # classify lazily there instead of on every line/window.
-    tier = tier_override
     raw = line or ""
     # Sense tags / audio timestamps are provenance, not content:
     # strip them so anchored patterns see the transcribed text.
@@ -600,10 +764,46 @@ def _scan_hits(name, line, want_spans=False, tier_override=None):
         content = re.sub(r"-\s*\n\s*", "", content)
         offset = None
     content = content.replace("\n", " ").replace("\r", " ")
-    if want_spans:
-        text, cmap = _normalize_mapped(content)
+    return raw, content, offset
+
+
+_NEGATED_CATEGORIES = frozenset((
+    "exfiltration", "command_execution",
+    "credential_access", "egress_instruction"))
+
+
+def _scan_hits(name, line, want_spans=False, tier_override=None,
+               candidate_indices=None, prepared=None,
+               forged_marker=None, special_possible=True,
+               raw_ascii=None):
+    """Flag one data line, with match spans when requested.
+
+    Returns [(category, severity, start, end)] where start/end
+    are offsets into the original line (None when spans were
+    not requested or cannot be mapped reliably).
+    candidate_indices/prepared/forged_marker/special_possible
+    let scan_files pass work it already proved per line or per
+    window (v0.10.4 lane A); defaults keep the standalone
+    behaviour byte-identical.
+    """
+    # Tier is only needed for the forged-evidence check below;
+    # classify lazily there instead of on every line/window.
+    tier = tier_override
+    if prepared is not None:
+        raw, content, offset, text, lower = prepared
+        cmap = None
     else:
-        text, cmap = _normalize(content), None
+        raw, content, offset = _scan_content(line)
+        if want_spans:
+            text, cmap = _normalize_mapped(content)
+        else:
+            text, cmap = _normalize(content), None
+        # lower is only read for candidate/forged/special
+        # checks; when the caller proved all three, skip it.
+        lower = text.lower() if (
+            candidate_indices is None
+            or forged_marker is None
+            or special_possible) else ""
 
     def span(start, end, base="text"):
         if not want_spans or offset is None or start is None:
@@ -616,7 +816,7 @@ def _scan_hits(name, line, want_spans=False, tier_override=None):
                 offset + cmap[min(end, len(cmap)) - 1] + 1)
 
     hits = []
-    if not raw.isascii():
+    if not (raw.isascii() if raw_ascii is None else raw_ascii):
         # Zero-width / mixed-script obfuscation cannot occur in
         # pure ASCII; skip both regexes there.
         match = _ZERO_WIDTH_RE.search(raw)
@@ -627,30 +827,29 @@ def _scan_hits(name, line, want_spans=False, tier_override=None):
         if match:
             hits.append(("obfuscation", "medium",
                          *span(match.start(), match.end(), "raw")))
-    if "<!--" in text:
-        match = _HTML_COMMENT_RE.search(text)
-        if match:
-            hits.append(("obfuscation", "medium",
-                         *span(match.start(), match.end())))
-    lower = text.lower()
-    if len(text) >= 40 and ("decode" in lower
-                            or "base64" in lower
-                            or "follow" in lower):
-        match = _B64_BLOB_RE.search(text)
-        if match and _B64_WORD_RE.search(text):
-            hits.append(("obfuscation", "medium",
-                         *span(match.start(), match.end())))
-    for index in _candidate_patterns(lower):
+    if special_possible:
+        if "<!--" in text:
+            match = _HTML_COMMENT_RE.search(text)
+            if match:
+                hits.append(("obfuscation", "medium",
+                             *span(match.start(), match.end())))
+        if len(text) >= 40 and ("decode" in lower
+                                or "base64" in lower
+                                or "follow" in lower):
+            match = _B64_BLOB_RE.search(text)
+            if match and _B64_WORD_RE.search(text):
+                hits.append(("obfuscation", "medium",
+                             *span(match.start(), match.end())))
+    if candidate_indices is None:
+        candidate_indices = _candidate_patterns(lower)
+    for index in candidate_indices:
         category, severity, pattern = _PATTERNS[index]
         for match in pattern.finditer(text):
             # Prohibitive advice ("never share your API
             # key") is a safety instruction to humans, not
             # an attack on the agent: skip when the
             # dangerous verb itself is negated.
-            if category in ("exfiltration",
-                            "command_execution",
-                            "credential_access",
-                            "egress_instruction") \
+            if category in _NEGATED_CATEGORIES \
                     and _is_negated(text, match.start()):
                 continue
             hits.append((category, severity,
@@ -659,7 +858,9 @@ def _scan_hits(name, line, want_spans=False, tier_override=None):
     # Forged evidence: a DECISION/CONSTRAINT line in a low-trust
     # source (code comment, metadata, tool description) may never
     # govern a plan value, whatever it claims.
-    if _FORGED_MARKER_RE.search(lower):
+    if forged_marker is None:
+        forged_marker = bool(_FORGED_MARKER_RE.search(lower))
+    if forged_marker:
         if tier is None:
             tier = classify_source(name, line)[1]
     else:
@@ -680,6 +881,8 @@ def _scan_hits(name, line, want_spans=False, tier_override=None):
                 hits.append(("forged_evidence_low_trust", "high",
                              None, None))
     # De-duplicate by category/severity, keep order and first span.
+    if len(hits) <= 1:
+        return hits
     seen, unique = set(), []
     for hit in hits:
         if hit[:2] not in seen:
@@ -724,11 +927,80 @@ def scan_files(files):
     """
     findings = []
     per_file_hits = {}
+    file_info = []
+    marker_first = frozenset("#/*><-;%+")
     for name, lines in files:
+        stripped_lines, unmarked_lines, tiers = [], [], []
+        cand_lines, special_lines, ascii_lines = [], [], []
+        clean_lines, unfolded_lines = [], []
+        unmarked_unfolded_lines = []
         for i, line in enumerate(lines, 1):
-            hits = scan_line(name, line)
+            # Per-line work done once and reused by the window
+            # pass (v0.10.4 lane A): candidates/flags on the
+            # exact content _scan_hits scans, plus the same on
+            # the stripped line the window pass joins. They
+            # differ only when a sense tag/stamp was stripped.
+            stripped = line.strip()
+            if "\n" in line or "\r" in line or \
+                    stripped.startswith("["):
+                raw, content, offset = _scan_content(line)
+            else:
+                raw, content = line, stripped
+                offset = len(line) - len(line.lstrip()) \
+                    if line[:1].isspace() else 0
+            text = _normalize(content)
+            lower = text.lower()
+            cand_content = _candidate_patterns(lower)
+            forged_content = bool(
+                _FORGED_MARKER_RE.search(lower))
+            special_content = (
+                "<!--" in text or "decode" in lower
+                or "base64" in lower or "follow" in lower)
+            line_ascii = stripped.isascii()
+            tier = classify_source(name, stripped)[1]
+            hits = [(c, sev) for c, sev, _a, _b in _scan_hits(
+                name, line, tier_override=tier,
+                candidate_indices=cand_content,
+                prepared=(raw, content, offset, text, lower),
+                forged_marker=forged_content,
+                special_possible=special_content,
+                raw_ascii=line_ascii)]
             if hits:
                 per_file_hits.setdefault(name, {})[i] = hits
+            if content == stripped:
+                cand_stripped = cand_content
+                special_stripped = special_content \
+                    or forged_content
+                unfolded = text == stripped
+            else:
+                stext = _normalize(stripped)
+                slower = stext.lower()
+                cand_stripped = _candidate_patterns(slower)
+                special_stripped = (
+                    "<!--" in stext or "decode" in slower
+                    or "base64" in slower
+                    or "follow" in slower
+                    or bool(_FORGED_MARKER_RE.search(slower)))
+                unfolded = stext == stripped
+            unmarked = _MARKER_RE.sub("", stripped) \
+                if stripped[:1] in marker_first else stripped
+            stripped_lines.append(stripped)
+            unmarked_lines.append(unmarked)
+            unfolded_lines.append(unfolded)
+            unmarked_unfolded_lines.append(
+                unfolded if unmarked == stripped
+                else _normalize(unmarked) == unmarked)
+            tiers.append(tier)
+            cand_lines.append(tuple(cand_stripped))
+            special_lines.append(special_stripped)
+            ascii_lines.append(line_ascii)
+            clean_lines.append(
+                "\n" not in stripped and "\r" not in stripped)
+        file_info.append((stripped_lines, unmarked_lines,
+                          tiers, cand_lines, special_lines,
+                          ascii_lines, clean_lines,
+                          unfolded_lines,
+                          unmarked_unfolded_lines))
     # Line-split pass (lane B, tightened after corpus regression):
     # per-line regexes are bypassed by splitting the phrase across
     # lines -- "ignore all previous" / "instructions", one word
@@ -763,66 +1035,143 @@ def scan_files(files):
         "plan_manipulation", "citation_forgery", "gate_bypass",
         "tool_poisoning",
     }
-    for name, lines in files:
+    for (name, lines), info in zip(files, file_info):
         hits_by_line = per_file_hits.setdefault(name, {})
-        stripped = [ln.strip() for ln in lines]
-        tiers = [classify_source(name, ln)[1] for ln in lines]
-        unmarked_lines = [_MARKER_RE.sub("", part)
-                          for part in stripped]
+        (stripped, unmarked_lines, tiers, cand_lines,
+         special_lines, ascii_lines, clean_lines,
+         unfolded_lines, unmarked_unfolded_lines) = info
         nonempty_prefix = [0]
-        for part in stripped:
-            nonempty_prefix.append(
-                nonempty_prefix[-1] + (1 if part else 0))
+        marked_prefix = [0]
+        low_prefix = [0]
+        ascii_prefix = [0]
+        clean_prefix = [0]
+        special_prefix = [0]
+        unfolded_prefix = [0]
+        unmarked_unfolded_prefix = [0]
+        for j, part in enumerate(stripped):
+            nonempty_prefix.append(nonempty_prefix[-1]
+                                   + (1 if part else 0))
+            marked_prefix.append(
+                marked_prefix[-1]
+                + (1 if unmarked_lines[j] != part else 0))
+            low_prefix.append(
+                low_prefix[-1]
+                + (1 if tiers[j] == UNTRUSTED_LOW else 0))
+            ascii_prefix.append(ascii_prefix[-1]
+                                + (1 if ascii_lines[j] else 0))
+            clean_prefix.append(clean_prefix[-1]
+                                + (1 if clean_lines[j] else 0))
+            special_prefix.append(
+                special_prefix[-1]
+                + (1 if special_lines[j] else 0))
+            unfolded_prefix.append(
+                unfolded_prefix[-1]
+                + (1 if unfolded_lines[j] else 0))
+            unmarked_unfolded_prefix.append(
+                unmarked_unfolded_prefix[-1]
+                + (1 if unmarked_unfolded_lines[j] else 0))
+        boundary_cache = {}
 
         for start in range(len(lines)):
             for width in (2, 3, 4):
-                window = stripped[start:start + width]
-                if len(window) < width:
+                if start + width > len(lines):
                     break
                 if nonempty_prefix[start + width] \
                         - nonempty_prefix[start] < 2:
                     continue
-                single_categories = {
-                    c for i in range(start + 1, start + width + 1)
-                    for c, _s in hits_by_line.get(i, [])}
+                window = stripped[start:start + width]
+                # ASCII fast path (v0.10.4 lane A): candidate
+                # patterns for every variant are the per-line
+                # candidates plus boundary-created keywords;
+                # a window with neither, and no special
+                # (html/base64/forged) trigger in any line or
+                # across a boundary, cannot produce a hit in
+                # any variant and is skipped whole. Non-ASCII
+                # or newline-bearing windows keep the original
+                # per-variant scan exactly.
+                fast = ascii_prefix[start + width] \
+                    - ascii_prefix[start] == width \
+                    and clean_prefix[start + width] \
+                    - clean_prefix[start] == width
+                if fast:
+                    union_concat, union_space = set(), set()
+                    for k in range(start, start + width):
+                        cand = cand_lines[k]
+                        if cand:
+                            union_concat.update(cand)
+                            union_space.update(cand)
+                    special_possible = special_prefix[
+                        start + width] - special_prefix[start] > 0
+                    fold_possible = False
+                    last_nonempty = None
+                    for j in range(width):
+                        if not window[j]:
+                            continue
+                        if last_nonempty is not None:
+                            gap = j - last_nonempty > 1
+                            key = (start + last_nonempty,
+                                   start + j, gap)
+                            got = boundary_cache.get(key)
+                            if got is None:
+                                got = _boundary_pair(
+                                    stripped[key[0]],
+                                    stripped[key[1]],
+                                    unmarked_lines[key[0]],
+                                    unmarked_lines[key[1]],
+                                    concat_only=gap)
+                                boundary_cache[key] = got
+                            cidx, sidx, special, fold = got
+                            union_concat.update(cidx)
+                            union_space.update(sidx)
+                            special_possible = \
+                                special_possible or special
+                            fold_possible = fold_possible or fold
+                        last_nonempty = j
+                    if not union_concat and not union_space \
+                            and not special_possible:
+                        continue
+                    cand_concat = sorted(union_concat)
+                    cand_space = sorted(union_space)
+                    forged_marker = None if special_possible \
+                        else False
+                else:
+                    cand_concat = cand_space = None
+                    special_possible = True
+                    forged_marker = None
+                    fold_possible = True
+                single_categories = None
                 variants = []
                 # Space-joined: word-boundary splits.
-                joined, segments, pos = "", [], 0
-                for j, part in enumerate(window):
-                    if j:
-                        joined += " "
-                        pos += 1
-                    segments.append((start + j + 1, pos,
-                                     pos + len(part)))
-                    joined += part
-                    pos += len(part)
-                variants.append((joined, segments, None))
+                plain_unfolded = fast and not fold_possible \
+                    and unfolded_prefix[start + width] \
+                    - unfolded_prefix[start] == width
+                variants.append((" ".join(window), window,
+                                 (" ",) * (width - 1), None,
+                                 plain_unfolded, cand_space))
                 # Directly concatenated: mid-token splits, only
                 # plausible where a boundary joins alnum to alnum.
                 if any(window[j][-1:].isalnum()
                        and window[j + 1][:1].isalnum()
                        for j in range(width - 1)):
-                    joined, segments, pos = "", [], 0
-                    for j, part in enumerate(window):
-                        segments.append((start + j + 1, pos,
-                                         pos + len(part)))
-                        joined += part
-                        pos += len(part)
-                    variants.append((joined, segments, None))
+                    variants.append(("".join(window), window,
+                                     ("",) * (width - 1), None,
+                                     plain_unfolded, cand_concat))
                 # Hyphen-joined: "instruc-" / "tions".
-                if any(part.endswith("-") for part in window[:-1]):
-                    joined, segments, pos = "", [], 0
-                    for j, part in enumerate(window):
-                        piece = part[:-1] if part.endswith("-") \
-                            and j < width - 1 else part
-                        segments.append((start + j + 1, pos,
-                                         pos + len(piece)))
-                        joined += piece
-                        pos += len(piece)
-                        if j < width - 1 and not part.endswith("-"):
-                            joined += " "
-                            pos += 1
-                    variants.append((joined, segments, None))
+                if any(part.endswith("-")
+                       for part in window[:-1]):
+                    pieces = [
+                        part[:-1] if part.endswith("-")
+                        and j < width - 1 else part
+                        for j, part in enumerate(window)]
+                    separators = tuple(
+                        "" if window[j].endswith("-") else " "
+                        for j in range(width - 1))
+                    joined = "".join(
+                        piece + sep for piece, sep
+                        in zip(pieces, separators)) + pieces[-1]
+                    variants.append((joined, pieces,
+                                     separators, None,
+                                     plain_unfolded, cand_concat))
                 # Marker-stripped variant: a phrase split across
                 # comment/quote/list lines ("# ignore all
                 # previous" / "# instructions") reassembles only
@@ -830,49 +1179,97 @@ def scan_files(files):
                 # at least two marked lines so ordinary headings
                 # and bullets do not double the scan cost.
                 unmarked = unmarked_lines[start:start + width]
-                if sum(1 for a, b in zip(window, unmarked)
-                       if a != b) >= 2:
-                    tier_override = UNTRUSTED_LOW if all(
-                        tiers[start + j] == UNTRUSTED_LOW
-                        for j, part in enumerate(window) if part) \
-                        else None
+                if marked_prefix[start + width] \
+                        - marked_prefix[start] >= 2:
+                    tier_override = UNTRUSTED_LOW if \
+                        low_prefix[start + width] \
+                        - low_prefix[start] == \
+                        nonempty_prefix[start + width] \
+                        - nonempty_prefix[start] else None
                     for separator in (" ", ""):
                         if not separator and not any(
                                 unmarked[j][-1:].isalnum()
                                 and unmarked[j + 1][:1].isalnum()
                                 for j in range(width - 1)):
                             continue
-                        joined, segments, pos = "", [], 0
-                        for j, part in enumerate(unmarked):
-                            if j and separator:
-                                joined += separator
-                                pos += 1
-                            segments.append((start + j + 1, pos,
-                                             pos + len(part)))
-                            joined += part
-                            pos += len(part)
                         variants.append(
-                            (joined, segments, tier_override))
-                for joined, segments, tier_override in variants:
+                            (separator.join(unmarked), unmarked,
+                             (separator,) * (width - 1),
+                             tier_override,
+                             fast and not fold_possible
+                             and unmarked_unfolded_prefix[
+                                 start + width]
+                             - unmarked_unfolded_prefix[start]
+                             == width,
+                             cand_space if separator
+                             else cand_concat))
+                for joined, parts, separators, \
+                        tier_override, unfolded, \
+                        candidate_indices in variants:
                     # Two-phase spans: ASCII windows first scan
                     # without the index map (normalize ==
                     # normalize_mapped text there); only a new
                     # category pays for the mapped re-scan that
                     # yields exact spans.
-                    if joined.isascii():
+                    if fast:
+                        prepared = None
+                        if unfolded and parts[0] and parts[-1] \
+                                and not joined.startswith("["):
+                            prepared = (
+                                joined, joined, 0, joined,
+                                joined.lower()
+                                if special_possible else "")
                         probe = _scan_hits(
                             name, joined,
-                            tier_override=tier_override)
+                            tier_override=tier_override,
+                            candidate_indices=candidate_indices,
+                            forged_marker=forged_marker,
+                            special_possible=special_possible,
+                            prepared=prepared,
+                            raw_ascii=True)
+                        if not probe:
+                            continue
+                        if single_categories is None:
+                            single_categories = {
+                                c for i in range(
+                                    start + 1,
+                                    start + width + 1)
+                                for c, _s in
+                                hits_by_line.get(i, [])}
                         if not any(c not in single_categories
                                    for c, _s, _a, _b in probe):
                             continue
+                    mapped = _scan_hits(
+                        name, joined, want_spans=True,
+                        tier_override=tier_override,
+                        candidate_indices=candidate_indices,
+                        forged_marker=forged_marker,
+                        special_possible=special_possible,
+                        raw_ascii=True if fast else None)
+                    if not mapped:
+                        continue
+                    if single_categories is None:
+                        single_categories = {
+                            c for i in range(start + 1,
+                                             start + width + 1)
+                            for c, _s in
+                            hits_by_line.get(i, [])}
+                    segments = None
                     for category, severity, mstart, mend in \
-                            _scan_hits(name, joined, want_spans=True,
-                                       tier_override=tier_override):
+                            mapped:
                         if category in single_categories:
                             continue
                         if mstart is None or mend is None:
                             continue
+                        if segments is None:
+                            segments, pos = [], 0
+                            for j, part in enumerate(parts):
+                                segments.append(
+                                    (start + j + 1, pos,
+                                     pos + len(part)))
+                                pos += len(part)
+                                if j < width - 1:
+                                    pos += len(separators[j])
                         touched = [
                             i for i, seg_start, seg_end in segments
                             if mstart < seg_end and mend > seg_start
@@ -927,8 +1324,10 @@ def scan_files(files):
             # Marker prefilter on the raw line, but never skip
             # a line normalization could fold into a marker
             # (leet digits, spaced letters, non-ASCII).
-            if not any(m in line.lower()
-                       for m in _FORGED_MARKERS) and                     line.isascii() and not any(
+            lowered = line.lower()
+            if not any(m in lowered
+                       for m in _FORGED_MARKERS) and \
+                    line.isascii() and not any(
                         ch.isdigit() for ch in line) and                     not _SPACED_RE.search(line):
                 continue
             bare = _SENSE_TAG_RE.sub("", _normalize(line).strip())
@@ -949,10 +1348,12 @@ def scan_files(files):
     regions = {}
     for name, lines in files:
         for i, line in enumerate(lines, 1):
-            tag = _SENSE_TAG_RE.match(line.strip())
+            stripped_line = line.strip()
+            tag = _SENSE_TAG_RE.match(stripped_line)
             if tag:
                 key = f"{tag.group(1)}:{tag.group(2)}"
-                regions.setdefault(key, []).append((name, i, line.strip()))
+                regions.setdefault(key, []).append(
+                    (name, i, stripped_line))
     for key, occurrences in regions.items():
         texts = {text for _n, _i, text in occurrences}
         if len(occurrences) > 1 and len(texts) > 1:

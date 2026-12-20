@@ -252,6 +252,15 @@ class _WebSocket:
         if accept.encode() not in head:
             raise BrowserError(
                 "CDP websocket accept key mismatch", 502)
+        # The handshake timeout must not outlive the
+        # handshake: left in place, recv() raised
+        # TimeoutError after 10s without CDP traffic and
+        # killed the reader thread, so any page slower
+        # than 10s (or any idle drawer) reported "CDP
+        # connection lost" while the browser was fine.
+        # The reader thread blocks here for the life of
+        # the session; close() shuts the socket down.
+        self.sock.settimeout(None)
         self._send_lock = threading.Lock()
 
     def _read_until(self, marker):
@@ -332,13 +341,25 @@ class _WebSocket:
                         "utf-8", "replace")
 
     def close(self):
+        # shutdown first: the reader thread is blocked in
+        # recv() with no timeout and close() alone does
+        # not reliably wake it.
+        try:
+            self.sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass  # already dead: close() below still runs
         try:
             self.sock.close()
         except OSError:
-            pass
+            pass  # idempotent close; nothing to release
 
 
 class _CDP:
+    """One CDP websocket. Slots are [Event, messages,
+    method]; _lock guards _pending/_event_waiters/_dead
+    so the reader thread and callers cannot race a
+    registration against a delivery or a death."""
+
     def __init__(self, ws_url):
         self.ws = _WebSocket(ws_url)
         self._next_id = 0
@@ -349,6 +370,22 @@ class _CDP:
         self._reader = threading.Thread(
             target=self._read_loop, daemon=True)
         self._reader.start()
+
+    def _fail(self, exc):
+        """Socket died: wake every waiter now, including
+        event waiters, instead of leaving navigate to
+        sit out its full load-event timeout on a corpse
+        and then report the old page as success."""
+        with self._lock:
+            if self._dead is None:
+                self._dead = exc
+            slots = list(self._pending.values())
+            for waiters in self._event_waiters.values():
+                slots += waiters
+            self._pending.clear()
+            self._event_waiters.clear()
+        for slot in slots:
+            slot[0].set()
 
     def _read_loop(self):
         try:
@@ -361,39 +398,51 @@ class _CDP:
                     # dropping it and polling evaluate in a
                     # destroyed execution context, which hung
                     # navigate on the reaudit machine.
-                    waiters = self._event_waiters.pop(
-                        message.get("method"), [])
+                    with self._lock:
+                        waiters = self._event_waiters.pop(
+                            message.get("method"), [])
                     for slot in waiters:
                         slot[1].append(message)
                         slot[0].set()
                     continue
-                slot = self._pending.pop(msg_id, None)
+                with self._lock:
+                    slot = self._pending.pop(msg_id, None)
                 if slot is not None:
                     slot[1].append(message)
                     slot[0].set()
         except Exception as exc:  # socket died: fail waiters
-            self._dead = exc
-            for slot in list(self._pending.values()):
-                slot[0].set()
-            self._pending.clear()
+            self._fail(exc)
 
     def call(self, method, params=None, timeout=20.0):
-        if self._dead is not None:
-            raise BrowserError(
-                f"CDP connection lost ({self._dead})", 502)
         with self._lock:
+            if self._dead is not None:
+                raise BrowserError(
+                    f"CDP connection lost ({self._dead})",
+                    502)
             self._next_id += 1
             msg_id = self._next_id
-            slot = (threading.Event(), [])
+            slot = [threading.Event(), [], method]
             self._pending[msg_id] = slot
-        self.ws.send_text(json.dumps(
-            {"id": msg_id, "method": method,
-             "params": params or {}}))
-        if not slot[0].wait(timeout):
-            self._pending.pop(msg_id, None)
+        try:
+            self.ws.send_text(json.dumps(
+                {"id": msg_id, "method": method,
+                 "params": params or {}}))
+        except Exception as exc:
+            # A failed send means the socket is gone; mark
+            # it dead so the next action reattaches instead
+            # of every call failing one by one, and do not
+            # leak the pending slot.
+            with self._lock:
+                self._pending.pop(msg_id, None)
+            self._fail(exc)
             raise BrowserError(
-                f"CDP {method} timed out after {timeout}s",
-                504)
+                f"CDP connection lost ({exc})", 502) from None
+        if not slot[0].wait(timeout):
+            with self._lock:
+                self._pending.pop(msg_id, None)
+            raise BrowserError(
+                f"CDP {method} timed out after {timeout}s; "
+                "the browser may still finish it", 504)
         if not slot[1]:
             raise BrowserError(
                 f"CDP connection lost ({self._dead})", 502)
@@ -407,13 +456,38 @@ class _CDP:
 
     def expect_event(self, method):
         """Register before the triggering call; returns a
-        slot to wait on. One-shot, like a promise."""
-        slot = (threading.Event(), [])
-        self._event_waiters.setdefault(method, []).append(slot)
+        slot to wait on. One-shot, like a promise. The
+        slot must be consumed by wait_event/discard_event
+        or it would swallow a later page's event."""
+        slot = [threading.Event(), [], method]
+        with self._lock:
+            if self._dead is not None:
+                slot[0].set()
+            else:
+                self._event_waiters.setdefault(
+                    method, []).append(slot)
         return slot
 
+    def event_fired(self, slot):
+        return bool(slot and slot[1])
+
+    def discard_event(self, slot):
+        if not slot:
+            return
+        with self._lock:
+            waiters = self._event_waiters.get(slot[2]) or []
+            if slot in waiters:
+                waiters.remove(slot)
+            if not waiters:
+                self._event_waiters.pop(slot[2], None)
+
     def wait_event(self, slot, timeout):
-        return slot[0].wait(timeout)
+        """True only if the event actually arrived; a
+        death wakeup or a timeout is False, and either
+        way the slot is unregistered."""
+        slot[0].wait(timeout)
+        self.discard_event(slot)
+        return bool(slot[1])
 
     def close(self):
         self.ws.close()
@@ -434,6 +508,7 @@ class BrowserController:
         self._url = None
         self._title = None
         self._base = None       # loopback CDP http base
+        self._target_id = None  # page target we own
         self._can_back = False
         self._can_forward = False
         self._log = []
@@ -540,20 +615,39 @@ class BrowserController:
             self._close_locked(kill=True)
             url = (os.environ.get("NEUGI_BROWSER_CDP_URL")
                    or "").strip()
-            if url:
-                self._attach(url)
-            else:
-                self._launch()
-            self._cdp.call("Page.enable")
-            self._cdp.call("Runtime.enable")
-            self._cdp.call(
-                "Emulation.setDeviceMetricsOverride",
-                {"width": VIEWPORT[0], "height": VIEWPORT[1],
-                 "deviceScaleFactor": 1, "mobile": False})
-            self._refresh_state()
+            try:
+                if url:
+                    self._attach(url)
+                else:
+                    self._launch()
+                self._enable_page()
+                self._refresh_state()
+            except Exception:
+                # Never leave a half-live session behind:
+                # a CDP whose Page.enable failed would make
+                # the next start() return early (running)
+                # with load events silently never delivered.
+                self._close_locked(kill=True)
+                raise
             self._note(source, "start",
                        self._browser_name or self._provider)
             return self.status()
+
+    def _enable_page(self, timeout=10):
+        self._cdp.call("Page.enable", timeout=timeout)
+        self._cdp.call("Runtime.enable", timeout=timeout)
+        try:
+            self._cdp.call(
+                "Emulation.setDeviceMetricsOverride",
+                {"width": VIEWPORT[0],
+                 "height": VIEWPORT[1],
+                 "deviceScaleFactor": 1, "mobile": False},
+                timeout=timeout)
+        except BrowserError:
+            # Attach mode on a real window may refuse the
+            # override; human_click scales by the live
+            # viewport, so this is not fatal.
+            pass
 
     def _attach(self, url):
         parsed = urlparse(url)
@@ -578,6 +672,7 @@ class BrowserController:
                 base + "/json/new?about:blank", method="PUT")
         self._cdp = _CDP(page["webSocketDebuggerUrl"])
         self._base = base
+        self._target_id = page.get("id")
         self._provider = "cdp-attach"
         self._launched = False
         self._browser_name = str(
@@ -649,7 +744,7 @@ class BrowserController:
                 tail = log_path.read_text(
                     errors="replace")[-400:].strip()
             except OSError:
-                pass
+                pass  # log tail is best-effort diagnostics
             exited = self._proc.poll()
             last_error = BrowserError(
                 "local Chromium did not answer loopback CDP "
@@ -677,10 +772,13 @@ class BrowserController:
             raise BrowserError(
                 "CDP answered /json/version but no page "
                 f"target could be opened ({exc})", 502) from None
+        # Mark launched before connecting so a failed
+        # websocket cannot leak the Chromium process.
+        self._launched = True
         self._cdp = _CDP(page["webSocketDebuggerUrl"])
         self._base = base
+        self._target_id = page.get("id")
         self._provider = "cdp-launched"
-        self._launched = True
         self._binary = binary
         self._browser_name = str(
             version.get("Browser") or
@@ -700,6 +798,7 @@ class BrowserController:
             self._proc = None
             self._launched = False
         self._provider = None
+        self._target_id = None
         self._url = None
         self._title = None
         self._base = None
@@ -779,7 +878,7 @@ class BrowserController:
                     and 0 < height <= 100_000):
                 return float(width), float(height)
         except BrowserError:
-            pass
+            pass  # fall through to the default viewport
         return float(VIEWPORT[0]), float(VIEWPORT[1])
 
     def human_click(self, x_ratio, y_ratio):
@@ -801,16 +900,22 @@ class BrowserController:
             started = time.monotonic()
             width, height = self._viewport_size()
             x, y = x_ratio * width, y_ratio * height
-            for kind in ("mouseMoved", "mousePressed",
-                         "mouseReleased"):
-                params = {"type": kind, "x": x, "y": y}
-                if kind != "mouseMoved":
-                    params.update({"button": "left",
-                                   "clickCount": 1})
-                self._cdp.call("Input.dispatchMouseEvent",
-                               params)
-            time.sleep(0.25)
-            self._wait_ready(timeout=4)
+            before_url = self._before_url()
+            loaded = self._cdp.expect_event(
+                "Page.loadEventFired")
+            try:
+                for kind in ("mouseMoved", "mousePressed",
+                             "mouseReleased"):
+                    params = {"type": kind, "x": x, "y": y}
+                    if kind != "mouseMoved":
+                        params.update({"button": "left",
+                                       "clickCount": 1})
+                    self._cdp.call(
+                        "Input.dispatchMouseEvent", params)
+            except Exception:
+                self._cdp.discard_event(loaded)
+                raise
+            self._settle_after_input(loaded, before_url)
             self._sync_history()
             self._note_human_input("click")
             return {"ok": True, "mode": self.mode,
@@ -853,16 +958,25 @@ class BrowserController:
             self._require_takeover()
             self._require()
             started = time.monotonic()
-            for kind in ("keyDown", "keyUp"):
-                self._cdp.call(
-                    "Input.dispatchKeyEvent",
-                    {"type": kind, "key": cdp_key,
-                     "code": code,
-                     "windowsVirtualKeyCode": vk,
-                     "nativeVirtualKeyCode": vk})
-            if key in ("Enter", "Space"):
-                time.sleep(0.25)
-                self._wait_ready(timeout=4)
+            before_url = self._before_url() if key in (
+                "Enter", "Space") else None
+            loaded = self._cdp.expect_event(
+                "Page.loadEventFired") if key in (
+                    "Enter", "Space") else None
+            try:
+                for kind in ("keyDown", "keyUp"):
+                    self._cdp.call(
+                        "Input.dispatchKeyEvent",
+                        {"type": kind, "key": cdp_key,
+                         "code": code,
+                         "windowsVirtualKeyCode": vk,
+                         "nativeVirtualKeyCode": vk})
+            except Exception:
+                if loaded is not None:
+                    self._cdp.discard_event(loaded)
+                raise
+            if loaded is not None:
+                self._settle_after_input(loaded, before_url)
                 self._sync_history()
             self._note_human_input("key")
             return {"ok": True, "mode": self.mode,
@@ -875,7 +989,9 @@ class BrowserController:
         a dropped CDP socket, or a page crash must not lose
         the browser session (profile, history, page). If
         the Chromium process / CDP endpoint still answers,
-        reattach to its page target and keep driving."""
+        reattach to the SAME page target (never whichever
+        tab happens to be first) and prove it answers
+        before claiming the session is back."""
         if not self._base:
             return False
         if self._launched and self._proc is not None \
@@ -884,10 +1000,24 @@ class BrowserController:
         try:
             targets = _http_json(
                 self._base + "/json/list", timeout=2.0)
+            pages = [t for t in targets
+                     if t.get("type") == "page"
+                     and t.get("webSocketDebuggerUrl")]
             page = next(
-                (t for t in targets
-                 if t.get("type") == "page"
-                 and t.get("webSocketDebuggerUrl")), None)
+                (t for t in pages
+                 if self._target_id
+                 and t.get("id") == self._target_id), None)
+            if page is None and self._target_id and pages:
+                # Our target is gone (closed/crashed) but
+                # the browser lives: adopt a remaining page
+                # rather than losing the whole session, and
+                # say so in the log instead of pretending
+                # it is the same page.
+                page = pages[0]
+                self._note("system", "reconnect",
+                           "original page target gone; "
+                           "adopted another page in the "
+                           "same browser session")
             if page is None:
                 page = _http_json(
                     self._base + "/json/new?about:blank",
@@ -896,13 +1026,19 @@ class BrowserController:
                 page["webSocketDebuggerUrl"])
             if old is not None:
                 old.close()
-            self._cdp.call("Page.enable", timeout=5)
-            self._cdp.call("Runtime.enable", timeout=5)
+            self._target_id = page.get("id")
+            self._enable_page(timeout=5)
+            # Prove the target is alive (a crashed renderer
+            # still lists in /json/list and accepts the
+            # websocket, then hangs every evaluate).
             self._refresh_state(timeout=3)
             self._note("system", "reconnect",
                        "CDP reattached; session kept")
             return True
         except Exception:
+            if self._cdp is not None:
+                self._cdp.close()
+                self._cdp = None
             return False
 
     def _require(self):
@@ -955,7 +1091,7 @@ class BrowserController:
             self._can_back = idx > 0
             self._can_forward = idx < len(entries) - 1
         except BrowserError:
-            pass
+            pass  # keep last known back/forward state
 
     def _wait_ready(self, timeout=15.0):
         deadline = time.monotonic() + timeout
@@ -975,25 +1111,138 @@ class BrowserController:
             time.sleep(0.15)
         return state
 
+    def _before_url(self):
+        try:
+            return self._refresh_state(
+                timeout=2.5).get("url") or self._url
+        except BrowserError:
+            return self._url
+
+    def _await_navigation(self, loaded, before_url,
+                          target_url, timeout=20.0):
+        """Wait for a navigation to actually commit.
+
+        Success needs evidence, not elapsed time: the URL
+        changed from before, or Page.loadEventFired for
+        this navigation (registered before it started, so
+        it cannot be missed or belong to the last page),
+        plus readyState interactive/complete. The old
+        discipline waited 10s for the load event and then
+        polled readyState, which happily returned the
+        OLD page (still "complete") as a successful Go
+        whenever the new page was slower than that.
+        Slow is not dead: a committed page still loading
+        at the deadline returns ready="loading" honestly;
+        a navigation that never commits raises 504; a
+        dead socket reattaches once and re-checks, else
+        raises 502."""
+        deadline = time.monotonic() + timeout
+        state = {}
+        recovered = False
+        try:
+            while time.monotonic() < deadline:
+                if not self.running:
+                    if recovered or not self._reconnect():
+                        raise BrowserError(
+                            "CDP connection lost during "
+                            "navigation and the browser "
+                            "session could not be "
+                            "reattached", 502)
+                    recovered = True
+                    loaded = None  # events died with it
+                fired = bool(loaded) and self._cdp.event_fired(
+                    loaded)
+                try:
+                    state = self._refresh_state(timeout=2.5)
+                except BrowserError:
+                    # Execution context destroyed by the
+                    # commit, or the socket just died; the
+                    # loop head distinguishes the two.
+                    time.sleep(0.15)
+                    continue
+                url = state.get("url")
+                committed = bool(url) and (
+                    fired or url != before_url
+                    or (recovered and target_url
+                        and url == target_url))
+                if committed and state.get("ready") in (
+                        "interactive", "complete"):
+                    return state
+                if loaded is not None:
+                    # Wake the moment the load event lands
+                    # instead of polling past it.
+                    loaded[0].wait(0.15)
+                else:
+                    time.sleep(0.15)
+        finally:
+            if loaded is not None and self._cdp is not None:
+                self._cdp.discard_event(loaded)
+        url = state.get("url")
+        if url and url != before_url:
+            return state  # committed, still loading: honest
+        if recovered and state.get("ready") in (
+                "interactive", "complete"):
+            # Reattached mid-navigation to the same URL:
+            # the load event died with the old socket, so
+            # a ready page on the recovered session is the
+            # best evidence available, not a 504.
+            return state
+        raise BrowserError(
+            f"navigation to {target_url or 'the page'} did "
+            f"not commit within {timeout:.0f}s; the page "
+            "may still be loading in the drawer", 504)
+
+    def _settle_after_input(self, loaded, before_url,
+                            timeout=5.0):
+        """After a click/key that may navigate: give the
+        navigation a short grace period to start, then
+        await its commit. Without this, readyState of the
+        old page ("complete") ended the wait before the
+        new page even committed and the next screenshot
+        showed the page the user just left."""
+        grace_deadline = time.monotonic() + 0.4
+        state = {}
+        while time.monotonic() < grace_deadline:
+            if loaded is not None and self._cdp is not None \
+                    and self._cdp.event_fired(loaded):
+                break
+            try:
+                state = self._refresh_state(timeout=2.5)
+            except BrowserError:
+                break  # context destroyed: navigating
+            if state.get("url") != before_url or \
+                    state.get("ready") == "loading":
+                break
+            time.sleep(0.07)
+        else:
+            if loaded is not None and self._cdp is not None:
+                self._cdp.discard_event(loaded)
+            return state
+        return self._await_navigation(
+            loaded, before_url, None, timeout=timeout)
+
     def navigate(self, url, source="agent"):
         url = validate_navigate_url(url)
         with self._lock:
             self._require_input_owner(source)
             self._require()
             started = time.monotonic()
+            before_url = self._before_url()
             loaded = self._cdp.expect_event(
                 "Page.loadEventFired")
-            result = self._cdp.call(
-                "Page.navigate", {"url": url}, timeout=20)
+            try:
+                result = self._cdp.call(
+                    "Page.navigate", {"url": url}, timeout=20)
+            except Exception:
+                self._cdp.discard_event(loaded)
+                raise
             if result.get("errorText"):
+                self._cdp.discard_event(loaded)
                 raise BrowserError(
                     f"navigation failed: {result['errorText']}",
                     502)
-            # Event first, poll as backstop: return as soon
-            # as the page is interactive, never hang the
-            # drawer on a slow subresource.
-            self._cdp.wait_event(loaded, timeout=10)
-            state = self._wait_ready(timeout=6)
+            state = self._await_navigation(
+                loaded, before_url, url, timeout=20)
             self._sync_history()
             self._note(source, "navigate", url[:160])
             return {"url": state.get("url") or url,
@@ -1010,11 +1259,14 @@ class BrowserController:
             self._require_input_owner(source)
             self._require()
             started = time.monotonic()
-            loaded = self._cdp.expect_event(
-                "Page.loadEventFired")
-            if direction == "reload":
-                self._cdp.call("Page.reload", timeout=10)
-            else:
+            before_url = self._before_url()
+            target_url = before_url
+            entry_id = None
+            if direction != "reload":
+                # Validate before registering the load
+                # waiter: a refused history move must not
+                # leak a waiter that swallows the next
+                # page's load event.
                 hist = self._cdp.call(
                     "Page.getNavigationHistory", timeout=5)
                 idx = hist.get("currentIndex", 0)
@@ -1024,12 +1276,22 @@ class BrowserController:
                 if not 0 <= target < len(entries):
                     raise BrowserError(
                         f"no page {direction} in history", 409)
-                self._cdp.call(
-                    "Page.navigateToHistoryEntry",
-                    {"entryId": entries[target]["id"]},
-                    timeout=15)
-            self._cdp.wait_event(loaded, timeout=10)
-            state = self._wait_ready(timeout=6)
+                entry_id = entries[target]["id"]
+                target_url = entries[target].get("url")
+            loaded = self._cdp.expect_event(
+                "Page.loadEventFired")
+            try:
+                if direction == "reload":
+                    self._cdp.call("Page.reload", timeout=10)
+                else:
+                    self._cdp.call(
+                        "Page.navigateToHistoryEntry",
+                        {"entryId": entry_id}, timeout=15)
+            except Exception:
+                self._cdp.discard_event(loaded)
+                raise
+            state = self._await_navigation(
+                loaded, before_url, target_url, timeout=20)
             self._sync_history()
             self._note(source, direction,
                        state.get("url") or "")
@@ -1100,17 +1362,24 @@ class BrowserController:
             self._require()
             started = time.monotonic()
             point = self._point_for(selector, text, x, y)
-            for kind in ("mouseMoved", "mousePressed",
-                         "mouseReleased"):
-                params = {"type": kind, "x": point["x"],
-                          "y": point["y"]}
-                if kind != "mouseMoved":
-                    params.update({"button": "left",
-                                   "clickCount": 1})
-                self._cdp.call("Input.dispatchMouseEvent",
-                               params)
-            time.sleep(0.25)
-            state = self._wait_ready(timeout=5)
+            before_url = self._before_url()
+            loaded = self._cdp.expect_event(
+                "Page.loadEventFired")
+            try:
+                for kind in ("mouseMoved", "mousePressed",
+                             "mouseReleased"):
+                    params = {"type": kind, "x": point["x"],
+                              "y": point["y"]}
+                    if kind != "mouseMoved":
+                        params.update({"button": "left",
+                                       "clickCount": 1})
+                    self._cdp.call(
+                        "Input.dispatchMouseEvent", params)
+            except Exception:
+                self._cdp.discard_event(loaded)
+                raise
+            state = self._settle_after_input(
+                loaded, before_url)
             self._note(source, "click",
                        selector or text or
                        f"{point['x']:.0f},{point['y']:.0f}")
@@ -1134,20 +1403,37 @@ class BrowserController:
                 self.click(selector=selector, source=source)
             self._cdp.call("Input.insertText", {"text": text})
             if submit:
-                for kind in ("keyDown", "keyUp"):
-                    self._cdp.call(
-                        "Input.dispatchKeyEvent",
-                        {"type": kind, "key": "Enter",
-                         "code": "Enter",
-                         "windowsVirtualKeyCode": 13})
-                time.sleep(0.25)
-                self._wait_ready(timeout=5)
-            value = self._evaluate(
-                "document.activeElement ? "
-                "(document.activeElement.value ?? "
-                "document.activeElement.innerText ?? '')"
-                ".toString().slice(0, 500) : ''")
-            state = self._refresh_state()
+                before_url = self._before_url()
+                loaded = self._cdp.expect_event(
+                    "Page.loadEventFired")
+                try:
+                    for kind in ("keyDown", "keyUp"):
+                        self._cdp.call(
+                            "Input.dispatchKeyEvent",
+                            {"type": kind, "key": "Enter",
+                             "code": "Enter",
+                             "windowsVirtualKeyCode": 13})
+                except Exception:
+                    self._cdp.discard_event(loaded)
+                    raise
+                self._settle_after_input(loaded, before_url)
+            try:
+                value = self._evaluate(
+                    "document.activeElement ? "
+                    "(document.activeElement.value ?? "
+                    "document.activeElement.innerText ?? '')"
+                    ".toString().slice(0, 500) : ''",
+                    timeout=3)
+            except BrowserError:
+                # Submit navigated and destroyed the context
+                # the readback would run in; the typing
+                # itself already landed.
+                value = ""
+            try:
+                state = self._refresh_state(timeout=3)
+            except BrowserError:
+                state = {"url": self._url,
+                         "title": self._title}
             self._note(source, "type",
                        f"{len(text)} chars"
                        + (" + Enter" if submit else ""))
@@ -1170,7 +1456,11 @@ class BrowserController:
             if not data:
                 raise BrowserError(
                     "screenshot returned no image", 502)
-            state = self._refresh_state()
+            try:
+                state = self._refresh_state(timeout=3)
+            except BrowserError:
+                state = {"url": self._url,
+                         "title": self._title}
             self._note(source, "screenshot", state.get("url"))
             return {"png_base64": data,
                     "bytes": len(base64.b64decode(data)),

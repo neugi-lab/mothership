@@ -121,7 +121,7 @@ class ProofHeaderTest(unittest.TestCase):
             self.assertIn("header-logo", head, name)
             self.assertIn('class="ms-page-name"', head, name)
             self.assertIn('class="ms-status"', head, name)
-            self.assertIn('class="ms-version">v0.10.3<', head,
+            self.assertIn('class="ms-version">v0.10.4<', head,
                           name)
             self.assertIn('class="ms-header-actions"', head, name)
             # Tagline never beside the logo again.
@@ -208,6 +208,16 @@ class TokenAndIconTest(unittest.TestCase):
         self.assertGreaterEqual(js.count("MSSetLabel("), 4)
         for name in ("workspace.html", "editor.html"):
             self.assertIn("MSSetLabel", read(name), name)
+
+    def test_workspace_empty_state_dismissible_compact(self):
+        text = read("editor.html")
+        self.assertIn('id="empty-close"', text)
+        self.assertIn('aria-label="Dismiss workspace introduction"', text)
+        self.assertIn('data-tip="Dismiss"', text)
+        self.assertIn("ms-workspace-empty-dismissed", text)
+        self.assertIn("pointer-events:none", text)
+        self.assertIn("width:min(440px,100%)", text)
+        self.assertNotIn("place-items:center;padding:20px", text)
 
 
 if __name__ == "__main__":

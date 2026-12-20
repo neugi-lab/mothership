@@ -1,0 +1,362 @@
+"""Browser Go/takeover reliability (lane B, 20 Dec 2026).
+
+Root cause of the v0.9.7 Windows Go failure: the CDP
+websocket kept its 10s handshake timeout, so any page
+slower than 10s without CDP traffic (or an idle drawer)
+killed the reader thread and reported "CDP connection
+lost" while the browser was fine. Around it: event
+waiters were not woken on socket death and leaked after
+timeouts, navigate could return the OLD page as success,
+start() could leave a half-live session, and reconnect
+could adopt the wrong tab without proving it alive.
+
+Unit tests pin the races with a fake CDP; the integration
+test drives the real local Chromium against a loopback
+HTTP server (no internet) end to end. Windows physical
+hardware remains PARTIAL/unproven.
+"""
+import base64
+import os
+import tempfile
+import threading
+import time
+import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from unittest import mock
+
+from mothership_app import browser_control as bc
+from mothership_app.browser_control import (
+    BrowserController, BrowserError, discover_browser_binary)
+
+
+def bare_cdp():
+    cdp = bc._CDP.__new__(bc._CDP)
+    cdp.ws = mock.Mock()
+    cdp._next_id = 0
+    cdp._lock = threading.Lock()
+    cdp._pending = {}
+    cdp._event_waiters = {}
+    cdp._dead = None
+    return cdp
+
+
+class CdpRaceUnits(unittest.TestCase):
+    def test_death_wakes_event_waiter_immediately(self):
+        cdp = bare_cdp()
+        slot = cdp.expect_event("Page.loadEventFired")
+        started = time.monotonic()
+        cdp._fail(TimeoutError("timed out"))
+        self.assertFalse(cdp.wait_event(slot, timeout=10))
+        self.assertLess(time.monotonic() - started, 1.0)
+        self.assertEqual(cdp._event_waiters, {})
+
+    def test_wait_timeout_unregisters_slot(self):
+        # A leaked waiter would swallow the NEXT page's
+        # load event and could end a later Go early.
+        cdp = bare_cdp()
+        slot = cdp.expect_event("Page.loadEventFired")
+        self.assertFalse(cdp.wait_event(slot, timeout=0.05))
+        self.assertEqual(cdp._event_waiters, {})
+
+    def test_send_failure_marks_dead_no_pending_leak(self):
+        cdp = bare_cdp()
+        cdp.ws.send_text.side_effect = BrokenPipeError("gone")
+        with self.assertRaises(BrowserError) as ctx:
+            cdp.call("Page.navigate", {"url": "http://x/"})
+        self.assertEqual(ctx.exception.status, 502)
+        self.assertIsNotNone(cdp._dead)
+        self.assertEqual(cdp._pending, {})
+        # Next call fails fast as dead, not one by one.
+        with self.assertRaises(BrowserError):
+            cdp.call("Page.reload")
+
+    def test_expect_event_after_death_does_not_block(self):
+        cdp = bare_cdp()
+        cdp._fail(OSError("closed"))
+        slot = cdp.expect_event("Page.loadEventFired")
+        self.assertFalse(cdp.wait_event(slot, timeout=5))
+
+
+class FakeNavCDP:
+    """Page state scripted per test; load never fires
+    unless the test fires it."""
+
+    def __init__(self, states):
+        self._dead = None
+        self.states = list(states)
+        self.calls = []
+        self._slots = []
+
+    def call(self, method, params=None, timeout=20.0):
+        self.calls.append((method, params or {}))
+        if method == "Runtime.evaluate":
+            state = self.states.pop(0) if len(
+                self.states) > 1 else self.states[0]
+            return {"result": {"value": state}}
+        if method == "Page.getNavigationHistory":
+            return {"currentIndex": 0, "entries": [
+                {"id": 1, "url": "http://127.0.0.1/a"}]}
+        return {}
+
+    def expect_event(self, method):
+        slot = [threading.Event(), [], method]
+        self._slots.append(slot)
+        return slot
+
+    def event_fired(self, slot):
+        return bool(slot and slot[1])
+
+    def discard_event(self, slot):
+        if slot in self._slots:
+            self._slots.remove(slot)
+
+
+def nav_controller(states):
+    controller = BrowserController(
+        tempfile.mkdtemp(prefix="ms-go-test-"))
+    controller._cdp = FakeNavCDP(states)
+    controller._provider = "cdp-launched"
+    return controller
+
+
+OLD = {"url": "http://127.0.0.1/a", "title": "A",
+       "ready": "complete"}
+
+
+class NavigateEvidence(unittest.TestCase):
+    def test_never_commits_is_504_not_old_page_success(self):
+        c = nav_controller([OLD])
+        loaded = c._cdp.expect_event("Page.loadEventFired")
+        with self.assertRaises(BrowserError) as ctx:
+            c._await_navigation(
+                loaded, OLD["url"], "http://127.0.0.1/slow",
+                timeout=0.6)
+        self.assertEqual(ctx.exception.status, 504)
+        self.assertEqual(c._cdp._slots, [])  # no leak
+
+    def test_committed_still_loading_returns_honestly(self):
+        loading = {"url": "http://127.0.0.1/b", "title": "",
+                   "ready": "loading"}
+        c = nav_controller([loading])
+        loaded = c._cdp.expect_event("Page.loadEventFired")
+        state = c._await_navigation(
+            loaded, OLD["url"], "http://127.0.0.1/b",
+            timeout=0.6)
+        self.assertEqual(state["ready"], "loading")
+        self.assertEqual(state["url"], "http://127.0.0.1/b")
+
+    def test_same_url_reload_needs_load_event(self):
+        c = nav_controller([OLD])
+        loaded = c._cdp.expect_event("Page.loadEventFired")
+        loaded[1].append({"method": "Page.loadEventFired"})
+        loaded[0].set()
+        state = c._await_navigation(
+            loaded, OLD["url"], OLD["url"], timeout=2)
+        self.assertEqual(state["ready"], "complete")
+
+    def test_refused_history_leaks_no_waiter(self):
+        c = nav_controller([OLD])
+        with self.assertRaises(BrowserError) as ctx:
+            c.history("back")
+        self.assertEqual(ctx.exception.status, 409)
+        self.assertEqual(c._cdp._slots, [])
+
+
+class LifecycleUnits(unittest.TestCase):
+    def test_start_partial_failure_cleans_up(self):
+        c = BrowserController(
+            tempfile.mkdtemp(prefix="ms-go-test-"))
+
+        def fake_launch():
+            c._cdp = FakeNavCDP([OLD])
+            c._cdp.close = lambda: None
+            c._launched = True
+            c._provider = "cdp-launched"
+
+        c._launch = fake_launch
+        c._enable_page = mock.Mock(
+            side_effect=BrowserError("enable failed", 502))
+        with mock.patch.dict(os.environ, {}, clear=True):
+            with self.assertRaises(BrowserError):
+                c.start()
+        self.assertIsNone(c._cdp)
+        self.assertFalse(c.running)
+
+    def test_reconnect_prefers_same_target(self):
+        c = BrowserController(
+            tempfile.mkdtemp(prefix="ms-go-test-"))
+        c._base = "http://127.0.0.1:9999"
+        c._target_id = "mine"
+        c._cdp = FakeNavCDP([OLD])
+        c._cdp._dead = OSError("dropped")
+        c._cdp.close = lambda: None
+        targets = [
+            {"type": "page", "id": "other",
+             "webSocketDebuggerUrl": "ws://127.0.0.1/other"},
+            {"type": "page", "id": "mine",
+             "webSocketDebuggerUrl": "ws://127.0.0.1/mine"},
+        ]
+        made = {}
+
+        def fake_cdp(url):
+            made["url"] = url
+            fake = FakeNavCDP([OLD])
+            fake.close = lambda: None
+            return fake
+
+        with mock.patch.object(
+                bc, "_http_json", return_value=targets), \
+                mock.patch.object(bc, "_CDP", fake_cdp):
+            self.assertTrue(c._reconnect())
+        self.assertEqual(made["url"], "ws://127.0.0.1/mine")
+        self.assertEqual(c._target_id, "mine")
+
+
+FORM = """<title>Form</title>
+<input id="i" style="position:absolute;left:100px;top:100px;
+width:300px;height:40px">
+<button id="go" onclick="location='/done'">Go done</button>"""
+PAGES = {
+    "/form": (200, FORM),
+    "/done": (200, "<title>Done</title><h1>done</h1>"),
+}
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        if self.path.startswith("/slow"):
+            # >10s with no CDP traffic: the exact shape
+            # that killed Go before the socket fix.
+            time.sleep(11)
+            body = b"<title>Slow</title>slow done"
+            code = 200
+        elif self.path.startswith("/redir"):
+            self.send_response(302)
+            self.send_header("Location", "/done")
+            self.end_headers()
+            return
+        else:
+            code, text = PAGES.get(
+                self.path.split("?")[0].split("#")[0],
+                (404, "<title>404</title>"))
+            body = text.encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "text/html")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+@unittest.skipUnless(discover_browser_binary(),
+                     "no local Chromium binary")
+class RealChromiumGoTakeover(unittest.TestCase):
+    def test_go_takeover_resume_persist_reconnect_slow(self):
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(
+            target=server.serve_forever, daemon=True).start()
+        base = f"http://127.0.0.1:{server.server_address[1]}"
+        c = BrowserController(
+            tempfile.mkdtemp(prefix="ms-go-real-"))
+        timings = {}
+        try:
+            t = time.monotonic()
+            status = c.start()
+            timings["start"] = time.monotonic() - t
+            self.assertTrue(status["running"])
+            # Handshake timeout released for the session.
+            self.assertIsNone(c._cdp.ws.sock.gettimeout())
+
+            t = time.monotonic()
+            nav = c.navigate(base + "/form")
+            timings["go_form"] = time.monotonic() - t
+            self.assertEqual(nav["title"], "Form")
+            self.assertEqual(nav["ready"], "complete")
+
+            shot = c.screenshot()
+            self.assertTrue(base64.b64decode(
+                shot["png_base64"]).startswith(b"\x89PNG"))
+            self.assertGreater(shot["bytes"], 1000)
+
+            # Takeover: agent refused, human click+type land
+            # in the same page, resume needs no renavigation.
+            rect = c._evaluate(
+                "(() => { const r = document"
+                ".querySelector('#i').getBoundingClientRect();"
+                " return {x: (r.left + r.width / 2) / innerWidth,"
+                " y: (r.top + r.height / 2) / innerHeight};"
+                " })()")
+            c.takeover()
+            with self.assertRaises(BrowserError) as ctx:
+                c.navigate(base + "/done")
+            self.assertEqual(ctx.exception.status, 409)
+            t = time.monotonic()
+            c.human_click(rect["x"], rect["y"])
+            c.human_type("human-was-here")
+            c.human_key("Tab")
+            timings["takeover_input"] = time.monotonic() - t
+            self.assertEqual(
+                c._evaluate("document.querySelector('#i').value"),
+                "human-was-here")
+            self.assertNotIn(
+                "human-was-here",
+                str(c.status()["log"]))
+            c.resume()
+            self.assertEqual(c.page_state()["url"],
+                             base + "/form")
+
+            # Agent continues where the human left off.
+            t = time.monotonic()
+            clicked = c.click(selector="#go")
+            timings["agent_click_nav"] = time.monotonic() - t
+            self.assertEqual(clicked["url"], base + "/done")
+            self.assertEqual(clicked["title"], "Done")
+
+            self.assertEqual(
+                c.history("back")["url"], base + "/form")
+            self.assertEqual(
+                c.history("forward")["url"], base + "/done")
+            self.assertEqual(
+                c.history("reload")["url"], base + "/done")
+            self.assertEqual(
+                c.navigate(base + "/redir")["url"],
+                base + "/done")
+
+            # Panel close/open at controller level: start()
+            # on the live session keeps page and target.
+            target = c._target_id
+            again = c.start()
+            self.assertTrue(again["running"])
+            self.assertEqual(again["url"], base + "/done")
+            self.assertEqual(c._target_id, target)
+
+            # Dropped socket: next action reattaches to the
+            # same target/page, session kept.
+            c._cdp.ws.close()  # shutdown+close, like a drop
+            deadline = time.monotonic() + 5
+            while c.running and time.monotonic() < deadline:
+                time.sleep(0.05)
+            self.assertFalse(c.running)
+            state = c.page_state()
+            self.assertEqual(state["url"], base + "/done")
+            self.assertEqual(c._target_id, target)
+
+            # Slow Go: 11s server delay, no CDP traffic.
+            t = time.monotonic()
+            nav = c.navigate(base + "/slow")
+            timings["go_slow_11s"] = time.monotonic() - t
+            self.assertEqual(nav["title"], "Slow")
+            self.assertEqual(nav["ready"], "complete")
+            self.assertGreaterEqual(nav["latency_ms"], 11000)
+            print("laneB timings:", {
+                k: round(v, 2) for k, v in timings.items()})
+        finally:
+            c.close()
+            server.shutdown()
+            server.server_close()
+
+
+if __name__ == "__main__":
+    unittest.main()

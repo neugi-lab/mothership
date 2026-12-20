@@ -6,6 +6,7 @@ the same page with no renavigation.
 """
 import json
 import pathlib
+import threading
 import tempfile
 import unittest
 
@@ -25,6 +26,7 @@ class FakeCDP:
         self.viewport = viewport
         self.url = "https://example.org/login"
         self.title = "Login"
+        self._slots = []
 
     def call(self, method, params=None, timeout=20.0):
         params = params or {}
@@ -48,13 +50,37 @@ class FakeCDP:
                     "entries": [{"id": 1, "url": self.url}]}
         if method == "Page.captureScreenshot":
             return {"data": "aGk="}
+        if method == "Page.navigate":
+            self.url = params.get("url", self.url)
+            self._fire_load()
+            return {"frameId": "f1"}
+        if method in ("Page.reload",
+                      "Page.navigateToHistoryEntry"):
+            self._fire_load()
+            return {}
         return {}
 
+    def _fire_load(self):
+        for slot in self._slots:
+            slot[1].append({"method": slot[2]})
+            slot[0].set()
+
     def expect_event(self, method):
-        return (method, [])
+        slot = [threading.Event(), [], method]
+        self._slots.append(slot)
+        return slot
+
+    def event_fired(self, slot):
+        return bool(slot and slot[1])
+
+    def discard_event(self, slot):
+        if slot in self._slots:
+            self._slots.remove(slot)
 
     def wait_event(self, slot, timeout):
-        return True
+        slot[0].wait(timeout)
+        self.discard_event(slot)
+        return bool(slot[1])
 
     def methods(self):
         return [m for m, _ in self.calls]

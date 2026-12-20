@@ -712,8 +712,7 @@ class VoiceKeyless:
             "voice_pack": VOICE_PACK_LABEL,
             "voice_pack_status": voice_pack_status(
                 verify=probe),
-            "duplex": {"state": self.duplex.state,
-                       "generation": self.duplex.generation,
+            "duplex": {**self.duplex.snapshot(),
                        "vad": "own energy VAD, streaming "
                               "via /api/voice/vad "
                               "(adaptive noise floor, "
@@ -840,7 +839,8 @@ class VoiceKeyless:
             raise VoiceError(
                 f"text is too long (max {MAX_TTS_CHARS} "
                 "chars for one spoken reply)")
-        if speaker not in {s["id"] for s in SPEAKERS}:
+        if not isinstance(speaker, str) or speaker not in {
+                s["id"] for s in SPEAKERS}:
             raise VoiceError(
                 "speaker must be one of "
                 + ", ".join(s["id"] for s in SPEAKERS))
@@ -911,6 +911,8 @@ class VoiceKeyless:
                 f"audio must be 1..{MAX_STT_BYTES} bytes")
         if language not in ("id", "en", None):
             raise VoiceError("language must be id, en or null")
+        if mime is not None and not isinstance(mime, str):
+            raise VoiceError("mime must be a string or null")
         gate = wav_energy_gate(audio)
         if gate and gate["is_silence"]:
             # Own energy VAD: silence never reaches ASR
@@ -1027,7 +1029,14 @@ class VoiceKeyless:
         First chunk is short (fast first audio); a barge-in /
         cancel between chunks drops the rest (generation
         check), so stale audio is never returned."""
-        chunks = chunk_for_tts(text or "")
+        if not isinstance(text, str) or not text.strip():
+            raise VoiceError("text must be non-empty")
+        if not isinstance(speaker, str) or speaker not in {
+                s["id"] for s in SPEAKERS}:
+            raise VoiceError(
+                "speaker must be one of "
+                + ", ".join(s["id"] for s in SPEAKERS))
+        chunks = chunk_for_tts(text)
         if not chunks:
             raise VoiceError("text must be non-empty")
         if sum(len(c) for c in chunks) > MAX_TTS_CHARS:
@@ -1038,6 +1047,7 @@ class VoiceKeyless:
         turn_id = self.duplex.turn_id
         started = time.monotonic()
         out, first_audio_ms = [], None
+        interrupted = False
         try:
             for i, chunk in enumerate(chunks):
                 if not self.duplex.chunk_current(generation):
@@ -1055,13 +1065,17 @@ class VoiceKeyless:
                             "duration_s": piece["duration_s"],
                             "synth_ms": piece["synth_ms"],
                             "bytes": piece["bytes"]})
+            # A barge-in after the last chunk appended still
+            # cancelled playback; len(out) alone said False.
+            interrupted = not self.duplex.chunk_current(
+                generation)
         finally:
             # Success, cancel, or synth failure: never leave
             # the session stuck in "speaking". finish() is
             # generation-checked, so a barge-in's listening
             # state survives.
             self.duplex.finish(generation)
-        cancelled = len(out) < len(chunks)
+        cancelled = interrupted or len(out) < len(chunks)
         return {"provider": "swarai-nano-local-keyless",
                 "keyless": True, "speaker": speaker,
                 "chunks": out, "chunk_count": len(chunks),
@@ -1128,26 +1142,54 @@ class VoiceKeyless:
         except ValueError as exc:
             raise VoiceError(str(exc)) from None
         if dropped:
-            entry = self._vad_sessions.get(session_id)
-            vad = entry[0] if entry else None
-            return {
-                "session_id": session_id,
-                "events": [],
-                "state": vad.state if vad else "silence",
-                "threshold_db": round(
-                    vad.threshold_db() if vad else
-                    -48.0 + (8.0 if speaking_tts else 0.0),
-                    1),
-                "noise_db": round(
-                    vad.noise_db if vad else -60.0, 1),
-                "endpoint": False,
-                "barge_in": False,
-                "stale": True,
-                "turn_id": self.duplex.turn_id,
-                "dropped_stale_frames": dropped,
-                "dropped_stale_frames_total":
-                    self.duplex.dropped_stale_frames,
-            }
+            # The audio is stale and dropped whole, but a
+            # reset on that chunk is session lifecycle, not
+            # audio: swallowing it left the previous
+            # capture's VAD in "speech" state, so the new
+            # capture never fired speech_start, its
+            # speech_end was ignored as unheard, and the
+            # recording died on the no-speech timer. Apply
+            # the reset, report it, and quote the threshold
+            # for this chunk's speaking_tts, not the last
+            # fed chunk's.
+            with self._vad_lock:
+                entry = self._vad_sessions.get(session_id)
+                vad = entry[0] if entry else None
+                reset_applied = False
+                if reset:
+                    if vad is None and len(
+                            self._vad_sessions) >= 8:
+                        oldest = min(
+                            self._vad_sessions,
+                            key=lambda k:
+                            self._vad_sessions[k][1])
+                        del self._vad_sessions[oldest]
+                    vad = EnergyVAD(
+                        sample_rate=sample_rate)
+                    self._vad_sessions[session_id] = (
+                        vad, time.monotonic())
+                    reset_applied = True
+                return {
+                    "session_id": session_id,
+                    "events": [],
+                    "state": vad.state if vad else "silence",
+                    "threshold_db": round(
+                        vad.threshold_db(
+                            speaking_tts=bool(speaking_tts))
+                        if vad else
+                        -48.0 + (8.0 if speaking_tts
+                                 else 0.0), 1),
+                    "noise_db": round(
+                        vad.noise_db if vad else -60.0, 1),
+                    "endpoint": False,
+                    "barge_in": False,
+                    "stale": True,
+                    "reset_applied": reset_applied,
+                    "turn_id": self.duplex.turn_id,
+                    "dropped_stale_frames": dropped,
+                    "dropped_stale_frames_total":
+                        self.duplex.dropped_stale_frames,
+                }
         now = time.monotonic()
         with self._vad_lock:
             expired = [key for key, (_vad, touched)
@@ -1156,8 +1198,10 @@ class VoiceKeyless:
             for key in expired:
                 del self._vad_sessions[key]
             entry = self._vad_sessions.get(session_id)
-            if entry is None or reset \
-                    or entry[0].sr != sample_rate:
+            reset_applied = bool(
+                reset or entry is None
+                or entry[0].sr != sample_rate)
+            if reset_applied:
                 if entry is None and len(
                         self._vad_sessions) >= 8:
                     oldest = min(
@@ -1190,6 +1234,7 @@ class VoiceKeyless:
                     name == "barge_in"
                     for name, _t in events),
                 "stale": False,
+                "reset_applied": reset_applied,
                 "turn_id": self.duplex.turn_id,
                 "dropped_stale_frames": 0,
                 "dropped_stale_frames_total":
@@ -1215,9 +1260,14 @@ class VoiceKeyless:
     def tts_plan(self, text):
         """Chunk texts only, so the client can synth chunk
         by chunk and prefetch the next while playing."""
-        chunks = chunk_for_tts(text or "")
+        if not isinstance(text, str) or not text.strip():
+            raise VoiceError("text must be non-empty")
+        chunks = chunk_for_tts(text)
         if not chunks:
             raise VoiceError("text must be non-empty")
+        if sum(len(c) for c in chunks) > MAX_TTS_CHARS:
+            raise VoiceError(
+                f"text is too long (max {MAX_TTS_CHARS} chars)")
         # Planning is not speaking: the old begin_speaking()
         # left duplex.state stuck at "speaking" for the
         # whole plan+per-chunk-synth UI flow.

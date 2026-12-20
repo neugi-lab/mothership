@@ -1,5 +1,60 @@
 # Changelog
 
+## v0.10.4
+
+Label stays PARTIAL. Fix-all on the v0.10.3 reaudit
+residuals that are provable without new hardware:
+workspace overlay, repo scan speed, browser Go/takeover
+reliability, voice mic contract. Residual, unproven on
+hardware: physical Windows and Mac reaudit, mic and
+speaker ear gate, Gatekeeper, SmartScreen and code
+signing (no certificate exists), AppContainer,
+sandbox-exec, bubblewrap on Predator, animated logo
+without reduced-motion, browser Go on a real Windows
+Chrome against the live internet.
+
+- Browser Go root cause fixed: the CDP websocket kept
+  its 10s handshake timeout for the whole session, so a
+  slow page with no CDP traffic for over 10s killed the
+  reader thread and reported "CDP connection lost" on a
+  healthy browser (the v0.9.7 example.org failure).
+  Navigation now needs commit evidence (URL change or
+  this navigation's load event, registered before it
+  starts), committed-but-loading returns ready="loading"
+  honestly, a dead socket reattaches once to the same
+  target and pings before claiming the session is back,
+  and waiters never leak across navigations. Proven
+  against real local Chromium: 11s slow page loads,
+  takeover click/type, agent refused 409 during
+  takeover, resume without re-navigation, forced socket
+  drop reattaches to the same target. The drawer shows
+  an honest loading state (slow pages up to 20s) and
+  locks Go while loading.
+- Voice mic contract hardened: a stale first VAD chunk
+  no longer swallows the capture reset that arrived
+  with it (the recording used to die unheard), VAD reset
+  clears the while-speaking flag, heard_chars is
+  clamped to what was spoken, TTS plans are validated
+  and capped before synthesis, and bad speaker/mime
+  types are 400s, not 500s. The UI checks the server
+  voice gate before opening the mic, permission and
+  no-device errors say the next step instead of falling
+  back to SpeechRecognition, the state pill never says
+  Listening while permission is pending or Speaking
+  before audio plays, and toggling voice OFF discards
+  an in-progress recording instead of transcribing it.
+- Repo scan faster again with identical detection:
+  22.2s to about 14s on this tree (boundary index in
+  the injection window pass, anchor plan in the secret
+  scan; frozen-corpus findings byte-identical, split
+  and fuzz differentials zero). Windows measured 100.6s
+  at v0.10.3; the proportional estimate is about 60s,
+  not yet measured there.
+- Workspace introduction card verified interactively
+  in Chromium: compact, dismissible, dismissal
+  persists across reload, menus and editor stay
+  clickable while it shows.
+
 ## v0.10.3
 
 Label stays PARTIAL. Fix-all from the v0.10.2 reaudit and the

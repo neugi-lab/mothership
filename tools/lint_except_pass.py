@@ -33,7 +33,7 @@ CORE_DIRS = ("mothership_app", "mothership_mcp")
 # lower these (see module docstring).
 BASELINE = {
     "mothership_app/app_server.py": 3,
-    "mothership_app/browser_control.py": 4,
+    "mothership_app/browser_control.py": 0,
     "mothership_app/discuss_flow.py": 2,
     "mothership_app/mcp_registry.py": 2,
     "mothership_app/voice_keyless.py": 3,

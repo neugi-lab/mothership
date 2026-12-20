@@ -485,21 +485,32 @@ class EnergyVAD:
         self._buf = b""  # partial frame carried across feeds
 
     def reset(self):
-        """Back to silence; noise floor and clock restart."""
+        """Back to silence; noise floor and clock restart.
+        The TTS-speaking flag is part of the old turn: a
+        reset VAD that kept it judged the next capture at
+        the stricter barge-in threshold and reported
+        barge_in instead of speech_start."""
         self.noise_db = -60.0
         self.state = "silence"
+        self.speaking_tts = False
+        self._tts_prev = False
         self._above = self._below = 0
         self._t_ms = 0
         self._speech_start = None
         self._barge_sent = False
         self._buf = b""
 
-    def threshold_db(self):
+    def threshold_db(self, speaking_tts=None):
         # Capped like wav_energy_gate: in a loud room the
         # adaptive floor must not raise the bar above real
         # (quiet) speech and endpoint it as silence.
+        # speaking_tts overrides the stored flag so a caller
+        # reporting on a chunk it did not feed (stale drop)
+        # still quotes the threshold for that chunk.
+        if speaking_tts is None:
+            speaking_tts = self.speaking_tts
         base = max(-50.0, min(self.noise_db + 12.0, -32.0))
-        return base + (8.0 if self.speaking_tts else 0.0)
+        return base + (8.0 if speaking_tts else 0.0)
 
     def feed(self, pcm16):
         """Return list of (event, t_ms): speech_start,
@@ -865,9 +876,12 @@ class DuplexSession:
                            else turn_id)
             self.turn_id = max(self.turn_id, interrupted)
             if heard_chars is not None:
-                self.heard_chars = (
-                    min(heard_chars, len(self.spoken_text))
-                    if self.spoken_text else heard_chars)
+                # Clamp always: with no spoken text the old
+                # branch kept the raw count, so heard_chars
+                # could exceed spoken_chars (9999 heard of
+                # 0 spoken) in the result and the snapshot.
+                self.heard_chars = min(
+                    heard_chars, len(self.spoken_text))
             self.generation += 1
             self.state = "listening"
             self.partial = ""

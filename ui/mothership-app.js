@@ -2765,13 +2765,17 @@ function setProofBadge(count){
 let voiceTranscribing=false,voiceSpeaking=false;
 function syncVoicePill(){
   const pill=$("#voice-pill");if(!pill)return;
-  const listening=!!(voiceStarting||voicePcmStop||
+  /* Honest pill: permission pending (voiceStarting) is not
+     Listening yet, and synth with no audio playing yet is
+     not Speaking; both read as Thinking (working). */
+  const listening=!!(voicePcmStop||
     (voiceRecorder&&voiceRecorder.state==="recording")||
     voiceRec);
-  const speaking=!listening&&(voiceSpeaking||!!voiceAudio||
+  const speaking=!listening&&(!!voiceAudio||
     ("speechSynthesis" in window&&speechSynthesis.speaking));
   const thinking=!listening&&!speaking&&
-    (chatInFlight||voiceTranscribing);
+    (chatInFlight||voiceTranscribing||voiceStarting||
+     voiceSpeaking);
   const stateName=listening?"listening"
     :speaking?"speaking":thinking?"thinking":"off";
   if(pill.dataset.state===stateName)return;
@@ -3080,6 +3084,7 @@ if(mcpRefreshEl)mcpRefreshEl.addEventListener("click",()=>{
       "MCP servers not loaded: "+err.message));});
 renderMcpPreview();
 let voiceStatusCache=null,voiceRecorder=null,voiceChunks=[];
+let voiceDiscardRecording=false;
 let voiceStarting=false,voiceRec=null,voicePcmStop=null;
 /* AEC-first barge-in: the browser cancels its own TTS
    echo before capture (echoCancellation + noiseSuppression
@@ -3349,6 +3354,13 @@ async function startVoiceInput(){
   if(voiceAudio||("speechSynthesis" in window&&
      speechSynthesis.speaking))await bargeInVoice();
   const status=await loadVoiceStatus();
+  /* Server gate wins over a stale client setting: never
+     open the mic or SpeechRecognition while voice is OFF
+     server-side (recording first, 403 after, is a lie). */
+  if(status&&status.experimental_on===false){
+    toast("Voice control is OFF on this machine; "+
+      "nothing was recorded. Flip the experimental "+
+      "voice toggle in Settings first.");return;}
   const localStt=status&&status.stt&&status.stt.available;
   if(localStt&&navigator.mediaDevices&&
      navigator.mediaDevices.getUserMedia&&
@@ -3373,6 +3385,13 @@ async function startVoiceInput(){
         stream.getTracks().forEach(t=>t.stop());
         const mimeType=voiceRecorder.mimeType||"audio/webm";
         voiceRecorder=null;setVoiceBtn(false);
+        /* Voice toggled OFF mid-recording discards the
+           audio, same as the PCM path; never transcribe
+           after OFF. */
+        if(voiceDiscardRecording){
+          voiceDiscardRecording=false;voiceChunks=[];
+          toast("Voice turned off; recording discarded, "+
+            "nothing was transcribed or sent.");return;}
         transcribeLocalAudio(
           new Blob(voiceChunks,{type:mimeType}));};
       voiceRecorder.start();
@@ -3380,13 +3399,32 @@ async function startVoiceInput(){
         "tap the mic again to stop. Audio stays on this "+
         "machine. Mic: "+aecStatusText()+".");
       return;
-    }catch(err){toast("Microphone unavailable ("+
-      err.message+"); trying browser speech fallback.");}}
+    }catch(err){
+      /* Permission/hardware errors get the next step, not
+         a SpeechRecognition fallback that fails the same
+         way with no guidance. */
+      if(err&&(err.name==="NotAllowedError"||
+         err.name==="SecurityError")){
+        toast("Microphone permission denied; nothing "+
+          "was recorded. Allow the microphone in this "+
+          "site's browser settings, then tap the mic "+
+          "again.");return;}
+      if(err&&(err.name==="NotFoundError"||
+         err.name==="OverconstrainedError")){
+        toast("No microphone found; nothing was "+
+          "recorded. Plug in or enable a microphone, "+
+          "then tap the mic again.");return;}
+      toast("Microphone unavailable ("+err.message+
+        "); trying browser speech fallback.");}}
   const Rec=window.SpeechRecognition||
     window.webkitSpeechRecognition;
   if(!Rec){toast("No local transcription provider and "+
     "this browser offers no SpeechRecognition; voice "+
-    "input disabled here. See Settings voice status.");
+    "input disabled here."+
+    (status&&status.stt&&status.stt.install_command
+      ?" Install the local voice pack: "+
+       status.stt.install_command
+      :" See Settings voice status."));
     return;}
   const rec=new Rec();voiceRec=rec;
   rec.lang=state.settings.language==="Bahasa Indonesia"
@@ -3945,8 +3983,8 @@ function stopVoiceLocal(){
   /* Toggle OFF stops everything now, not at next reply. */
   stopVoicePlayback();
   if(voicePcmStop)voicePcmStop("off");
-  if(voiceRecorder&&voiceRecorder.state==="recording")
-    voiceRecorder.stop();
+  if(voiceRecorder&&voiceRecorder.state==="recording"){
+    voiceDiscardRecording=true;voiceRecorder.stop();}
   if(voiceRec){voiceRec.stop();voiceRec=null;}setVoiceBtn(false);}
 async function bargeInVoice(){
   const interruptedTurn=voiceTurnId;
@@ -4174,6 +4212,7 @@ function renderBrowser(){
   if(status&&browserState)status.textContent=
     (browserState.title||"")+
     (browserState.url?" · "+browserState.url:"")+
+    (browserState.ready==="loading"?" · loading":"")+
     (browserState.provider
       ?" · "+browserState.provider:"");}
 async function refreshBrowser(){
@@ -4331,10 +4370,20 @@ function wireBrowserDrawer(){
   on("#drawer-go",async ()=>{
     const url=browserEl("#drawer-address").value.trim();
     if(!url){toast("Type an address first.");return;}
-    const data=await browserAction(
-      {action:"navigate",source:"manual",url:url},
-      "Page loaded in the drawer browser.");
-    if(data&&!data.needs_approval)await browserShot();});
+    /* Honest loading state: Go can take up to the 20s
+       navigation deadline on a slow page; say so and
+       lock Go instead of looking dead. */
+    const go=browserEl("#drawer-go");
+    const status=browserEl("#drawer-status");
+    if(go)go.disabled=true;
+    if(status)status.textContent=
+      "Loading "+url+" … (slow pages can take up to 20s)";
+    try{
+      const data=await browserAction(
+        {action:"navigate",source:"manual",url:url},
+        "Page loaded in the drawer browser.");
+      if(data&&!data.needs_approval)await browserShot();
+    }finally{if(go)go.disabled=false;renderBrowser();}});
   on("#drawer-shot",browserShot);
   on("#drawer-ask",askAboutPage);
   ["back","forward","reload"].forEach(kind=>{
