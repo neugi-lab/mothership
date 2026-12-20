@@ -28,6 +28,7 @@ class ProofLiveStateTest(unittest.TestCase):
                 state["memory"]["audit"]["counts"]["active"], 1)
             self.assertIn("items", state["inspector"])
             self.assertIn("recorded", state["label"])
+            app.close()
 
     def test_route_and_shared_js_wiring(self):
         server = (ROOT / "mothership_app" / "app_server.py"

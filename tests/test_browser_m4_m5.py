@@ -174,6 +174,10 @@ class EgressPolicyUnit(unittest.TestCase):
                 {"default": "allow"})
 
     def test_deny_beats_allow_wildcard_subdomain_only(self):
+        # Unit test: DNS verdict stubbed public; the real
+        # unresolved-host downgrade is covered elsewhere
+        # and www.example.org does not resolve in CI.
+        self.policy._dns_verdict = lambda host: "public"
         self.policy.add_egress_rule({
             "effect": "allow", "host": "*.example.org",
             "methods": ["*"]})

@@ -45,6 +45,7 @@ import shlex
 import subprocess
 import sys
 import threading
+import socket
 import time
 
 from mothership_process import run_capped
@@ -1009,10 +1010,20 @@ class WorkspaceTerminal:
         # Give it a beat: a server that dies on startup
         # (bad port, syntax error) must report its real
         # exit and output, never a fake "serving".
-        deadline = time.monotonic() + 0.8
+        # Known port: serving means connectable, not just
+        # alive after a beat (slow interpreter startup on
+        # macOS runners outlived the old 0.8 s window).
+        deadline = time.monotonic() + (10.0 if port else 0.8)
         while time.monotonic() < deadline:
             if proc.poll() is not None:
                 break
+            if port:
+                try:
+                    with socket.create_connection(
+                            ("127.0.0.1", port), timeout=0.25):
+                        break
+                except OSError:
+                    pass
             time.sleep(0.05)
         view = self._server_view(record)
         if not view["alive"]:

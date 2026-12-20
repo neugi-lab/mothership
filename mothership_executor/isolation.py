@@ -389,8 +389,21 @@ _SANDBOX_EXEC_RO = ("/usr", "/System", "/bin", "/sbin",
 def build_sandbox_profile(argv, repo, home, tmp,
                           extra_ro_binds=()):
     """Deny-default SBPL: sandbox dirs RW, system RO, no net."""
-    rw = [repo, home, tmp]
-    ro = list(_SANDBOX_EXEC_RO) + list(extra_ro_binds)
+    # SBPL subpath matches the resolved path: macOS
+    # /var and /tmp are symlinks to /private/..., so a
+    # profile naming only the lexical path denies the
+    # very dirs it means to allow. Name both spellings.
+    def both(paths):
+        out = []
+        for p in paths:
+            for spelling in (str(p),
+                             str(Path(p).resolve())):
+                if spelling not in out:
+                    out.append(spelling)
+        return out
+    rw = both([repo, home, tmp])
+    ro = both(list(_SANDBOX_EXEC_RO)
+              + list(extra_ro_binds))
     # An absolute argv[0] outside the RO roots (homebrew/venv
     # interpreter) cannot exec unless its prefix is readable;
     # same widening as the bwrap prefix bind, including the
@@ -414,6 +427,12 @@ def build_sandbox_profile(argv, repo, home, tmp,
         "(allow process-fork)",
         "(allow signal (target self))",
         "(allow sysctl-read)",
+        # dyld/libSystem bootstrap: without mach-lookup
+        # and metadata reads even /usr/bin/touch aborts
+        # under deny-default on current macOS.
+        "(allow mach-lookup)",
+        "(allow file-read-metadata)",
+        '(allow file-ioctl (subpath "/dev"))',
         "(allow file-read* "
         + " ".join(f"(subpath {_sbpl_path(p)})" for p in ro)
         + ' (literal "/etc/localtime")'

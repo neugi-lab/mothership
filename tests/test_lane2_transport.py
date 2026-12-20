@@ -356,7 +356,9 @@ class OutputSpool(unittest.TestCase):
              "print('tail')"],
             timeout=30, spool_cap=65536)
         self.assertEqual(result["exit_code"], 0)
-        self.assertEqual(result["total_bytes"], 3000005)
+        # print() adds CRLF on Windows stdout.
+        self.assertEqual(result["total_bytes"],
+                         3000005 + (os.name == "nt"))
         self.assertTrue(result["spool_truncated"])
         self.assertLessEqual(len(result["output"]), 65536)
         self.assertTrue(result["output"].endswith("tail\n"))

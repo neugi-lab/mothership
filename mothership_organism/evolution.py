@@ -15,6 +15,7 @@ its own schedule, and publish/post/submit stay human-gated.
 import hashlib
 import json
 import math
+import os
 import pathlib
 import re
 import shutil
@@ -47,8 +48,24 @@ def _target_key(path):
     return hashlib.sha256(absolute.encode()).hexdigest()[:16]
 
 
-def _is_symlink_component(path):
+def _is_symlink_component(path, base=None):
     path = pathlib.Path(path)
+    if base is not None:
+        # Components at/above the shared base are operator
+        # or OS layout (macOS /var -> /private/var); a
+        # symlink planted during apply lives below it.
+        try:
+            rel = path.absolute().relative_to(
+                pathlib.Path(base).absolute())
+        except ValueError:
+            rel = None
+        if rel is not None:
+            cur = pathlib.Path(base).absolute()
+            for part in rel.parts:
+                cur = cur / part
+                if cur.is_symlink():
+                    return True
+            return path.is_symlink()
     cur = pathlib.Path(path.anchor) if path.is_absolute() \
         else pathlib.Path(".")
     for part in path.parts:
@@ -562,11 +579,16 @@ class EvolutionGate:
             # Never write through a symlink (P0-2): if the target
             # or any component became a symlink during apply,
             # remove the link itself and restore in place.
-            if _is_symlink_component(target) \
+            base = pathlib.Path(
+                os.path.commonpath(
+                    [str(self.workdir.absolute()),
+                     str(pathlib.Path(target).absolute())]))
+            if _is_symlink_component(target, base) \
                     and entry["kind"] != "symlink":
                 if target.is_symlink():
                     target.unlink()
-                elif _is_symlink_component(target.parent):
+                elif _is_symlink_component(target.parent,
+                                           base):
                     raise ValueError(
                         f"rollback refused: symlink component in "
                         f"parent of {target}")
@@ -603,7 +625,8 @@ class EvolutionGate:
                     if dest.is_symlink():
                         dest.unlink()
                     dest.parent.mkdir(parents=True, exist_ok=True)
-                    if _is_symlink_component(dest.parent):
+                    if _is_symlink_component(dest.parent,
+                                             base):
                         raise ValueError(
                             f"rollback refused: symlink component "
                             f"in {dest.parent}")
@@ -622,7 +645,8 @@ class EvolutionGate:
                 if target.is_dir():
                     shutil.rmtree(target)
                 target.parent.mkdir(parents=True, exist_ok=True)
-                if _is_symlink_component(target.parent):
+                if _is_symlink_component(target.parent,
+                                         base):
                     raise ValueError(
                         f"rollback refused: symlink component in "
                         f"{target.parent}")
