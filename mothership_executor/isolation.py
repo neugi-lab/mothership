@@ -380,10 +380,15 @@ def _sbpl_path(path):
 # all (dyld, frameworks, CLT python). Deliberately NOT the
 # operator's home, /private/var (beyond the dyld cache), or
 # /Library wholesale.
+# Read roots proven necessary on a real macOS runner
+# (CI ladder 21 Dec 2026): without /Library + /opt +
+# /private/var/folders + /private/tmp reads, even
+# /usr/bin/true SIGABRTs under deny-default. Home is
+# deliberately NOT a read root.
 _SANDBOX_EXEC_RO = ("/usr", "/System", "/bin", "/sbin",
-                    "/Library/Frameworks",
-                    "/Library/Developer/CommandLineTools",
+                    "/Library", "/opt",
                     "/private/var/db", "/private/etc",
+                    "/private/var/folders", "/private/tmp",
                     "/dev")
 
 
@@ -445,6 +450,7 @@ def build_sandbox_profile(argv, repo, home, tmp,
         '(allow file-ioctl (subpath "/dev"))',
         "(allow file-read* "
         + " ".join(f"(subpath {_sbpl_path(p)})" for p in ro)
+        + ' (literal "/")'
         + ' (literal "/etc/localtime")'
         + ' (literal "/private/etc/localtime"))',
         "(allow file-read* file-write* "
