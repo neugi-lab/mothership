@@ -1108,8 +1108,19 @@ function setDemoLabels(){
     "local previews and nothing is sent. Connect the local "+
     "app and this chat streams for real: labelled dummy "+
     "until your SubQ key is connected.";
+  /* Restore visibility only. The authored label text is the
+     honest copy ("Preview setup", "Preview, not connected",
+     the sample proof line) and must survive a disconnect /
+     reconnect cycle intact; overwriting every label with a
+     bare "Preview" destroyed that wording permanently
+     (v0.10.6 lane A). One owner for connected/demo state:
+     this pair of functions plus the body.ms-connected CSS
+     rule, which also covers preview artifacts inserted
+     after setConnectedLabels already ran. */
   $$("[data-still-demo]").forEach(el=>{
-    el.style.display="";el.textContent="Preview";});
+    el.style.display="";});
+  const chatBadge=$("#chat-mode-badge");
+  if(chatBadge)chatBadge.textContent="Preview";
   if(typeof setProofBadge==="function")setProofBadge(0);
   if(typeof renderMcpPreview==="function")
     renderMcpPreview();}
@@ -1968,10 +1979,18 @@ async function submitComposer(intent){
   $("#chat-log").lastElementChild.textContent=text;
   input.value="";refreshComposer();
   if(!localConnected){
+    /* The whole preview reply is a preview artifact: it
+       carries data-still-demo so connecting hides it whole
+       (CSS rule, even if this timer lands after connect)
+       instead of leaving "Connect the local app" and a
+       preview proof line inside the real conversation.
+       Disconnecting brings it back, still honestly
+       labelled. The static greeting sample line in
+       app.html uses the same single mechanism. */
     setTimeout(()=>{$("#chat-log").insertAdjacentHTML("beforeend",
-      `<div class="msg">Noted. Connect the local app to chat
-       for real.<div class="proof">Preview reply, local only, `+
-       `nothing sent.</div></div>`);
+      `<div class="msg" data-still-demo>Noted. Connect the `+
+      `local app to chat for real.<div class="proof">`+
+      `Preview reply, local only, nothing sent.</div></div>`);
       renderFollowupChips();
       window.scrollTo(0,document.body.scrollHeight);},350);
     return false;}
@@ -4252,9 +4271,17 @@ function renderBrowser(){
       el.dataset.ariaBase=el.getAttribute("aria-label")||"";}
     /* Buttons stay focusable with aria-disabled + explanation
        (click guard in wireBrowserDrawer); text inputs keep a
-       real disabled lock with the same explanation. */
+       real disabled lock with the same explanation. This
+       function is the one lock owner for the drawer: theme.js
+       births the text inputs readonly (the locked initial
+       state), so unlocking here must clear readOnly too or
+       Address stays untypeable during takeover and Go is
+       useless (auditor v0.10.4: readOnly:true in takeover).
+       The theme.js bridge never fires for these inputs
+       because this lock sets data-tip, not title. */
     if(el.tagName==="BUTTON")el.disabled=false;
-    else el.disabled=off;
+    else{el.disabled=off;
+      if(/INPUT|TEXTAREA/.test(el.tagName))el.readOnly=off;}
     el.setAttribute("aria-disabled",off?"true":"false");
     if(off)setLabel(el,
       (el.dataset.ariaBase||el.textContent.trim())+": "+why,
@@ -4275,10 +4302,25 @@ function renderBrowser(){
     browserState.can_forward));
   dis("#drawer-reload",drive);
   const addrEl=browserEl("#drawer-address");
-  if(addrEl&&browserState&&browserState.url&&
-     document.activeElement!==addrEl&&
-     browserState.url!=="about:blank")
-    addrEl.value=browserState.url;
+  if(addrEl){
+    /* Mirror the live URL only over an empty field or our
+       own last mirror, never over an address the human
+       typed but has not sent yet. */
+    if(browserState&&browserState.url&&
+       document.activeElement!==addrEl&&
+       browserState.url!=="about:blank"&&
+       (!addrEl.value||
+        addrEl.value===addrEl.dataset.mirroredUrl)){
+      addrEl.value=browserState.url;
+      addrEl.dataset.mirroredUrl=browserState.url;}
+    /* Who is driving, on the field itself: locked state
+       already carries the unlock reason from dis() above. */
+    if(!drive)setLabel(addrEl,
+      "Browser address: you are driving, type a URL "+
+      "and press Enter or Go",
+      "You are driving: type a URL, Enter or Go "+
+      "navigates; the agent stays paused (its actions "+
+      "are refused) until you resume");}
   const take=browserEl("#drawer-takeover");
   if(take){take.textContent=takeover
       ?"Resume agent":"Take over";

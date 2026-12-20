@@ -360,6 +360,54 @@ def _read_text_bounded(path, max_chars):
     return "".join(chunks)
 
 
+def _ingest_candidates(repo):
+    """Deterministic ingest candidate list [(path, rel, size)].
+
+    Every filter that does not need file content, in the
+    exact sorted order serial ingest always walked: skip
+    dirs/dot paths, symlinks, non-files, non-text suffixes,
+    credential-shaped names.
+    """
+    candidates = []
+    for path in sorted(repo.rglob("*")):
+        rel = path.relative_to(repo)
+        if any(part in SKIP_DIRS or part.startswith(".")
+               for part in rel.parts):
+            continue
+        if path.is_symlink() or not path.is_file():
+            continue
+        if path.suffix.lower() not in TEXT_SUFFIXES:
+            continue
+        if _is_credential_file(path):
+            continue
+        try:
+            size = path.stat().st_size
+        except OSError:
+            size = 0
+        candidates.append((path, rel, size))
+    return candidates
+
+
+def _ingest_workers(candidate_bytes, candidate_count):
+    """Worker count for parallel ingest read+secret-check.
+
+    Same NEUGI_SCAN_WORKERS override as the injection scan:
+    1 forces serial, N>1 forces N. Unset: parallel only
+    when there is enough content that worker spawn (Windows
+    re-imports secret_scan per worker) is noise against the
+    secret scan, capped at 4 workers.
+    """
+    raw = os.environ.get("NEUGI_SCAN_WORKERS")
+    if raw is not None:
+        try:
+            return max(1, min(16, int(raw)))
+        except ValueError:
+            return 1
+    if candidate_bytes < 4_000_000 or candidate_count < 16:
+        return 1
+    return min(4, os.cpu_count() or 1)
+
+
 def ingest_repo(repo, max_files=DEFAULT_MAX_CONTEXT_FILES,
                 max_chars=DEFAULT_MAX_CONTEXT_CHARS,
                 max_file_chars=DEFAULT_MAX_FILE_CHARS,
@@ -377,45 +425,119 @@ def ingest_repo(repo, max_files=DEFAULT_MAX_CONTEXT_FILES,
     dict is passed, is filled with skip counts and ``partial``
     (True when any limit skipped content, so callers must not
     present the result as a complete scan).
+
+    Read + secret-check run in a worker pool on large repos
+    (v0.10.6 lane B), in bounded batches; inclusion decisions
+    are then applied serially in the original sorted order,
+    so files, notes, progress, skip counts and budget
+    behaviour are identical to the serial ingest. A pool
+    failure falls back to serial reads for the rest; a read
+    error still raises, in serial order, for exactly the
+    files serial ingest would have read.
     """
     if max_files <= 0 or max_chars <= 0:
         raise ValueError("context caps must be positive")
     repo = pathlib.Path(repo)
+    candidates = _ingest_candidates(repo)
     files, total, skipped_big, skipped_cap = [], 0, [], 0
     skipped_secret = skipped_binary = 0
-    for path in sorted(repo.rglob("*")):
-        rel = path.relative_to(repo)
-        if any(part in SKIP_DIRS or part.startswith(".")
-               for part in rel.parts):
-            continue
-        if path.is_symlink() or not path.is_file():
-            continue
-        if path.suffix.lower() not in TEXT_SUFFIXES:
-            continue
-        if _is_credential_file(path):
-            continue
+
+    def apply(rel, result):
+        nonlocal total, skipped_cap, skipped_secret
+        nonlocal skipped_binary
         if len(files) >= max_files:
             skipped_cap += 1
-            continue
-        text = _read_text_bounded(
-            path, min(max_file_chars, max_chars - total))
-        if text is None:
+            return
+        text, is_binary, is_secret, error = result
+        if error is not None:
+            raise OSError(error[0], error[1])
+        if text is None or len(text) > min(
+                max_file_chars, max_chars - total):
             skipped_big.append(rel.as_posix())
-            continue
-        if "\x00" in text:
+            return
+        if is_binary:
             skipped_binary += 1
-            continue
-        if _has_secret_content(text):
+            return
+        if is_secret:
             skipped_secret += 1
             say(f"Note: skipped {rel} (secret-shaped content; "
                 "never sent to a model).")
-            continue
+            return
         if not text.strip():
-            continue
+            return
         total += len(text)
         files.append((rel.as_posix(), text.splitlines()))
         if progress is not None:
             progress(len(files), rel.as_posix())
+
+    def serial_result(path):
+        # Bounded by the remaining budget, as serial ingest
+        # always was: an oversized file is not read whole.
+        text = _read_text_bounded(
+            path, min(max_file_chars, max_chars - total))
+        if text is None:
+            return (None, False, False, None)
+        if "\x00" in text:
+            return (text, True, False, None)
+        return (text, False, _has_secret_content(text), None)
+
+    workers = _ingest_workers(
+        sum(size for _p, _r, size in candidates),
+        len(candidates))
+    worker_fn = None
+    if workers > 1 and len(candidates) > 1:
+        try:
+            import secret_scan
+            worker_fn = secret_scan.ingest_candidate_worker
+        except Exception:
+            workers = 1
+    index = 0
+    pool = None
+    try:
+        while index < len(candidates):
+            if len(files) >= max_files:
+                skipped_cap += len(candidates) - index
+                break
+            if worker_fn is None:
+                path, rel, _size = candidates[index]
+                index += 1
+                apply(rel, serial_result(path))
+                continue
+            # Bounded batch: at most 64 files / ~16MB read
+            # ahead, so a huge repo cannot be loaded whole
+            # before budget decisions are applied.
+            batch, batch_bytes = [], 0
+            while index + len(batch) < len(candidates) \
+                    and len(batch) < 64 \
+                    and (not batch or batch_bytes < 16_000_000):
+                batch.append(candidates[index + len(batch)])
+                batch_bytes += batch[-1][2]
+            try:
+                if pool is None:
+                    from concurrent.futures import \
+                        ProcessPoolExecutor
+                    pool = ProcessPoolExecutor(
+                        max_workers=workers)
+                results = list(pool.map(
+                    worker_fn,
+                    [(str(path), max_file_chars)
+                     for path, _rel, _size in batch]))
+            except Exception:
+                # Pool infrastructure failure: finish serially.
+                # Read errors are result tuples, not pool
+                # exceptions, so this cannot mask one.
+                worker_fn = None
+                if pool is not None:
+                    pool.shutdown(wait=False, cancel_futures=True)
+                    pool = None
+                continue
+            index += len(batch)
+            for (_path, rel, _size), result in zip(
+                    batch, results):
+                apply(rel, result)
+    finally:
+        if pool is not None:
+            pool.shutdown(wait=True)
     if skipped_big or skipped_cap:
         say(f"Note: context budget reached: included "
             f"{len(files)} files / {total} chars "
@@ -443,7 +565,6 @@ def ingest_repo(repo, max_files=DEFAULT_MAX_CONTEXT_FILES,
             "partial": bool(skipped_big or skipped_cap),
         })
     return files
-
 
 def read_key(args):
     if args.key_file:
@@ -5558,7 +5679,17 @@ def main():
                 f"in {repo}; nothing was scanned, so this is "
                 "not a clean result.")
             return 2
-        scan = defense.scan_files(files)
+        _scanned_bucket = [0]
+        def _injection_progress(done, _name):
+            # Parallel chunks complete in bursts, so print on
+            # crossing each 50-file bucket, not on hitting it.
+            if done // 50 != _scanned_bucket[0] \
+                    or done == len(files):
+                _scanned_bucket[0] = done // 50
+                print(f"scan: scanned {done}/{len(files)} "
+                      "files", file=sys.stderr, flush=True)
+        scan = defense.scan_files(
+            files, progress=_injection_progress)
         if _stats.get("partial"):
             say("PARTIAL scan: ingest limits skipped "
                 f"{_stats['skipped_too_large']} oversized and "

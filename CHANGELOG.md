@@ -1,5 +1,56 @@
 # Changelog
 
+## v0.10.6
+
+Label stays PARTIAL. Fix-all remaining residuals from the
+v0.10.4 Windows reaudit so they do not pile up: sample and
+preview labels surviving connect, the browser Address field
+read-only during human takeover, scan speed, and browser
+agent tools milestone M1. Residual: physical Windows/Mac
+reaudit (scan timing, Address takeover, browser tools),
+mic and speaker ear gate, Gatekeeper, SmartScreen and
+code signing, AppContainer, sandbox-exec, animated logo
+without reduced-motion, browser M2-M5 (multi-tab,
+console/network, egress policy, skill registry), and chat
+function-calling consuming the browser schema.
+
+- Sample/preview labels: the dynamic preview reply now
+  carries data-still-demo like the static greeting,
+  setDemoLabels preserves authored label text instead of
+  flattening it to a plain "Preview", the chat mode badge
+  resets on disconnect, and wizard badges survive the
+  first transition. One owner, the existing mechanism.
+  Chromium smoke: connected 0/9 demo labels visible,
+  disconnect restores the authored sample text. 8 tests.
+- Browser Address editable during takeover: the drawer
+  lock owner dis() now owns readOnly; during takeover the
+  Address field is editable with driving aria-label and
+  agent-paused tooltip, the URL mirror never clobbers
+  human typing, and Enter/Go uses the same manual
+  navigate endpoint. Agent-driving locks it again with a
+  reason.
+- Scan speed: profiled hotspot was the secret-anchor
+  regex and injection window pass, not file IO.
+  Necessary-condition gates, lazy memoized anchors, and
+  parallel per-file scanning (cap 4 workers, deterministic
+  merge in original order, serial fail-closed fallback).
+  Ingest+scan median 13.237s to 8.118s (1.63x) on the
+  build VM, detection identical (diff 0 on frozen corpus
+  and 4,147-text fuzz). Windows timing not yet measured.
+  15 tests.
+- Browser M1 agent tools on the existing single
+  BrowserController (no second browser/manager):
+  structured accessibility snapshot with stable refs
+  e<generation>_<index> (hard cap + truncated flag),
+  find, click/fill/press by ref, wait_for, stale refs
+  return [browser.stale_ref] 409 forcing re-snapshot,
+  browser.* error taxonomy, snapshot text through the
+  canonical redactor labelled untrusted, human takeover
+  409 on every new tool, existing approval gate for
+  external actions, one BROWSER_TOOL_SCHEMA (7 tools) on
+  the existing /api/browser endpoint. 16 tests including
+  real Chromium snapshot, fill, click, wait, stale ref.
+
 ## v0.10.5
 
 Label stays PARTIAL. Fix-all on the live dev-user findings

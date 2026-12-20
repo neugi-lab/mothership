@@ -69,8 +69,8 @@ from version import __version__
 
 from . import chat_actions, chat_transport
 from .browser_control import (
-    BrowserController, BrowserError, is_external_url,
-    validate_navigate_url)
+    BROWSER_TOOL_SCHEMA, BrowserController, BrowserError,
+    is_external_url, validate_navigate_url)
 from . import byok_drive
 from .discuss_flow import DiscussFlow
 from .wingman import Fleet, FleetError
@@ -1445,8 +1445,9 @@ class MotherShipApp:
             "endpoint": "/api/browser",
             "label": "Drawer drives a real local "
                      "Chromium over loopback CDP "
-                     "(navigate/click/type/screenshot/"
-                     "takeover) while experimental "
+                     "(navigate/snapshot/click/fill/press/"
+                     "wait/screenshot/takeover) while "
+                     "experimental "
                      "browser control is ON; external "
                      "actions ask approval first"}
         state["voice"] = {
@@ -2010,8 +2011,8 @@ class MotherShipApp:
         if action == "navigate":
             external = is_external_url(body.get("url") or "")
             target = (body.get("url") or "")[:160]
-        elif action in ("click", "type", "back",
-                        "forward", "reload"):
+        elif action in ("click", "type", "fill", "press",
+                        "back", "forward", "reload"):
             external = is_external_url(
                 self._browser.status().get("url") or "")
             target = self._browser.status().get("url") or ""
@@ -2023,7 +2024,7 @@ class MotherShipApp:
         fingerprint = hashlib.sha256(json.dumps(
             {k: body.get(k) for k in (
                 "action", "url", "selector", "text", "x",
-                "y", "submit")},
+                "y", "submit", "ref", "key")},
             sort_keys=True, default=str).encode()
         ).hexdigest()
         approval_id = body.get("approval_id")
@@ -2113,6 +2114,52 @@ class MotherShipApp:
             browser.close(source=source)
             self._emit("browser.action", "Browser closed")
             return {"browser": self.browser_status()}
+        if action == "tools":
+            # The one tool catalogue, owned by
+            # browser_control; served here so the agent
+            # loop and any future function-calling path
+            # read the same schema. No second registry.
+            return {"tools": BROWSER_TOOL_SCHEMA,
+                    "endpoint": "/api/browser",
+                    "note": "screenshot is deliberately not "
+                            "an agent tool; it is never "
+                            "sent to a model implicitly"}
+        if action in ("snapshot", "find", "wait"):
+            # Read-only agent loop: same exclusive-owner
+            # rule as driving (agent refused in takeover,
+            # manual only inside takeover), no approval
+            # gate; snapshot text is redacted + labelled
+            # untrusted inside the controller.
+            if browser.mode == "takeover" \
+                    and source == "agent":
+                raise AppServerError(
+                    "you have taken over the browser; agent "
+                    "actions are paused until you resume",
+                    409)
+            if browser.mode != "takeover" \
+                    and source == "manual":
+                raise AppServerError(
+                    "manual driving needs takeover first, "
+                    "so agent and human never fight over "
+                    "the page", 409)
+            if action == "snapshot":
+                result = browser.snapshot(
+                    max_chars=body.get("max_chars"),
+                    max_lines=body.get("max_lines"),
+                    source=source)
+            elif action == "find":
+                result = browser.find(
+                    body.get("query"), source=source)
+            else:
+                result = browser.wait_for(
+                    body.get("condition"),
+                    body.get("value"),
+                    timeout_s=body.get("timeout_s", 10.0),
+                    source=source)
+            self._emit("browser.action",
+                       f"Browser {action} by {source}")
+            return {"browser": self.browser_status(),
+                    "result": result}
         if action in ("human_click", "human_type",
                       "human_key"):
             # Human takeover input: the human's own hand in
@@ -2137,11 +2184,12 @@ class MotherShipApp:
             return {"browser": self.browser_status(),
                     "result": result}
         if action not in ("navigate", "click", "type",
-                          "screenshot", "back", "forward",
-                          "reload"):
+                          "fill", "press", "screenshot",
+                          "back", "forward", "reload"):
             raise AppServerError(
                 "action must be start, navigate, click, "
-                "type, screenshot, back, forward, reload, "
+                "type, fill, press, screenshot, snapshot, "
+                "find, wait, tools, back, forward, reload, "
                 "takeover, resume, close, state, "
                 "human_click, human_type or human_key", 400)
         if browser.mode == "takeover" and source == "agent":
@@ -2168,7 +2216,17 @@ class MotherShipApp:
             result = browser.click(
                 selector=body.get("selector"),
                 text=body.get("text"), x=body.get("x"),
-                y=body.get("y"), source=source)
+                y=body.get("y"), source=source,
+                ref=body.get("ref"))
+        elif action == "fill":
+            result = browser.fill_ref(
+                body.get("ref"), body.get("text"),
+                submit=bool(body.get("submit")),
+                source=source)
+        elif action == "press":
+            result = browser.press(
+                body.get("key"), ref=body.get("ref"),
+                source=source)
         elif action == "type":
             result = browser.type_text(
                 body.get("text"),
@@ -3285,9 +3343,12 @@ def make_server(app, port=0):
                             200, handler(body))
                     except (AppServerError, BrowserError,
                             VoiceError) as exc:
+                        payload = {"error": str(exc)}
+                        if getattr(exc, "code", None):
+                            payload["code"] = exc.code
                         return self._send(
                             getattr(exc, "status", 400),
-                            {"error": str(exc)})
+                            payload)
                 if path == "/api/mcp/servers" or path.startswith(
                         "/api/mcp/servers/"):
                     try:

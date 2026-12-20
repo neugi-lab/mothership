@@ -811,32 +811,148 @@ def _compiled_patterns():
 
 _SECRET_PLAN = None
 
+# Necessary-condition gates (v0.10.6 lane B scan speed): a
+# cheap regex that MUST match wherever its pattern matches
+# (each gate is a relaxation of the pattern: the value shape,
+# separator or literal core the pattern cannot match without).
+# The expensive patterns are the ones whose anchors are common
+# words (secret/token/session) or single characters (. : ~),
+# so the anchor prefilter lets them run over most files; the
+# gate starts with a literal quote/colon/dot/equals sign, so
+# the regex engine jumps between rare positions instead of
+# trying the full pattern at every offset. A gate that fails
+# proves the pattern cannot match; a gate that passes changes
+# nothing (the pattern still decides). Gates are checked on
+# the exact haystack the pattern would scan.
+_PATTERN_GATES = {
+    "assigned-secret":
+        r"['\"`][A-Za-z0-9_\-+/=.:~]{24,}['\"`]",
+    "assigned-secret-symbols":
+        r"['\"](?=[^'\"]*\d)(?=[^'\"]*[A-Za-z])"
+        r"(?=[^'\"]*[!@#$%^&*])"
+        r"[A-Za-z0-9_\-+/=!@#$%^&*.]{12,}['\"]",
+    "assigned-secret-short":
+        r"['\"][A-Za-z0-9]{12,23}['\"]",
+    "assigned-generic-key":
+        r"['\"][A-Za-z0-9_\-.]{16,}['\"]",
+    "assigned-bare-key":
+        r"['\"][A-Za-z0-9]{24,}['\"]",
+    "assigned-passphrase":
+        r"['\"][A-Za-z0-9]+(?: [A-Za-z0-9!@#$%^&*.]+){2,}['\"]",
+    "assigned-passphrase-plain":
+        r"['\"][A-Za-z]{3,}(?: [A-Za-z]{3,}){3,}['\"]",
+    # (?i) in the pattern makes [a-z0-9] match uppercase too.
+    "assigned-secret-lowerdigit":
+        r"['\"][A-Za-z0-9]{16,23}['\"]",
+    "assigned-secret-unquoted":
+        r"(?m)^\s*(?:-\s+)?(?:export\s+)?['\"]?"
+        r"[A-Za-z0-9_-]{3,}['\"]?\s*[:=]\s*"
+        r"[A-Za-z0-9_\-./+]{20,}",
+    "assigned-secret-subscript":
+        r"[:=]\s*['\"][A-Za-z0-9_\-.]{16,}['\"]",
+    "connection-string-password":
+        r"=\s*[^;\s'\"]{10,}",
+    "x-api-key-header":
+        r"[:=]\s*['\"]?[A-Za-z0-9_\-]{24,}",
+    "auth-header-token":
+        r"[:=]\s*['\"]?[A-Za-z0-9_\-.]{20,}",
+    "cookie-session":
+        r"=[^;\s]{16,}",
+    "bare-session":
+        r"=\s*['\"]?[A-Za-z0-9_\-.]{16,}",
+    "oauth-signature":
+        r"=\s*['\"]?[A-Za-z0-9_\-.%]{16,}",
+    "url-query-secret":
+        r"=[A-Za-z0-9_\-.%]{16,}",
+    "bearer-token":
+        r"[:\s][A-Za-z0-9_\-.]{24,}",
+    "basic-auth":
+        r"\s[A-Za-z0-9+/]{16,}",
+    "authorization-token":
+        r"\s[A-Za-z0-9_\-.]{20,}",
+    "authorization-apikey":
+        r"\s[A-Za-z0-9_\-.]{20,}",
+    "authorization-negotiate":
+        r"\s[A-Za-z0-9+/=_-]{20,}",
+    "authorization-digest":
+        r"=\s*\"?[0-9a-f]{16,}",
+    "env-default-secret":
+        r",\s*['\"][A-Za-z0-9_\-.]{16,}['\"]",
+    "xml-secret-element":
+        r">[^<\s]{16,}<",
+    "nested-credential-value":
+        r"['\"](?:value|key|data|secret|token)['\"]\s*:\s*"
+        r"['\"][A-Za-z0-9_\-.]{16,}['\"]",
+    # (?im) in the pattern: the child name may be any case.
+    "nested-credential-yaml":
+        r"(?im)^[ \t]+(?:value|key|data)[ \t]*:",
+    "telegram-bot-token":
+        r":[A-Za-z0-9_\-]{35}",
+    "discord-token":
+        r"\.[A-Za-z0-9_\-]{6}\.[A-Za-z0-9_\-]{27,}",
+    "url-credential":
+        r"://[^/\s:@'\"]*:[^/\s:@'\"]{4,}@",
+    "url-userinfo-token":
+        r"://[A-Za-z0-9_.\-]{24,}@",
+    "home-path-tilde":
+        r"~[a-z][a-z0-9_\-]{2,}/",
+    "twilio-key":
+        r"SK[0-9a-f]{32}",
+    "modal-token":
+        r"a[ks]-[A-Za-z0-9]{32}",
+    "jwt":
+        r"eyJ[A-Za-z0-9_\-]{8,}\.",
+    "private-key":
+        r"-----BEGIN",
+    "sendgrid-key":
+        r"SG\.[A-Za-z0-9_\-]{16,}\.",
+}
+
+_COMPILED_GATES = None
+
+
+def _compiled_gates():
+    global _COMPILED_GATES
+    if _COMPILED_GATES is None:
+        _COMPILED_GATES = {
+            name: re.compile(gate)
+            for name, gate in _PATTERN_GATES.items()}
+    return _COMPILED_GATES
+
 
 def _secret_plan():
-    """(anchor groups, pattern plan) for has_secret_content.
+    """(anchor info, pattern plan) for has_secret_content.
 
-    Built once (v0.10.4 lane A scan speed): anchors sorted by
-    length with their substring relations, so a present anchor
-    proves its substrings present and an absent anchor proves
-    its superstrings absent, skipping full-text substring
-    scans either way. Pattern plan precomputes anchors and
-    windowed-haystack choice per pattern. Same PREFILTERS,
-    same pattern order, same results.
+    Built once. Anchor info maps each anchor to (is_lower,
+    substrings, superstrings) within its haystack group, so a
+    present anchor proves its substrings present and an
+    absent anchor proves its superstrings absent. Anchors are
+    evaluated lazily per file (v0.10.6 lane B): only anchors
+    a not-yet-decided pattern needs are scanned for, shortest
+    first (short anchors are the common words, so a pattern
+    is usually satisfied by its first check), and gated
+    patterns check their gate before any anchor scan. Same
+    PREFILTERS, same pattern order, same results.
     """
     global _SECRET_PLAN
     if _SECRET_PLAN is None:
         anchors = set(_EXTRA_SECRET_ANCHORS)
         for values in PREFILTERS.values():
             anchors.update(values)
-        groups = []
+        info = {}
         for is_lower in (True, False):
-            group = sorted(
-                (a for a in anchors
-                 if (a == a.lower()) == is_lower), key=len)
-            subs = {a: tuple(o for o in group
-                             if len(o) < len(a) and o in a)
-                    for a in group}
-            groups.append((group, subs, is_lower))
+            group = [a for a in anchors
+                     if (a == a.lower()) == is_lower]
+            for anchor in group:
+                info[anchor] = (
+                    is_lower,
+                    tuple(o for o in group
+                          if len(o) < len(anchor)
+                          and o in anchor),
+                    tuple(o for o in group
+                          if len(o) > len(anchor)
+                          and anchor in o))
+        gates = _compiled_gates()
         plan = []
         for name, pattern in _compiled_patterns().items():
             if name not in _WINDOWED:
@@ -846,9 +962,35 @@ def _secret_plan():
             else:
                 window = 1
             plan.append((name, pattern,
-                         PREFILTERS.get(name, ()), window))
-        _SECRET_PLAN = (groups, plan)
+                         tuple(sorted(
+                             PREFILTERS.get(name, ()),
+                             key=len)),
+                         window, gates.get(name)))
+        _SECRET_PLAN = (info, plan)
     return _SECRET_PLAN
+
+
+# Precompiled once (v0.10.6 lane B): these ran through
+# re.match(pattern_string, ...) per secret-word occurrence,
+# paying a cache lookup and flag handling every time. The
+# regexes themselves are byte-identical to the inline forms.
+_WINDOW_KEY_WORD_RE = re.compile(
+    r"(?:access|encryption|ssh|gpg)[_-]?key\b")
+_WINDOW_OPENER_RES = (
+    re.compile(r"[a-z0-9_\-'\"]{0,80}"
+               r"(?:\s*(?::=|=>|[:=]))?\s*$"),
+    re.compile(r"[^\n]{0,40}[\]'\"]\s*[:=]"),
+    re.compile(r"[a-z0-9_\-'\"]{0,80}"
+               r"(?:\s|/\*.*?\*/|#[^\n]*\n|//[^\n]*\n){0,4}"
+               r"(?::\s*[a-z][a-z0-9_.\[\], ]{0,40})?"
+               r"\s*(?::=|=>|[:=])", re.S),
+)
+_WINDOW_HEADER_RE = re.compile(
+    r"(?:bearer|basic|authorization|cookie|"
+    r"getenv|environ)\b[^\n]{0,40}[:.(\s]")
+_WINDOW_COMMENTED_RE = re.compile(
+    r"[a-z0-9_\-'\"]{0,80}\s*(?::=|=>|[:=])"
+    r"\s*\(?\s*(?:#|//)")
 
 
 def _windowed_haystack(text, lowered, words):
@@ -873,29 +1015,14 @@ def _windowed_haystack(text, lowered, words):
             # an assignment (v0.6.8).
             segment = lowered[pos:pos + 640]
             if word in ("access", "encryption", "ssh", "gpg") \
-                    and not re.match(
-                        r"(?:access|encryption|ssh|gpg)[_-]?key\b",
-                        segment):
+                    and not _WINDOW_KEY_WORD_RE.match(segment):
                 start = pos + len(word)
                 continue
-            opener = re.match(
-                    r"[a-z0-9_\-'\"]{0,80}"
-                    r"(?:\s*(?::=|=>|[:=]))?\s*$",
-                    segment) or re.match(
-                    r"[^\n]{0,40}[\]'\"]\s*[:=]",
-                    segment) or re.match(
-                    r"[a-z0-9_\-'\"]{0,80}"
-                    r"(?:\s|/\*.*?\*/|#[^\n]*\n|//[^\n]*\n){0,4}"
-                    r"(?::\s*[a-z][a-z0-9_.\[\], ]{0,40})?"
-                    r"\s*(?::=|=>|[:=])",
-                    segment, re.S)
-            if opener or re.match(
-                    r"(?:bearer|basic|authorization|cookie|"
-                    r"getenv|environ)\b[^\n]{0,40}[:.(\s]",
-                    segment):
-                commented = re.match(
-                    r"[a-z0-9_\-'\"]{0,80}\s*(?::=|=>|[:=])"
-                    r"\s*\(?\s*(?:#|//)", segment)
+            opener = _WINDOW_OPENER_RES[0].match(segment) \
+                or _WINDOW_OPENER_RES[1].match(segment) \
+                or _WINDOW_OPENER_RES[2].match(segment)
+            if opener or _WINDOW_HEADER_RE.match(segment):
+                commented = _WINDOW_COMMENTED_RE.match(segment)
                 radius = 8192 if commented else \
                     4096 if opener and (
                         opener.end() > 700
@@ -928,44 +1055,63 @@ def has_secret_content(text):
     if not body:
         return False
     lowered = body.lower()
-    groups, plan = _secret_plan()
-    # Anchor presence once per unique anchor (C substring
-    # search), not one regex search per pattern per file;
-    # substring relations skip scans already proved either way.
-    present, absent = set(), set()
-    for group, subs, is_lower in groups:
-        haystack = lowered if is_lower else body
-        for anchor in group:
-            if anchor in present or anchor in absent:
-                continue
-            if any(sub in absent for sub in subs[anchor]):
-                absent.add(anchor)
-                continue
-            if anchor in haystack:
-                present.add(anchor)
-                present.update(subs[anchor])
-            else:
-                absent.add(anchor)
+    info, plan = _secret_plan()
+    # Lazy anchor presence (v0.10.6 lane B): an anchor is
+    # scanned for (C substring search) only when a pattern
+    # that needs it is still undecided, and substring
+    # relations memoise everything that scan proves. Gated
+    # non-windowed patterns check their gate first, so their
+    # anchors (often unique to them) are never scanned when
+    # the gate already proves the pattern cannot match.
+    memo = {}
+
+    def anchor_present(anchor):
+        verdict = memo.get(anchor)
+        if verdict is None:
+            is_lower, subs, supers = info[anchor]
+            verdict = anchor in (lowered if is_lower else body)
+            memo[anchor] = verdict
+            for related in subs if verdict else supers:
+                memo[related] = verdict
+        return verdict
+
+    def present_words(words):
+        # Window words already proved absent by the anchor
+        # memo cannot open a window; skip their find scans.
+        # Words the memo has not decided stay in (the find
+        # scan inside _windowed_haystack decides them).
+        return tuple(
+            word for word in words
+            if memo.get(word) is not False)
+
     windowed_main = windowed_key = None
-    for name, pattern, anchors, window in plan:
-        if not any(anchor in present for anchor in anchors):
-            continue
+    for name, pattern, anchors, window, gate in plan:
         if window == 0:
+            if gate is not None and not gate.search(body):
+                continue
+            if not any(anchor_present(a) for a in anchors):
+                continue
             haystack = body
-        elif window == 1:
-            if windowed_main is None:
-                windowed_main = _windowed_haystack(
-                    body, lowered, _WINDOW_WORDS)
-            haystack = windowed_main
         else:
-            if windowed_key is None:
-                windowed_key = _windowed_haystack(
-                    body, lowered, ("key",))
-            haystack = windowed_key
+            if not any(anchor_present(a) for a in anchors):
+                continue
+            if window == 1:
+                if windowed_main is None:
+                    windowed_main = _windowed_haystack(
+                        body, lowered,
+                        present_words(_WINDOW_WORDS))
+                haystack = windowed_main
+            else:
+                if windowed_key is None:
+                    windowed_key = _windowed_haystack(
+                        body, lowered, ("key",))
+                haystack = windowed_key
+            if gate is not None and not gate.search(haystack):
+                continue
         for match in pattern.finditer(haystack):
             if not placeholder_match(name, match.group(0)):
                 return True
-    if any(anchor in present
+    if any(anchor_present(anchor)
            for anchor in _EXTRA_SECRET_ANCHORS):
         if _EXTRA_SECRET_RE is None:
             _EXTRA_SECRET_RE = re.compile(
@@ -979,6 +1125,46 @@ def has_secret_content(text):
                                      match.group(0)):
                 return True
     return False
+
+
+def ingest_candidate_worker(task):
+    """Read + secret-check one ingest candidate (v0.10.6).
+
+    Top-level so a ProcessPool worker can pickle it by
+    reference; this module imports in ~30ms, unlike the CLI,
+    which matters for Windows spawn. ``task`` is (path,
+    max_chars). Returns (text, is_binary, is_secret, error):
+    text is None when the file exceeds max_chars (skipped
+    whole, never truncated); error is (errno, message) when
+    the read failed, so the caller can re-raise in exact
+    serial order only for files serial ingest would read.
+    Binary (NUL) content is not secret-checked, matching
+    serial ingest order. Fail closed: any unexpected error
+    in the secret check itself reports is_secret=True.
+    """
+    path, max_chars = task
+    try:
+        chunks, total = [], 0
+        with open(path, "r", errors="replace") as fh:
+            while True:
+                chunk = fh.read(65536)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > max_chars:
+                    return (None, False, False, None)
+                chunks.append(chunk)
+        text = "".join(chunks)
+    except OSError as exc:
+        return (None, False, False,
+                (exc.errno, str(exc)))
+    if "\x00" in text:
+        return (text, True, False, None)
+    try:
+        secret = has_secret_content(text)
+    except Exception:
+        secret = True
+    return (text, False, secret, None)
 
 
 def _scan_bytes(rel, raw, compiled, hits, only=None,
@@ -1284,6 +1470,12 @@ def _scan_bytes(rel, raw, compiled, hits, only=None,
                 windowed_cache[words] = _windowed_haystack(
                     text, lowered, words)
             haystack = windowed_cache[words]
+        # Necessary-condition gate (v0.10.6 lane B): same
+        # gate table as has_secret_content, checked on the
+        # exact haystack; a failed gate proves no match.
+        gate = _compiled_gates().get(name)
+        if gate is not None and not gate.search(haystack):
+            continue
         if pattern.search(haystack):
             if _grandfathered(rel, name):
                 distinct = {m.group(0) for m in

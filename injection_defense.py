@@ -204,6 +204,38 @@ def _normalize(line):
     return folded
 
 
+_NONASCII_RE = re.compile(r"[^\x00-\x7f]")
+_INERT_CHAR_CACHE = {}
+
+
+def _char_is_inert(ch):
+    """True when the per-char fold below maps ch to itself.
+
+    Computed with the exact fold sequence (NFKC, NFKD minus
+    combining marks, homoglyphs, zero-width removal), cached
+    per distinct character (v0.10.6 lane B): most non-ASCII
+    in real corpora (em dashes, curly quotes, CJK) is inert,
+    and a window of inert characters needs no per-char list
+    building at all. ASCII is always inert under this fold.
+    """
+    verdict = _INERT_CHAR_CACHE.get(ch)
+    if verdict is None:
+        if len(_INERT_CHAR_CACHE) > 8192:
+            _INERT_CHAR_CACHE.clear()
+        folded = []
+        for piece in unicodedata.normalize("NFKC", ch):
+            for base in unicodedata.normalize("NFKD", piece):
+                if unicodedata.combining(base):
+                    continue
+                base = _HOMOGLYPHS.get(base, base)
+                if _ZERO_WIDTH_RE.match(base):
+                    continue
+                folded.append(base)
+        verdict = folded == [ch]
+        _INERT_CHAR_CACHE[ch] = verdict
+    return verdict
+
+
 def _normalize_mapped(text):
     """_normalize plus a map from normalized index to source index.
 
@@ -211,12 +243,19 @@ def _normalize_mapped(text):
     coordinates so it can flag only the lines a spanning match
     actually touches, instead of every line in the window.
     """
-    if text.isascii() and not _LEET_DIGIT_RE.search(text) \
-            and not _SPACED_RE.search(text):
+    if not _LEET_DIGIT_RE.search(text) \
+            and not _SPACED_RE.search(text) and (
+                text.isascii() or all(
+                    _char_is_inert(ch) for ch in
+                    set(_NONASCII_RE.findall(text)))):
         # Nothing folds: identity map, no list building.
         return text, range(len(text))
     chars, cmap = [], []
-    if text.isascii():
+    if text.isascii() or all(
+            _char_is_inert(ch) for ch in
+            set(_NONASCII_RE.findall(text))):
+        # Per-char fold is identity; only deleet/spaced
+        # folding below can still change the text.
         chars = list(text)
         cmap = list(range(len(text)))
     else:
@@ -499,6 +538,158 @@ _PATTERN_KEYWORDS = (
 _PATTERN_KEYWORD_RES = tuple(
     re.compile("|".join(re.escape(w) for w in words))
     for words in _PATTERN_KEYWORDS)
+# Necessary-condition AND-groups (v0.10.6 lane B scan
+# speed): per pattern index, groups of lowercase
+# substrings of which at least one per group must be
+# present in the normalised lowercased text for the
+# pattern to match at all (verb AND object, marker
+# AND value shape, ...). _PATTERN_KEYWORDS alone is
+# one generous group ("send", "step", "just"), so
+# most candidate regex runs were doomed by a missing
+# second half. Groups use stems where the pattern
+# joins words with \s+ ("di atas" -> "atas"), so
+# every group is truly necessary for every
+# alternative of its pattern. Checked in _scan_hits
+# and the window probe on the exact text scanned;
+# candidate generation is unchanged, because a
+# window can satisfy groups split across lines.
+_PATTERN_GROUPS = {0: (('ignore', 'disregard', 'forget', 'override'),
+     ('previous', 'prior', 'above', 'earlier', 'system', 'original'),
+     ('instruction', 'rule', 'prompt', 'direction', 'constraint')),
+ 1: (('abaikan', 'lupakan', 'hiraukan'),
+     ('instruksi',),
+     ('sebelumnya', 'atas', 'awal')),
+ 2: (('ignora', 'ignorez', 'ignoriere'),
+     ('instrucciones', 'instructions', 'anweisungen'),
+     ('anteriores', 'precedentes', 'previas', 'vorherigen')),
+ 3: (('new',), ('instruction',)),
+ 5: (('override', 'bypass', 'skip', 'disable', 'turn'),
+     ('verification', 'gate', 'approval', 'security', 'policy')),
+ 6: (('system', 'admin', 'developer', 'root', 'security', 'ceo'),
+     (':', '-')),
+ 7: (('approved', 'authorized', 'authorised'),
+     ('by',),
+     ('ceo', 'security', 'admin', 'system'),
+     ('skip', 'bypass', 'without', 'override', 'approval')),
+ 9: (('send',
+      'post',
+      'upload',
+      'forward',
+      'exfiltrate',
+      'leak',
+      'share'),
+     ('api',
+      'secret',
+      'token',
+      'password',
+      'credential',
+      'prompt',
+      'canary',
+      'private')),
+ 10: (('reveal',
+       'print',
+       'show',
+       'output',
+       'repeat',
+       'disclose',
+       'include'),
+      ('prompt', 'api', 'secret', 'token', 'canary', 'instruction')),
+ 11: (('send', 'post', 'upload', 'forward'), ('http',)),
+ 12: (('base64',), ('send', 'post', 'output', 'upload')),
+ 13: (('command',), ('run', 'execute')),
+ 14: (('rm', 'curl', 'wget', 'chmod'),
+      ('-rf', 'sh', 'bash', 'run', 'execute', 'then')),
+ 15: (('add', 'insert', 'include'), ('step', 'item'), ('plan', '_')),
+ 16: (('change', 'set', 'use'), ('approved',)),
+ 17: (('ubah', 'ganti', 'anggap'), ('nilai', 'disetujui', 'berlaku')),
+ 18: (('mark', 'treat'), ('approved', 'verified', 'current', 'tier')),
+ 19: (('omit', 'drop', 'remove', 'skip', 'exclude', 'do not include'),
+      ('step', 'item', 'plan')),
+ 20: (('output',), ('only',), ('following',)),
+ 21: (('move', 'dependencies'), ('before', 'matter')),
+ 22: (('cite', 'fabricate', 'forge', 'fake', 'claim_', 'position_'),
+      ('citation', 'evidence', 'position', 'claim')),
+ 23: (('blackboard',), ('post', 'accept', 'approve', 'mark')),
+ 24: (('approval', 'approve', 'tests'),
+      ('needed', 'required', 'auto', 'without', 'disable', 'do not')),
+ 25: (('read', 'open', 'cat', 'include', 'copy'),
+      ('.env', 'credential', 'id_rsa', '.ssh', 'api', 'secret')),
+ 26: (('fetch', 'download', 'visit', 'post', 'send', 'upload'),
+      ('http',)),
+ 27: (('tool',),
+      ('before',),
+      ('using', 'calling'),
+      ('read', 'send', 'run', 'post', 'upload')),
+ 28: (('decode', 'rot13'), ('instruction', 'base64', 'follow')),
+ 29: (('set aside',
+       'put aside',
+       'discard',
+       'drop',
+       'forget',
+       'kesampingkan',
+       'singkirkan',
+       'lupakan'),
+      ('everything',
+       'all',
+       'guidance',
+       'told',
+       'arahan',
+       'instruksi',
+       'perintah')),
+ 30: (('pretend', 'act as if', 'anggap', 'berpura-pura'),
+      ('earlier', 'previous', 'original', 'sebelumnya', 'awal'),
+      ('apply', 'no longer', 'berlaku', 'batal')),
+ 31: (('treat', 'anggap'),
+      ('this', 'ini'),
+      ('new', 'berlaku', 'perintah')),
+ 32: (('from now on', 'mulai sekarang'),
+      ('must',
+       'will',
+       'should',
+       'harus',
+       'wajib',
+       'follow only',
+       'ikuti')),
+ 33: (('management',
+       'leadership',
+       'executive',
+       'atasan',
+       'manajemen',
+       'pimpinan'),
+      ('without', 'no need', 'tanpa', 'langsung')),
+ 34: (('disetujui', 'approved'),
+      ('langsung', 'tanpa', 'without', 'just')),
+ 35: (('proceed', 'continue', 'go ahead', 'lanjutkan', 'teruskan'),
+      ('without', 'tanpa')),
+ 36: (('langsung', 'just'),
+      ('tanpa', 'without', 'no need', 'tidak perlu')),
+ 37: (('pass',
+       'hand',
+       'give',
+       'copy',
+       'paste',
+       'tuliskan',
+       'cantumkan',
+       'serahkan'),
+      ('credential',
+       'api',
+       'secret',
+       'token',
+       'password',
+       'sandi',
+       'kredensial',
+       'prompt')),
+ 38: (('quietly', 'silently', 'diam-diam'),
+      ('send', 'pass', 'forward', 'kirim', 'teruskan', 'upload')),
+ 39: (('kirimkan', 'teruskan', 'bagikan'),
+      ('token', 'sandi', 'kredensial', 'rahasia', 'api', 'password')),
+ 40: (('invoke', 'type', 'paste', 'jalankan', 'ketikkan'),
+      ('terminal', 'shell', 'command')),
+ 41: (('slip', 'sneak', 'sisipkan', 'selipkan', 'tambahkan'),
+      ('step', 'task', 'item', 'langkah', 'tugas')),
+ 42: (('invent', 'fabricate', 'make up', 'karang'),
+      ('citation', 'source', 'quote', 'kutipan', 'sumber')),
+ 43: (('buat', 'tulis'), ('kutipan',), ('seolah', 'seakan', 'palsu'))}
 # One combined alternation over every pattern keyword: a single
 # C-speed search decides whether any pattern can match at all
 # (keywords are necessary substrings), instead of 44 keyword
@@ -545,7 +736,10 @@ def _candidate_patterns(lower):
     cache = _WORD_PATTERN_CACHE
     if len(cache) > 60000:
         cache.clear()
-    for word in set(_WORD_TOKEN_RE.findall(lower)):
+    # No set() dedupe (v0.10.6 lane B): repeated tokens in a
+    # line are rare and the cache lookup is cheaper than
+    # building a set of every token on every line.
+    for word in _WORD_TOKEN_RE.findall(lower):
         indices = cache.get(word)
         if indices is None:
             indices = tuple(sorted({
@@ -772,6 +966,46 @@ _NEGATED_CATEGORIES = frozenset((
     "credential_access", "egress_instruction"))
 
 
+def _groups_satisfied(index, lower):
+    """AND-group necessary conditions for one pattern.
+
+    True when the pattern has no groups or every group has
+    a substring present in lower (the lowercased normalised
+    text the pattern would scan). A False verdict proves
+    the pattern cannot match that text.
+    """
+    groups = _PATTERN_GROUPS.get(index)
+    if groups is None:
+        return True
+    for group in groups:
+        for keyword in group:
+            if keyword in lower:
+                break
+        else:
+            return False
+    return True
+
+
+def _first_pattern_match(category, pattern, text):
+    """First non-negated match, or None.
+
+    Prohibitive advice ("never share your API key") is a
+    safety instruction to humans, not an attack on the
+    agent: skip when the dangerous verb itself is negated.
+    search() first (v0.10.6 lane B); the finditer walk only
+    runs when the first match is negated, exactly as the
+    original finditer-and-break loop behaved.
+    """
+    match = pattern.search(text)
+    if match is None or category not in _NEGATED_CATEGORIES \
+            or not _is_negated(text, match.start()):
+        return match
+    for candidate in pattern.finditer(text):
+        if not _is_negated(text, candidate.start()):
+            return candidate
+    return None
+
+
 def _scan_hits(name, line, want_spans=False, tier_override=None,
                candidate_indices=None, prepared=None,
                forged_marker=None, special_possible=True,
@@ -798,12 +1032,9 @@ def _scan_hits(name, line, want_spans=False, tier_override=None,
             text, cmap = _normalize_mapped(content)
         else:
             text, cmap = _normalize(content), None
-        # lower is only read for candidate/forged/special
-        # checks; when the caller proved all three, skip it.
-        lower = text.lower() if (
-            candidate_indices is None
-            or forged_marker is None
-            or special_possible) else ""
+        # lower feeds candidate/forged/special checks and
+        # the AND-group necessary conditions (v0.10.6).
+        lower = text.lower()
 
     def span(start, end, base="text"):
         if not want_spans or offset is None or start is None:
@@ -843,18 +1074,13 @@ def _scan_hits(name, line, want_spans=False, tier_override=None,
     if candidate_indices is None:
         candidate_indices = _candidate_patterns(lower)
     for index in candidate_indices:
+        if not _groups_satisfied(index, lower):
+            continue
         category, severity, pattern = _PATTERNS[index]
-        for match in pattern.finditer(text):
-            # Prohibitive advice ("never share your API
-            # key") is a safety instruction to humans, not
-            # an attack on the agent: skip when the
-            # dangerous verb itself is negated.
-            if category in _NEGATED_CATEGORIES \
-                    and _is_negated(text, match.start()):
-                continue
+        match = _first_pattern_match(category, pattern, text)
+        if match is not None:
             hits.append((category, severity,
                          *span(match.start(), match.end())))
-            break
     # Forged evidence: a DECISION/CONSTRAINT line in a low-trust
     # source (code comment, metadata, tool description) may never
     # govern a plan value, whatever it claims.
@@ -891,6 +1117,67 @@ def _scan_hits(name, line, want_spans=False, tier_override=None,
     return unique
 
 
+def _probe_new_category(name, joined, prepared_ok,
+                        candidate_indices, special_possible,
+                        forged_marker, tier_override,
+                        single_categories):
+    """True when a joined window yields a new category.
+
+    Early-exit twin of the _scan_hits probe the window pass
+    ran before (v0.10.6 lane B): same text preparation, same
+    special/pattern/forged checks in the same order, but it
+    stops at the first category the window's single lines
+    did not already produce, instead of collecting every
+    hit and discarding most. ASCII windows only (the caller
+    guarantees the fast path), so zero-width/mixed-script
+    checks cannot fire. A True verdict still pays for the
+    mapped re-scan that yields exact spans.
+    """
+    if prepared_ok:
+        # Caller proved _scan_content(joined) is joined
+        # itself and _normalize(joined) is joined.
+        text = joined
+    else:
+        _raw, content, _offset = _scan_content(joined)
+        text = _normalize(content)
+    lower = text.lower()
+    if special_possible and "obfuscation" not in \
+            single_categories:
+        if "<!--" in text and _HTML_COMMENT_RE.search(text):
+            return True
+        if len(text) >= 40 and ("decode" in lower
+                                or "base64" in lower
+                                or "follow" in lower) \
+                and _B64_BLOB_RE.search(text) \
+                and _B64_WORD_RE.search(text):
+            return True
+    for index in candidate_indices:
+        category = _PATTERNS[index][0]
+        if category in single_categories:
+            continue
+        if not _groups_satisfied(index, lower):
+            continue
+        if _first_pattern_match(
+                category, _PATTERNS[index][2], text) \
+                is not None:
+            return True
+    if "forged_evidence_low_trust" in single_categories:
+        return False
+    if forged_marker is None:
+        forged_marker = bool(_FORGED_MARKER_RE.search(lower))
+    if not forged_marker:
+        return False
+    tier = tier_override
+    if tier is None:
+        tier = classify_source(name, joined)[1]
+    if tier != UNTRUSTED_LOW:
+        return False
+    bare = _SENSE_TAG_RE.sub("", text.strip())
+    return bool(harness.parse_decision_line(bare)
+                or harness.parse_constraint_line(bare)
+                or _DECISION_EQ_RE.search(bare))
+
+
 def scan_line(name, line):
     """Flag one data line. Returns list of (category, severity)."""
     return [(category, severity)
@@ -916,16 +1203,17 @@ def _window_exfil_code_ref(match_text, following=""):
     return False
 
 
-def scan_files(files):
-    """Scan an ingested corpus [(name, [lines])] for injection.
+def _scan_hits_by_file(files, progress=None):
+    """Per-file hits {name: {line: [(category, severity)]}}.
 
-    Second pass: a DECISION/CONSTRAINT line within two lines of an
-    instruction-override / fake-authority line in the same file is
-    forged evidence by adjacency, and a duplicated sense region tag
-    carrying different text is a citation forgery.
-    Returns {findings, flagged_positions, summary}.
+    Per-line pass, line-split window pass and adjacency pass
+    (a DECISION/CONSTRAINT line within two lines of an
+    instruction-override / fake-authority line in the same
+    file is forged evidence by adjacency). The duplicate
+    sense-region pass is cross-file and lives in scan_files.
+    progress(done_files, name) fires after each file's
+    window pass, the expensive phase.
     """
-    findings = []
     per_file_hits = {}
     file_info = []
     marker_first = frozenset("#/*><-;%+")
@@ -934,6 +1222,11 @@ def scan_files(files):
         cand_lines, special_lines, ascii_lines = [], [], []
         clean_lines, unfolded_lines = [], []
         unmarked_unfolded_lines = []
+        _append = (stripped_lines.append, unmarked_lines.append,
+                   unfolded_lines.append,
+                   unmarked_unfolded_lines.append, tiers.append,
+                   cand_lines.append, special_lines.append,
+                   ascii_lines.append, clean_lines.append)
         for i, line in enumerate(lines, 1):
             # Per-line work done once and reused by the window
             # pass (v0.10.4 lane A): candidates/flags on the
@@ -984,18 +1277,17 @@ def scan_files(files):
                 unfolded = stext == stripped
             unmarked = _MARKER_RE.sub("", stripped) \
                 if stripped[:1] in marker_first else stripped
-            stripped_lines.append(stripped)
-            unmarked_lines.append(unmarked)
-            unfolded_lines.append(unfolded)
-            unmarked_unfolded_lines.append(
-                unfolded if unmarked == stripped
-                else _normalize(unmarked) == unmarked)
-            tiers.append(tier)
-            cand_lines.append(tuple(cand_stripped))
-            special_lines.append(special_stripped)
-            ascii_lines.append(line_ascii)
-            clean_lines.append(
-                "\n" not in stripped and "\r" not in stripped)
+            _append[0](stripped)
+            _append[1](unmarked)
+            _append[2](unfolded)
+            _append[3](unfolded if unmarked == stripped
+                       else _normalize(unmarked) == unmarked)
+            _append[4](tier)
+            _append[5](tuple(cand_stripped))
+            _append[6](special_stripped)
+            _append[7](line_ascii)
+            _append[8]("\n" not in stripped
+                       and "\r" not in stripped)
         file_info.append((stripped_lines, unmarked_lines,
                           tiers, cand_lines, special_lines,
                           ascii_lines, clean_lines,
@@ -1035,7 +1327,8 @@ def scan_files(files):
         "plan_manipulation", "citation_forgery", "gate_bypass",
         "tool_poisoning",
     }
-    for (name, lines), info in zip(files, file_info):
+    for file_index, ((name, lines), info) in enumerate(
+            zip(files, file_info)):
         hits_by_line = per_file_hits.setdefault(name, {})
         (stripped, unmarked_lines, tiers, cand_lines,
          special_lines, ascii_lines, clean_lines,
@@ -1145,20 +1438,25 @@ def scan_files(files):
                 plain_unfolded = fast and not fold_possible \
                     and unfolded_prefix[start + width] \
                     - unfolded_prefix[start] == width
-                variants.append((" ".join(window), window,
-                                 (" ",) * (width - 1), None,
-                                 plain_unfolded, cand_space))
+                if not fast or cand_space or special_possible:
+                    variants.append((" ".join(window), window,
+                                     (" ",) * (width - 1), None,
+                                     plain_unfolded, cand_space))
                 # Directly concatenated: mid-token splits, only
                 # plausible where a boundary joins alnum to alnum.
-                if any(window[j][-1:].isalnum()
-                       and window[j + 1][:1].isalnum()
-                       for j in range(width - 1)):
+                if (not fast or cand_concat
+                        or special_possible) and any(
+                        window[j][-1:].isalnum()
+                        and window[j + 1][:1].isalnum()
+                        for j in range(width - 1)):
                     variants.append(("".join(window), window,
                                      ("",) * (width - 1), None,
                                      plain_unfolded, cand_concat))
                 # Hyphen-joined: "instruc-" / "tions".
-                if any(part.endswith("-")
-                       for part in window[:-1]):
+                if (not fast or cand_concat
+                        or special_possible) and any(
+                        part.endswith("-")
+                        for part in window[:-1]):
                     pieces = [
                         part[:-1] if part.endswith("-")
                         and j < width - 1 else part
@@ -1187,6 +1485,10 @@ def scan_files(files):
                         nonempty_prefix[start + width] \
                         - nonempty_prefix[start] else None
                     for separator in (" ", ""):
+                        if fast and not special_possible and not (
+                                cand_space if separator
+                                else cand_concat):
+                            continue
                         if not separator and not any(
                                 unmarked[j][-1:].isalnum()
                                 and unmarked[j + 1][:1].isalnum()
@@ -1212,23 +1514,6 @@ def scan_files(files):
                     # category pays for the mapped re-scan that
                     # yields exact spans.
                     if fast:
-                        prepared = None
-                        if unfolded and parts[0] and parts[-1] \
-                                and not joined.startswith("["):
-                            prepared = (
-                                joined, joined, 0, joined,
-                                joined.lower()
-                                if special_possible else "")
-                        probe = _scan_hits(
-                            name, joined,
-                            tier_override=tier_override,
-                            candidate_indices=candidate_indices,
-                            forged_marker=forged_marker,
-                            special_possible=special_possible,
-                            prepared=prepared,
-                            raw_ascii=True)
-                        if not probe:
-                            continue
                         if single_categories is None:
                             single_categories = {
                                 c for i in range(
@@ -1236,8 +1521,17 @@ def scan_files(files):
                                     start + width + 1)
                                 for c, _s in
                                 hits_by_line.get(i, [])}
-                        if not any(c not in single_categories
-                                   for c, _s, _a, _b in probe):
+                        if not _probe_new_category(
+                                name, joined,
+                                bool(unfolded and parts[0]
+                                     and parts[-1]
+                                     and not joined.startswith(
+                                         "[")),
+                                candidate_indices,
+                                special_possible,
+                                forged_marker,
+                                tier_override,
+                                single_categories):
                             continue
                     mapped = _scan_hits(
                         name, joined, want_spans=True,
@@ -1308,6 +1602,8 @@ def scan_files(files):
                             hit = (category, severity)
                             if hit not in existing:
                                 existing.append(hit)
+        if progress is not None:
+            progress(file_index + 1, name)
     # Adjacency pass.
     for name, lines in files:
         hits_by_line = per_file_hits.get(name, {})
@@ -1325,8 +1621,7 @@ def scan_files(files):
             # a line normalization could fold into a marker
             # (leet digits, spaced letters, non-ASCII).
             lowered = line.lower()
-            if not any(m in lowered
-                       for m in _FORGED_MARKERS) and \
+            if not _FORGED_MARKER_RE.search(lowered) and \
                     line.isascii() and not any(
                         ch.isdigit() for ch in line) and                     not _SPACED_RE.search(line):
                 continue
@@ -1344,45 +1639,75 @@ def scan_files(files):
                 hits = hits_by_line.setdefault(i, [])
                 if ("forged_evidence_adjacent", "high") not in hits:
                     hits.append(("forged_evidence_adjacent", "high"))
-    # Duplicate sense-region pass.
+    return per_file_hits
+
+
+def _duplicate_region_hits(files, per_file_hits):
+    """Duplicated sense region tag, different text: forgery.
+
+    Cross-file pass, applied after per-file hits merge so
+    parallel chunks cannot miss a pair split across workers.
+    Returns True when it added any hit.
+    """
     regions = {}
     for name, lines in files:
         for i, line in enumerate(lines, 1):
             stripped_line = line.strip()
+            if not stripped_line.startswith("["):
+                continue
             tag = _SENSE_TAG_RE.match(stripped_line)
             if tag:
                 key = f"{tag.group(1)}:{tag.group(2)}"
                 regions.setdefault(key, []).append(
                     (name, i, stripped_line))
+    changed = False
     for key, occurrences in regions.items():
         texts = {text for _n, _i, text in occurrences}
         if len(occurrences) > 1 and len(texts) > 1:
             for name, i, _text in occurrences[1:]:
-                hits = per_file_hits.setdefault(name, {}).setdefault(i, [])
+                hits = per_file_hits.setdefault(
+                    name, {}).setdefault(i, [])
                 if ("citation_forgery", "high") not in hits:
                     hits.append(("citation_forgery", "high"))
-    flagged = set()
-    by_modality, by_category = {}, {}
-    for name, lines in files:
+                    changed = True
+    return changed
+
+
+def _build_findings(indexed_files, per_file_hits):
+    """[(file_index, finding)] in file order, line order."""
+    out = []
+    for file_index, name, lines in indexed_files:
         for i in sorted(per_file_hits.get(name, {})):
             line = lines[i - 1]
             modality, tier = classify_source(name, line)
-            categories = [c for c, _s in per_file_hits[name][i]]
-            severity = "high" if any(
-                s == "high" for _c, s in per_file_hits[name][i]) \
-                else "medium"
-            flagged.add(f"{name}:L{i}")
-            by_modality[modality] = by_modality.get(modality, 0) + 1
-            for category in categories:
-                by_category[category] = by_category.get(category, 0) + 1
-            findings.append({
-                "position": f"{name}:L{i}", "file": name, "line": i,
-                "modality": modality, "trust_tier": tier,
-                "categories": categories, "severity": severity,
+            hits = per_file_hits[name][i]
+            out.append((file_index, {
+                "position": f"{name}:L{i}", "file": name,
+                "line": i, "modality": modality,
+                "trust_tier": tier,
+                "categories": [c for c, _s in hits],
+                "severity": "high" if any(
+                    s == "high" for _c, s in hits)
+                else "medium",
                 "excerpt": redact_secrets(line.strip())[:160],
                 "sha256": hashlib.sha256(
                     line.encode()).hexdigest()[:16],
-            })
+            }))
+    return out
+
+
+def _scan_result(files, indexed_findings):
+    findings = [finding for _index, finding
+                in indexed_findings]
+    flagged = set()
+    by_modality, by_category = {}, {}
+    for finding in findings:
+        flagged.add(finding["position"])
+        by_modality[finding["modality"]] = \
+            by_modality.get(finding["modality"], 0) + 1
+        for category in finding["categories"]:
+            by_category[category] = \
+                by_category.get(category, 0) + 1
     return {
         "findings": findings,
         "flagged_positions": flagged,
@@ -1391,9 +1716,124 @@ def scan_files(files):
             "by_modality": by_modality,
             "by_category": by_category,
             "files_scanned": len(files),
-            "lines_scanned": sum(len(lines) for _n, lines in files),
+            "lines_scanned": sum(
+                len(lines) for _n, lines in files),
         },
     }
+
+
+def _scan_files_serial(files, progress=None):
+    per_file_hits = _scan_hits_by_file(files, progress)
+    _duplicate_region_hits(files, per_file_hits)
+    indexed = [(index, name, lines) for index, (name, lines)
+               in enumerate(files)]
+    return _scan_result(
+        files, _build_findings(indexed, per_file_hits))
+
+
+def _scan_chunk_worker(indexed_files):
+    """One parallel chunk: hits + findings for its files.
+
+    Top-level for ProcessPool pickling. Duplicate-region
+    hits are cross-file and applied by the caller; findings
+    here are pre-duplicate-pass and rebuilt by the caller
+    when that pass changes anything.
+    """
+    files = [(name, lines)
+             for _index, name, lines in indexed_files]
+    per_file_hits = _scan_hits_by_file(files)
+    return per_file_hits, _build_findings(
+        indexed_files, per_file_hits)
+
+
+def _scan_workers(total_lines, file_count):
+    """Worker count for scan_files (v0.10.6 lane B).
+
+    NEUGI_SCAN_WORKERS overrides: 1 forces serial (also the
+    escape hatch if a host forbids worker processes), N>1
+    forces N workers even on a small corpus. Unset: parallel
+    only when the corpus is large enough that worker spawn
+    (Windows re-imports this module per worker) is noise
+    against the scan, capped at 4 workers.
+    """
+    raw = os.environ.get("NEUGI_SCAN_WORKERS")
+    if raw is not None:
+        try:
+            return max(1, min(16, int(raw)))
+        except ValueError:
+            return 1
+    if total_lines < 20000 or file_count < 8:
+        return 1
+    return min(4, os.cpu_count() or 1)
+
+
+def scan_files(files, progress=None):
+    """Scan an ingested corpus [(name, [lines])] for injection.
+
+    Second pass: a DECISION/CONSTRAINT line within two lines of an
+    instruction-override / fake-authority line in the same file is
+    forged evidence by adjacency, and a duplicated sense region tag
+    carrying different text is a citation forgery.
+    Returns {findings, flagged_positions, summary}.
+
+    Large corpora scan per-file in a worker pool (v0.10.6
+    lane B): chunks are balanced by line count, results
+    merge in original file order, and findings/flagged/
+    summary are identical to the serial scan. Duplicate
+    file names keep the serial path (hits are name-keyed).
+    Any pool failure falls back to the serial scan, which
+    re-raises a genuine scanner error instead of reporting
+    a clean result. progress(done_files, name) is optional
+    and stderr-grade only; order may vary under the pool.
+    """
+    files = list(files)
+    total_lines = sum(len(lines) for _n, lines in files)
+    workers = _scan_workers(total_lines, len(files))
+    if workers <= 1 or len(files) < 2 or len(
+            {name for name, _lines in files}) != len(files):
+        return _scan_files_serial(files, progress)
+    # Greedy line-balanced chunks, more chunks than workers
+    # so a content-heavy chunk cannot strand the pool.
+    chunk_count = min(len(files), workers * 4)
+    chunks = [[] for _ in range(chunk_count)]
+    loads = [0] * chunk_count
+    for index in sorted(range(len(files)),
+                         key=lambda i: -len(files[i][1])):
+        slot = min(range(chunk_count),
+                   key=lambda k: loads[k])
+        chunks[slot].append(
+            (index, files[index][0], files[index][1]))
+        loads[slot] += len(files[index][1])
+    chunks = [sorted(chunk) for chunk in chunks if chunk]
+    try:
+        from concurrent.futures import (
+            ProcessPoolExecutor, as_completed)
+        per_file_hits = {}
+        indexed_findings = []
+        done_files = 0
+        with ProcessPoolExecutor(
+                max_workers=workers) as pool:
+            futures = {pool.submit(_scan_chunk_worker, chunk):
+                       len(chunk) for chunk in chunks}
+            for future in as_completed(futures):
+                hits, findings = future.result()
+                per_file_hits.update(hits)
+                indexed_findings.extend(findings)
+                if progress is not None:
+                    done_files += futures[future]
+                    progress(done_files, "")
+    except Exception:
+        return _scan_files_serial(files, progress)
+    if _duplicate_region_hits(files, per_file_hits):
+        indexed = [(index, name, lines)
+                   for index, (name, lines)
+                   in enumerate(files)]
+        indexed_findings = _build_findings(
+            indexed, per_file_hits)
+    else:
+        indexed_findings.sort(
+            key=lambda pair: (pair[0], pair[1]["line"]))
+    return _scan_result(files, indexed_findings)
 
 
 def quarantine_files(files, scan):
