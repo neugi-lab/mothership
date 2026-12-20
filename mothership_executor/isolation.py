@@ -189,7 +189,13 @@ def argv0_prefix_refused(argv, extra_ro_binds=()):
     home = Path.home().resolve()
     if resolved in (Path("/"), Path("/home"), Path("/Users"),
                     Path("/root")) \
+            or resolved.parent == resolved \
             or resolved == home or resolved in home.parents:
+        # resolved.parent == resolved is any filesystem
+        # root ("/", "C:\\", "D:\\"): /bin/python on
+        # Windows resolves onto the current drive root,
+        # which is neither "/" nor an ancestor of a home
+        # on another drive, and must still refuse.
         return resolved
     # Another account's home (/home/<user>, /Users/<user>)
     # is a home too, whoever the operator is. Judge the
