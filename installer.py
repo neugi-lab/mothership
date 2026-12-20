@@ -578,7 +578,7 @@ def ensure_posix_path(bin_dir, home=None):
                 suffix=".tmp")
             tmp = pathlib.Path(tmp_name)
             try:
-                with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
                     fh.write(new_text)
                 if existed:
                     shutil.copymode(path, tmp)
@@ -624,7 +624,7 @@ def remove_posix_path(files, created=()):
                 suffix=".tmp")
             tmp = pathlib.Path(tmp_name)
             try:
-                with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
                     fh.write(new_text)
                 shutil.copymode(path, tmp)
                 os.replace(tmp, path)
@@ -686,7 +686,7 @@ def write_json(path, data):
         suffix=".tmp")
     tmp = pathlib.Path(tmp_name)
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
             handle.write(json.dumps(data, indent=1) + "\n")
         os.replace(tmp, path)
     except BaseException:

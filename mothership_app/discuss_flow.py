@@ -33,6 +33,7 @@ labelled ``template`` -- never presented as the model's words.
 Progress percent is stage-based (queued/running/model/done),
 not a time estimate.
 """
+import copy
 import json
 import pathlib
 import re
@@ -108,6 +109,20 @@ class DiscussFlow:
         self.session = CoreSession(mode="hybrid")
         self._lock = threading.Lock()
         self._store = self._load()
+        # Idempotency for client retries (auditor P1 #5,
+        # 21 Dec 2026): the first discuss call is a full
+        # model turn and used to die on the UI's 5 s fetch
+        # timeout while the server kept working; a blind
+        # retry then ran the model again and minted a
+        # second option set. A retry carrying the same
+        # request_id now joins the in-flight call (or
+        # replays its result) instead: exactly one model
+        # run, one option set. Failures are not cached, so
+        # a later retry after a real error re-runs honestly
+        # (the UI only auto-retries on timeout, never on
+        # HTTP errors such as 429).
+        self._discuss_requests = {}
+        self._discuss_requests_lock = threading.Lock()
 
     # -- persistence -------------------------------------------------
     def _load(self):
@@ -127,12 +142,68 @@ class DiscussFlow:
 
     def _save(self):
         tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(self._store), encoding="utf-8")
+        tmp.write_text(json.dumps(self._store), encoding="utf-8",
+                       newline="\n")
         tmp.replace(self.path)
 
     # -- discuss ------------------------------------------------------
-    def discuss(self, message):
+    def discuss(self, message, request_id=None):
         message = " ".join(str(message or "").split())
+        if not isinstance(request_id, str) \
+                or not request_id.strip() \
+                or len(request_id) > 128:
+            request_id = None
+        if request_id is None:
+            return self._discuss_once(message)
+        with self._discuss_requests_lock:
+            entry = self._discuss_requests.get(request_id)
+            if entry is None:
+                entry = {"message": message,
+                         "event": threading.Event(),
+                         "result": None, "error": None}
+                self._discuss_requests[request_id] = entry
+                # Bound the replay cache; in-flight entries
+                # are never evicted.
+                done = [k for k, v in
+                        self._discuss_requests.items()
+                        if v["event"].is_set()]
+                for key in done[:-32]:
+                    del self._discuss_requests[key]
+                owner = True
+            else:
+                owner = False
+        if entry["message"] != message:
+            raise ValueError(
+                "request_id already used for a different "
+                "discuss topic; send a fresh request")
+        if not owner:
+            # Join the in-flight (or finished) call: wait
+            # for its outcome instead of running the model
+            # a second time. The bound exceeds the provider
+            # timeout plus the one empty-reply retry.
+            if not entry["event"].wait(timeout=300):
+                raise ValueError(
+                    "the first discuss call is still running "
+                    "after 300 seconds; check the Discuss "
+                    "card before sending again")
+            if entry["error"] is not None:
+                raise entry["error"]
+            return copy.deepcopy(entry["result"])
+        try:
+            result = self._discuss_once(message)
+        except BaseException as exc:
+            entry["error"] = exc
+            entry["event"].set()
+            with self._discuss_requests_lock:
+                # Failures are not replayed: drop the entry
+                # so a deliberate later retry re-runs.
+                self._discuss_requests.pop(request_id, None)
+            raise
+        entry["result"] = result
+        entry["event"].set()
+        return copy.deepcopy(result)
+
+    def _discuss_once(self, message):
         if not message:
             raise ValueError("type a discussion topic first")
         if len(message) > MAX_TOPIC_CHARS:

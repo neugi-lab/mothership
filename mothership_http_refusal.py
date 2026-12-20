@@ -33,6 +33,14 @@ calls ``drain_refused_body`` after every reply, which is a
 no-op when the body was consumed, absent, or never invited.
 That makes the whole refusal class drain-safe by
 construction instead of per-route memory.
+
+3. Accepted bodies are read through ``read_body``: one total
+   deadline for the whole declared body, ``read1`` so the
+   deadline is re-checked between drips. A bare
+   ``rfile.read(size)`` under a per-recv socket timeout lets
+   a slow-drip sender pin the handler thread for
+   size x timeout; the total deadline is the bound that
+   actually applies.
 """
 import socket
 import time
@@ -132,3 +140,69 @@ def drain_refused_body(handler,
         if not chunk:
             return
         remaining -= len(chunk)
+
+
+# Total deadline for one accepted request body. Generous for
+# a 9 MiB loopback voice upload or a proxied webhook, finite
+# against a slow drip either way.
+BODY_READ_DEADLINE_SECONDS = 30.0
+
+
+class BodyReadTimeout(TimeoutError):
+    """The declared body did not arrive within the deadline."""
+
+
+def read_body(handler, length,
+              deadline_seconds=BODY_READ_DEADLINE_SECONDS):
+    """Read exactly the declared body under one total deadline.
+
+    Returns the bytes read (short only on clean EOF, matching
+    the old ``rfile.read(size)`` contract callers parse
+    against). Raises BodyReadTimeout when the total deadline
+    passes mid-body; other OSErrors propagate. The socket
+    timeout is restored afterwards so keep-alive handling is
+    unchanged. Marks ``_body_consumed`` in every outcome: the
+    body was invited and (partly) read, so the refusal drain
+    must not run on top of it.
+    """
+    if length <= 0:
+        handler._body_consumed = True
+        return b""
+    deadline = time.monotonic() + deadline_seconds
+    connection = getattr(handler, "connection", None)
+    previous = None
+    if connection is not None:
+        try:
+            previous = connection.gettimeout()
+        except OSError:
+            previous = None
+    chunks, remaining = [], length
+    try:
+        while remaining > 0:
+            wait = deadline - time.monotonic()
+            if wait <= 0:
+                raise BodyReadTimeout(
+                    f"request body exceeded "
+                    f"{deadline_seconds:g}s total deadline")
+            if connection is not None:
+                connection.settimeout(wait)
+            try:
+                chunk = handler.rfile.read1(
+                    min(65536, remaining))
+            except (TimeoutError, socket.timeout) as exc:
+                raise BodyReadTimeout(
+                    f"request body exceeded "
+                    f"{deadline_seconds:g}s total deadline"
+                ) from exc
+            if not chunk:
+                break
+            chunks.append(chunk)
+            remaining -= len(chunk)
+    finally:
+        handler._body_consumed = True
+        if connection is not None:
+            try:
+                connection.settimeout(previous)
+            except OSError:
+                pass
+    return b"".join(chunks)

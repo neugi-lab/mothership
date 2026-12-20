@@ -138,7 +138,7 @@ class ProactiveEngine:
                 raise PatternError(
                     f"proactive tick lock cannot be opened "
                     f"safely: {exc}") from exc
-            with os.fdopen(fd, "r+", encoding="utf-8") as lock:
+            with os.fdopen(fd, "r+", encoding="utf-8", newline="\n") as lock:
                 flock_exclusive(lock)
                 yield
         finally:

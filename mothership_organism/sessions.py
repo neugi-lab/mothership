@@ -49,7 +49,7 @@ class SessionStore:
                 "forked_at_event": forked_at,
                 "created_at": time.time()}
         (directory / "session.json").write_text(
-            json.dumps(meta, indent=1), encoding="utf-8")
+            json.dumps(meta, indent=1), encoding="utf-8", newline="\n")
         log = HashChainLog(directory / "events.jsonl")
         # Meta is bound into the hash-chained first event so a
         # later edit of session.json (workspace/task/parent) is

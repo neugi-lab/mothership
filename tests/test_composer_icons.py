@@ -34,7 +34,7 @@ class ComposerIcons(unittest.TestCase):
         self.assertIn("border:0;background-color:transparent",
                       self.css)
         chat = self.html.split('id="view-chat"')[1] \
-            .split('id="view-files"')[0]
+            .split('id="view-ide"')[0]
         self.assertNotIn('id="memory-form"', chat)
         self.assertNotIn('id="persona-edit"', chat)
         settings = self.html.split('id="view-settings"')[1]

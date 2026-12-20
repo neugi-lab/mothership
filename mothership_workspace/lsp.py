@@ -53,7 +53,7 @@ import urllib.parse
 
 from .confined_fs import (MAX_FILE_BYTES, ConfinedWorkspace,
                           WorkspaceError, alias_component,
-                          is_secret_name)
+                          is_secret_name, is_skip_dir_name)
 
 SERVER_NAME = "neugi-mothership-lsp"
 MAX_INDEX_FILES = 500
@@ -242,7 +242,7 @@ class PythonLanguageServer:
             for dirpath, dirnames, filenames in os.walk(root):
                 dirnames[:] = sorted(
                     d for d in dirnames
-                    if d not in _SKIP_DIRS
+                    if not is_skip_dir_name(d)
                     and not alias_component(d)
                     and not os.path.islink(
                         os.path.join(dirpath, d)))
@@ -1368,17 +1368,44 @@ def document_symbols(text):
 
 # -- stdio transport (real LSP framing) -------------------------
 
+# Header block bounds: one line, the count, and the total.
+# A peer that never sends the blank line (or sends a 5 MB
+# single header) must be cut off, not buffered whole.
+MAX_HEADER_LINE_BYTES = 8192
+MAX_HEADER_COUNT = 32
+MAX_HEADER_TOTAL_BYTES = 65536
+
+
 def read_message(stream):
+    """One LSP/DAP framed message, or None (EOF/refused).
+
+    Fail-closed on framing abuse: oversize header line,
+    too many/total header bytes, a header line without a
+    colon, or a duplicate Content-Length (two lengths frame
+    two different bodies; last-one-wins is a desync shape)
+    all refuse the message and end the stream.
+    """
     headers = {}
+    total = 0
     while True:
-        line = stream.readline()
+        line = stream.readline(MAX_HEADER_LINE_BYTES + 1)
         if not line:
+            return None
+        total += len(line)
+        if len(line) > MAX_HEADER_LINE_BYTES \
+                or total > MAX_HEADER_TOTAL_BYTES \
+                or len(headers) >= MAX_HEADER_COUNT:
             return None
         line = line.strip()
         if not line:
             break
-        name, _, value = line.partition(b":")
-        headers[name.strip().lower()] = value.strip()
+        name, sep, value = line.partition(b":")
+        if not sep or not name.strip():
+            return None
+        key = name.strip().lower()
+        if key == b"content-length" and key in headers:
+            return None
+        headers[key] = value.strip()
     raw_length = headers.get(b"content-length", b"")
     if not raw_length.isdigit():
         return None

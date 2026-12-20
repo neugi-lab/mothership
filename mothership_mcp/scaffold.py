@@ -236,12 +236,35 @@ def handle(message):
 
 
 def main():
-    for line in sys.stdin:
-        line = line.strip()
+    # Bytes end to end, UTF-8 explicit: sys.stdin/stdout text
+    # uses the locale encoding (cp1252 on Windows) and would
+    # corrupt non-ASCII JSON-RPC. Capped readline: a
+    # newline-free flood must not be read whole.
+    stdin = sys.stdin.buffer
+    stdout = sys.stdout.buffer
+    while True:
+        raw = stdin.readline(1048576 + 2)
+        if not raw:
+            break
+        if len(raw) > 1048576 and not raw.endswith(b"\\n"):
+            while True:
+                chunk = stdin.readline(65536)
+                if not chunk or chunk.endswith(b"\\n"):
+                    break
+            response = {{"jsonrpc": "2.0", "id": None,
+                         "error": {{"code": -32600,
+                                    "message": "message exceeds "
+                                    "1048576 byte cap"}}}}
+            stdout.write((json.dumps(
+                response, ensure_ascii=False) + "\\n"
+            ).encode("utf-8"))
+            stdout.flush()
+            continue
+        line = raw.strip()
         if not line:
             continue
         try:
-            message = json.loads(line)
+            message = json.loads(line.decode("utf-8"))
         except ValueError:
             response = {{"jsonrpc": "2.0", "id": None,
                          "error": {{"code": -32700,
@@ -249,8 +272,10 @@ def main():
         else:
             response = handle(message)
         if response is not None:
-            sys.stdout.write(json.dumps(response) + "\\n")
-            sys.stdout.flush()
+            stdout.write((json.dumps(
+                response, ensure_ascii=False) + "\\n"
+            ).encode("utf-8"))
+            stdout.flush()
     return 0
 
 
@@ -343,12 +368,12 @@ def generate(spec, out_dir, generated_by="neugi-mothership"):
         server_json=json.dumps({"name": spec["name"],
                                 "version": "0.1.0"}),
         tools_json=json.dumps(tools, indent=1))
-    (out / "server.py").write_text(server_py, encoding="utf-8")
+    (out / "server.py").write_text(server_py, encoding="utf-8", newline="\n")
     first = tools[0]
     (out / "test_server.py").write_text(_TEST_TEMPLATE.format(
         name=spec["name"], first_tool=first["name"],
         sample_args=json.dumps(
-            _SAMPLE_ARGS[first["handler"]])), encoding="utf-8")
+            _SAMPLE_ARGS[first["handler"]])), encoding="utf-8", newline="\n")
     (out / "README.md").write_text(
         f"# MCP server scaffold: {spec['name']}\n\n"
         f"{spec.get('description') or ''}\n\n"
@@ -360,7 +385,7 @@ def generate(spec, out_dir, generated_by="neugi-mothership"):
         "Test: `python3 -m unittest test_server -v`.\n\n"
         "Status lives in `manifest.json`: quarantined until a "
         "human promotes it after tests pass and hashes verify.\n",
-            encoding="utf-8")
+            encoding="utf-8", newline="\n")
     manifest = {
         "name": spec["name"], "origin": spec.get("origin") or "spec",
         "status": "quarantined", "generated_by": generated_by,
@@ -371,7 +396,7 @@ def generate(spec, out_dir, generated_by="neugi-mothership"):
     }
     manifest["manifest_sha256"] = manifest_digest(manifest)
     (out / "manifest.json").write_text(
-        json.dumps(manifest, indent=1) + "\n", encoding="utf-8")
+        json.dumps(manifest, indent=1) + "\n", encoding="utf-8", newline="\n")
     return manifest
 
 
@@ -469,6 +494,7 @@ def promote(out_dir, promoted_by, provenance=None, timeout=60,
         env = {k: os.environ[k] for k in ("PATH", "HOME", "LANG")
                if k in os.environ}
         env["PYTHONDONTWRITEBYTECODE"] = "1"
+        env["PYTHONUTF8"] = "1"  # explicit: never locale/cp1252
         proc = subprocess.run(
             [sys.executable, "-I", "-m", "unittest", "discover",
              "-s", tmp, "-t", tmp, "-p", "test_server.py"],
@@ -491,7 +517,7 @@ def promote(out_dir, promoted_by, provenance=None, timeout=60,
           "manifest_sha256")})
     manifest["manifest_sha256"] = manifest_digest(manifest)
     (out / "manifest.json").write_text(
-        json.dumps(manifest, indent=1) + "\n", encoding="utf-8")
+        json.dumps(manifest, indent=1) + "\n", encoding="utf-8", newline="\n")
     return manifest
 
 

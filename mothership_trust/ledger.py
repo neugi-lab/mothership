@@ -143,7 +143,7 @@ class OutcomeLedger:
                     from exc
             yield
             return
-        with os.fdopen(fd, "r+", encoding="utf-8") as lock:
+        with os.fdopen(fd, "r+", encoding="utf-8", newline="\n") as lock:
             flock_exclusive(lock)
             yield
 
@@ -160,7 +160,7 @@ class OutcomeLedger:
             f"{threading.get_ident()}")
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC
                      | O_NOFOLLOW, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
             handle.write(json.dumps(doc, sort_keys=True))
             handle.flush()
             os.fsync(handle.fileno())

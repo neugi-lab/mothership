@@ -51,17 +51,31 @@ def safe_relpath(path):
     """Normalize a workspace-relative path or refuse it."""
     if not isinstance(path, str) or not path.strip():
         raise CodingError("path must be a non-empty string")
-    p = path.strip().replace("\\", "/")
+    if path != path.strip():
+        raise CodingError(
+            "path alias spelling refused (leading/trailing "
+            "whitespace)")
+    p = path.replace("\\", "/")
     if p.startswith("/") or re.match(r"^[A-Za-z]:", p):
         raise CodingError(f"absolute path refused: {path!r}")
     parts = [seg for seg in p.split("/") if seg not in ("", ".")]
     if not parts or any(seg == ".." for seg in parts):
         raise CodingError(f"path traversal refused: {path!r}")
-    if any(seg.lower() == ".git" for seg in parts):
-        # Any component, any case (P2-1): sub/.git/config can set
-        # core.hooksPath in a nested repo/submodule and turn the
-        # next git operation into code execution.
-        raise CodingError("a .git component is never writable here")
+    # One path-alias owner (confined_fs): any component, any
+    # case/alias form. sub/.GIT/config can set
+    # core.hooksPath in a nested repo/submodule and turn the
+    # next git operation into code execution; .git./config,
+    # key.pem., file:ads and CON name a different file (or a
+    # device) to Win32 than they spell here.
+    from mothership_workspace.confined_fs import (
+        alias_component, is_skip_dir_name)
+    if any(is_skip_dir_name(seg) for seg in parts):
+        raise CodingError(
+            "a .git/cache component is never writable here")
+    if any(alias_component(seg) for seg in parts):
+        raise CodingError(
+            "path alias spelling refused (trailing dot/space, "
+            "ADS colon, or reserved device name)")
     return "/".join(parts)
 
 

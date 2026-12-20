@@ -41,7 +41,7 @@ MAX_HITS = 50
 # before a timeout kill are preserved.
 _RUNNER = r'''
 import json, os, runpy, sys
-config = json.loads(sys.stdin.readline())
+config = json.loads(sys.stdin.buffer.readline(1048578).decode('utf-8'))
 target = config["target"]
 root = config["root"]
 wanted = {path: set(lines)
@@ -235,6 +235,7 @@ class BreakpointSnapshot:
                for k in ("PATH", "LANG", "LC_ALL", "TERM",
                          "TMPDIR") if k in os.environ}
         env["PYTHONDONTWRITEBYTECODE"] = "1"
+        env["PYTHONUTF8"] = "1"  # explicit: never locale/cp1252
         hits, exit_code, truncated = [], None, False
         hits_raw = []
         use_fd = os.name == "posix"

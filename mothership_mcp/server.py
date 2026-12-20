@@ -24,8 +24,8 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from mothership_http_refusal import (
-    drain_refused_body, hold_expect_100,
-    send_expect_100_if_pending)
+    BodyReadTimeout, drain_refused_body, hold_expect_100,
+    read_body, send_expect_100_if_pending)
 
 from .protocol import (CLIENT_VERSION, INTERNAL_ERROR,
                        INVALID_PARAMS,
@@ -35,6 +35,19 @@ from .protocol import (CLIENT_VERSION, INTERNAL_ERROR,
                        McpToolError, error_response, result_response,
                        structured_result, text_result,
                        validate_tool_descriptor)
+
+
+def _binary_stream(stream, default):
+    """The binary buffer behind a stdio stream.
+
+    ``None`` means the real stdio stream; a text wrapper
+    (sys.stdin) unwraps to its ``.buffer``; an already-binary
+    stream (BytesIO, a pipe) passes through. This is what
+    keeps locale encoding (cp1252 on Windows) off the wire.
+    """
+    if stream is None:
+        stream = default
+    return getattr(stream, "buffer", stream)
 
 
 class McpServer:
@@ -272,55 +285,75 @@ class McpServer:
     # -- transports -------------------------------------------------------
     def serve_stdio(self, stdin=None, stdout=None):
         """Newline-delimited JSON-RPC until EOF. Logs go to stderr;
-        stdout carries only MCP messages."""
-        stdin = stdin or sys.stdin
-        stdout = stdout or sys.stdout
+        stdout carries only MCP messages.
+
+        Bytes end to end, UTF-8 explicit: the text streams
+        (sys.stdin/sys.stdout) use the locale encoding, which
+        on Windows is typically cp1252 and silently corrupts
+        non-ASCII JSON-RPC. Reading/writing the binary buffer
+        makes the wire encoding UTF-8 on every platform,
+        independent of PYTHONUTF8 or console codepage.
+        """
+        stdin = _binary_stream(stdin, sys.stdin)
+        stdout = _binary_stream(stdout, sys.stdout)
+
+        def emit(response):
+            data = (json.dumps(response, ensure_ascii=False)
+                    + "\n").encode("utf-8")
+            try:
+                stdout.write(data)
+            except TypeError:
+                # Text-only stream handed in by a test double.
+                stdout.write(data.decode("utf-8"))
+            stdout.flush()
+
         while True:
             # Capped readline (v0.6.7 lane A): iterating stdin
             # read a newline-free flood whole into memory before
             # the byte cap could apply.
             raw = stdin.readline(self.max_message_bytes + 2)
+            if isinstance(raw, str):
+                raw = raw.encode("utf-8")
             if not raw:
                 break
             if len(raw) > self.max_message_bytes \
-                    and not raw.endswith("\n"):
+                    and not raw.endswith(b"\n"):
                 # Drain the rest of the oversize line in bounded
                 # chunks so its tail is not parsed as a message.
                 while True:
                     chunk = stdin.readline(65536)
-                    if not chunk or chunk.endswith("\n"):
+                    if isinstance(chunk, str):
+                        chunk = chunk.encode("utf-8")
+                    if not chunk or chunk.endswith(b"\n"):
                         break
-                response = error_response(
+                emit(error_response(
                     None, INVALID_REQUEST,
                     "message exceeds "
-                    f"{self.max_message_bytes} byte cap")
-                stdout.write(json.dumps(response) + "\n")
-                stdout.flush()
+                    f"{self.max_message_bytes} byte cap"))
                 continue
             line = raw.strip()
             if not line:
                 continue
-            if len(line.encode()) > self.max_message_bytes:
-                response = error_response(
+            if len(line) > self.max_message_bytes:
+                emit(error_response(
                     None, INVALID_REQUEST,
                     "message exceeds "
-                    f"{self.max_message_bytes} byte cap")
-                stdout.write(json.dumps(response) + "\n")
-                stdout.flush()
+                    f"{self.max_message_bytes} byte cap"))
                 continue
             try:
-                message = json.loads(line)
+                message = json.loads(line.decode("utf-8"))
             except (ValueError, RecursionError):
                 # Deep nesting (50k levels, 100 KB line) raised
                 # RecursionError and killed the serve loop
-                # (audit B9); HTTP already caught it.
+                # (audit B9); HTTP already caught it. Invalid
+                # UTF-8 lands here too (UnicodeDecodeError is
+                # a ValueError): parse error, never mojibake.
                 response = error_response(None, PARSE_ERROR,
                                           "parse error")
             else:
                 response = self.handle(message)
             if response is not None:
-                stdout.write(json.dumps(response) + "\n")
-                stdout.flush()
+                emit(response)
         return 0
 
     def serve_http(self, host="127.0.0.1", port=8767,
@@ -625,9 +658,14 @@ class McpServer:
                     return
                 send_expect_100_if_pending(self)
                 try:
-                    raw = self.rfile.read(length)
-                    self._body_consumed = True
+                    raw = read_body(self, length)
                     message = json.loads(raw.decode("utf-8"))
+                except BodyReadTimeout:
+                    self._reply(408, error_response(
+                        None, INVALID_REQUEST,
+                        "request body did not arrive within "
+                        "the total deadline"))
+                    return
                 except (ValueError, UnicodeDecodeError,
                         RecursionError):
                     self._reply(400, error_response(

@@ -383,7 +383,7 @@ class TraceLog:
         with self._lock:
             self._records.append(record)
             if self._path is not None:
-                with self._path.open("a", encoding="utf-8") as fh:
+                with self._path.open("a", encoding="utf-8", newline="\n") as fh:
                     fh.write(line + "\n")
                     fh.flush()
         return record

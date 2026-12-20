@@ -298,6 +298,7 @@ class DebugAdapter:
                for k in ("PATH", "LANG", "LC_ALL", "TERM",
                          "TMPDIR") if k in os.environ}
         env["PYTHONDONTWRITEBYTECODE"] = "1"
+        env["PYTHONUTF8"] = "1"  # explicit: never locale/cp1252
         env["PYTHONPATH"] = _PACKAGE_PARENT
         from .sandbox import wrap_code_argv
         # The runner module lives in the MotherShip tree, so
@@ -689,11 +690,14 @@ class _Runner:
             for p, lines in
             (launch.get("breakpoints") or {}).items()}
         self._send_lock = threading.Lock()
-        self._real_stdout = sys.stdout
+        # Protocol streams are bytes/UTF-8 explicit: locale
+        # encoding (cp1252 on Windows) must not corrupt paths
+        # or locals on the wire.
+        self._real_stdout = sys.stdout.buffer
         # Capture the protocol stdin now: run() later swaps
         # sys.stdin for the target, and the command loop
         # thread must never iterate that replacement.
-        self._real_stdin = sys.stdin
+        self._real_stdin = sys.stdin.buffer
         self._resume = threading.Event()
         self._configured = threading.Event()
         self.mode = "entry" if self.stop_on_entry else "continue"
@@ -705,7 +709,9 @@ class _Runner:
 
     def send(self, payload):
         with self._send_lock:
-            self._real_stdout.write(json.dumps(payload) + "\n")
+            self._real_stdout.write((json.dumps(
+                payload, ensure_ascii=False) + "\n"
+            ).encode("utf-8"))
             self._real_stdout.flush()
 
     def rel_of(self, filename):
@@ -731,8 +737,18 @@ class _Runner:
         return rel
 
     def command_loop(self):
-        for line in self._real_stdin:
-            line = line.strip()
+        while True:
+            raw = self._real_stdin.readline(1024 * 1024 + 2)
+            if not raw:
+                return
+            if len(raw) > 1024 * 1024 \
+                    and not raw.endswith(b"\n"):
+                while True:
+                    chunk = self._real_stdin.readline(65536)
+                    if not chunk or chunk.endswith(b"\n"):
+                        break
+                continue
+            line = raw.strip()
             if not line:
                 continue
             try:
@@ -903,7 +919,7 @@ def _types_view(values, skip_dunders=False):
 
 
 def _runner_main():
-    first = sys.stdin.readline()
+    first = sys.stdin.buffer.readline(1024 * 1024 + 2)
     if not first:
         return 2
     try:

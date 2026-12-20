@@ -40,6 +40,7 @@ import urllib.request
 from urllib.parse import urlparse
 
 from mothership_gateway.settings import BYOK_HOSTS
+from mothership_http_transport import credential_opener
 
 from . import chat_transport
 
@@ -192,11 +193,9 @@ def _pinned_transport(config, transport=None):
             raise chat_transport.ChatError("generic")
         if transport is not None:
             return transport(request)
-        opener = urllib.request.build_opener(type(
-            "_NoRedirect",
-            (urllib.request.HTTPRedirectHandler,),
-            {"redirect_request":
-             lambda self, *a, **k: None})())
+        # No redirects, no proxy env (one owner:
+        # mothership_http_transport).
+        opener = credential_opener()
         req = urllib.request.Request(
             f"https://{config['host']}{config['path']}",
             data=request["body"], method="POST",

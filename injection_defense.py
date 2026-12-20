@@ -2181,6 +2181,23 @@ def redact_secrets(text, secrets=()):
     return _ansi_terminal_pass(_v096_prose_wrap(out, lambda t: _v093_wrap(t, lambda u: _v091_wrap(u, lambda v: _adversarial_redact(v, _base_redact_secrets)[0]))))
 
 
+def redact_secret_shapes(text):
+    """Canonical secret-SHAPE redaction, one owner.
+
+    The strong-shape layer of redact_secrets (provider
+    tokens, JWT, credential URLs, private keys, labelled
+    assignments, cards) without the prose passes. Surfaces
+    carrying code/file content (terminal output, DAP repr,
+    MCP preview/arguments, file-proposal and annotation
+    checks, memory door) must use this: the full prose
+    redactor mangles benign HTML/code (``<title>``,
+    numbered lines) and would refuse ordinary proposals,
+    while the former weak label-only patterns let the
+    shapes above through. Chat egress keeps the full
+    redact_secrets prose layer."""
+    return _base_redact_secrets(text or "")
+
+
 def _base_redact_secrets(text):
     """Redact known secret values and secret-shaped tokens.
     Same corpus as mothership_compaction (Turn 3 closure):
@@ -2360,7 +2377,7 @@ class SecurityLog:
         }
         record["hash"] = hashlib.sha256(json.dumps(
             record, sort_keys=True).encode()).hexdigest()
-        with self.path.open("a", encoding="utf-8") as handle:
+        with self.path.open("a", encoding="utf-8", newline="\n") as handle:
             handle.write(json.dumps(record) + "\n")
         self._prev = record["hash"]
         return record

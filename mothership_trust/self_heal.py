@@ -177,7 +177,7 @@ class SelfHealingEvolution:
 
     def _save(self):
         self.state_path.write_text(json.dumps(self.state, indent=1),
-            encoding="utf-8")
+            encoding="utf-8", newline="\n")
 
     def _log(self, event, detail):
         detail = dict(detail)

@@ -94,7 +94,7 @@ class ContentCache:
 
     def _save_stats(self):
         self.stats_path.write_text(json.dumps(self.stats, indent=1),
-            encoding="utf-8")
+            encoding="utf-8", newline="\n")
 
     def _bump(self, namespace, field):
         bucket = self.stats.setdefault(
@@ -141,7 +141,7 @@ class ContentCache:
                 json.dumps(payload, sort_keys=True)),
             "payload": payload,
         }
-        path.write_text(json.dumps(entry), encoding="utf-8")
+        path.write_text(json.dumps(entry), encoding="utf-8", newline="\n")
         self._bump(namespace, "puts")
         return key
 

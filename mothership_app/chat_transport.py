@@ -72,6 +72,8 @@ import urllib.request
 import uuid
 
 from mothership_core_session import MODE_VALUES
+from mothership_http_transport import (
+    ResponseTooLarge, credential_opener, read_capped)
 from mothership_snap import reflexes as snap_reflexes
 
 HOST = "api.subq.ai"
@@ -81,7 +83,7 @@ CONNECTOR = "subq"
 OPERATION = "chat_stream"
 SNAP_PATH = "/v1/systemone"
 SNAP_OPERATION = "snap_reflex"
-MAX_OUTPUT_TOKENS = 1024
+MAX_OUTPUT_TOKENS = 2048
 TIMEOUT_SECONDS = 120
 MAX_USER_CHARS = 8000
 MAX_HISTORY_TURNS = 20
@@ -94,8 +96,17 @@ RECALL_LIMIT = 5
 # trusting page-supplied model/effort/mode strings.
 COMPOSER_MODELS = ("", MODEL)
 COMPOSER_EFFORTS = ("default", "low", "high", "max")
-EFFORT_MAX_TOKENS = {"low": 256, "default": MAX_OUTPUT_TOKENS,
-                     "high": 2048, "max": 4096}
+# Output budget must cover reasoning + a complete code
+# block: at 1024 a todo-app ask spent the budget thinking
+# and returned reasoning only (empty reply, 21 Dec 2026).
+# max_tokens is a cap, billed only for tokens generated.
+EFFORT_MAX_TOKENS = {"low": 512, "default": MAX_OUTPUT_TOKENS,
+                     "high": 4096, "max": 8192}
+# One automatic continuation when a live reply is reasoning
+# only / empty: next effort tier, capped, never on errors
+# (a 429 stays a hard stop).
+EFFORT_RETRY = {"low": "default", "default": "high",
+                "high": "max", "max": "max"}
 # One mode list: core enum is the single source (CLI/TUI/app).
 COMPOSER_MODES = MODE_VALUES
 MAX_ATTACHMENTS = 5
@@ -178,9 +189,12 @@ _ERRORS = {
                     "answer. Try again in a moment.",
         "unreachable": "Could not reach SubQ. Check your "
                        "internet connection and send again.",
-        "empty_reply": "Savant returned an empty reply. "
-                       "Send the message again, or rephrase "
-                       "it shorter.",
+        "empty_reply": "Savant returned an empty reply "
+                       "twice (the second try ran "
+                       "automatically with a bigger output "
+                       "budget). Send the message again, or "
+                       "split the request into smaller "
+                       "pieces.",
         "unreadable": "Savant's reply could not be read. "
                       "Send the message again.",
         "secret_refused": "That text looks like it contains "
@@ -242,9 +256,12 @@ _ERRORS = {
                     "menghasilkan jawaban. Coba lagi sebentar.",
         "unreachable": "Tidak bisa menjangkau SubQ. Periksa "
                        "koneksi internet lalu kirim lagi.",
-        "empty_reply": "Savant mengembalikan jawaban kosong. "
-                       "Kirim lagi pesannya, atau tulis lebih "
-                       "singkat.",
+        "empty_reply": "Savant mengembalikan jawaban kosong "
+                       "dua kali (percobaan kedua jalan "
+                       "otomatis dengan budget output lebih "
+                       "besar). Kirim lagi pesannya, atau "
+                       "pecah permintaannya jadi bagian "
+                       "lebih kecil.",
         "unreadable": "Jawaban Savant tidak bisa dibaca. "
                       "Kirim lagi pesannya.",
         "secret_refused": "Teks itu kelihatan mengandung "
@@ -294,6 +311,47 @@ def human_error(code, persona=None):
     return _ERRORS[lang].get(code, _ERRORS[lang]["generic"])
 
 
+# Output-cap finish reasons (auditor P1 #2, 21 Dec 2026):
+# a reply cut at the cap must reach the user as visible
+# truncated text with an honest marker, never as an empty
+# reply or a silent partial that looks complete.
+TRUNCATED_FINISH_REASONS = ("length", "max_tokens")
+
+_TRUNCATED_MARKER = {
+    "en": ("\n\n[Truncated: the model hit its output limit, "
+           "so this reply is incomplete. Ask it to "
+           "continue, or raise the effort level.]"),
+    "id": ("\n\n[Terpotong: model mencapai batas output, "
+           "jadi jawaban ini belum lengkap. Minta "
+           "lanjutannya, atau naikkan level effort.]"),
+}
+_SURFACED_REASONING_HEADER = {
+    "en": ("[No final answer arrived: the model spent its "
+           "output budget on reasoning and stopped before "
+           "answering. Its reasoning is shown below "
+           "instead of an empty reply; it may be "
+           "incomplete.]\n\n"),
+    "id": ("[Jawaban final tidak tiba: model menghabiskan "
+           "budget output untuk reasoning dan berhenti "
+           "sebelum menjawab. Reasoning-"
+           "nya ditampilkan di bawah sebagai ganti jawaban "
+           "kosong; isinya mungkin belum lengkap.]\n\n"),
+}
+
+
+def _is_truncated(finish_reason):
+    return finish_reason in TRUNCATED_FINISH_REASONS
+
+
+def truncated_marker(persona=None):
+    return _TRUNCATED_MARKER[_lang(persona)]
+
+
+def surfaced_reasoning_text(thought, persona=None):
+    return _SURFACED_REASONING_HEADER[_lang(persona)] \
+        + thought.strip()
+
+
 class ChatError(RuntimeError):
     """A chat failure already translated for a human."""
 
@@ -315,26 +373,26 @@ class ChatError(RuntimeError):
         return event
 
 
-# Fast secret scrub for chat text. The full echo scrubber
-# (clients.scrub_secret_echo) costs ~8 ms per call and
-# false-positives on ordinary Indonesian facts ("tanggal 19",
-# "tanpa gula") and on memory citations, so chat uses this
-# pattern (mirrors the Snap reflex egress redactor) at the
-# memory door, in context assembly, and per streamed chunk.
-# Residual: a secret split across chunk boundaries, or phrased
-# without a label, can slip this layer; live mode is covered by
-# the vault chunk-holdback gate plus the redaction holdback in
-# stream_chat_events.
-_CHUNK_SECRET_RE = re.compile(
-    r"(sk-[A-Za-z0-9_\-]{8,}|AKIA[0-9A-Z]{16}|"
-    r"ghp_[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9\-]{10,}|"
-    r"Bearer\s+[A-Za-z0-9._\-]{12,}|"
-    r"(?i:password|kata\s+sandi|api[_-]?key|secret|token)"
-    r"\s*(?:saya|adalah|is)?\s*[:=]\s*\S+)")
-
-
+# Secret scrub for chat text: the canonical redactor is
+# the one owner (injection_defense.redact_secrets, via
+# redact_text below). The former fast pattern here let
+# JWTs, github_pat_/glpat- tokens, Google keys, credential
+# URLs, private keys and aws_secret values through every
+# surface that trusted scrub_chunk (MCP preview, proposal
+# and annotation checks, memory door, context assembly),
+# so it is gone rather than widened into a second,
+# drifting pattern set. Residual: a secret split across
+# chunk boundaries can slip a per-chunk call; live mode is
+# covered by the vault chunk-holdback gate plus the
+# redaction holdback in stream_chat_events, which redact
+# whole windows through the same owner.
 def scrub_chunk(text):
-    return _CHUNK_SECRET_RE.sub("[redacted]", text)
+    """Canonical secret-shape redaction (see
+    injection_defense.redact_secret_shapes for why code/
+    preview surfaces use the shape layer, not the full
+    prose redactor)."""
+    from injection_defense import redact_secret_shapes
+    return redact_secret_shapes(text)
 
 
 def error_for_status(status, persona=None):
@@ -761,6 +819,22 @@ class MemoryFTS:
                 **{key: item[key] for key in
                    self._PROVENANCE_COLUMNS}}
                 for item in chain]}
+
+    def list_recent(self, limit=200):
+        """Newest memories across scopes for the Proof page.
+
+        Read-only view for display; recall() stays the chat
+        path. Cap keeps the live Proof payload bounded."""
+        limit = max(1, min(int(limit), 500))
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT id, scope, text, source, status, "
+                "superseded_by, learned_at, version, "
+                "valid_from, valid_until, relation, "
+                "related_id FROM memories "
+                "ORDER BY learned_at DESC LIMIT ?",
+                (limit,)).fetchall()
+        return [self._memory_view(row) for row in rows]
 
     def count(self, scope="personal"):
         with self._lock:
@@ -1539,8 +1613,11 @@ def _plain_message_segments(body):
         for channel, text in splitter.feed(content) \
                 + splitter.flush():
             _append_segment(segments, channel, text)
+    choice = payload["choices"][0]
+    finish = choice.get("finish_reason") \
+        if isinstance(choice, dict) else None
     return segments, payload.get("usage") or {}, \
-        payload.get("model") or MODEL
+        payload.get("model") or MODEL, finish
 
 
 def parse_sse_body(body):
@@ -1556,7 +1633,8 @@ def parse_sse_body(body):
     """
     if isinstance(body, (bytes, bytearray)):
         body = bytes(body).decode("utf-8", "replace")
-    chunks, usage, model = [], {}, MODEL
+    chunks, thoughts, usage, model = [], [], {}, MODEL
+    finish = None
     saw_sse = False
     splitter = _ThinkTagSplitter()
     for line in (body or "").splitlines():
@@ -1579,23 +1657,47 @@ def parse_sse_body(body):
         for choice in payload.get("choices") or []:
             if not isinstance(choice, dict):
                 continue
+            if choice.get("finish_reason"):
+                finish = choice["finish_reason"]
             delta = choice.get("delta") or {}
+            if isinstance(delta, dict):
+                reasoning = _reasoning_text(delta)
+                if reasoning:
+                    thoughts.append(reasoning)
             content = delta.get("content") \
                 if isinstance(delta, dict) else None
             if isinstance(content, str) and content:
                 for channel, text in splitter.feed(content):
                     if channel == "text":
                         chunks.append(text)
+                    else:
+                        thoughts.append(text)
     if saw_sse:
         for channel, text in splitter.flush():
             if channel == "text":
                 chunks.append(text)
+            else:
+                thoughts.append(text)
     else:
-        segments, usage, model = _plain_message_segments(body)
+        segments, usage, model, finish = \
+            _plain_message_segments(body)
         chunks = [text for channel, text in segments
                   if channel == "text"]
+        thoughts = [text for channel, text in segments
+                    if channel == "thought"]
     if not "".join(chunks).strip():
+        # Reasoning-only at the output cap (P1 #2): surface
+        # the reasoning, honestly labelled, instead of an
+        # empty-reply error. Reasoning-only with a clean
+        # stop stays an empty reply here; the streaming
+        # path owns the one automatic retry for that case.
+        thought = "".join(thoughts).strip()
+        if thought and _is_truncated(finish):
+            return [surfaced_reasoning_text(thought)], \
+                _clean_usage(usage), model
         raise ChatError("empty_reply")
+    if _is_truncated(finish):
+        chunks.append(truncated_marker())
     return chunks, _clean_usage(usage), model
 
 
@@ -1611,9 +1713,9 @@ def live_transport(request):
             not in (PATH, SNAP_PATH) \
             or request.get("method") != "POST":
         raise ChatError("generic")
-    opener = urllib.request.build_opener(
-        type("_NoRedirect", (urllib.request.HTTPRedirectHandler,),
-             {"redirect_request": lambda self, *a, **k: None})())
+    # No redirects, no proxy env (one owner:
+    # mothership_http_transport).
+    opener = credential_opener()
     req = urllib.request.Request(
         f"https://{HOST}" + request["path"],
         data=request["body"],
@@ -1621,24 +1723,56 @@ def live_transport(request):
     try:
         with opener.open(req, timeout=TIMEOUT_SECONDS) as resp:
             return {"status": resp.status,
-                    "body": resp.read(4 * 1024 * 1024)}
+                    "body": read_capped(resp, 4 * 1024 * 1024)}
     except urllib.error.HTTPError as exc:
         return {"status": exc.code,
                 "body": exc.read(4096) if exc.fp else b""}
+    except ResponseTooLarge:
+        raise ChatError("unreadable") from None
     except (urllib.error.URLError, TimeoutError, OSError):
         raise ChatError("unreachable", retryable=True) from None
 
 
 def redact_text(text):
-    """MotherShip secret redaction, product terms survive.
+    """Full prose secret redaction (defense surfaces).
 
     Lazy import: injection_defense is the canonical redactor
     (identical layer in all three redactors); the product-term
     shield keeps MotherShip / mode Cruiser usable while a
-    secret in label position stays redacted.
+    secret in label position stays redacted. NOT used on the
+    chat path any more: its split-chunk prose passes ate
+    ordinary words ("full-stack, stdlib Python" became
+    "full-[REDACTED], [REDACTED] [REDACTED]") in the user
+    prompt, the system prompt, and provider thoughts, which
+    left thoughts as a wall of [REDACTED] (21 Dec 2026).
     """
     from injection_defense import redact_secrets
     return redact_secrets(text)
+
+
+def chat_redact(text):
+    """Chat-path redaction: strong secret shapes only.
+
+    One owner (scrub_chunk -> redact_secret_shapes): provider
+    tokens, JWTs, credential URLs, private keys, labelled
+    assignments (password=..., "my password is ..."), seed
+    phrases with keyword context, Luhn cards. The vault gate
+    still exact-checks the user's own key on every release.
+    Ordinary Indonesian/code prose survives intact; the full
+    prose layer stays on defense surfaces (redact_text).
+
+    Split-value continuation: the stream holdback retains a
+    redacted tail, so a secret value split across chunks
+    arrives as "password=[REDACTED]" + "secretvalue" with the
+    label context already consumed. A token glued directly
+    to a [REDACTED] marker (no space) is that continuation
+    and is eaten whole; spaced prose after a marker is not.
+    """
+    out = scrub_chunk(text)
+    return re.sub(
+        r"(\[REDACTED(?: CARD)?\])"
+        r"[-._~+/=]*[A-Za-z0-9][A-Za-z0-9_\-.~+/=]*",
+        r"\1", out)
 
 
 def make_vault_snap_client(catalog, transport=None):
@@ -1729,9 +1863,9 @@ def live_transport_stream(request):
             not in (PATH, SNAP_PATH) \
             or request.get("method") != "POST":
         raise ChatError("generic")
-    opener = urllib.request.build_opener(
-        type("_NoRedirect", (urllib.request.HTTPRedirectHandler,),
-             {"redirect_request": lambda self, *a, **k: None})())
+    # No redirects, no proxy env (one owner:
+    # mothership_http_transport).
+    opener = credential_opener()
     req = urllib.request.Request(
         f"https://{HOST}" + request["path"],
         data=request["body"],
@@ -1783,6 +1917,7 @@ def _sse_delta_events_inner(lines):
     thought chunks at all.
     """
     usage, model, saw_sse, plain = {}, MODEL, False, []
+    finish = None
     splitter = _ThinkTagSplitter()
     for raw in lines:
         line = raw.decode("utf-8", "replace") \
@@ -1808,6 +1943,8 @@ def _sse_delta_events_inner(lines):
         for choice in payload.get("choices") or []:
             if not isinstance(choice, dict):
                 continue
+            if choice.get("finish_reason"):
+                finish = choice["finish_reason"]
             delta = choice.get("delta") or {}
             if not isinstance(delta, dict):
                 continue
@@ -1823,11 +1960,12 @@ def _sse_delta_events_inner(lines):
             yield {channel: text}
     else:
         # Plain JSON body delivered line-wise.
-        segments, usage, model = _plain_message_segments(
-            "".join(plain))
+        segments, usage, model, finish = \
+            _plain_message_segments("".join(plain))
         for channel, text in segments:
             yield {channel: text}
-    yield {"usage": _clean_usage(usage), "model": model}
+    yield {"usage": _clean_usage(usage), "model": model,
+           "finish_reason": finish}
 
 
 def live_savant_stream(catalog, messages, persona=None,
@@ -1985,12 +2123,14 @@ def stream_chat_events(user_text, history=None, persona=None,
             from .byok_drive import live_byok_stream
             safe_messages = [
                 {"role": m["role"],
-                 "content": redact_text(m["content"])}
+                 "content": chat_redact(m["content"])}
                 for m in messages]
-            chunks = live_byok_stream(
-                catalog, byok_config, safe_messages,
-                persona=persona, transport=byok_transport,
-                effort=comp_effort)
+            def make_chunks(msgs, effort):
+                return live_byok_stream(
+                    catalog, byok_config, msgs,
+                    persona=persona,
+                    transport=byok_transport, effort=effort)
+            chunks = make_chunks(safe_messages, comp_effort)
             model = byok_config["model"]
             streaming = "chunk-holdback"
         elif mode == "live":
@@ -2001,19 +2141,36 @@ def stream_chat_events(user_text, history=None, persona=None,
             # in clear; product terms survive the shield.
             safe_messages = [
                 {"role": m["role"],
-                 "content": redact_text(m["content"])}
+                 "content": chat_redact(m["content"])}
                 for m in messages]
-            chunks = live_savant_stream(
-                catalog, safe_messages, persona=persona,
-                transport=transport, model=comp_model,
-                effort=comp_effort)
+            def make_chunks(msgs, effort):
+                return live_savant_stream(
+                    catalog, msgs, persona=persona,
+                    transport=transport, model=comp_model,
+                    effort=effort)
+            chunks = make_chunks(safe_messages, comp_effort)
             streaming = "chunk-holdback"
         else:
             raise ChatError("generic", persona)
+        if mode not in ("live", "byok"):
+            make_chunks = None
+            safe_messages = messages
         first_token_ms = None
+        finish_reason = None
+        empty_retries = 0
+        effective_effort = comp_effort
         total_chars = 0
         thought_chars = 0
         answer_has_content = False
+        # Emitted (already redacted) thought text, kept so a
+        # reasoning-only reply that stays empty after the
+        # automatic retry can surface its reasoning instead
+        # of an empty reply (P1 #2). Bounded copy; the UI
+        # already received every thought event.
+        thought_parts = []
+        thought_kept_chars = 0
+        attempt_thought_start = 0
+        surfaced_reasoning = False
         # Redaction holdback (live/byok): each channel has its
         # own pending, redacted as a window and released once
         # past REDACT_RELEASE_CHARS with a REDACT_TAIL_CHARS
@@ -2045,14 +2202,14 @@ def stream_chat_events(user_text, history=None, persona=None,
             partial_fence = re.match(
                 r"[ \t]{0,3}(`{2,}|~{2,})", state["partial"])
             if not state["in"] and not partial_fence:
-                return scrub_chunk(redact_text(pending))
+                return chat_redact(pending)
             char = state["char"] or partial_fence.group(1)[0]
             width = max(3, state["len"],
                         len(partial_fence.group(1))
                         if partial_fence else 0)
             synthetic = char * width + "\n"
-            window = scrub_chunk(redact_text(
-                synthetic + pending))
+            window = chat_redact(
+                synthetic + pending)
             if window.startswith(synthetic):
                 window = window[len(synthetic):]
             return window
@@ -2083,7 +2240,7 @@ def stream_chat_events(user_text, history=None, persona=None,
 
         def emit_segments(segments, final=False):
             nonlocal first_token_ms, total_chars, thought_chars
-            nonlocal answer_has_content
+            nonlocal answer_has_content, thought_kept_chars
             if final and not answer_has_content and not any(
                     text.strip() for channel, text in segments
                     if channel == "text"):
@@ -2100,6 +2257,9 @@ def stream_chat_events(user_text, history=None, persona=None,
                     if thought_chars == 0 and not text.strip():
                         continue
                     thought_chars += len(text)
+                    if thought_kept_chars < 60000:
+                        thought_parts.append(text)
+                        thought_kept_chars += len(text)
                     yield {"type": "thought", "text": text}
                     continue
                 if text.strip():
@@ -2110,78 +2270,140 @@ def stream_chat_events(user_text, history=None, persona=None,
                 total_chars += len(text)
                 yield {"type": "token", "text": text}
 
-        try:
-            for chunk in chunks:
-                pieces = []
-                if isinstance(chunk, dict):
-                    if isinstance(chunk.get("usage"), dict):
-                        usage = chunk["usage"]
-                    if isinstance(chunk.get("model"), str) \
-                            and chunk["model"]:
-                        model = chunk["model"]
-                    if isinstance(chunk.get("thought"), str) \
-                            and chunk["thought"]:
-                        pieces.append(
-                            ("thought", chunk["thought"]))
-                    if isinstance(chunk.get("text"), str) \
-                            and chunk["text"]:
-                        pieces.append(("text", chunk["text"]))
-                elif isinstance(chunk, str) and chunk:
-                    pieces.append(("text", chunk))
-                for channel, text in pieces:
-                    if streaming != "chunk-holdback":
-                        yield from emit_segments(
-                            [(channel, scrub_chunk(text))])
-                        continue
-                    if last_channel is not None \
-                            and channel != last_channel \
-                            and redact_pending[last_channel]:
+        def consume(chunks):
+            nonlocal usage, model, finish_reason
+            nonlocal last_channel
+            try:
+                for chunk in chunks:
+                    pieces = []
+                    if isinstance(chunk, dict):
+                        if isinstance(chunk.get("usage"), dict):
+                            for _k, _v in chunk["usage"].items():
+                                if isinstance(_v, int) and \
+                                        not isinstance(_v, bool):
+                                    usage[_k] = usage.get(_k, 0) + _v
+                        if isinstance(
+                                chunk.get("finish_reason"), str) \
+                                and chunk["finish_reason"]:
+                            finish_reason = chunk["finish_reason"]
+                        if isinstance(chunk.get("model"), str) \
+                                and chunk["model"]:
+                            model = chunk["model"]
+                        if isinstance(chunk.get("thought"), str) \
+                                and chunk["thought"]:
+                            pieces.append(
+                                ("thought", chunk["thought"]))
+                        if isinstance(chunk.get("text"), str) \
+                                and chunk["text"]:
+                            pieces.append(("text", chunk["text"]))
+                    elif isinstance(chunk, str) and chunk:
+                        pieces.append(("text", chunk))
+                    for channel, text in pieces:
+                        if streaming != "chunk-holdback":
+                            yield from emit_segments(
+                                [(channel, scrub_chunk(text))])
+                            continue
+                        if last_channel is not None \
+                                and channel != last_channel \
+                                and redact_pending[last_channel]:
+                            window = redact_window(
+                                last_channel,
+                                redact_pending[last_channel])
+                            redact_pending[last_channel] = ""
+                            scan_released(last_channel, window)
+                            yield from emit_segments(
+                                [(last_channel, window)])
+                        last_channel = channel
+                        redact_pending[channel] += text
+                        if len(redact_pending[channel]) \
+                                <= REDACT_RELEASE_CHARS:
+                            continue
                         window = redact_window(
-                            last_channel,
-                            redact_pending[last_channel])
-                        redact_pending[last_channel] = ""
-                        scan_released(last_channel, window)
+                            channel, redact_pending[channel])
+                        cut = len(window) - REDACT_TAIL_CHARS
+                        newline = window.rfind("\n", 0, cut)
+                        if 0 < newline and newline >= cut - 160:
+                            cut = newline + 1
+                        release, redact_pending[channel] = (
+                            window[:cut], window[cut:])
+                        scan_released(channel, release)
                         yield from emit_segments(
-                            [(last_channel, window)])
-                    last_channel = channel
-                    redact_pending[channel] += text
-                    if len(redact_pending[channel]) \
-                            <= REDACT_RELEASE_CHARS:
-                        continue
-                    window = redact_window(
-                        channel, redact_pending[channel])
-                    cut = len(window) - REDACT_TAIL_CHARS
-                    newline = window.rfind("\n", 0, cut)
-                    if 0 < newline and newline >= cut - 160:
-                        cut = newline + 1
-                    release, redact_pending[channel] = (
-                        window[:cut], window[cut:])
-                    scan_released(channel, release)
-                    yield from emit_segments(
-                        [(channel, release)])
-            # At most the last channel still holds pending
-            # (switches flush), but flush both defensively in
-            # stream order.
-            for channel in ("thought", "text") \
-                    if last_channel == "text" \
-                    else ("text", "thought"):
-                if redact_pending[channel]:
-                    window = redact_window(
-                        channel, redact_pending[channel])
-                    redact_pending[channel] = ""
-                    scan_released(channel, window)
-                    yield from emit_segments(
-                        [(channel, window)], final=True)
-        finally:
-            # Stop/disconnect closes this generator; close the
-            # transport iterator with it instead of leaving
-            # its cleanup to garbage collection.
-            close = getattr(chunks, "close", None)
-            if callable(close):
-                close()
-        if first_token_ms is None:
-            raise ChatError("empty_reply", persona,
-                            retryable=True)
+                            [(channel, release)])
+                # At most the last channel still holds pending
+                # (switches flush), but flush both defensively in
+                # stream order.
+                for channel in ("thought", "text") \
+                        if last_channel == "text" \
+                        else ("text", "thought"):
+                    if redact_pending[channel]:
+                        window = redact_window(
+                            channel, redact_pending[channel])
+                        redact_pending[channel] = ""
+                        scan_released(channel, window)
+                        yield from emit_segments(
+                            [(channel, window)], final=True)
+            finally:
+                # Stop/disconnect closes this generator; close the
+                # transport iterator with it instead of leaving
+                # its cleanup to garbage collection.
+                close = getattr(chunks, "close", None)
+                if callable(close):
+                    close()
+        yield from consume(chunks)
+        if make_chunks is not None and not answer_has_content:
+            # Reasoning-only / empty live reply (21 Dec 2026:
+            # thoughts arrived, answer never did). One
+            # automatic continuation at the next effort tier
+            # with an explicit final-answer instruction;
+            # errors (incl. 429) never reach here, they raise
+            # out of consume() first. Usage aggregates both
+            # calls in the done event.
+            empty_retries = 1
+            effective_effort = EFFORT_RETRY.get(
+                comp_effort, "high")
+            yield {"type": "retry",
+                   "reason": "empty_reply",
+                   "finish_reason": finish_reason,
+                   "effort": effective_effort,
+                   "max_tokens": EFFORT_MAX_TOKENS.get(
+                       effective_effort, MAX_OUTPUT_TOKENS)}
+            retry_messages = safe_messages + [{
+                "role": "user",
+                "content": (
+                    "Your previous reply contained reasoning "
+                    "only and no final answer. Answer the "
+                    "original request now: final answer "
+                    "only, complete, no preamble about "
+                    "reasoning. If code was asked for, give "
+                    "the complete code block.")}]
+            attempt_thought_start = len(thought_parts)
+            yield from consume(make_chunks(
+                retry_messages, effective_effort))
+        if not answer_has_content:
+            # Still no final answer after the automatic
+            # retry (or no retry path: mock). If reasoning
+            # text exists, surface it honestly labelled
+            # rather than an empty reply (P1 #2) -- the
+            # retry attempt's reasoning first, else the
+            # first attempt's. Truly nothing at all stays
+            # the honest empty-reply error.
+            thought = "".join(
+                thought_parts[attempt_thought_start:]
+            ).strip() or "".join(thought_parts).strip()
+            if not thought:
+                raise ChatError("empty_reply", persona,
+                                retryable=True)
+            surfaced_reasoning = True
+            yield from emit_segments([(
+                "text",
+                surfaced_reasoning_text(thought, persona))])
+        elif _is_truncated(finish_reason):
+            # Partial answer cut at the output cap: the
+            # user keeps the truncated text, with a marker
+            # saying it is incomplete (P1 #2). No extra
+            # model call is spent auto-continuing it.
+            yield from emit_segments([(
+                "text", truncated_marker(persona))])
     except ChatError as exc:
         yield exc.event(persona)
         return
@@ -2193,7 +2415,8 @@ def stream_chat_events(user_text, history=None, persona=None,
            "composer": {"model": comp_model or MODEL,
                         "effort": comp_effort,
                         "max_tokens": EFFORT_MAX_TOKENS.get(
-                            comp_effort, MAX_OUTPUT_TOKENS),
+                            effective_effort,
+                            MAX_OUTPUT_TOKENS),
                         "composer_mode": comp_mode,
                         "attachments": [a["name"]
                                         for a in comp_atts]},
@@ -2206,6 +2429,10 @@ def stream_chat_events(user_text, history=None, persona=None,
                (time.monotonic() - started) * 1000, 3),
            "answer_chars": total_chars,
            "thought_chars": thought_chars,
+           "finish_reason": finish_reason,
+           "truncated": _is_truncated(finish_reason),
+           "surfaced_reasoning": surfaced_reasoning,
+           "empty_reply_retries": empty_retries,
            "label": {
                "dummy": "Dummy mode: no model ran, no tokens "
                         "spent, reply grounded in recalled "

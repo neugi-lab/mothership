@@ -133,7 +133,7 @@ class SandboxExecutor:
         fd = os.open(self.audit_path,
                      os.O_WRONLY | os.O_CREAT | os.O_APPEND
                      | getattr(os, "O_NOFOLLOW", 0), 0o600)
-        with os.fdopen(fd, "a", encoding="utf-8") as fh:
+        with os.fdopen(fd, "a", encoding="utf-8", newline="\n") as fh:
             fh.write(json.dumps(entry, sort_keys=True) + "\n")
         self._prev_hash = entry["entry_hash"]
         return entry

@@ -378,12 +378,17 @@ class LaunchBudgetUnits(unittest.TestCase):
         self.assertIsNotNone(launches[0].code)
 
     def test_exited_twice_fails_fast_honest_code(self):
+        # Two sandboxed exits earn exactly one --no-sandbox
+        # fallback attempt; if that exits too, the honest
+        # code is the fallback's. Sandbox is never skipped
+        # without the two proven exits first.
         c, launches, elapsed, error = self.run_launch(
-            [(None, 7), (None, 9)])
+            [(None, 7), (None, 9), (None, 11)])
         self.assertIsNotNone(error)
         self.assertEqual(error.status, 504)
-        self.assertIn("exited code 9", str(error))
-        self.assertEqual(len(launches), 2)
+        self.assertIn("exited code 11", str(error))
+        self.assertIn("no-sandbox fallback", str(error))
+        self.assertEqual(len(launches), 3)
         self.assertLess(elapsed, 5.0)
 
     def test_launch_timeout_env_clamped(self):

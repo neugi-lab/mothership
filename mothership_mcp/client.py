@@ -318,6 +318,10 @@ class StdioTransport:
                 "TERM", "TMPDIR", "TZ", "SYSTEMROOT", "WINDIR")
                if k in os.environ}
         env.update(self.env or {})
+        # Explicit UTF-8 for the stdio child: locale encoding
+        # (cp1252 on Windows) must not decide the wire format,
+        # and a configured env cannot switch it back off.
+        env["PYTHONUTF8"] = "1"
         self.process = subprocess.Popen(
             self.command, stdin=subprocess.PIPE,
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,

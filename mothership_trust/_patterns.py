@@ -429,7 +429,7 @@ class JsonStore:
             tmp.unlink()
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC
                      | O_NOFOLLOW, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
             handle.write(json.dumps(body, sort_keys=True))
         tmp.replace(self._anchor_path())
 
@@ -608,7 +608,7 @@ class JsonStore:
             tmp.unlink()
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT
                      | os.O_TRUNC | O_NOFOLLOW, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
             handle.write(json.dumps(self.data, indent=1,
                                     sort_keys=True))
             # fsync before the atomic replace (lane B): a
@@ -678,7 +678,7 @@ class JsonStore:
             raise PatternError(
                 f"{self.kind} lock cannot be opened safely: "
                 f"{exc}") from exc
-        with os.fdopen(_lfd, "r+", encoding="utf-8") as lock:
+        with os.fdopen(_lfd, "r+", encoding="utf-8", newline="\n") as lock:
             flock_exclusive(lock)
             self._lock_local.depth = 1
             try:

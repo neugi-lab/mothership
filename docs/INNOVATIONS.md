@@ -4,10 +4,12 @@ Status: label PARTIAL. Experimental features are born OFF.
 Nothing here adds a second approval system, a second memory
 store, a second settings store, or a second browser; each
 feature strengthens the existing owner, with one owner per
-component and no parallel writers. Residual, unproven on
-hardware: physical Windows reaudit of the current batch, mic
-and speaker ear gate, real Mac install and Gatekeeper,
-SmartScreen and code signing.
+component and no parallel writers. The physical Windows
+reaudit of that batch is closed (measured stress run, see
+docs/MEASURED.md). Residual, unproven on hardware: mic and
+speaker ear gate, real Mac install and Gatekeeper,
+SmartScreen and code signing; DPAPI and Job Object proof
+status is stated separately in docs/THREAT-MODEL.md.
 
 Shipped in v0.10.0: MCP one door,
 companion chips, Ask about this page, voice state pill with
@@ -157,16 +159,12 @@ Ordered by user value over risk. Each item names its single
 owner component and a measured gate; failing the gate means
 it does not ship, not that the gate moves.
 
-1. **MCP tool-call receipts in Proof.** Owner: review
-   aggregate. Every approved MCP tool call lands in Proof
-   with server, tool, argument hash, and result size, beside
-   the approval that allowed it. Value: the one-door MCP card
-   gets an audit trail users can actually read. Risk: low,
-   read-side only. Gate: 20 scripted tool calls (10 approved,
-   5 rejected, 5 read-only built-in) produce exactly 15
-   receipts, zero receipts for rejected calls, and no secret
-   value appears in any receipt under the redaction corpus.
-2. **Page-context diff for Ask about this page.** Owner:
+Shipped since this shortlist was written: MCP tool-call
+receipts in Proof (approved call, receipt hash, and result
+preview land beside the approval; rejected calls run nothing
+and leave no receipt). It is no longer a next item.
+
+1. **Page-context diff for Ask about this page.** Owner:
    browser drawer. Re-asking about a page that changed shows
    what changed since the last attach (added, removed,
    edited lines) instead of re-attaching the whole page.
@@ -176,7 +174,7 @@ it does not ship, not that the gate moves.
    least 95 percent, false changed lines under 5 percent,
    and attached bytes drop at least 60 percent on a
    one-paragraph change.
-3. **Chips that learn from approvals.** Owner: chat surface.
+2. **Chips that learn from approvals.** Owner: chat surface.
    Starter and follow-up chips rank by what this user
    actually approved or sent before, stored locally, never
    sent anywhere. Value: first minute gets personal without
@@ -185,7 +183,7 @@ it does not ship, not that the gate moves.
    of the top 3 chips matches the user's actual first action
    in 50 percent of sessions, and a reset control clears all
    ranking data in one tap, verified empty.
-4. **Voice turn receipts.** Owner: voice state machine. Each
+3. **Voice turn receipts.** Owner: voice state machine. Each
    voice turn records endpoint latency, barge-in cut-off
    latency, applied AEC settings, and heard_chars, shown in
    Proof next to the transcript. Value: ear-gate evidence
@@ -193,7 +191,7 @@ it does not ship, not that the gate moves.
    bookkeeping only. Gate: 50 scripted turns on 2 machines
    report p50 and p95 for both latencies with zero missing
    receipts, and no audio is stored, only timings and counts.
-5. **Workspace diff in Proof, read-only.** Owner: review
+4. **Workspace diff in Proof, read-only.** Owner: review
    aggregate. Closes the known null: a bounded, redacted
    diff summary per approval item, computed without the
    approval-gated terminal. Value: reviewers stop approving
@@ -227,9 +225,8 @@ it does not ship, not that the gate moves.
 
 ## Integration note
 
-The two `experimental_*` setting specs are registered into the
-one settings schema from `mothership_app/app_server.py`
-because this lane's edit scope excluded
-`mothership_gateway/settings.py`. They can move verbatim
-beside the other experimental specs there; until then the CLI
-settings surface does not list them, the app surface does.
+The `experimental_*` setting specs live in the one settings
+schema in `mothership_gateway/settings.py`, beside the other
+experimental specs, so the CLI settings surface and the app
+surface list the same toggles with the same wiring text.
+docs/EXPERIMENTAL-FEATURES.md is generated from that registry.

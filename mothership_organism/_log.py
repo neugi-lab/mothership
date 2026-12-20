@@ -111,7 +111,7 @@ class HashChainLog:
         # target (v0.5.9 P1-9). Mode 600 on lock and log.
         fd = os.open(lock_path,
                      os.O_RDWR | os.O_CREAT | O_NOFOLLOW, 0o600)
-        with os.fdopen(fd, "r+", encoding="utf-8") as lock:
+        with os.fdopen(fd, "r+", encoding="utf-8", newline="\n") as lock:
             flock_exclusive(lock)
             return self._append_locked(event, detail, ts)
 
@@ -155,7 +155,7 @@ class HashChainLog:
         fd = os.open(self.path,
                      os.O_WRONLY | os.O_CREAT | os.O_APPEND
                      | O_NOFOLLOW, 0o600)
-        with os.fdopen(fd, "a", encoding="utf-8") as handle:
+        with os.fdopen(fd, "a", encoding="utf-8", newline="\n") as handle:
             handle.write(json.dumps(record) + "\n")
             handle.flush()
             os.fsync(handle.fileno())
@@ -192,7 +192,7 @@ class HashChainLog:
             tmp.unlink()
         _fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC
                       | O_NOFOLLOW, 0o600)
-        with os.fdopen(_fd, "w", encoding="utf-8") as _h:
+        with os.fdopen(_fd, "w", encoding="utf-8", newline="\n") as _h:
             _h.write(json.dumps(anchor))
             _h.flush()
             os.fsync(_h.fileno())
@@ -312,7 +312,7 @@ class HashChainLog:
             self.path.suffix + ".lock")
         fd = os.open(lock_path,
                      os.O_RDWR | os.O_CREAT | O_NOFOLLOW, 0o600)
-        with os.fdopen(fd, "r+", encoding="utf-8") as lock:
+        with os.fdopen(fd, "r+", encoding="utf-8", newline="\n") as lock:
             flock_exclusive(lock)
             entries = self.chain_entries()
             if entries is None or not entries:

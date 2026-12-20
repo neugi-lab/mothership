@@ -242,8 +242,15 @@ class McpCallApproval(unittest.TestCase):
         self.assertEqual(
             card["mcp_call"]["arguments_hash"],
             arguments_hash({"text": "hello-proof"}))
-        # Argument values never enter the card view.
-        self.assertNotIn("hello-proof", json.dumps(card))
+        # Benign argument values are shown on the card
+        # (redacted structured view) so the human approves
+        # what they can see; secret-shaped values are
+        # masked and flagged instead.
+        self.assertEqual(
+            card["mcp_call"]["arguments"],
+            {"text": "hello-proof"})
+        self.assertFalse(
+            card["mcp_call"]["arguments_secret_masked"])
         # Minting called nothing.
         self.assertNotIn("tools/call", self.methods())
 
@@ -351,3 +358,45 @@ class DeadCode(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReauditV0112FollowUp(unittest.TestCase):
+    """Reaudit v0.10.12: docs truth + narrower R3 window."""
+
+    def test_mcp_doc_matches_wired_tools_call(self):
+        doc = (ROOT / "docs" / "MCP.md").read_text(
+            encoding="utf-8")
+        self.assertIn("wired behind approval", doc)
+        self.assertIn("fixture-proven", doc)
+        for stale in ("not wired yet", "UI\nnever calls",
+                      "never executed", "future tools/call"):
+            self.assertNotIn(stale, doc)
+
+    def test_mcp_doc_oauth_and_cli_truth(self):
+        # F1 (cek ketinggalan 21 Dec): OAuth is built and the
+        # registry is app-card only; the doc must never regress
+        # to "not built" / "cannot mint" or invent CLI verbs.
+        doc = (ROOT / "docs" / "MCP.md").read_text(
+            encoding="utf-8")
+        flat = " ".join(doc.split())
+        for stale in ("not built", "cannot mint",
+                      "OAuth token minting"):
+            self.assertNotIn(stale, flat)
+        for fact in ("loopback-proven", "mcp-oauth-url",
+                     "mcp-oauth-complete", "OAuth 2.1",
+                     "PKCE", "serve-evidence-http",
+                     "scaffold", "promote",
+                     "no CLI `mcp register`"):
+            self.assertIn(fact, flat)
+
+    def test_auto_open_connect_code_ttl_30_manual_120(self):
+        desktop_src = (ROOT / "mothership_desktop.py").read_text(
+            encoding="utf-8")
+        self.assertIn("mint_connect_code(ttl=30)", desktop_src)
+        server_src = (ROOT / "mothership_app" /
+                      "app_server.py").read_text(encoding="utf-8")
+        # Printed manual links keep the default 120 s window.
+        self.assertIn("CONNECT_CODE_TTL_SECONDS = 120",
+                      server_src)
+        self.assertIn("#connect={app.mint_connect_code(ttl=connect_ttl)}",
+                      server_src)

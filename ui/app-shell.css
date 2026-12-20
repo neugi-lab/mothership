@@ -661,6 +661,32 @@ body.app-shell .msg-copy[hidden]{display:none}
 }
 body.app-shell .proof-title{font-size:1rem;margin:0;flex:none}
 body.app-shell .proof-frame{height:min(78vh,820px)}
+/* Proof loading (21 Dec 2026 reaudit): a surface takes
+   1-2.5s to load in the frame; without an indicator the
+   previous surface sits under the new title and reads as
+   the wrong page. The overlay covers the stale frame until
+   the new surface's load event, then leaves. */
+body.app-shell .proof-frame-stage{position:relative}
+body.app-shell .proof-loading{position:absolute;inset:0;
+  display:flex;flex-direction:column;align-items:center;
+  justify-content:center;gap:12px;text-align:center;
+  padding:24px;background:var(--panel,var(--surface));
+  color:var(--muted);font-size:.92rem}
+body.app-shell .proof-loading[hidden]{display:none}
+body.app-shell .proof-loading-bar{position:relative;
+  width:min(220px,60%);height:3px;overflow:hidden;
+  border-radius:2px;background:var(--line,var(--border))}
+body.app-shell .proof-loading-bar::after{content:"";
+  position:absolute;inset:0;width:40%;border-radius:2px;
+  background:var(--accent)}
+@media(prefers-reduced-motion:no-preference){
+  body.app-shell .proof-loading-bar::after{
+    animation:proof-loading-slide 1.1s ease-in-out infinite
+      alternate}
+  @keyframes proof-loading-slide{
+    from{transform:translateX(-60%)}
+    to{transform:translateX(210%)}}
+}
 @media(max-width:759px){
   body.app-shell .proof-frame{height:66dvh}
   /* Proof sheet floats above the bottom bar, same panel
@@ -827,8 +853,21 @@ body.app-shell .setting input[type="text"]{
    Density stays 90% (rem base untouched); only coarse
    pointers get 44px primary targets. */
 body.ms-connected .demo-surface-card{display:none}
-.app-footer{max-width:1280px;margin:0 auto;padding:10px 16px
-  18px;color:var(--muted);font-size:.82rem}
+/* Footer alignment (21 Dec 2026, Rangga): the footer spans
+   the same box as main (sidebar offset included) instead of
+   a wider 1280px cap, and its paragraph is exempt from the
+   68ch reading measure that squeezed 212 chars into a 459px
+   left-aligned column: 3 stacked lines with dead space on
+   the right, under every view. Full width + balanced centre
+   wrap = 2 lines on desktop, compact padding/margin. */
+.app-footer{margin:0;padding:8px 16px 12px;
+  border-top:1px solid var(--line,var(--border));
+  color:var(--muted);font-size:.82rem;text-align:center}
+body.app-shell .app-footer p{max-width:none;margin:0;
+  line-height:1.4;text-wrap:balance}
+@media(max-width:759px){
+  .app-footer{padding:8px 12px 10px}
+}
 .skip-link{position:absolute;left:-9999px;top:0;z-index:99;
   background:var(--accent);color:var(--on-accent,var(--accent-ink));
   font-weight:700;padding:12px 18px;border-radius:0 0 12px 0}
@@ -847,4 +886,82 @@ body.ms-connected .demo-surface-card{display:none}
     min-height:44px}
   body.app-shell .composer-controls .icon-btn{width:44px;
     height:44px;min-height:44px}
+}
+
+/* Lane UI 21 Dec 2026: editor header P0 + coarse targets.
+   Standalone editor at phone widths: the brand is a static
+   flex item (never the centred absolute overlay that sat
+   under theme-picker + mode-switch at 390px), the logo is
+   capped at min(192px,42vw) and may shrink inside its
+   min-width:0 brand box, and the secondary theme/Sections
+   controls leave the row at <=430px, same pattern as
+   #palette-btn. Connect stays whole, right edge inside
+   the viewport, header never overflows. Desktop keeps the
+   centred absolute brand and the 224x28 animated logo. */
+@media(max-width:900px){
+  /* Two rows, reconciled with the mode-taxonomy lane:
+     brand + Connect on row one, the labelled mode switch
+     full-width on row two (sublabels stay readable). */
+  html body header.top{flex-wrap:wrap;overflow-x:clip;
+    max-width:100%}
+  html body header.top .brand{position:static;transform:none;
+    order:0;flex:1 1 auto;min-width:0;pointer-events:auto}
+  html body header.top .brand .header-logo{
+    width:min(192px,42vw)!important;max-width:100%}
+  html body header.top .mode-switch{order:8;flex:1 1 100%;
+    min-width:0}
+  html body header.top #connect-btn,
+  html body header.top .theme-quick,
+  html body header.top .surfaces-menu{flex:none;min-width:0}
+}
+@media(max-width:430px){
+  html body header.top .theme-quick,
+  html body header.top .surfaces-menu,
+  html body header.top .surfaces-menu summary{display:none}
+}
+/* Coarse pointers: 44px primary targets actually win.
+   The lane-F2 block above lost on specificity to the 42px
+   mobile rules (body.app-shell button, .icon-btn 42px,
+   composer 34px) and to editor inline rules (#connect-btn
+   36px, .mode-switch button 34px, theme select 30px).
+   html+body+context selectors outrank all of those in
+   every load order; density for fine pointers is untouched. */
+@media(pointer:coarse){
+  html body.app-shell button,html body.app-shell .btn,
+  html body.app-shell input,html body.app-shell select,
+  html body.app-shell summary,
+  html body.app-shell .chat-chip,
+  html body.app-shell .ctl-select,
+  html body.app-shell .surfaces a,
+  html body.app-shell nav.thumb button,
+  html body .browser-drawer button,
+  html body .float-panel button,
+  html body header.top .btn,
+  html body header.top .mode-switch button,
+  html body header.top .theme-quick select,
+  html body .tree button,html body .rows button,
+  html body .tab,html body .palette-list button,
+  html body .statusbar button{min-height:44px}
+  html body.app-shell .icon-btn,
+  html body.app-shell .hdr-icon-btn,
+  html body.app-shell .composer .icon-btn,
+  html body.app-shell .composer-controls .icon-btn,
+  html body.app-shell .form-actions .icon-btn,
+  html body.app-shell .mcp-actions .icon-btn,
+  html body.app-shell .mcp-form .icon-btn,
+  html body.app-shell .bp-form .icon-btn,
+  html body .rail button,html body .head-btn,
+  html body .tab-close,html body .drawer-tab-close{
+    min-width:44px;width:44px;height:44px;min-height:44px}
+  html body header.top #connect-btn{min-height:44px}
+  html body header.top .mode-switch button{min-width:44px}
+  html body header.top .theme-quick{min-height:44px}
+  html body.app-shell .composer>input{height:44px}
+  html body.app-shell .ctl-select{height:44px}
+  html body.app-shell .toggle{height:44px;width:58px}
+  html body.app-shell .toggle span{top:8px;bottom:8px}
+  html body.app-shell .composer-send-slot{
+    width:44px;height:44px}
+  html body.app-shell .composer-send-slot .icon-btn{
+    width:44px;height:44px;min-height:44px}
 }

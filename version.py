@@ -4,5 +4,5 @@ Semver: v0.1.0 is the first usable product slice (owner decision, 2026-12-13). L
 (v13/v14/v15 checkpoints) are development milestones, not product
 versions, and are reported separately.
 """
-__version__ = "0.10.12"
+__version__ = "0.10.13"
 VERSION = __version__

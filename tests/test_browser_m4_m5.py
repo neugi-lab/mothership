@@ -214,9 +214,11 @@ class EgressPolicyUnit(unittest.TestCase):
         self.policy.add_egress_rule({
             "effect": "allow", "host": "2130706433",
             "methods": ["GET"]})
+        # Numeric spelling of loopback: denied outright for
+        # the agent, an allow rule cannot rescue it.
         self.assertEqual(self.policy.egress_decide(
             "http://2130706433/", "navigate")["decision"],
-            "approval")
+            "deny")
 
     def test_default_deny_and_persistence(self):
         self.policy.set_egress_default({"default": "deny"})
@@ -314,7 +316,7 @@ class EgressGateIntegration(unittest.TestCase):
                   if '"manual"' in line]
         self.assertEqual(len(manual), 2)
         self.assertTrue(all(
-            entry["detail"] == "would_be:deny"
+            entry["detail"].endswith("would_be:deny")
             for entry in manual))
         # Agent still denied by default after resume.
         app.browser_action({"action": "resume",

@@ -34,6 +34,38 @@ class SidepanelThemeTest(unittest.TestCase):
         self.assertIn('a[data-proof]', js)
         self.assertIn('show("proof")', js)
 
+    def test_proof_loading_indicator(self):
+        # Reaudit 21 Dec 2026: proof surfaces take 1-2.5s in
+        # the frame; the stale surface under the new title
+        # read as the wrong page. One owner shows the
+        # overlay on a real src change and clears it on
+        # that surface's load event.
+        html = _read("app.html")
+        js = _read("mothership-app.js")
+        shell = _read("app-shell.css")
+        self.assertIn('id="proof-loading"', html)
+        self.assertIn('role="status"', html)
+        self.assertIn('id="proof-loading-text"', html)
+        self.assertIn("function setProofLoading", js)
+        self.assertIn("function clearProofLoading", js)
+        self.assertIn('setAttribute("aria-busy","true")', js)
+        self.assertIn('addEventListener("load"', js)
+        # Rapid second click is not cleared by the first
+        # surface's load: pathname must match the target.
+        self.assertIn('path.endsWith("/"+proofExpected)', js)
+        # Slow load is said honestly, overlay never traps.
+        self.assertIn("loadingSlow", js)
+        self.assertIn("Memuat {name}", js)
+        self.assertIn("Loading {name}", js)
+        self.assertIn(".proof-loading[hidden]{display:none}",
+                      shell)
+        # Motion only when the user allows it.
+        self.assertIn("proof-loading-slide", shell)
+        slide = shell.index("proof-loading-slide")
+        guard = shell.rindex("prefers-reduced-motion:no-preference",
+                             0, slide)
+        self.assertGreater(slide, guard)
+
     def test_floating_sidepanel_and_rail(self):
         shell = _read("app-shell.css")
         self.assertIn("Floating sidepanel", shell)

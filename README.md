@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/neugi-lab/mothership/releases/tag/v0.10.12"><img alt="Release v0.10.12" src="https://img.shields.io/badge/release-v0.10.12-orange"></a>
+  <a href="https://github.com/neugi-lab/mothership/releases/tag/v0.10.13"><img alt="Release v0.10.13" src="https://img.shields.io/badge/release-v0.10.13-orange"></a>
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-blue"></a>
   <img alt="Linux, macOS, Windows" src="https://img.shields.io/badge/platform-Linux%20%7C%20macOS%20%7C%20Windows-lightgrey">
   <img alt="Python 3.10+" src="https://img.shields.io/badge/python-3.10%2B-yellow">
@@ -20,7 +20,9 @@
 ## Install in one line
 
 You need Python 3.10 or newer on your PATH first (check with
-`python3 --version`, or `py --version` on Windows). Everything
+`python3 --version`, or `py --version` on Windows). Honest
+bound: CI currently tests Python 3.12 only, so 3.10/3.11 are a
+stated floor, not a CI-proven matrix. Everything
 else is handled by the installer. A SubQ API key powers the
 default Savant brain; without one, the app, doctor, demo, scan,
 and memory still run offline, and other providers plug in later
@@ -38,7 +40,7 @@ Windows (PowerShell):
 irm https://raw.githubusercontent.com/neugi-lab/mothership/main/get.ps1 | iex
 ```
 
-No administrator rights. The installer downloads the pinned v0.10.12
+No administrator rights. The installer downloads the pinned v0.10.13
 release archive, verifies its SHA-256 checksum, installs per-user,
 runs a health check, finishes with an offline smoke test, installs a
 desktop shortcut with the MotherShip icon (applications menu on Linux,
@@ -51,7 +53,7 @@ Re-running is safe: installs are idempotent, your data folder is
 never touched, and uninstall keeps your data unless you purge it.
 
 Prefer to inspect first? Download the archive and its `.sha256`
-sidecar from the [v0.10.12 release](https://github.com/neugi-lab/mothership/releases/tag/v0.10.12)
+sidecar from the [v0.10.13 release](https://github.com/neugi-lab/mothership/releases/tag/v0.10.13)
 and run the bundled installer yourself. Full details in
 [docs/INSTALL.md](docs/INSTALL.md).
 
@@ -74,8 +76,9 @@ neugi-mothership fix --repo . --task "Fix the failing test" \
 `fix` shows the exact diff and waits for your approval before
 applying anything. Update by re-running the one-liner; it is
 idempotent and keeps your data. Full guide:
-[docs/USAGE.md](docs/USAGE.md) (first run, keys, commands,
-Wingmen and Drones, voice, update and uninstall),
+[docs/USAGE.md](docs/USAGE.md) (mode glossary, first run,
+keys, commands, Wingmen and Drones, voice, update and
+uninstall),
 [docs/INSTALL.md](docs/INSTALL.md) (install, manual install,
 troubleshooting), [docs/DESKTOP.md](docs/DESKTOP.md) (shortcut,
 auto-open, Tauri shell status),
@@ -90,8 +93,12 @@ Five things work from the one shell, no second app to open:
   fix); after each reply, follow-up chips suggest the next
   question. One tap puts it in the composer for you to edit
   and send; typing your own always wins.
-- **Ask about this page.** Open the browser drawer, load a page,
-  tap Ask about this page: the page title, URL, and screenshot
+- **Ask about this page.** Browser control is experimental and
+  born OFF: enable it in Settings, open the browser drawer,
+  start the browser (MotherShip launches a local Chromium over
+  loopback CDP, or attaches to your loopback CDP endpoint;
+  takeover lets you drive by hand, resume hands it back), load
+  a page, tap Ask about this page: the page title, URL, and screenshot
   status join the composer as structured context, so the agent
   knows which page you mean. Page pixels and page text are not
   pasted into chat; it does not click, submit, or log in.
@@ -147,9 +154,10 @@ model can hold the whole thing, give it the whole thing.
 - **Savant at the center.** MotherShip is built around SubQ Savant's
   million-token context, with Snap handling fast reflex decisions and
   secrets redacted before any model request.
-- **Bring your own key.** Savant is the default brain. Other model
-  providers plug in through settings, per lane, with keys held in a
-  local vault.
+- **Bring your own key.** Savant is the default brain. One shared
+  BYOK configuration (allowlisted host, model, vault key) plugs
+  in through settings; a Wingman lane pins the main brain or
+  that shared BYOK brain, it does not carry a private key.
 
 ## Measured, not promised
 
@@ -206,12 +214,18 @@ browser control the total stays under 1 GB, comfortable on an
 You talk to one face: **MotherShip**. Behind it, work fans out.
 
 - **Drones** are one-shot background tasks. You say "go", they run,
-  and the result comes back as a card with activity, progress, and a
-  kill switch. No babysitting, no tab-hopping.
+  and the result comes back as a card with activity and progress.
+  No babysitting, no tab-hopping. Stopping is per Wingman lane
+  plus a global fleet stop, not per Drone: queued work cancels
+  and a running result is discarded, but an in-flight provider
+  call may still finish and bill on your key.
 - **Wingmen** are persistent lanes you create when you want a team:
-  each with its own memory, its own model, and its own key from the
-  vault. A reviewer on one model, a builder on another, MotherShip
-  orchestrating both.
+  each with its own memory scope, pinning either the captain's
+  main brain or the one shared BYOK brain (same BYOK config and
+  vault key for every BYOK-pinned lane, no private model or key
+  per lane). MotherShip orchestrates both. Mode words are
+  defined once in the glossary in
+  [docs/USAGE.md](docs/USAGE.md#modes-one-glossary).
 - **Snap** is the reflex layer: fast routing, redaction, and approval
   decisions that never need the big brain. **Savant** is the mind:
   discussion, planning, and the million-token reads.
@@ -245,7 +259,8 @@ drawer, so the main view stays clean on desktop and mobile alike.
   `python3 -m mothership_app.voice_keyless download-swarai-asr-nano`
   (SHA256-verified into `~/.neugi/voice-pack`, plus a whisper.cpp
   `whisper-cli` binary there or `NEUGI_WHISPER_CLI`)
-- Per-lane model and key selection (BYOK), keys in a local vault
+- Wingman lanes pin the main brain or the one shared BYOK brain;
+  keys in a local vault
 - Secret redaction on everything that leaves the machine
 - Doctor, clean install, rollback checkpoint, and uninstall that
   keeps your data
@@ -274,9 +289,9 @@ reasoning in a single pass. Detail: docs/SNAP.md.
 
 The full source is in this repository: the harness, Snap reflex
 layer, Wingman and Drone lanes, UI, installer, and examples.
-The same source ships in the v0.10.12 release archive
-(`mothership-v0.10.12.tar.xz` for Linux/macOS,
-`mothership-v0.10.12-windows.zip` for Windows), version-pinned;
+The same source ships in the v0.10.13 release archive
+(`mothership-v0.10.13.tar.xz` for Linux/macOS,
+`mothership-v0.10.13-windows.zip` for Windows), version-pinned;
 the archive is verified against its release `.sha256` sidecar
 (same origin: proves an intact download, not the publisher)
 and every installed file against SHA256SUMS. Pin

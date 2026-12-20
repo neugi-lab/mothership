@@ -256,8 +256,13 @@ class DynamicLabelsNoNativeTitle(unittest.TestCase):
         self.assertIn(
             'data-tip="Not wired yet: no chat transport exists"',
             self.js)
+        # Settings disabled tip is i18n-dict driven with the
+        # English fallback inline (one dict owner).
         self.assertIn(
-            'data-tip=\\"Not wired yet, cannot be saved\\"', self.js)
+            "dict.notWired||'Not wired yet, cannot be saved'",
+            self.js)
+        self.assertIn(
+            'notWired:"Not wired yet, cannot be saved"', self.js)
         self.assertIn('why+" to unlock this control"', self.js)
         self.assertIn(
             'el.getAttribute("aria-disabled")==="true"', self.js)

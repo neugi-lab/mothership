@@ -39,7 +39,7 @@ class HeaderDesignTest(unittest.TestCase):
         self.assertNotIn("Connected locally", visible)
         self.assertNotIn('class="subtitle"', html)
         for token in ('class="hdr-state" id="hdr-state"',
-                      'id="hdr-version">v0.10.12<',
+                      'id="hdr-version">v0.10.13<',
                       'id="about-open"',
                       'aria-haspopup="dialog"',
                       'aria-controls="about-popover"',
@@ -73,8 +73,10 @@ class HeaderDesignTest(unittest.TestCase):
         self.assertIn('e.key==="Escape"', js)
         self.assertIn('closest("#about-open")', js)
         # Connected/demo labels still flip badge + header pill.
-        self.assertIn('hs.textContent="Connected"', js)
-        self.assertIn('hs.textContent="Preview"', js)
+        # Header state wording comes from the one I18N
+        # dictionary via dataset labels (21 Dec lane UI).
+        self.assertIn("msConnectedLabel", js)
+        self.assertIn("msPreviewLabel", js)
         self.assertIn('"#hdr-version","#about-version"', js)
 
     def test_collapse_toggle_first_in_sidebar(self):

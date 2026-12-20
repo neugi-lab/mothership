@@ -280,12 +280,12 @@ class BrowserSmokeTest(unittest.TestCase):
         page, problems = self._connected_page()
         page.click('[data-view-link="editor"]')
         page.wait_for_selector(
-            "#view-editor iframe[src*='editor.html']",
+            "#view-ide iframe[src*='editor.html']",
             timeout=15000)
         # Re-query after src is set: an element handle captured
         # before the lazy src lands points at about:blank.
         frame_el = page.query_selector(
-            "#view-editor iframe[src*='editor.html']")
+            "#view-ide iframe[src*='editor.html']")
         frame = frame_el.content_frame()
         self.assertIsNotNone(frame)
         frame.wait_for_load_state("domcontentloaded",

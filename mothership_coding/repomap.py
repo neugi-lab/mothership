@@ -112,8 +112,14 @@ def build_repo_map(root, focus_files=(), token_budget=1024,
         raise CodingError("token_budget too small to be meaningful")
     focus = {str(f).replace("\\", "/") for f in focus_files}
     files, skipped = [], 0
+    from mothership_workspace.confined_fs import (
+        alias_component, is_secret_name, is_skip_dir_name)
     for path in sorted(root.rglob("*")):
-        if any(part in _SKIP_DIRS for part in path.relative_to(root).parts):
+        parts = path.relative_to(root).parts
+        if any(is_skip_dir_name(part)
+               or alias_component(part) for part in parts):
+            continue
+        if is_secret_name(path.name):
             continue
         if not path.is_file() or path.is_symlink():
             continue

@@ -548,7 +548,7 @@ def main(argv=None):
             text = json.dumps(result, indent=1)
             if args.out:
                 pathlib.Path(args.out).write_text(
-                    text, encoding="utf-8")
+                    text, encoding="utf-8", newline="\n")
             print(text)
             return 0 if result["report"].get(
                 "fits_budget", True) else 1

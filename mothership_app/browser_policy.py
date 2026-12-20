@@ -135,8 +135,8 @@ from mothership_mcp.protocol import descriptor_hash
 from mothership_portable_lock import flock_exclusive
 
 from .browser_control import (
-    BROWSER_TOOL_SCHEMA, LOOPBACK_HOSTS, is_external_url,
-    validate_navigate_url)
+    BROWSER_TOOL_SCHEMA, LOOPBACK_HOSTS, _numeric_address,
+    is_external_url, validate_navigate_url)
 from .chat_actions import validate_browser_tool_arguments
 
 EGRESS_FILE = "browser-egress.json"
@@ -296,7 +296,7 @@ class BrowserPolicy:
             f".{path.name}-{os.getpid()}-"
             f"{secrets.token_hex(4)}.tmp")
         try:
-            with open(tmp, "w", encoding="utf-8") as handle:
+            with open(tmp, "w", encoding="utf-8", newline="\n") as handle:
                 json.dump(data, handle, indent=1)
                 handle.flush()
                 os.fsync(handle.fileno())
@@ -825,15 +825,24 @@ class BrowserPolicy:
         if method is None or not is_external_url(url or ""):
             return {"external": False, "host": None,
                     "method": method, "decision": "not_external",
-                    "rule_id": None, "would_be": None}
+                    "rule_id": None, "would_be": None,
+                    "reason": "not_external"}
         host = action_host(url)
         if host is None:
-            # External by scheme but unparseable host: never
-            # allow-rule it; approval (or manual record) only.
-            decision, rule_id = "approval", None
+            try:
+                raw = urlparse(url or "").hostname or ""
+                host = ipaddress.ip_address(raw).compressed
+            except ValueError:
+                host = None
+        if host is None:
+            # External but unparseable host (incl.
+            # script-bearing data:): never allow-rule it;
+            # approval (or manual record) only.
+            decision, rule_id, reason = \
+                "approval", None, "unparseable_host"
         else:
             data = self._egress()
-            decision, rule_id = None, None
+            decision, rule_id, reason = None, None, None
             for effect in ("deny", "allow"):
                 for rule in data["rules"]:
                     if rule["effect"] != effect \
@@ -845,18 +854,49 @@ class BrowserPolicy:
                             and _numeric_spelling(host):
                         continue
                     decision, rule_id = effect, rule["id"]
+                    reason = f"{effect}_rule"
                     break
                 if decision:
                     break
             if decision is None:
-                decision = data["default"]
+                decision, reason = data["default"], "default"
+            # Private destinations are denied for the agent
+            # outright: an allow rule (or an approval card)
+            # must never rescue a private-literal, a numeric
+            # spelling of a non-global address, or a hostname
+            # whose DNS verdict is private (rebinding /
+            # metadata). Manual takeover is not blocked; it
+            # records this as would_be below. An unresolved
+            # name may still ask the human, but may not skip
+            # approval through an allow rule.
+            numeric = _numeric_address(host) \
+                if not self._is_ip_literal(host) else None
+            if self._private_literal(host):
+                decision, rule_id, reason = \
+                    "deny", None, "private_literal"
+            elif numeric is not None \
+                    and not numeric.is_global:
+                decision, rule_id, reason = \
+                    "deny", None, "numeric_private"
+            elif not self._is_ip_literal(host) \
+                    and numeric is None:
+                verdict = self._dns_verdict(host)
+                if verdict == "private":
+                    decision, rule_id, reason = \
+                        "deny", None, "dns_private"
+                elif verdict == "unresolved" \
+                        and decision == "allow":
+                    decision, rule_id, reason = \
+                        "approval", None, "dns_unresolved"
         if source == "manual":
             return {"external": True, "host": host,
                     "method": method, "decision": "manual",
-                    "rule_id": rule_id, "would_be": decision}
+                    "rule_id": rule_id, "would_be": decision,
+                    "reason": reason}
         return {"external": True, "host": host,
                 "method": method, "decision": decision,
-                "rule_id": rule_id, "would_be": None}
+                "rule_id": rule_id, "would_be": None,
+                "reason": reason}
 
     def audit_decision(self, decision, action, source,
                        tab_id=None, skill_id=None):
@@ -871,8 +911,12 @@ class BrowserPolicy:
             decision=decision.get("decision"),
             rule_id=decision.get("rule_id"), source=source,
             tab_id=tab_id, skill_id=skill_id,
-            detail=(f"would_be:{decision['would_be']}"
-                    if decision.get("would_be") else None))
+            detail=":".join(
+                part for part in (
+                    decision.get("reason"),
+                    f"would_be:{decision['would_be']}"
+                    if decision.get("would_be") else None)
+                if part) or None)
 
     # -- M5: skill registry ------------------------------------
     @staticmethod

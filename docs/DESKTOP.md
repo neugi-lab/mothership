@@ -27,12 +27,16 @@ It starts the same token-gated server as `app` on `127.0.0.1`
 chromeless app-mode window with an isolated browser profile, so
 MotherShip behaves like its own app instead of a browser tab.
 No Chromium-family browser found: it falls back to your default
-browser and says so. The per-run token prints once in the
-terminal and is handed to the UI once in the URL fragment
-(scrubbed immediately, kept in tab sessionStorage only, never
-written to disk by the shell). Note the fragment rides in the
-browser command line; see the argv residual in
-docs/THREAT-MODEL.md. Ctrl-C in that terminal stops the server.
+browser and says so. The per-run token itself is never
+printed to the terminal and never enters the browser command
+line. The launcher hands the UI a single-use connect code in
+the URL fragment (`#connect=...`, 30 s on this auto-open
+desktop path, 120 s on printed manual links); the UI exchanges
+it for the token over loopback, keeps the token in tab
+sessionStorage only, and scrubs the fragment immediately. The
+connect code does ride in the browser command line inside its
+short window; see the argv residual in docs/THREAT-MODEL.md.
+Ctrl-C in that terminal stops the server.
 
 ## Shortcut and icon
 
@@ -73,8 +77,10 @@ lists them first. A shortcut you created yourself with
 Yes: after `curl ... | sh` (Linux/macOS) or `irm ... | iex`
 (Windows), the desktop shell opens by itself once the install
 and the offline smoke test pass, detached, so the installer
-returns and the app keeps serving. Its URL and one-time token
-print in that terminal (its own console window on Windows).
+returns and the app keeps serving. The window connects by
+itself through the single-use connect code (30 s); the token
+is not printed in that terminal (its own console window on
+Windows).
 
 It does not open when any of these hold, so automation never
 hangs: `NEUGI_NO_OPEN=1`, `CI=true` (or `CI=1`), or stdout is
@@ -96,9 +102,12 @@ CI/non-terminal guards), or force off with `--no-open`.
 Architecture, plainly: the native binary is only a window. On
 launch it spawns the installed app server
 (`neugi-mothership app --port 0`), reads the ephemeral loopback
-URL and per-run token from the child's stdout, polls until the
-server answers, navigates the webview to `127.0.0.1`, injects
-the token via URL fragment into the page's `sessionStorage`, then the fragment is scrubbed,
+URL with its single-use connect code (120 s) from the child's
+stdout pipe, polls until the server answers, navigates the
+webview to `127.0.0.1` with that code in the URL fragment, and
+the page exchanges it for the per-run token over loopback
+(token into tab `sessionStorage`, fragment scrubbed; the token
+itself never reaches the shell or a command line),
 and kills the child when the window closes. No Tauri IPC
 commands are exposed to the page. Overrides:
 `NEUGI_MOTHERSHIP_BIN` (launcher to spawn), or
@@ -117,13 +126,16 @@ Residuals, not hidden:
 - Unsigned and not notarized: SmartScreen and Gatekeeper
   will warn. Signing certificates and Apple notarization are
   deferred until there is a signing identity to use.
-- The scaffold was authored on a Linux VM without a Rust
-  toolchain, so it has not been compiled locally there, and
-  the macOS/Windows bundles have not been run on real
-  Mac/Windows hardware yet. First CI run and first real-OS
-  launch are the verification gate; until then, "native
-  Linux/Mac/Windows" is a build target, not a proven claim.
-  The desktop shell above is the path proven today.
+- CI builds the bundles (Ubuntu, macOS universal, Windows
+  matrix in `.github/workflows/desktop.yml`); that is no
+  longer a first-run question. What is still unproven is a
+  real Mac/Windows launch of those unsigned bundles on
+  physical hardware, plus signing/notarization. Until that
+  launch is measured, "native Linux/Mac/Windows" is a CI
+  build target, not a proven claim. The desktop shell above
+  is the path proven today. (The physical Windows reaudit of
+  the app itself is a separate, closed item; see
+  docs/MEASURED.md.)
 
 ## Security notes
 

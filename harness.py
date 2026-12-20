@@ -35,6 +35,10 @@ import unicodedata
 import urllib.error
 import urllib.request
 
+from mothership_http_transport import (
+    ResponseTooLarge, open_credential, read_capped,
+    read_capped_truncate)
+
 API_URL = "https://api.subq.ai/v1/chat/completions"
 DEFAULT_MODEL = "subq-savant-latest"
 MAX_STEPS = 64
@@ -1356,10 +1360,10 @@ def savant_request(prompt, model=DEFAULT_MODEL,
             headers={"Content-Type": "application/json",
                      "Authorization": f"Bearer {key}"})
         try:
-            response = urllib.request.urlopen(req, timeout=2400)
+            response = open_credential(req, timeout=2400)
         except urllib.error.HTTPError as exc:
             try:
-                detail = exc.read().decode(
+                detail = read_capped_truncate(exc).decode(
                     "utf-8", errors="replace")[:500]
             except Exception:
                 detail = ""
@@ -1395,7 +1399,19 @@ def savant_request(prompt, model=DEFAULT_MODEL,
             saw_done = False
             try:
                 with response as resp:
-                    for raw in resp:
+                    # Capped line + total: iterating resp read
+                    # a newline-free flood whole, and the SSE
+                    # total was unbounded (32 MiB fail-closed,
+                    # parity with efficiency core_request).
+                    _total = 0
+                    while True:
+                        raw = resp.readline(4 * 1024 * 1024)
+                        if not raw:
+                            break
+                        _total += len(raw)
+                        if _total > 32 * 1024 * 1024:
+                            raise ResponseTooLarge(
+                                "Savant stream over 32 MiB cap")
                         line = raw.decode(
                             "utf-8",
                             errors="replace").strip()
@@ -1440,7 +1456,7 @@ def savant_request(prompt, model=DEFAULT_MODEL,
                                 finish = choice[
                                     "finish_reason"]
             except (urllib.error.URLError, ConnectionError,
-                    TimeoutError, OSError,
+                    TimeoutError, OSError, ResponseTooLarge,
                     http.client.HTTPException) as exc:
                 last_error = _savant_disconnect_error(
                     "read", exc, attempt, True)

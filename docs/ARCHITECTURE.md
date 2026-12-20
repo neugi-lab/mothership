@@ -19,17 +19,26 @@ or a BYOK model) is third-party; NeuGI did not train that brain.
   probability authorizes nothing; deterministic code
   decides what needs the big brain. Detail: docs/SNAP.md.
 
-Other providers plug in per lane through settings (BYOK), with keys
-held in a local vault. Savant is the default.
+One shared BYOK configuration plugs in through settings, with its
+key held in a local vault; a Wingman lane pins the main brain or
+that shared BYOK brain. Savant is the default.
+
+Mode words (intent, interface, fleet) are defined once in
+the glossary in [USAGE.md](USAGE.md#modes-one-glossary);
+this document uses them with those meanings.
 
 ## Crew
 
 - **Drones** — one-shot background tasks. Dispatch is idempotent,
-  progress and activity are visible, every drone has a kill switch,
-  and results return as cards.
+  progress and activity are visible, and results return as cards.
+  There is no per-Drone kill switch: stopping is per Wingman lane
+  plus a global fleet stop; queued work cancels, a running result
+  is discarded, and an in-flight provider call may still bill.
 - **Wingmen** — persistent lanes created by the user, each with its
-  own memory, model, and vault key. MotherShip holds the shared
-  memory and orchestrates the lanes.
+  own memory scope (`memory_scope`), pinning the captain's main
+  brain or the one shared BYOK brain (no private model or vault
+  key per lane). MotherShip holds the shared memory and
+  orchestrates the lanes.
 
 ## Evidence-gated memory
 

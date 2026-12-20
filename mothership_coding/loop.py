@@ -25,8 +25,9 @@ import os
 import pathlib
 import re
 import shlex
-import subprocess
 import time
+
+from mothership_process import run_capped
 
 from ._common import CodingError, redact_secrets, require_approval
 
@@ -454,27 +455,30 @@ class TestLintLoop:
         env = {k: os.environ[k] for k in _ENV_ALLOW
                if k in os.environ}
         env["PYTHONDONTWRITEBYTECODE"] = "1"
+        env["PYTHONUTF8"] = "1"  # explicit: never locale/cp1252
         t0 = time.monotonic()
-        try:
-            proc = subprocess.run(
-                argv, cwd=str(self.root), env=env, shell=False,
-                capture_output=True, text=True, timeout=timeout,
-                    encoding="utf-8", errors="replace")
-            output = (proc.stdout or "") + (proc.stderr or "")
-            result = {"label": label, "exit_code": proc.returncode,
-                      "passed": proc.returncode == 0,
-                      "timed_out": False}
-        except subprocess.TimeoutExpired as exc:
-            output = ((exc.stdout or b"").decode("utf-8", "replace")
-                      if isinstance(exc.stdout, bytes)
-                      else (exc.stdout or ""))
-            result = {"label": label, "exit_code": None,
-                      "passed": False, "timed_out": True}
-        except OSError as exc:
+        # Spool-capped: a flooding test run must not buffer
+        # unbounded output before output_cap applies. The
+        # 4 MiB spool tail feeds failure_signature; a failure
+        # signature over more than that was never stable
+        # evidence anyway.
+        captured = run_capped(
+            argv, cwd=str(self.root), env=env, timeout=timeout,
+            spool_cap=max(self.output_cap, 4 * 1024 * 1024))
+        output = captured["output"]
+        if captured["spawn_error"]:
             output = ""
             result = {"label": label, "exit_code": None,
                       "passed": False, "timed_out": False,
-                      "spawn_error": str(exc)}
+                      "spawn_error": captured["spawn_error"]}
+        elif captured["timed_out"]:
+            result = {"label": label, "exit_code": None,
+                      "passed": False, "timed_out": True}
+        else:
+            result = {"label": label,
+                      "exit_code": captured["exit_code"],
+                      "passed": captured["exit_code"] == 0,
+                      "timed_out": False}
         result["seconds"] = round(time.monotonic() - t0, 3)
         result["output"] = self._cap(output)
         result["signature"] = failure_signature(output) \

@@ -228,6 +228,38 @@ class AppShellA11y(unittest.TestCase):
                       "Bukti", "Kerja"):
             self.assertIn(label, self.js)
 
+    def test_language_switch_covers_settings_headings_labels(self):
+        # Reaudit v0.10.12 lane B: Bahasa Indonesia used to
+        # change only the nav; Settings headings/labels stayed
+        # English. Every SETTINGS key now has an Indonesian
+        # label, badge and help line in the one I18N dict, every
+        # data-i18n heading exists in both languages (switching
+        # back restores English), and applyLanguage re-renders
+        # the settings list itself so the switch needs no reload
+        # from any caller.
+        id_block = self.js.split('"Bahasa Indonesia":{', 1)[1]
+        id_block, en_block = id_block.split("\n English:{", 1)
+        settings = self.js.split("const SETTINGS=[", 1)[1]
+        settings = settings.split("function renderSettings()", 1)[0]
+        keys = re.findall(r'\{key:"(\w+)"', settings)
+        self.assertGreaterEqual(len(keys), 17)
+        for key in keys:
+            self.assertGreaterEqual(
+                len(re.findall(rf"\b{key}:\"", id_block)), 3,
+                f"{key} lacks id label/badge/help")
+        i18n_keys = set(re.findall(
+            r'data-i18n(?:-aria)?="(\w+)"', self.html))
+        self.assertGreaterEqual(len(i18n_keys), 10)
+        for key in i18n_keys:
+            self.assertIn(f'{key}:"', id_block)
+            self.assertIn(f'{key}:"', en_block)
+        apply_body = self.js.split(
+            "function applyLanguage(){", 1)[1].split(
+            "const SETTINGS=[", 1)[0]
+        self.assertIn("[data-i18n]", apply_body)
+        self.assertIn("renderSettings();", apply_body)
+        self.assertIn("tanpa muat ulang", id_block)
+
 
 if __name__ == "__main__":
     unittest.main()

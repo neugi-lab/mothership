@@ -58,8 +58,11 @@ class AppShellTest(unittest.TestCase):
         html = (UI / "app.html").read_text(encoding="utf-8")
         js = (UI / "mothership-app.js").read_text(encoding="utf-8")
         self.assertIn("frame-src 'self'", html)
+        # One IDE iframe, three modes (Files/Editor/Terminal
+        # share #view-ide; three frames diverged in state).
         self.assertEqual(
-            html.count('data-ide-src="editor.html"'), 3)
+            html.count('data-ide-src="editor.html"'), 1)
+        self.assertIn('id="view-ide"', html)
         self.assertIn("iframe[data-ide-src]", js)
         self.assertNotIn("Open Workspace IDE (real", html)
 
@@ -145,6 +148,29 @@ class AppShellTest(unittest.TestCase):
             self.assertNotIn("outline-offset:-2px", text, page)
         memory = (UI / "memory.html").read_text(encoding="utf-8")
         self.assertIn("<h2>Memory Inspector</h2>", memory)
+
+    def test_footer_alignment_compact(self):
+        # Rangga 21 Dec 2026: footer stacked into 3 lines with
+        # dead space right, under every view. Root cause was
+        # the 68ch reading measure capping the footer
+        # paragraph; it stays exempt, full main-column width,
+        # balanced centred wrap, compact padding. Proof
+        # footers share one .site-footer rhythm.
+        shell = (UI / "app-shell.css").read_text(encoding="utf-8")
+        self.assertIn(
+            "body.app-shell .app-footer p{max-width:none;margin:0",
+            shell)
+        self.assertIn("text-align:center", shell)
+        self.assertIn("text-wrap:balance", shell)
+        self.assertNotIn(".app-footer{max-width:1280px", shell)
+        styles = (UI / "styles.css").read_text(encoding="utf-8")
+        self.assertIn(".site-footer p { margin: 0;", styles)
+        self.assertNotIn("padding: 24px 20px 44px", styles)
+        inspector = (UI / "inspector.html").read_text(
+            encoding="utf-8")
+        self.assertIn('<footer class="site-footer">', inspector)
+        self.assertIn("footer.site-footer{max-width:1180px",
+                      inspector)
 
 
 if __name__ == "__main__":

@@ -298,7 +298,7 @@ class Firewall:
                 dir=str(path.parent), prefix=path.name + ".",
                 suffix=".tmp")
             try:
-                with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
                     fchmod_if_available(handle.fileno(), 0o600)
                     handle.write(json.dumps(
                         doc, sort_keys=True, default=str))

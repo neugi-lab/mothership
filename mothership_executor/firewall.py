@@ -91,16 +91,28 @@ def is_sensitive_path(rel: str) -> bool:
     """True for paths whose write is a privileged action by itself."""
     if not isinstance(rel, str) or not rel:
         return True  # unclassifiable path: treat as sensitive
-    # Win32 alias spellings (key.pem. / vault.key / .git.)
-    # open the canonical name; judge that, never the raw
-    # spelling, or a sensitive write downgrades to WRITE.
-    parts = tuple(p.split(":", 1)[0].rstrip(". ")
-                  for p in Path(rel).parts)
+    # One path-alias owner (confined_fs): Win32 alias
+    # spellings (key.pem. / vault.key / .git.) and case
+    # variants (.GIT/config, .Github/Workflows) open the
+    # canonical name on a case-insensitive filesystem;
+    # judge that, never the raw spelling, or a sensitive
+    # write downgrades to WRITE. Backslash is a separator
+    # on every platform here.
+    from mothership_workspace.confined_fs import (
+        canonical_component, is_secret_name)
+    raw_parts = [p for p in rel.replace("\\", "/").split("/")
+                 if p not in ("", ".")]
+    if not raw_parts:
+        return True
+    parts = tuple(canonical_component(p) for p in raw_parts)
     if any(p in _SENSITIVE_DIR_PARTS for p in parts):
         return True
-    if len(parts) >= 2 and parts[0] == ".github" and parts[1] == "workflows":
+    if any(parts[i] == ".github"
+           and parts[i + 1] == "workflows"
+           for i in range(len(parts) - 1)):
         return True
-    return bool(_SENSITIVE_NAME_RE.search(parts[-1]))
+    return bool(_SENSITIVE_NAME_RE.search(parts[-1])
+                or is_secret_name(raw_parts[-1]))
 
 
 def classify_write(rel: str) -> str:

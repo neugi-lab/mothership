@@ -18,8 +18,9 @@ drift — what the transcript shows is what ran.
 import os
 import pathlib
 import re
-import subprocess
 import time
+
+from mothership_process import run_capped
 
 from ._common import CodingError, redact_secrets, require_approval
 from .loop import CommandTable, classify_argv  # noqa: F401  (shared classifier, P0-3)
@@ -91,22 +92,26 @@ class TerminalSession:
         env = {k: os.environ[k] for k in _ENV_ALLOW if k in os.environ}
         env.update(self.extra_env)
         env["PYTHONDONTWRITEBYTECODE"] = "1"
+        env["PYTHONUTF8"] = "1"  # explicit: never locale/cp1252
         t0 = time.monotonic()
-        try:
-            proc = subprocess.run(argv, cwd=str(self.cwd), env=env,
-                                  shell=False, capture_output=True,
-                                  text=True, timeout=self.timeout,
-                                      encoding="utf-8", errors="replace")
-            output = (proc.stdout or "") + (proc.stderr or "")
-            entry = {"label": label, "argv": argv,
-                     "exit_code": proc.returncode, "timed_out": False}
-        except subprocess.TimeoutExpired:
-            output, entry = "", {"label": label, "argv": argv,
-                                 "exit_code": None, "timed_out": True}
-        except OSError as exc:
+        captured = run_capped(
+            argv, cwd=str(self.cwd), env=env,
+            timeout=self.timeout,
+            spool_cap=max(self.output_cap, 65536))
+        if captured["spawn_error"]:
             output = ""
-            entry = {"label": label, "argv": argv, "exit_code": None,
-                     "timed_out": False, "spawn_error": str(exc)}
+            entry = {"label": label, "argv": argv,
+                     "exit_code": None, "timed_out": False,
+                     "spawn_error": captured["spawn_error"]}
+        elif captured["timed_out"]:
+            output, entry = "", {"label": label, "argv": argv,
+                                 "exit_code": None,
+                                 "timed_out": True}
+        else:
+            output = captured["output"]
+            entry = {"label": label, "argv": argv,
+                     "exit_code": captured["exit_code"],
+                     "timed_out": False}
         entry["seconds"] = round(time.monotonic() - t0, 3)
         entry["risk"] = risk["risk"]
         entry["output"] = "" if self.output_cap == 0 else \

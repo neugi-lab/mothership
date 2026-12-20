@@ -44,16 +44,35 @@ def _slug(name):
     return slug[:64]
 
 
+def _canonical_newlines(text):
+    """CRLF/CR -> LF (deep-dive v0.10.12 P1 #1).
+
+    Skill files written by Windows text mode (every ``\\n`` became
+    ``\\r\\n`` on disk) parsed as malformed frontmatter and hashed
+    differently from the pinned body, so every Windows skill was
+    instantly [tampered] and the evolution demo crashed on its
+    first outcome. Newline spelling is not content: canonicalize
+    before parsing/hashing so a CRLF store verifies exactly like
+    the LF original, while any real content edit still breaks
+    the hash pin. Writes pin ``newline="\\n"`` so new stores are
+    LF on every OS."""
+    return (text or "").replace("\r\n", "\n").replace("\r", "\n")
+
+
 def _content_sha(name, description, body):
-    """Hash pin over the exact skill identity + description + body."""
+    """Hash pin over the exact skill identity + description + body
+    (newlines canonicalized; see _canonical_newlines)."""
     return hashlib.sha256(json.dumps(
-        [name, description, (body or "").strip()],
+        [name, description,
+         _canonical_newlines(body).strip()],
         ensure_ascii=False).encode()).hexdigest()
 
 
 def _parse_skill_file(text):
-    """Return (frontmatter dict, body) or raise SkillGateError."""
-    parts = (text or "").split("---\n", 2)
+    """Return (frontmatter dict, body) or raise SkillGateError.
+    CRLF/CR line endings are canonicalized first, so a skill
+    store written on Windows parses like the LF original."""
+    parts = _canonical_newlines(text).split("---\n", 2)
     if len(parts) < 3 or parts[0].strip():
         raise SkillGateError("skill file frontmatter malformed")
     front = {}
@@ -144,7 +163,7 @@ class SkillStore:
             return
         fd = os.open(lock_path,
                      os.O_RDWR | os.O_CREAT | O_NOFOLLOW, 0o600)
-        with os.fdopen(fd, "r+", encoding="utf-8") as lock:
+        with os.fdopen(fd, "r+", encoding="utf-8", newline="\n") as lock:
             flock_exclusive(lock)
             held[key] = 1
             try:
@@ -196,7 +215,7 @@ class SkillStore:
             dir=str(self.root), prefix=".evidence-registry-",
             suffix=".tmp")
         try:
-            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
                 fchmod_if_available(handle.fileno(), 0o600)
                 handle.write(json.dumps(doc, indent=1,
                                         sort_keys=True))
@@ -434,7 +453,7 @@ class SkillStore:
             raise SkillGateError(
                 f"cannot create temp file beside {filename}")
         try:
-            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
                 handle.write(text)
                 handle.flush()
                 os.fsync(handle.fileno())

@@ -1,6 +1,6 @@
 # Threat Model
 
-Status: written against v0.10.12. This document states what MotherShip defends, what it
+Status: written against v0.10.13. This document states what MotherShip defends, what it
 does not, and where the residual risk sits. A control is only
 listed as present if it exists in the code at that version;
 anything planned is labelled planned. If this document and the
@@ -191,13 +191,18 @@ the home directory at rest. The sections below walk each one.
   from the provider. There is no export/backup of vault secrets,
   by design. The fixed DPAPI entropy string is domain separation
   from the source tree, not a secret.
-- **Proof status**: DPAPI logic (envelope format, migration,
-  fail-closed create) is unit-tested with a mocked seam on
-  non-Windows. The real `CryptProtectData` roundtrip test only
-  runs on Windows (`tests/test_vault_dpapi.py`,
-  `RealDpapiWindows`) and had not run on physical Windows
-  hardware when this was written. Until it has, DPAPI support is
-  implemented-but-unproven and must be labelled that way.
+- **Proof status (stated without overclaim)**: DPAPI logic
+  (envelope format, migration, fail-closed create) is
+  unit-tested with a mocked seam on non-Windows. The real
+  `CryptProtectData` roundtrip test only runs on Windows
+  (`tests/test_vault_dpapi.py`, `RealDpapiWindows`, skipped
+  elsewhere), and the Windows CI suite runs it there; the
+  physical Windows reaudit of the app batch is closed, but
+  that reaudit record does not explicitly name the DPAPI
+  roundtrip, so this document does not claim a physical-
+  hardware DPAPI proof from it. Label: implemented, CI-run on
+  Windows, physical-hardware roundtrip not explicitly
+  recorded. Do not upgrade that label without a named run.
 
 ## Boundary: local app token and browser UI
 
@@ -208,7 +213,8 @@ the home directory at rest. The sections below walk each one.
   (`secrets.token_urlsafe(32)`, compared in constant time); the
   token is never written to disk.
 - Handoff: the launcher passes a single-use connect code
-  (120 s, `secrets.token_urlsafe(24)`, only its sha256 kept
+  (30 s on the auto-open desktop path, 120 s on printed
+  manual links, `secrets.token_urlsafe(24)`, only its sha256 kept
   server-side) once in the URL fragment (`#connect=...`).
   Fragments are not sent to the server or written to server
   logs; the UI exchanges the code for the token over loopback
@@ -229,7 +235,8 @@ the home directory at rest. The sections below walk each one.
   users' arguments, and on Windows the command line is
   readable by same-user and elevated processes. What leaks
   now is only the connect code: a local attacker who reads
-  it inside its 120 s window and wins the race to exchange
+  it inside its window (30 s auto-open, 120 s manual) and
+  wins the race to exchange
   it before the real UI holds the full local API token
   until the app exits, and the real UI then fails to
   connect (its code is already burned), which makes the
@@ -247,6 +254,31 @@ the home directory at rest. The sections below walk each one.
   pages is the control that keeps foreign script out of that
   origin. A stored-XSS bug in the UI would therefore be a token
   theft, which is why UI output encoding is security-critical.
+
+## Boundary: controlled browser (experimental)
+
+- Browser control is born OFF. When enabled and started, with
+  no `NEUGI_BROWSER_CDP_URL` MotherShip launches a local
+  Chromium headless with an isolated profile under the app
+  home and CDP bound to loopback; with the variable set it
+  attaches to the user's own loopback CDP endpoint and never
+  kills that browser. Page content is untrusted data (A1),
+  external actions ask approval, and human takeover pauses
+  the agent on every tab.
+- **Chromium sandbox first, labelled fallback**: the launched
+  Chromium starts with its renderer sandbox on. `--no-sandbox`
+  is a fallback earned only by proof: two sandboxed launches
+  exit before CDP answers (the root/container shape); a
+  sandboxed process that is merely slow never triggers it.
+  The browser status carries the honest label
+  (`chromium-sandbox`, `no-sandbox-fallback (...; renderer
+  sandbox OFF)`, or unknown for an attached endpoint). In the
+  fallback state a renderer exploit in a hostile page runs
+  with the user's uid, bounded only by the isolated profile
+  and MotherShip's approval/egress gates, which do not
+  contain native code: treat that state as same-user code
+  execution surface and do not sign into sensitive accounts
+  in it. Physical proof on each OS is still outstanding.
 
 ## Sandbox per OS (executed code)
 
@@ -268,12 +300,17 @@ still runs as somebody. Honest per-OS state:
   required backend (`isolation=bwrap|sandbox-exec|job-object`)
   on the wrong platform or with a failing probe refuses to run
   (fail closed); it never substitutes another backend silently.
-- **PARTIAL (macOS/Windows)**: the sandbox-exec profile and the
-  Job Object wiring are implemented and unit-tested (profile
-  shape, limit struct, selection, fail-closed refusal), and the
-  runtime probes gate `auto` on the real host, but neither has
-  been proven on physical macOS/Windows hardware in this build.
-  Treat both as unproven until a physical run passes.
+- **PARTIAL, split by OS**: macOS `sandbox-exec` and Windows
+  Job Object are implemented and unit-tested (profile shape,
+  limit struct, selection, fail-closed refusal) and their
+  runtime probes gate `auto` on the real host. Neither is
+  claimed proven on physical hardware here: the closed
+  physical Windows reaudit covered the app batch and does not
+  by itself prove the Job Object backend, and no physical Mac
+  run is recorded at all. Treat both as unproven until a
+  named physical run passes; Windows additionally stays
+  same-user with the filesystem open even when the probe
+  passes (containment, not AppContainer).
 - **Residuals**: policy-only execution is same-uid execution: the
   command can read mode-0600 files (vault key on POSIX, authority
   key), write outside the repo, and signal same-uid processes.
@@ -310,9 +347,13 @@ still runs as somebody. Honest per-OS state:
   machine to public search APIs when the user runs research and
   the setting is on. Queries can reveal intent; there is no
   query anonymisation.
-- **Voice**: local SWARAI Nano TTS / ASR Nano when the voice pack
-  is installed; models are not in the repo and never download
-  silently (explicit install action only). The browser
+- **Voice**: listening is local SWARAI ASR Nano after the
+  explicit ASR download (the only voice download; models are
+  not in the repo and never download silently). Spoken replies
+  use the browser/OS speech fallback today: the local SWARAI
+  Nano TTS voice pack is not distributed with MotherShip and
+  has no download command, so local TTS speaks only where
+  that pack was installed by hand. The browser
   speech-recognition/synthesis fallback may send audio to the
   browser vendor and is labelled as a fallback in settings.
 - **Telemetry**: none found in the repo at this version (no
@@ -355,12 +396,15 @@ still runs as somebody. Honest per-OS state:
 | # | Residual | Adversary | Status |
 |---|---|---|---|
 | R1 | POSIX `vault.key` plaintext 0600; home-dir copy opens vault | A4 | documented; Keychain/libsecret planned |
-| R2 | DPAPI unproven on physical Windows | n/a | test exists, runs only on Windows |
-| R3 | Single-use connect code in browser argv (120 s race window); token never in argv/terminal | A3/A5 local | narrowed by one-time-code exchange; same-uid race residual documented |
-| R4 | macOS sandbox-exec / Windows Job Object implemented, probe-gated, unproven on physical hardware; Windows stays same-user filesystem | A1 via approved commands | documented; AppContainer planned |
+| R2 | DPAPI roundtrip: CI-run on Windows, physical-hardware run not explicitly recorded | n/a | implemented; do not claim physical proof without a named run |
+| R3 | Single-use connect code in browser argv (30 s auto-open /
+120 s manual race window); token never in argv/terminal | A3/A5 local | narrowed by one-time-code exchange; same-uid race residual documented |
+| R4a | macOS sandbox-exec implemented, probe-gated, no physical Mac run recorded | A1 via approved commands | PARTIAL, documented |
+| R4b | Windows Job Object implemented, probe-gated, physical proof not claimed from the app reaudit; stays same-user filesystem | A1 via approved commands | PARTIAL, documented; AppContainer planned |
 | R5 | Image pixels sent unredacted to provider | A1/A2 | procedural mitigation only |
 | R6 | Redaction is pattern-based; novel secret formats pass | A1 | accepted, layered with vault gating |
 | R7 | Echo-check cannot catch arbitrary secret transforms | A2 | accepted, handle removes raw secret |
 | R8 | Authority key not OS-protected; forgeable if copied | A4/A5 | planned behind DPAPI seam |
 | R9 | Unsigned builds; checksum is integrity, not authenticity | A6 | signing deferred, labelled in install docs |
 | R10 | Audit chain rewritable wholesale by same-user attacker | A5 | accepted; no external anchor |
+| R11 | Controlled Chromium `--no-sandbox` fallback after two sandboxed launches exit before CDP (renderer sandbox off in that labelled state, isolated profile, loopback CDP) | A1 hostile page | sandbox-first + status label shipped; physical per-OS proof outstanding |

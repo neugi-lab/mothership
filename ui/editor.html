@@ -5,7 +5,7 @@
 <link rel="apple-touch-icon" href="neugi-mothership-icon-180.png">
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#f97002">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-8rDWCoAnRGQzh3Kd11Ays0fRJHK6ISNCtc2Zivr2EO0='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-MJ+m77O+8/xOC3+vyVhxmhjiOS+gMsuoSf/GJ6H5cSE='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="description" content="NeuGI MotherShip workspace editor: confined local files, allowlisted terminal, Python LSP, breakpoint snapshots. Loopback web workspace, not a native IDE.">
 <title>NeuGI MotherShip, Editor</title><link rel="stylesheet" href="theme.css">
@@ -74,11 +74,14 @@ body.term-hidden .center{grid-template-rows:auto auto minmax(0,1fr) 0 0}
 body.term-hidden .term,body.term-hidden #grip-term{display:none}
 .tabs{display:flex;align-items:stretch;gap:1px;background:var(--panel);border-bottom:1px solid var(--line);overflow-x:auto;overflow-y:hidden;min-height:34px;scrollbar-width:none}
 .tabs::-webkit-scrollbar{display:none}
-.tab{display:inline-flex;align-items:center;gap:7px;border-right:1px solid var(--line);color:var(--muted);padding:6px 8px 6px 12px;white-space:nowrap;font-size:12.5px;cursor:grab}
+.tab-wrap{display:inline-flex;align-items:stretch;border-right:1px solid var(--line)}
+.tab{display:inline-flex;align-items:center;gap:7px;color:var(--muted);padding:6px 4px 6px 12px;white-space:nowrap;font-size:12.5px;cursor:grab;min-height:34px}
 .tab[aria-selected="true"]{background:var(--bg);color:var(--text);box-shadow:inset 0 2px var(--accent)}
 .tab .dirty{color:var(--accent);font-size:10px}
-.tab .x{color:var(--faint);padding:0 3px;border-radius:3px}.tab .x:hover{color:var(--text);background:var(--panel3)}
-.tab.drag-over{box-shadow:inset 2px 0 var(--accent)}
+.tab-close{display:inline-flex;align-items:center;justify-content:center;width:26px;min-height:34px;color:var(--faint);padding:0;border-radius:3px;flex:none}
+.tab-close:hover{color:var(--text);background:var(--panel3)}
+.tab-wrap:has(.tab[aria-selected="true"]) .tab-close{background:var(--bg)}
+.tab-wrap.drag-over{box-shadow:inset 2px 0 var(--accent)}
 .crumb{margin-left:auto;padding:7px 10px;color:var(--faint);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .editor-wrap{display:grid;grid-template-columns:56px minmax(0,1fr);min-height:0;position:relative}
 .gutter{overflow:hidden;background:#161410;border-right:1px solid var(--line);font:12.5px/1.6 var(--mono);color:#8a7f6d;text-align:right;padding:10px 8px 10px 0;user-select:none}
@@ -301,16 +304,47 @@ button:disabled:active{transform:none}
 }
 
 @media(max-width:1180px){#root-pill,.top a{display:none}}
+
+/* Mode UX lane 21 Des: visible mode sublabels, MotherShip
+   summary card when its panel is closed, Frigate preview
+   room, labelled mode row on narrow screens. Logo untouched;
+   sublabels yield below 1240px so the centred logo keeps
+   clear space, and return stacked on phones. */
+.mode-switch button{display:inline-flex;align-items:baseline;gap:5px}
+.mode-sub{font-size:10.5px;color:var(--faint);font-weight:400}
+.mode-switch button[aria-pressed="true"] .mode-sub{color:inherit;opacity:.72}
+@media(max-width:1240px) and (min-width:901px){.mode-sub{display:none}}
+@media(max-width:1500px){#root-pill{display:none}}
+#mode-summary{position:absolute;top:10px;right:12px;z-index:6;
+ max-width:min(340px,calc(100% - 84px));background:var(--panel2);
+ border:1px solid var(--line2);border-left:3px solid var(--accent);
+ border-radius:6px;padding:9px 11px;font-size:12.5px;color:var(--muted)}
+#mode-summary b{color:var(--text)}
+#mode-summary .row{display:flex;gap:6px;margin-top:7px}
+#mode-summary[hidden]{display:none}
+body.mode-vibe #vibe-preview{height:320px}
+@media(max-width:900px){
+ .top{flex-wrap:wrap}
+ .brand{top:23px}
+ .mode-switch{order:8;flex:1 1 100%;overflow:visible}
+ .mode-switch button{flex:1 1 0;width:auto;height:auto;min-height:38px;
+  padding:4px 2px;font-size:12px;display:inline-flex;
+  flex-direction:column;align-items:center;justify-content:center;gap:0;
+  line-height:1.2}
+ .mode-switch button svg{display:none}
+ .mode-sub{display:block;font-size:10px}
+ body.mode-vibe #vibe-preview{height:180px}
+}
 </style></head><body>
 <a class="skip skip-link" href="#main">Skip to main content</a>
 <a class="skip skip-link" href="#code">Skip to editor</a>
 <header class="top">
- <div class="brand"><video class="header-logo header-logo-video" autoplay loop muted playsinline preload="auto" poster="assets/mothership-header-64.png" width="512" height="64" role="img" aria-label="MotherShip"><source src="assets/mothership-header-dot-pixel.webm" type="video/webm"></video><img class="header-logo header-logo-static" src="assets/mothership-header-64.png" srcset="assets/mothership-header-64.png 521w, assets/mothership-header-96.png 781w" sizes="(max-width:759px) 192px, 224px" alt="MotherShip" width="521" height="64" decoding="async"><h1 class="sr-only">NeuGI MotherShip Workspace IDE</h1><span aria-hidden="true">Workspace IDE</span> <span class="pill ms-version">v0.10.12</span></div>
+ <div class="brand"><video class="header-logo header-logo-video" autoplay loop muted playsinline preload="auto" poster="assets/mothership-header-64.png" width="512" height="64" role="img" aria-label="MotherShip"><source src="assets/mothership-header-dot-pixel.webm" type="video/webm"></video><img class="header-logo header-logo-static" src="assets/mothership-header-64.png" srcset="assets/mothership-header-64.png 521w, assets/mothership-header-96.png 781w" sizes="(max-width:759px) 192px, 224px" alt="MotherShip" width="521" height="64" decoding="async"><h1 class="sr-only">NeuGI MotherShip Workspace IDE</h1><span aria-hidden="true">Workspace IDE</span> <span class="pill ms-version">v0.10.13</span></div>
  <span class="pill" id="conn-pill" data-tip="Loopback only; token is the human-act evidence"><span class="dot warn"></span><span id="conn-text">Not connected</span></span>
  <div class="mode-switch" role="group" aria-label="Workspace mode">
-  <button data-mode-btn="developer" aria-pressed="true" aria-label="Cruiser mode" data-tip="Cruiser · Daily driver. Code, files, and terminal, nothing in the way."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5"/></svg>Cruiser</button>
-  <button data-mode-btn="vibe" aria-pressed="false" aria-label="Frigate mode" data-tip="Frigate · Prompt to preview. Describe it, see it, iterate."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9.5l5 2.5-5 2.5z"/></svg>Frigate</button>
-  <button data-mode-btn="agentic" aria-pressed="false" aria-label="MotherShip mode" data-tip="MotherShip · Full organism. Giant-context audit, evidence, and approvals."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l4 8-4-2.4L8 11z"/><path d="M12 8.6V21"/><path d="M4.5 10l3 6-3-1.8L2 16z"/><path d="M19.5 10l3 6-3-1.8L17 16z"/><path d="M4.5 14.2V20M19.5 14.2V20"/></svg>MotherShip</button>
+  <button data-mode-btn="developer" aria-pressed="true" aria-label="Cruiser mode, code" aria-keyshortcuts="Control+Alt+1" data-tip="Cruiser · Daily driver. Code, files, and terminal, nothing in the way."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5"/></svg><span class="mode-name">Cruiser</span><span class="mode-sub" aria-hidden="true">Code</span></button>
+  <button data-mode-btn="vibe" aria-pressed="false" aria-label="Frigate mode, vibe" aria-keyshortcuts="Control+Alt+2" data-tip="Frigate · Prompt to preview. Describe it, see it, iterate."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9.5l5 2.5-5 2.5z"/></svg><span class="mode-name">Frigate</span><span class="mode-sub" aria-hidden="true">Vibe</span></button>
+  <button data-mode-btn="agentic" aria-pressed="false" aria-label="MotherShip mode, orchestrate" aria-keyshortcuts="Control+Alt+3" data-tip="MotherShip · Full organism. Giant-context audit, evidence, and approvals."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l4 8-4-2.4L8 11z"/><path d="M12 8.6V21"/><path d="M4.5 10l3 6-3-1.8L2 16z"/><path d="M19.5 10l3 6-3-1.8L17 16z"/><path d="M4.5 14.2V20M19.5 14.2V20"/></svg><span class="mode-name">MotherShip</span><span class="mode-sub" aria-hidden="true">Orchestrate</span></button>
  </div>
  <span class="pill" id="root-pill" data-tip="Files confined to this root; secrets refused">no workspace open</span>
  <div class="sp"></div>
@@ -330,7 +364,7 @@ button:disabled:active{transform:none}
   <h2 class="head" id="side-head">Explorer <span class="sub" id="side-root"></span>
    <button class="head-btn" id="refresh-tree" data-tip="Reload the file tree from disk." aria-label="Reload file tree"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg></button></h2>
   <div class="searchrow"><input id="file-search" type="text" autocomplete="off" spellcheck="false" placeholder="Search files (Ctrl+Shift+F)" aria-label="Search files" data-tip="Filter the confined tree. Enter opens the first match."></div>
-  <div class="tree" id="tree" role="tree"></div>
+  <div class="tree" id="tree" role="tree" aria-label="Workspace files"></div>
   <div class="tasks" id="tasks-box" data-modes="developer">
    <h2 class="head">Tasks <span class="sub">today, saved on this device</span></h2>
    <div class="searchrow"><input id="task-in" type="text" autocomplete="off" placeholder="Add a task, then Enter (Ctrl+T)" aria-label="Add a task"></div>
@@ -338,34 +372,55 @@ button:disabled:active{transform:none}
   </div>
   <div class="note" id="tree-note">Connect with the local token to open the confined workspace. Start it with <code>neugi-mothership app --workspace &lt;dir&gt;</code>.</div>
  </aside>
- <div class="grip" id="grip-side" tabindex="0" role="separator" aria-label="Resize explorer" data-tip="Drag to resize. Arrow keys work too."></div>
+ <div class="grip" id="grip-side" tabindex="0" role="separator" aria-orientation="vertical" aria-valuemin="140" aria-valuemax="480" aria-valuenow="228" aria-label="Resize explorer" data-tip="Drag to resize. Arrow keys work too."></div>
  <main class="center" id="main" tabindex="-1">
   <div id="focus-banner" data-modes="developer"><b>Focus task</b><span class="txt" id="focus-task">One task, clean editor.</span>
    <button class="btn" id="focus-done" data-tip="Mark the current task done and move to the next.">Done</button></div>
   <div class="tabs" id="tabs" role="tablist" aria-label="Open files"></div>
   <div class="editor-wrap" id="editor-wrap">
    <div class="gutter" id="gutter" aria-hidden="true"></div>
-   <textarea id="code" spellcheck="false" aria-label="Code editor. Tab indents; Escape or Shift+Tab leaves the editor." placeholder="Open a file from the explorer to start editing. Esc or Shift+Tab leaves the editor."></textarea>
+   <div id="mode-summary" hidden role="note" aria-label="MotherShip panel summary"><b>MotherShip panel is closed.</b> Organism, approvals, evidence and ledger live in the right panel.<div class="row"><button class="btn primary" id="mode-summary-open">Open panel</button><button class="btn" id="mode-summary-dismiss">Dismiss</button></div></div>
+   <textarea id="code" role="tabpanel" spellcheck="false" aria-label="Code editor. Tab indents; Escape or Shift+Tab leaves the editor." placeholder="Open a file from the explorer to start editing. Esc or Shift+Tab leaves the editor."></textarea>
   </div>
-  <div class="grip" id="grip-term" tabindex="0" role="separator" aria-label="Resize terminal" data-tip="Drag to resize the terminal."></div>
+  <div class="grip" id="grip-term" tabindex="0" role="separator" aria-orientation="horizontal" aria-valuemin="80" aria-valuemax="520" aria-valuenow="168" aria-label="Resize terminal" data-tip="Drag to resize the terminal. Arrow keys work too."></div>
   <section class="term" id="term" aria-label="Terminal">
    <div class="head"><strong>Terminal</strong><span data-tip="Read-only commands direct; python3 needs approval">allowlist + approval, no shell</span>
     <button class="head-btn" id="term-clear" data-tip="Clear terminal output." aria-label="Clear terminal"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h16M9 7V4h6v3m-8 0 1 13h8l1-13"/></svg></button></div>
    <pre id="term-out" aria-live="polite"></pre>
    <div class="inrow"><span class="prompt" id="term-prompt">workspace $</span>
-    <input id="term-in" autocomplete="off" spellcheck="false" aria-label="Terminal command" placeholder="ls   ·   git status   ·   python3 main.py (approval)"></div>
+    <input id="term-in" autocomplete="off" spellcheck="false" aria-label="Terminal command. Use Arrow Up and Arrow Down for command history." placeholder="ls   ·   git status   ·   serve python3 -m http.server 8810 (approval)"></div>
   </section>
  </main>
- <div class="grip" id="grip-panel" tabindex="0" role="separator" aria-label="Resize inspector" data-tip="Drag to resize. Arrow keys work too."></div>
+ <div class="grip" id="grip-panel" tabindex="0" role="separator" aria-orientation="vertical" aria-valuemin="200" aria-valuemax="560" aria-valuenow="300" aria-label="Resize inspector" data-tip="Drag to resize. Arrow keys work too."></div>
  <aside class="panel" id="panel" aria-label="Inspector">
   <section data-modes="developer vibe agentic"><h2 class="head" id="panel-head">Outline <span class="sub">Python LSP</span></h2>
    <div class="rows" id="outline"><div class="row">Open a Python file.</div></div></section>
   <section data-modes="developer vibe agentic"><h2 class="head">Problems <span class="sub" id="problems-sub">diagnostics</span></h2>
    <div class="rows" id="problems"><div class="row">No diagnostics yet.</div></div></section>
+  <section data-modes="developer agentic"><h2 class="head">Git <span class="sub">stage, commit, push</span></h2>
+   <div style="padding:0 10px 10px">
+    <div class="searchrow" style="padding:0 0 6px"><input id="git-paths" type="text" autocomplete="off" placeholder="Files to stage, e.g. src/app.py README.md" aria-label="Files to stage" data-tip="Explicit paths only; git add . is refused so secrets are never staged by accident"></div>
+    <div class="searchrow" style="padding:0 0 6px"><input id="git-message" type="text" autocomplete="off" placeholder="Commit message" aria-label="Commit message" data-tip="Commits exactly what is staged; identity from your git config"></div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap">
+     <button class="btn" id="git-status-btn" data-tip="git status, read-only, runs at once">Status</button>
+     <button class="btn" id="git-add-btn" data-tip="Stage the named files. Needs approval.">Stage files</button>
+     <button class="btn" id="git-commit-btn" data-tip="Commit staged files with this message. Needs approval.">Commit</button>
+     <button class="btn" id="git-push-btn" data-tip="git push to origin over the network with your credentials. Needs approval.">Push</button>
+    </div>
+    <p class="note" style="border-top:0;padding:8px 0 0">Every write asks first with a single-use approval card showing the exact command. No force push, no branch delete here.</p>
+   </div></section>
+  <section data-modes="developer vibe agentic"><h2 class="head">Build a project <span class="sub">full-stack, from zero</span></h2>
+   <div class="note" style="border-top:0">
+    1. Ask in chat for the files; each file arrives as an approval card with a diff. Approve to write it.<br>
+    2. Test in the terminal: <code>python3 -m unittest discover -s tests</code> or <code>npm test</code> (approval).<br>
+    3. Need a package? <code>python3 -m pip install requests</code> lands in <code>.mothership-packages</code>; <code>npm install</code> fills <code>node_modules</code> (approval, network).<br>
+    4. Run it: <code>serve python3 backend.py</code> or <code>serve python3 -m http.server 8810 --directory frontend</code>, then open the loopback address it prints. <code>serve status</code> lists servers, <code>serve stop</code> ends them.<br>
+    5. Ship it: stage, commit, push from the Git panel above. Each step asks first; nothing runs behind your back.
+   </div></section>
   <section data-modes="developer agentic"><h2 class="head">Debugger <span class="sub">DAP stepping</span></h2>
    <div class="kv" id="debug-kv"><div><b>Interactive</b><span>minimal DAP stepping controls in this panel: launch, continue, next, step in, step out, pause, disconnect. Approval-gated</span></div>
    <div><b>Available</b><span>stack and locals at each stop, plus breakpoint snapshot below</span></div></div>
-   <div class="note" style="border-top:0">Click a line number to set a breakpoint, then launch. With no breakpoint, launch stops on entry so stepping works right away.</div>
+   <div class="note" style="border-top:0">Click a line number (or Ctrl+Alt+B at the cursor line) to set a breakpoint, then launch. With no breakpoint, launch stops on entry so stepping works right away.</div>
    <div class="dap-controls" role="group" aria-label="Debugger controls">
     <button type="button" data-dap="launch" data-tip="Launch the open Python file under the DAP debugger. Needs approval."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4l14 8-14 8z"/></svg>Launch</button>
     <button type="button" data-dap="continue" aria-disabled="true" data-tip="Continue: run until the next breakpoint or exit (DAP continue)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4l10 8-10 8zM18 4v16"/></svg>Continue</button>
@@ -395,7 +450,8 @@ button:disabled:active{transform:none}
      <button class="btn" id="vibe-agent" data-tip="Request agent run via approval card">Request agent run</button>
     </div>
     <div id="vibe-agent-status" aria-live="polite"></div>
-    <p class="note" style="border-top:0;padding:8px 0 0">Agent runs: approving the single-use card runs one capped Savant call on your own SubQ key from the vault (BYOK, Settings: SubQ Savant + Snap, spending scope). Without a connected key no model is called and the setup steps are shown. The answer is text to review; no file is edited for you. The preview below is live from your buffer, sandboxed: scripts, forms and network are blocked.</p>
+    <p class="note" id="vibe-hint" style="border-top:0;padding:8px 0 0">Quick preview iteration: Iterate refreshes the sandboxed preview from your buffer and writes nothing. Verified changes use Request agent run and its approval card; review the result before saving.</p>
+    <p class="note" style="border-top:0;padding:8px 0 0">Agent runs: approving the single-use card runs one capped Savant call on your own SubQ key from the vault (BYOK, Settings: SubQ Savant + Snap, spending scope). Without a connected key no model is called and the setup steps are shown. If the answer proposes a file, it becomes a second approval card with a diff; approving that card writes it, rejecting writes nothing. The preview below is live from your buffer, sandboxed: scripts, forms and network are blocked.</p>
    </div>
    <h2 class="head">Preview <span class="sub" id="vibe-preview-sub">open file buffer</span></h2>
    <div style="padding:0 10px 10px"><iframe id="vibe-preview" sandbox="" referrerpolicy="no-referrer" title="Live sandboxed preview of the open file buffer"></iframe>
@@ -454,9 +510,35 @@ async function api(path,body){
  return data;
 }
 /* ---------- modal / popup ---------- */
-function openModal(html){$("modal").innerHTML=html;$("overlay").classList.add("open");
- const f=$("modal").querySelector("input,button");if(f)f.focus();}
-function closeModal(){$("overlay").classList.remove("open");$("modal").innerHTML="";}
+let modalReturnFocus=null;
+function openModal(html){
+ modalReturnFocus=document.activeElement;
+ const modal=$("modal");modal.innerHTML=html;
+ const h=modal.querySelector("h2");
+ if(h){h.id="modal-title";modal.setAttribute(
+  "aria-labelledby","modal-title");}
+ else modal.removeAttribute("aria-labelledby");
+ $("overlay").classList.add("open");
+ const f=modal.querySelector("input,button");if(f)f.focus();}
+function closeModal(){
+ const wasOpen=$("overlay").classList.contains("open");
+ $("overlay").classList.remove("open");$("modal").innerHTML="";
+ if(wasOpen&&modalReturnFocus&&modalReturnFocus.focus
+  &&document.contains(modalReturnFocus))
+  modalReturnFocus.focus({preventScroll:true});
+ modalReturnFocus=null;}
+$("modal").addEventListener("keydown",e=>{
+ if(e.key!=="Tab")return;
+ const f=[...$("modal").querySelectorAll(
+  "button,input,select,textarea,a[href],[tabindex]")]
+  .filter(el=>!el.disabled&&el.offsetParent!==null
+   &&el.getAttribute("tabindex")!=="-1");
+ if(!f.length)return;
+ const first=f[0],last=f[f.length-1];
+ if(e.shiftKey&&document.activeElement===first){
+  e.preventDefault();last.focus();}
+ else if(!e.shiftKey&&document.activeElement===last){
+  e.preventDefault();first.focus();}});
 $("overlay").addEventListener("click",e=>{if(e.target===$("overlay"))closeModal();});
 function approvalModal(title,argv,reason,note,onApprove,onReject){
  openModal("<h2>"+esc(title)+"</h2><p class='sub'>"+esc(reason)+"</p>"+
@@ -522,7 +604,14 @@ async function loadTree(){
  for(const e of treeEntries){
   const depth=e.path.split("/").length-1;
   const b=document.createElement("button");
-  b.setAttribute("role","treeitem");b.draggable=e.kind==="file"&&e.editable;
+  b.setAttribute("role","treeitem");
+  b.setAttribute("aria-level",String(depth+1));
+  b.setAttribute("aria-selected","false");
+  /* Flat confined list: folders are always expanded,
+     children are the following rows. Say so honestly. */
+  if(e.kind==="dir")b.setAttribute("aria-expanded","true");
+  b.tabIndex=-1;
+  b.draggable=e.kind==="file"&&e.editable;
   b.dataset.path=e.path;
   b.innerHTML="<span class='depth'>"+esc("· ".repeat(depth))+"</span>"+
    (e.kind==="dir"?"<span class='dir'>"+esc(e.name)+"/</span>":esc(e.name))+
@@ -545,37 +634,94 @@ async function loadTree(){
 $("refresh-tree").onclick=()=>loadTree().catch(e=>toast(e.message));
 function markTree(){
  const cur=active>=0?tabs[active].path:null;
- document.querySelectorAll("#tree button").forEach(b=>{
-  if(b.dataset.path===cur)b.setAttribute("aria-current","true");
-  else b.removeAttribute("aria-current");});
+ const items=[...document.querySelectorAll("#tree button")];
+ let roving=items.findIndex(b=>b.dataset.path===cur);
+ if(roving<0)roving=0;
+ items.forEach((b,i)=>{
+  const on=b.dataset.path===cur;
+  b.setAttribute("aria-selected",on?"true":"false");
+  if(on)b.setAttribute("aria-current","true");
+  else b.removeAttribute("aria-current");
+  b.tabIndex=i===roving?0:-1;});
 }
+$("tree").addEventListener("keydown",e=>{
+ const items=[...document.querySelectorAll("#tree button")]
+  .filter(b=>b.style.display!=="none");
+ const i=items.indexOf(document.activeElement);
+ if(i<0)return;
+ let next=null;
+ if(e.key==="ArrowDown")next=Math.min(i+1,items.length-1);
+ else if(e.key==="ArrowUp")next=Math.max(i-1,0);
+ else if(e.key==="Home")next=0;
+ else if(e.key==="End")next=items.length-1;
+ if(next===null)return;
+ e.preventDefault();
+ items.forEach((b,j)=>{b.tabIndex=j===next?0:-1;});
+ items[next].focus();});
 /* ---------- tabs + editor ---------- */
 function renderTabs(){
  const box=$("tabs");box.innerHTML="";
  tabs.forEach((t,i)=>{
-  const el=document.createElement("span");
-  el.className="tab";el.setAttribute("role","tab");
+  const wrap=document.createElement("span");
+  wrap.className="tab-wrap";wrap.draggable=true;
+  wrap.dataset.index=i;
+  const el=document.createElement("button");
+  el.type="button";el.className="tab";
+  el.id="editor-tab-"+i;
+  el.setAttribute("role","tab");
   el.setAttribute("aria-selected",i===active?"true":"false");
-  el.draggable=true;el.dataset.index=i;
-  el.setAttribute("data-tip",t.path+(t.dirty?" (unsaved)":"")+". Drag to reorder.");
+  el.setAttribute("aria-controls","code");
+  el.setAttribute("aria-keyshortcuts","Delete");
+  el.tabIndex=i===active||(active<0&&i===0)?0:-1;
+  el.dataset.index=i;
+  el.setAttribute("data-tip",t.path+(t.dirty?" (unsaved)":"")+". Drag to reorder. Delete closes.");
   el.innerHTML=esc(t.path.split("/").pop())+
-   (t.dirty?"<span class='dirty'>●</span>":"")+
-   "<button class='x' aria-label='Close "+esc(t.path)+"' data-tip='Close tab'><svg viewBox='0 0 24 24' width='12' height='12' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' aria-hidden='true'><path d='M6 6l12 12M18 6L6 18'/></svg></button>";
-  el.onclick=e=>{if(e.target.closest&&e.target.closest(".x"))closeTab(i);else activate(i);};
-  el.addEventListener("dragstart",ev=>{ev.dataTransfer.setData("text/x-tab",String(i));});
-  el.addEventListener("dragover",ev=>{ev.preventDefault();el.classList.add("drag-over");});
-  el.addEventListener("dragleave",()=>el.classList.remove("drag-over"));
-  el.addEventListener("drop",ev=>{ev.preventDefault();el.classList.remove("drag-over");
+   (t.dirty?"<span class='dirty' aria-hidden='true'>●</span>":"");
+  el.setAttribute("aria-label",t.path+(t.dirty?", unsaved":""));
+  el.onclick=()=>activate(i);
+  const close=document.createElement("button");
+  close.type="button";close.className="tab-close";
+  close.tabIndex=-1;
+  close.setAttribute("aria-label","Close "+t.path);
+  close.setAttribute("data-tip","Close tab");
+  close.innerHTML="<svg viewBox='0 0 24 24' width='12' height='12' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' aria-hidden='true'><path d='M6 6l12 12M18 6L6 18'/></svg>";
+  close.onclick=()=>closeTab(i);
+  wrap.appendChild(el);wrap.appendChild(close);
+  wrap.addEventListener("dragstart",ev=>{ev.dataTransfer.setData("text/x-tab",String(i));});
+  wrap.addEventListener("dragover",ev=>{ev.preventDefault();wrap.classList.add("drag-over");});
+  wrap.addEventListener("dragleave",()=>wrap.classList.remove("drag-over"));
+  wrap.addEventListener("drop",ev=>{ev.preventDefault();wrap.classList.remove("drag-over");
    const from=Number(ev.dataTransfer.getData("text/x-tab"));
    if(!isNaN(from)&&from!==i){const[m]=tabs.splice(from,1);tabs.splice(i,0,m);
     active=tabs.indexOf(t);renderTabs();}});
-  box.appendChild(el);
+  box.appendChild(wrap);
  });
  const crumb=document.createElement("span");crumb.className="crumb";
  crumb.textContent=active>=0?tabs[active].path:"";
  box.appendChild(crumb);
+ if(active>=0)code.setAttribute("aria-labelledby",
+  "editor-tab-"+active);
+ else code.removeAttribute("aria-labelledby");
  markTree();
 }
+$("tabs").addEventListener("keydown",e=>{
+ const tabEls=[...document.querySelectorAll(
+  "#tabs [role='tab']")];
+ const i=tabEls.indexOf(document.activeElement);
+ if(i<0)return;
+ if(e.key==="Delete"){e.preventDefault();closeTab(i);return;}
+ let next=null;
+ if(e.key==="ArrowRight")next=(i+1)%tabEls.length;
+ else if(e.key==="ArrowLeft")
+  next=(i-1+tabEls.length)%tabEls.length;
+ else if(e.key==="Home")next=0;
+ else if(e.key==="End")next=tabEls.length-1;
+ if(next===null)return;
+ e.preventDefault();
+ activate(next,false);
+ const el=document.querySelector(
+  "#tabs [role='tab'][aria-selected='true']");
+ if(el)el.focus();});
 async function openFile(path){
  const existing=tabs.findIndex(t=>t.path===path);
  if(existing>=0){activate(existing);return;}
@@ -590,20 +736,25 @@ async function openFile(path){
   announce("Opened "+f.path+" ("+f.size+" bytes).");
  }catch(e){toast("Cannot open: "+e.message);}
 }
-function activate(i){
+function activate(i,focusCode=true){
  active=i;const t=tabs[i];
  code.value=t.text;code.scrollTop=0;
  $("lang-pos").textContent=t.language;
  renderTabs();renderGutter();updateCursor();
  lspOpen(t);refreshOutline();if(mode==='vibe')updatePreview();
- code.focus();
+ if(focusCode)code.focus();
 }
 function closeTab(i){
  const t=tabs[i];
  if(t.dirty&&!confirm(t.path+" has unsaved changes. Close anyway?"))return;
+ const hadFocus=$("tabs").contains(document.activeElement);
  tabs.splice(i,1);
- if(!tabs.length){active=-1;code.value="";diagnostics=[];renderTabs();renderGutter();renderProblems();return;}
- activate(Math.min(i,tabs.length-1));
+ if(!tabs.length){active=-1;code.value="";diagnostics=[];renderTabs();renderGutter();renderProblems();
+  if(hadFocus)$("rail-explorer").focus();return;}
+ activate(Math.min(i,tabs.length-1),!hadFocus);
+ if(hadFocus){const el=document.querySelector(
+  "#tabs [role='tab'][aria-selected='true']");
+  if(el)el.focus();}
 }
 function renderGutter(){
  const lines=code.value.split("\n").length;
@@ -619,14 +770,18 @@ function renderGutter(){
  gutter.innerHTML=html;
  gutter.scrollTop=code.scrollTop;
 }
-gutter.addEventListener("click",e=>{
- const d=e.target.closest("[data-line]");if(!d||active<0)return;
- const line=Number(d.dataset.line),path=tabs[active].path;
+function toggleBreakpoint(line){
+ if(active<0)return;
+ const path=tabs[active].path;
  breakpoints[path]=breakpoints[path]||new Set();
  if(breakpoints[path].has(line))breakpoints[path].delete(line);
  else breakpoints[path].add(line);
  renderGutter();
  announce("Breakpoint "+(breakpoints[path].has(line)?"set":"cleared")+" at "+path+":"+line);
+}
+gutter.addEventListener("click",e=>{
+ const d=e.target.closest("[data-line]");if(!d)return;
+ toggleBreakpoint(Number(d.dataset.line));
 });
 code.addEventListener("scroll",()=>{gutter.scrollTop=code.scrollTop;});
 code.addEventListener("input",()=>{
@@ -858,22 +1013,76 @@ async function runTerminal(command,approvalId){
    return;
   }
   if(r.output)termPrint(r.output.endsWith("\n")?r.output:r.output+"\n");
+  if(r.status==="serving"){termPrint((r.note||"dev server running")+"\n","ok-t");return;}
   termPrint("[exit "+(r.timed_out?"timeout":r.exit_code)+", "+r.seconds+"s"+
    (r.output_truncated?", output truncated":"")+"]\n",
    r.exit_code===0?"ok-t":"err");
  }catch(e){termPrint("refused: "+e.message+"\n","err");}
 }
+/* Command history is deliberately memory-only: typed commands
+   can contain sensitive paths or values, so they are never
+   written to localStorage/sessionStorage. It survives mode
+   switches on this page, not a reload. */
+const termHistory=[];
+let termHistoryIndex=null,termHistoryDraft="";
+let termHistoryEdits=Object.create(null);
+function termHistoryShow(index){
+ const input=$("term-in");
+ termHistoryIndex=index;
+ input.value=index===null?termHistoryDraft:
+  (Object.prototype.hasOwnProperty.call(termHistoryEdits,index)?
+   termHistoryEdits[index]:termHistory[index]);
+ input.setSelectionRange(input.value.length,input.value.length);
+}
+function termHistorySaveCurrent(){
+ const input=$("term-in");
+ if(termHistoryIndex===null)termHistoryDraft=input.value;
+ else termHistoryEdits[termHistoryIndex]=input.value;
+}
 $("term-in").addEventListener("keydown",e=>{
+ if(e.key==="ArrowUp"||e.key==="ArrowDown"){
+  e.preventDefault();
+  if(!termHistory.length)return;
+  if(e.key==="ArrowDown"&&termHistoryIndex===null)return;
+  termHistorySaveCurrent();
+  if(e.key==="ArrowUp")
+   termHistoryShow(termHistoryIndex===null?
+    termHistory.length-1:Math.max(0,termHistoryIndex-1));
+  else
+   termHistoryShow(termHistoryIndex>=termHistory.length-1?
+    null:termHistoryIndex+1);
+  return;
+ }
  if(e.key!=="Enter")return;
  const cmd=$("term-in").value.trim();if(!cmd)return;
+ if(termHistory[termHistory.length-1]!==cmd){
+  termHistory.push(cmd);
+  if(termHistory.length>100)termHistory.shift();
+ }
+ termHistoryIndex=null;termHistoryDraft="";
+ termHistoryEdits=Object.create(null);
  $("term-in").value="";
  termPrint("$ "+cmd+"\n","cmd");
  if(!connected){termPrint("not connected: launch MotherShip from its shortcut to connect automatically\n","err");return;}
  runTerminal(cmd);
 });
 $("term-clear").onclick=()=>{$("term-out").innerHTML="";};
-termPrint("Allowlisted terminal. Safe: pwd, ls, wc, head, tail, git status/diff/log/branch.\n"+
- "python3 runs need a single-use approval. No shell, no pipes, paths confined to the root.\n");
+function gitCommand(command){
+ termPrint("$ "+command+"\n","cmd");
+ if(!connected){termPrint("not connected: launch MotherShip from its shortcut to connect automatically\n","err");return;}
+ runTerminal(command);}
+$("git-status-btn").onclick=()=>gitCommand("git status --short");
+$("git-add-btn").onclick=()=>{
+ const paths=$("git-paths").value.trim();
+ if(!paths){toast("Name the files to stage first.");return;}
+ gitCommand("git add "+paths);};
+$("git-commit-btn").onclick=()=>{
+ const message=$("git-message").value.trim();
+ if(!message){toast("Write a commit message first.");return;}
+ gitCommand('git commit -m "'+message.replace(/"/g,"")+'"');};
+$("git-push-btn").onclick=()=>gitCommand("git push");
+termPrint("Allowlisted terminal. Safe: pwd, ls, wc, head, tail, git status/diff/log/branch, serve status/stop.\n"+
+ "Approval (single-use card): python3/node runs, npm test/run/install, pip install, git add/commit/push/init, serve <server>. No shell, no pipes, paths confined to the root. Arrow Up/Down recalls this page's command history.\n");
 /* ---------- debugger snapshot ---------- */
 $("debug-run").onclick=async()=>{
  if(active<0||tabs[active].language!=="python"){
@@ -1120,6 +1329,7 @@ function shortcuts(){
    ["Ctrl+Space","Completion (Python LSP)"],
    ["Alt+click","Go to definition (cross-file)"],
    ["Ctrl+B","Toggle explorer"],["Ctrl+Shift+B","Toggle inspector"],
+   ["Ctrl+Alt+B","Toggle breakpoint at cursor line"],
    ["Ctrl+J","Toggle terminal"],
    ["Ctrl+Shift+M","Cycle workspace mode"],
    ["Ctrl+Alt+1..3","Cruiser / Frigate / MotherShip"],
@@ -1139,9 +1349,9 @@ $("rail-keys").onclick=shortcuts;
 const body=document.body;
 const MODES=["developer","vibe","agentic"];
 const MODE_LABEL={
- developer:"Cruiser: daily driver, focus task, files, search, editor, terminal, tasks.",
- vibe:"Frigate: vibe coding, prompt, live preview, iterations.",
- agentic:"MotherShip organism: research sources, evidence, approvals, ledger, agents."};
+ developer:"Cruiser, code: daily driver, focus task, files, search, editor, terminal, tasks.",
+ vibe:"Frigate, vibe: prompt to preview, prompt, live preview, iterations.",
+ agentic:"MotherShip, orchestrate: organism, research sources, evidence, approvals, ledger, agents."};
 let mode=localStorage.getItem("neugi-editor-mode")||"developer";
 const HASH_MODE={cruiser:"developer",frigate:"vibe",
  mothership:"agentic",developer:"developer",vibe:"vibe",
@@ -1153,11 +1363,39 @@ if(!MODES.includes(mode))mode="developer";
 const MODE_DEFAULTS={
  developer:{side:false,panel:true,term:false,swapped:false,
   sideW:"208px",panelW:"280px",termH:"150px"},
- vibe:{side:false,panel:false,term:false,swapped:false,
-  sideW:"200px",panelW:"360px",termH:"140px"},
+ vibe:{side:false,panel:false,term:true,swapped:false,
+  sideW:"200px",panelW:"400px",termH:"140px"},
  agentic:{side:false,panel:false,term:false,swapped:false,
   sideW:"228px",panelW:"360px",termH:"168px"}};
 function layoutKey(){return "neugi-editor-layout-"+mode;}
+/* MotherShip first entry opens its panel once so the mode
+   never lands empty; after that the saved per-mode layout
+   (including a deliberate close) wins, and a summary card
+   points at the closed panel instead. */
+const AGENTIC_SEEN="neugi-editor-agentic-panel-seen";
+let summaryDismissed=false;
+function panelClosed(){
+ return narrow()?!body.classList.contains("panel-open")
+  :body.classList.contains("panel-hidden");}
+function syncModeSummary(){
+ $("mode-summary").hidden=!(mode==="agentic"&&panelClosed()
+  &&!summaryDismissed);}
+function maybeAutoOpenAgentic(){
+ if(mode!=="agentic")return;
+ try{
+  if(localStorage.getItem(AGENTIC_SEEN))return;
+  localStorage.setItem(AGENTIC_SEEN,"1");
+ }catch(e){return;}
+ if(narrow())body.classList.add("panel-open");
+ else body.classList.remove("panel-hidden");
+ persist();syncRail();
+}
+$("mode-summary-open").onclick=()=>{
+ if(narrow())body.classList.add("panel-open");
+ else body.classList.remove("panel-hidden");
+ syncRail();persist();};
+$("mode-summary-dismiss").onclick=()=>{
+ summaryDismissed=true;syncModeSummary();};
 function persist(){
  try{localStorage.setItem(layoutKey(),JSON.stringify({
   side:body.classList.contains("side-hidden"),
@@ -1186,7 +1424,8 @@ function syncRail(){
   String(!body.classList.contains("side-hidden")&&!body.classList.contains("side-open")?true:
    body.classList.contains("side-open")||!body.classList.contains("side-hidden")));
  $("rail-panel").setAttribute("aria-pressed",
-  String(!body.classList.contains("panel-hidden")));
+  String(!panelClosed()));
+ syncModeSummary();
  $("rail-term").setAttribute("aria-pressed",
   String(!body.classList.contains("term-hidden")));
 }
@@ -1205,8 +1444,17 @@ $("rail-panel").onclick=togglePanel;
 $("rail-term").onclick=toggleTerm;
 function makeGrip(id,varName,axis,min,max,invert){
  const el=$(id);
+ const syncValue=()=>{
+  const cur=parseFloat(getComputedStyle(document.documentElement)
+   .getPropertyValue(varName))||min;
+  el.setAttribute("aria-valuenow",
+   String(Math.max(min,Math.min(max,Math.round(cur)))));
+  el.setAttribute("aria-valuetext",
+   Math.round(cur)+" pixels");};
  const set=v=>{document.documentElement.style.setProperty(varName,
-  Math.max(min,Math.min(max,Math.round(v)))+"px");};
+  Math.max(min,Math.min(max,Math.round(v)))+"px");
+  syncValue();};
+ syncValue();
  el.addEventListener("pointerdown",e=>{
   e.preventDefault();el.classList.add("dragging");
   el.setPointerCapture(e.pointerId);
@@ -1289,15 +1537,27 @@ function applyMode(next,quiet){
  document.querySelectorAll("[data-modes]").forEach(el=>
   el.classList.toggle("mode-hidden",
    !el.dataset.modes.split(" ").includes(mode)));
- restore();
+ restore();maybeAutoOpenAgentic();syncModeSummary();
  if(mode==="agentic"&&connected)
   loadOrganism();
  if(mode==="vibe")updatePreview();
  if(mode==="developer")renderFocusTask();
  if(!quiet){modeTransition(from,mode);announce(MODE_LABEL[mode]);}
 }
-document.querySelectorAll("[data-mode-btn]").forEach(b=>
- b.onclick=()=>applyMode(b.dataset.modeBtn));
+const modeBtns=[...document.querySelectorAll("[data-mode-btn]")];
+modeBtns.forEach((b,i)=>{
+ b.onclick=()=>applyMode(b.dataset.modeBtn);
+ b.addEventListener("keydown",e=>{
+  let j=null;
+  if(e.key==="ArrowRight"||e.key==="ArrowDown")
+   j=(i+1)%modeBtns.length;
+  else if(e.key==="ArrowLeft"||e.key==="ArrowUp")
+   j=(i-1+modeBtns.length)%modeBtns.length;
+  else if(e.key==="Home")j=0;
+  else if(e.key==="End")j=modeBtns.length-1;
+  if(j!==null){e.preventDefault();modeBtns[j].focus();}
+ });
+});
 function cycleMode(){
  applyMode(MODES[(MODES.indexOf(mode)+1)%MODES.length]);}
 async function loadOrganism(){
@@ -1317,6 +1577,7 @@ async function loadOrganism(){
     "<div class='row'><button class='btn' data-v='reject'>Reject</button>"+
     "<button class='btn primary' data-v='approve'>Approve</button></div>";
    card.querySelectorAll("button").forEach(b=>b.onclick=async()=>{
+    card.querySelectorAll("button").forEach(x=>x.disabled=true);
     try{await api("/api/decisions/resolve",{id:d.id,verdict:b.dataset.v});
      toast("Approval "+b.dataset.v+"d: "+d.action);loadOrganism();}
     catch(e){toast(e.message);}});
@@ -1631,9 +1892,13 @@ document.addEventListener("keydown",e=>{
  const tag=(e.target&&e.target.tagName)||"";
  const typing=tag==="INPUT"||tag==="TEXTAREA";
  const mod=e.ctrlKey||e.metaKey,key=String(e.key||"").toLowerCase();
- if(e.key==="Escape"){closeModal();tip.style.display="none";return;}
+ if(e.key==="Escape"){closeModal();if(window.MSTooltip)MSTooltip.hide();return;}
  if(mod&&key==="p"){e.preventDefault();palette();return;}
  if(mod&&key==="s"){e.preventDefault();save();return;}
+ if(e.ctrlKey&&e.altKey&&key==="b"){e.preventDefault();
+  const line=code.value.slice(0,code.selectionStart)
+   .split("\n").length;
+  toggleBreakpoint(line);return;}
  if(mod&&e.code==="Space"){e.preventDefault();completion();return;}
  if(mod&&key==="b"&&e.shiftKey){e.preventDefault();togglePanel();return;}
  if(mod&&key==="b"){e.preventDefault();toggleSide();return;}
@@ -1665,7 +1930,16 @@ document.querySelectorAll("[data-mode-btn]").forEach(b=>
 document.querySelectorAll("[data-modes]").forEach(el=>
  el.classList.toggle("mode-hidden",
   !el.dataset.modes.split(" ").includes(mode)));
-restore();renderTabs();renderGutter();renderFocusTask();
+restore();maybeAutoOpenAgentic();syncModeSummary();
+renderTabs();renderGutter();renderFocusTask();
+document.querySelectorAll(".grip").forEach(g=>{
+ const varName={"grip-side":"--side-w","grip-panel":"--panel-w",
+  "grip-term":"--term-h"}[g.id];
+ if(!varName)return;
+ const cur=parseFloat(getComputedStyle(document.documentElement)
+  .getPropertyValue(varName));
+ if(cur){g.setAttribute("aria-valuenow",String(Math.round(cur)));
+  g.setAttribute("aria-valuetext",Math.round(cur)+" pixels");}});
 if(pendingConnectCode){const _code=pendingConnectCode;pendingConnectCode="";
  fetch("/api/connect/exchange",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({code:_code})})
  .then(r=>r.json().then(d=>({ok:r.ok,d:d}))).then(({ok,d})=>{

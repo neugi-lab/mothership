@@ -5,26 +5,26 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' data: blob:; connect-src 'self'; frame-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
 <title>NeuGI MotherShip</title>
-<meta name="description" content="NeuGI MotherShip app: opened as a file it is a labelled preview; launch MotherShip and it connects automatically to settings, vault, connector consent, live state/events, blackboard evidence, and single-use approval cards on this machine (loopback-proven, live held). Chat transport is wired (dummy labelled until your SubQ key is connected); files and editor stay labelled previews; artifacts are a real hash-pinned registry once connected.">
+<meta name="description" content="NeuGI MotherShip app: opened as a file it is a labelled preview; launch MotherShip and it connects automatically to settings, vault, connector consent, live state/events, blackboard evidence, and single-use approval cards on this machine (loopback-proven, live held). Chat transport is wired (dummy labelled until your SubQ key is connected); real files, editor and terminal live in the Workspace IDE inside this app; artifacts are a real hash-pinned registry once connected; chat channels are not wired yet.">
 <link rel="icon" href="favicon.ico" sizes="any">
 <link rel="apple-touch-icon" href="neugi-mothership-icon-180.png">
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#f97002">
 <link rel="stylesheet" href="theme.css">
 <script src="theme.js"></script>
-<style>:root{--bg:#121110;--surface:#1b1916;--surface2:#25221d;--text:#f3efe8;--muted:#c0b6a6;--accent:#ff7a1a;--accent-ink:#2a1503;--border:#3b362e;--ok:#34d399;--warn:#fbbf24;--bad:#f87171;--radius:16px;--motion-fast:120ms;--motion-med:220ms;--motion-slow:280ms;--ease-out:cubic-bezier(.2,.7,.2,1);--ease-inout:cubic-bezier(.4,0,.2,1);--shadow:0 10px 28px rgba(2,6,17,.45);--ring:0 0 0 1px rgba(255,122,26,.0)}*{box-sizing:border-box}html,body{margin:0;padding:0}body{font-family:var(--font-body,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif);background:var(--bg);color:var(--text);line-height:1.5;padding-bottom:76px}header{display:flex;align-items:center;gap:12px;padding:14px 16px;border-bottom:1px solid var(--border);background:var(--bg)}header img{height:44px;width:auto}header h1{font-size:1.15rem;margin:0}.subtitle{color:var(--muted);font-size:.8rem;margin:0}main{max-width:1100px;margin:0 auto;padding:16px}.view{display:none}.view.active{display:block}.card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:16px;margin:0 0 14px}.card h2,.card h3{margin-top:0}.hint{color:var(--muted);font-size:.9rem}button,.btn{background:var(--surface2);color:var(--text);border:1px solid var(--border);border-radius:12px;padding:12px 16px;font-size:1rem;cursor:pointer;min-height:48px}button.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);font-weight:700}button:active{transform:scale(.98)}.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}.grid{display:grid;gap:14px;grid-template-columns:1fr}@media(min-width:760px){.grid{grid-template-columns:1fr 1fr}body{padding-bottom:0;padding-left:84px}nav.thumb{top:0;bottom:0;left:0;right:auto;width:84px;flex-direction:column;justify-content:flex-start;padding-top:18px}}nav.thumb{position:fixed;bottom:0;left:0;right:0;display:flex;background:var(--surface);border-top:1px solid var(--border);z-index:10;padding-bottom:env(safe-area-inset-bottom)}nav.thumb button{flex:1;background:none;border:none;border-radius:0;color:var(--muted);font-size:.72rem;padding:10px 2px;min-height:60px}nav.thumb button[aria-pressed="true"]{color:var(--accent);font-weight:700;box-shadow:inset 0 3px 0 var(--accent)}nav.thumb .ico{display:block;font-size:1.25rem;line-height:1.2}.chat-log{display:flex;flex-direction:column;gap:10px;margin-bottom:12px}.msg{max-width:88%;padding:12px 14px;border-radius:16px;background:var(--surface2)}.msg.me{align-self:flex-end;background:var(--accent);color:var(--accent-ink)}.msg .proof{font-size:.78rem;color:var(--ok);margin-top:6px}.msg.me .proof{color:var(--accent-ink)}.composer{display:flex;gap:8px}.composer input{flex:1;padding:14px;border-radius:12px;border:1px solid var(--border);background:var(--surface);color:var(--text);font-size:1rem;min-height:52px}.decision{border:2px solid var(--warn)}.tree{list-style:none;padding-left:18px;margin:0}.tree button{background:none;border:none;min-height:44px;padding:8px 6px;text-align:left;width:100%}.tree button:hover{color:var(--accent)}.editor{display:flex;background:#0d0c0a;border:1px solid var(--border);border-radius:12px;overflow:hidden}.editor .lines{padding:12px 8px;text-align:right;color:var(--muted);font-family:ui-monospace,monospace;font-size:.9rem;line-height:1.5;border-right:1px solid var(--border);user-select:none;overflow:hidden;white-space:pre}.editor textarea{flex:1;background:none;border:none;color:var(--text);font-family:ui-monospace,monospace;font-size:.9rem;line-height:1.5;padding:12px;min-height:280px;resize:vertical;white-space:pre;overflow:auto}.terminal{background:#0a0908;border:1px solid var(--border);border-radius:12px;padding:14px;font-family:ui-monospace,monospace;font-size:.88rem;white-space:pre-wrap;min-height:220px}.terminal .prompt{color:var(--accent)}.toggle{position:relative;width:58px;height:34px;flex:none}.toggle input{opacity:0;width:100%;height:100%;position:absolute;margin:0;cursor:pointer}.toggle span{position:absolute;inset:0;background:var(--surface2);border:1px solid var(--border);border-radius:999px;pointer-events:none}.toggle span::after{content:"";position:absolute;top:3px;left:3px;width:26px;height:26px;border-radius:50%;background:var(--muted);transition:transform 150ms ease-out,background-color 150ms ease-out}.toggle input:checked+span{background:var(--accent)}.toggle input:checked+span::after{transform:translateX(24px);background:#fff}.setting{display:flex;justify-content:space-between;gap:14px;align-items:center;padding:12px 0;border-bottom:1px solid var(--border)}.setting:last-child{border-bottom:none}select,input[type="password"]{padding:12px;border-radius:12px;border:1px solid var(--border);background:var(--surface2);color:var(--text);font-size:1rem;min-height:48px}.badge{display:inline-block;padding:2px 10px;border-radius:999px;background:var(--surface2);border:1px solid var(--border);font-size:.78rem;color:var(--muted)}.badge.on{color:var(--ok);border-color:var(--ok)}.steps{display:flex;gap:6px;margin-bottom:14px}.steps i{flex:1;height:6px;border-radius:3px;background:var(--surface2)}.steps i.done{background:var(--accent)}details{margin-top:12px}summary{cursor:pointer;color:var(--muted);padding:10px 0}pre.advanced{background:#0d0c0a;padding:12px;border-radius:12px;overflow:auto;font-size:.8rem}.role-dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--ok);margin-right:8px}.toast{position:fixed;left:16px;right:16px;bottom:88px;background:var(--surface2);border:1px solid var(--accent);border-radius:12px;padding:14px;display:none;z-index:20}@media(min-width:760px){.toast{left:auto;max-width:420px;bottom:24px}}:focus-visible{outline:2px solid var(--accent);outline-offset:2px}.toggle input:focus-visible+span{outline:2px solid var(--accent);outline-offset:2px}body.ms-connected [data-still-demo]{display:none}.demo-badge{display:inline-block;padding:2px 10px;border-radius:999px;border:1px solid var(--warn);color:var(--warn);font-size:.78rem;font-weight:700}.diff{background:#0d0c0a;padding:12px;border-radius:12px;overflow:auto;font-size:.85rem;white-space:pre-wrap}.skip-link{position:absolute;left:-9999px;top:0;z-index:30;background:var(--accent);color:var(--accent-ink);font-weight:700;padding:12px 18px;border-radius:0 0 12px 0}.skip-link:focus{left:0}.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}.surfaces{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}.surfaces a{color:var(--muted);border:1px solid var(--border);border-radius:999px;padding:8px 14px;text-decoration:none;min-height:44px;display:inline-flex;align-items:center}.surfaces a:hover{color:var(--accent);border-color:var(--accent)}.surfaces a[aria-current="page"]{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);font-weight:700}.wizard-progress{color:var(--muted);font-size:.9rem;margin:0 0 8px}@media(min-width:1100px){body{padding-left:196px}nav.thumb{width:196px;align-items:stretch;padding:18px 10px;gap:4px}nav.thumb button{flex:none;display:flex;align-items:center;gap:12px;text-align:left;font-size:.95rem;padding:12px 14px;border-radius:12px;min-height:52px}nav.thumb .ico{display:inline;font-size:1.15rem}nav.thumb button[aria-pressed="true"]{background:var(--surface2);box-shadow:inset 3px 0 0 var(--accent)}main{max-width:1280px}#view-chat.active,#view-roles.active{display:grid;gap:14px;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start}#view-chat .decision{grid-column:1/-1}#view-files.active,#view-editor.active{display:block}.editor textarea{min-height:420px}}.live-dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--muted);margin-right:8px}.live-dot.on{background:var(--ok)}.role-status{font-weight:700;text-transform:capitalize}.role-card.flash{border-color:var(--accent)}.event-stream{list-style:none;margin:0;padding:0;max-height:320px;overflow:auto}.event-stream li{padding:8px 0;border-bottom:1px solid var(--border)}.event-stream li:last-child{border-bottom:none}.evidence{background:#0d0c0a;border:1px solid var(--ok);border-radius:12px;padding:14px;white-space:pre-wrap;word-break:break-word}.decision-form{display:grid;gap:10px}.decision-form input{padding:12px;border-radius:12px;border:1px solid var(--border);background:var(--surface2);color:var(--text);font-size:1rem;min-height:48px;width:100%}@media(max-width:759px){nav.thumb button{min-height:64px}main{padding:12px}.decision-form input{min-height:52px}}/* desktop IDE layout */@media(min-width:1100px){#view-roles.active{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}#view-settings.active{display:grid;gap:14px;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start}#view-settings .card{margin:0}}body{background:var(--bg)}.card{background:var(--surface);box-shadow:var(--shadow)}button,.btn{transition:background-color var(--motion-fast),border-color var(--motion-fast),transform var(--motion-fast)}@keyframes pulse{50%{opacity:.35}}@media(max-width:759px){.ev-summary{white-space:normal}.rollup span{flex:1 1 42%}.ev-head{min-height:52px}}@media(min-width:1100px){.card{padding:20px}}@media(forced-colors:active){.status-chip,.ttl{border-color:ButtonText}.ttl i{background:Highlight}}@media(forced-colors:active){button,a,input,select,textarea{forced-color-adjust:auto}nav.thumb button[aria-pressed="true"]{outline:2px solid Highlight}}@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}button:active{transform:none}}</style>
+<style>:root{--bg:#121110;--surface:#1b1916;--surface2:#25221d;--text:#f3efe8;--muted:#c0b6a6;--accent:#ff7a1a;--accent-ink:#2a1503;--border:#3b362e;--ok:#34d399;--warn:#fbbf24;--bad:#f87171;--radius:16px;--motion-fast:120ms;--motion-med:220ms;--motion-slow:280ms;--ease-out:cubic-bezier(.2,.7,.2,1);--ease-inout:cubic-bezier(.4,0,.2,1);--shadow:0 10px 28px rgba(2,6,17,.45);--ring:0 0 0 1px rgba(255,122,26,.0)}*{box-sizing:border-box}html,body{margin:0;padding:0}body{font-family:var(--font-body,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif);background:var(--bg);color:var(--text);line-height:1.5;padding-bottom:76px}header{display:flex;align-items:center;gap:12px;padding:14px 16px;border-bottom:1px solid var(--border);background:var(--bg)}header img{height:44px;width:auto}header h1{font-size:1.15rem;margin:0}.subtitle{color:var(--muted);font-size:.8rem;margin:0}main{max-width:1100px;margin:0 auto;padding:16px}.view{display:none}.view.active{display:block}.card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:16px;margin:0 0 14px}.card h2,.card h3{margin-top:0}.hint{color:var(--muted);font-size:.9rem}button,.btn{background:var(--surface2);color:var(--text);border:1px solid var(--border);border-radius:12px;padding:12px 16px;font-size:1rem;cursor:pointer;min-height:48px}button.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);font-weight:700}button:active{transform:scale(.98)}.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}.grid{display:grid;gap:14px;grid-template-columns:1fr}@media(min-width:760px){.grid{grid-template-columns:1fr 1fr}body{padding-bottom:0;padding-left:84px}nav.thumb{top:0;bottom:0;left:0;right:auto;width:84px;flex-direction:column;justify-content:flex-start;padding-top:18px}}nav.thumb{position:fixed;bottom:0;left:0;right:0;display:flex;background:var(--surface);border-top:1px solid var(--border);z-index:10;padding-bottom:env(safe-area-inset-bottom)}nav.thumb button{flex:1;background:none;border:none;border-radius:0;color:var(--muted);font-size:.72rem;padding:10px 2px;min-height:60px}nav.thumb button[aria-pressed="true"]{color:var(--accent);font-weight:700;box-shadow:inset 0 3px 0 var(--accent)}nav.thumb .ico{display:block;font-size:1.25rem;line-height:1.2}.chat-log{display:flex;flex-direction:column;gap:10px;margin-bottom:12px}.msg{max-width:88%;padding:12px 14px;border-radius:16px;background:var(--surface2)}.msg.me{align-self:flex-end;background:var(--accent);color:var(--accent-ink)}.msg .proof{font-size:.78rem;color:var(--ok);margin-top:6px}.msg.me .proof{color:var(--accent-ink)}.composer{display:flex;gap:8px}.composer input{flex:1;padding:14px;border-radius:12px;border:1px solid var(--border);background:var(--surface);color:var(--text);font-size:1rem;min-height:52px}.decision{border:2px solid var(--warn)}.tree{list-style:none;padding-left:18px;margin:0}.tree button{background:none;border:none;min-height:44px;padding:8px 6px;text-align:left;width:100%}.tree button:hover{color:var(--accent)}.editor{display:flex;background:#0d0c0a;border:1px solid var(--border);border-radius:12px;overflow:hidden}.editor .lines{padding:12px 8px;text-align:right;color:var(--muted);font-family:ui-monospace,monospace;font-size:.9rem;line-height:1.5;border-right:1px solid var(--border);user-select:none;overflow:hidden;white-space:pre}.editor textarea{flex:1;background:none;border:none;color:var(--text);font-family:ui-monospace,monospace;font-size:.9rem;line-height:1.5;padding:12px;min-height:280px;resize:vertical;white-space:pre;overflow:auto}.terminal{background:#0a0908;border:1px solid var(--border);border-radius:12px;padding:14px;font-family:ui-monospace,monospace;font-size:.88rem;white-space:pre-wrap;min-height:220px}.terminal .prompt{color:var(--accent)}.toggle{position:relative;width:58px;height:34px;flex:none}.toggle input{opacity:0;width:100%;height:100%;position:absolute;margin:0;cursor:pointer}.toggle span{position:absolute;inset:0;background:var(--surface2);border:1px solid var(--border);border-radius:999px;pointer-events:none}.toggle span::after{content:"";position:absolute;top:3px;left:3px;width:26px;height:26px;border-radius:50%;background:var(--muted);transition:transform 150ms ease-out,background-color 150ms ease-out}.toggle input:checked+span{background:var(--accent)}.toggle input:checked+span::after{transform:translateX(24px);background:#fff}.setting{display:flex;justify-content:space-between;gap:14px;align-items:center;padding:12px 0;border-bottom:1px solid var(--border)}.setting:last-child{border-bottom:none}select,input[type="password"]{padding:12px;border-radius:12px;border:1px solid var(--border);background:var(--surface2);color:var(--text);font-size:1rem;min-height:48px}.badge{display:inline-block;padding:2px 10px;border-radius:999px;background:var(--surface2);border:1px solid var(--border);font-size:.78rem;color:var(--muted)}.badge.on{color:var(--ok);border-color:var(--ok)}.steps{display:flex;gap:6px;margin-bottom:14px}.steps i{flex:1;height:6px;border-radius:3px;background:var(--surface2)}.steps i.done{background:var(--accent)}details{margin-top:12px}summary{cursor:pointer;color:var(--muted);padding:10px 0}pre.advanced{background:#0d0c0a;padding:12px;border-radius:12px;overflow:auto;font-size:.8rem}.role-dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--ok);margin-right:8px}.toast{position:fixed;left:16px;right:16px;bottom:88px;background:var(--surface2);border:1px solid var(--accent);border-radius:12px;padding:14px;display:none;z-index:20}@media(min-width:760px){.toast{left:auto;max-width:420px;bottom:24px}}:focus-visible{outline:2px solid var(--accent);outline-offset:2px}.toggle input:focus-visible+span{outline:2px solid var(--accent);outline-offset:2px}body.ms-connected [data-still-demo]{display:none}.demo-badge{display:inline-block;padding:2px 10px;border-radius:999px;border:1px solid var(--warn);color:var(--warn);font-size:.78rem;font-weight:700}.diff{background:#0d0c0a;padding:12px;border-radius:12px;overflow:auto;font-size:.85rem;white-space:pre-wrap}.skip-link{position:absolute;left:-9999px;top:0;z-index:30;background:var(--accent);color:var(--accent-ink);font-weight:700;padding:12px 18px;border-radius:0 0 12px 0}.skip-link:focus{left:0}.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}.surfaces{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}.surfaces a{color:var(--muted);border:1px solid var(--border);border-radius:999px;padding:8px 14px;text-decoration:none;min-height:44px;display:inline-flex;align-items:center}.surfaces a:hover{color:var(--accent);border-color:var(--accent)}.surfaces a[aria-current="page"]{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);font-weight:700}.wizard-progress{color:var(--muted);font-size:.9rem;margin:0 0 8px}@media(min-width:1100px){body{padding-left:196px}nav.thumb{width:196px;align-items:stretch;padding:18px 10px;gap:4px}nav.thumb button{flex:none;display:flex;align-items:center;gap:12px;text-align:left;font-size:.95rem;padding:12px 14px;border-radius:12px;min-height:52px}nav.thumb .ico{display:inline;font-size:1.15rem}nav.thumb button[aria-pressed="true"]{background:var(--surface2);box-shadow:inset 3px 0 0 var(--accent)}main{max-width:1280px}#view-chat.active,#view-roles.active{display:grid;gap:14px;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start}#view-chat .decision{grid-column:1/-1}#view-ide.active{display:block}.editor textarea{min-height:420px}}.live-dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--muted);margin-right:8px}.live-dot.on{background:var(--ok)}.role-status{font-weight:700;text-transform:capitalize}.role-card.flash{border-color:var(--accent)}.event-stream{list-style:none;margin:0;padding:0;max-height:320px;overflow:auto}.event-stream li{padding:8px 0;border-bottom:1px solid var(--border)}.event-stream li:last-child{border-bottom:none}.evidence{background:#0d0c0a;border:1px solid var(--ok);border-radius:12px;padding:14px;white-space:pre-wrap;word-break:break-word}.decision-form{display:grid;gap:10px}.decision-form input{padding:12px;border-radius:12px;border:1px solid var(--border);background:var(--surface2);color:var(--text);font-size:1rem;min-height:48px;width:100%}@media(max-width:759px){nav.thumb button{min-height:64px}main{padding:12px}.decision-form input{min-height:52px}}/* desktop IDE layout */@media(min-width:1100px){#view-roles.active{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}#view-settings.active{display:grid;gap:14px;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start}#view-settings .card{margin:0}}body{background:var(--bg)}.card{background:var(--surface);box-shadow:var(--shadow)}button,.btn{transition:background-color var(--motion-fast),border-color var(--motion-fast),transform var(--motion-fast)}@keyframes pulse{50%{opacity:.35}}@media(max-width:759px){.ev-summary{white-space:normal}.rollup span{flex:1 1 42%}.ev-head{min-height:52px}}@media(min-width:1100px){.card{padding:20px}}@media(forced-colors:active){.status-chip,.ttl{border-color:ButtonText}.ttl i{background:Highlight}}@media(forced-colors:active){button,a,input,select,textarea{forced-color-adjust:auto}nav.thumb button[aria-pressed="true"]{outline:2px solid Highlight}}@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}button:active{transform:none}}</style>
 <link rel="stylesheet" href="styles.css">
 <link rel="stylesheet" href="app-shell.css">
 </head>
 <body class="app-shell">
-<a class="skip-link" href="#main">Skip to main content</a>
+<a class="skip-link" id="skip-link" href="#main">Skip to main content</a>
 <header class="app-header">
   <video class="header-logo header-logo-video" autoplay loop muted playsinline preload="auto" poster="assets/mothership-header-64.png" width="512" height="64" role="img" aria-label="MotherShip"><source src="assets/mothership-header-dot-pixel.webm" type="video/webm"></video>
   <img class="header-logo header-logo-static" src="assets/mothership-header-64.png" srcset="assets/mothership-header-64.png 521w, assets/mothership-header-96.png 781w" sizes="(max-width:759px) 192px, 224px" alt="MotherShip" width="521" height="64" decoding="async">
   <h1 class="sr-only">NeuGI MotherShip</h1>
   <div class="hdr-meta">
     <span class="hdr-state" id="hdr-state" role="status">Preview</span>
-    <span class="hdr-version" id="hdr-version">v0.10.12</span>
+    <span class="hdr-version" id="hdr-version">v0.10.13</span>
   </div>
   <div class="header-actions">
     <button type="button" class="hdr-icon-btn" id="about-open"
@@ -41,7 +41,7 @@
     </button>
   </div>
   <div class="about-popover" id="about-popover" role="dialog"
-    aria-labelledby="about-title" hidden>
+    aria-modal="false" aria-labelledby="about-title" hidden>
     <div class="about-head">
       <h2 id="about-title">About MotherShip</h2>
       <button type="button" class="hdr-icon-btn" id="about-close"
@@ -50,7 +50,7 @@
       </button>
     </div>
     <p class="about-tagline">A proof-carrying mothership powered by
-    SubQ Savant + Snap reflex · <span id="about-version">v0.10.12</span></p>
+    SubQ Savant + Snap reflex · <span id="about-version">v0.10.13</span></p>
     <div class="status-line" id="status-line">
       <p class="about-status"><span class="status-dot" aria-hidden="true"></span><span id="demo-badge">Not connected, nothing here is stored, connected, or sent.</span></p>
       <p id="demo-detail">Opened as a file this page is a labelled preview. Run
@@ -58,8 +58,10 @@
       settings, vault, connector consent, live state and events, blackboard
       evidence, and single-use approval cards real on this machine
       (loopback only). Chat is wired once connected (labelled dummy
-      until your SubQ key is connected); files, editor, artifacts,
-      and channels stay labelled previews either way.</p>
+      until your SubQ key is connected); real files, editor and
+      terminal live in the Workspace IDE inside this app, and
+      artifacts are a real hash-pinned registry once connected.
+      Chat channels are not wired yet.</p>
     </div>
   </div>
 </header>
@@ -81,7 +83,7 @@
       that share one memory, and every fact they remember carries
       its proof. Opened as a file this page is a labelled preview and
       connects nothing. Launch MotherShip from its shortcut or run <code>neugi-mothership desktop</code> and this page connects automatically, no token to copy. Manual paste below is only a fallback.</p>
-      <details><summary>Manual token fallback</summary><div class="row"><label>Local token
+      <details><summary data-i18n="manualToken">Manual token fallback</summary><div class="row"><label>Local token
         <input id="wizard-token" type="password" autocomplete="off"
          placeholder="Manual fallback only">
       </label><button class="primary" id="wizard-connect">Connect</button></div></details>
@@ -145,9 +147,10 @@
     <h3>Approval cards <span class="badge" id="decision-mode">Sample simulation, not connected</span></h3>
     <p class="hint" id="decision-live-hint">Request an approval
     card for an action. Cards show the exact scope, work once,
-    and expire in five minutes. Approving records the approval
-    only, no live action is executed (live held). In preview mode
-    the card is a local simulation and nothing leaves this page.</p>
+    and expire in five minutes. Connected, approving runs the
+    exact held action once on this machine and records the
+    outcome; rejecting runs nothing. In preview mode the card
+    is a local simulation and nothing leaves this page.</p>
     <div class="decision-form">
       <label>Action <input id="decision-action" type="text"
         placeholder="e.g. Send email" autocomplete="off"></label>
@@ -275,17 +278,25 @@
   </div>
 </section>
 
-<!-- Files -->
-<section id="view-files" data-panel="explorer" aria-labelledby="files-title" class="view">
+<!-- Files / Editor / Terminal: ONE Workspace IDE view.
+     Three nav entries, three modes, one iframe. The old
+     layout embedded editor.html three times (three logo
+     videos, three divergent tab states, three sessions).
+     Moving one iframe node between views reloads it in
+     Chromium and drops tab state, so the modes share this
+     single section instead: heading, hint and the labelled
+     sample card swap per mode, the frame never moves. -->
+<section id="view-ide" data-panel="explorer" aria-labelledby="ide-title" class="view">
   <div class="card ide-launch">
-    <h2>Files: real workspace</h2>
-    <p class="hint">Real files live in the Workspace IDE below, inside this app: confined folder, save, terminal, LSP.
+    <h2 id="ide-title">Files: real workspace</h2>
+    <p class="hint" id="ide-hint">Real files live in the Workspace IDE below, inside this app: confined folder, save, terminal, LSP.
     Your local token carries over in this tab session only.
     The recorded workspace is a separate labelled surface,
     not the real editor.</p>
-    <div class="ide-frame-wrap"><div class="ide-frame-bar"><p class="hint">Workspace IDE runs inside MotherShip; chat, status and token stay alive.</p><a class="btn" href="editor.html" data-tip="Open full page">Expand</a><a class="btn" href="workspace.html">Recorded</a></div><iframe class="ide-frame" title="Workspace IDE" data-ide-src="editor.html"></iframe></div>
+    <div class="ide-frame-wrap"><div class="ide-frame-bar"><p class="hint" id="ide-frame-hint">Workspace IDE runs inside MotherShip; chat, status and token stay alive.</p><a class="btn" href="editor.html" data-tip="Open full page">Expand</a><a class="btn" href="workspace.html">Recorded</a></div><iframe class="ide-frame" id="ide-frame" title="Workspace IDE" data-ide-src="editor.html"></iframe></div>
   </div>
-  <div class="card demo-surface-card">
+  <div data-ide-demo="files">
+<div class="card demo-surface-card">
     <h2 id="files-title">Files <span class="demo-badge" data-still-demo>Preview, not connected</span></h2>
     <p class="hint">Sample files, preview only: this card
     hides once connected, when real files live in the
@@ -293,18 +304,9 @@
     sample editor.</p>
     <ul class="tree" id="file-tree"></ul>
   </div>
-</section>
-
-<!-- Editor -->
-<section id="view-editor" data-panel="editor" aria-labelledby="editor-title" class="view">
-  <div class="card ide-launch">
-    <h2>Editor: real workspace</h2>
-    <p class="hint">The real editor is the Workspace IDE below, inside this app: open, edit and save real text files in one
-    confined folder, with terminal and Python LSP. Your local
-    token carries over in this tab session only.</p>
-    <div class="ide-frame-wrap"><div class="ide-frame-bar"><p class="hint">Workspace IDE runs inside MotherShip; chat, status and token stay alive.</p><a class="btn" href="editor.html" data-tip="Open full page">Expand</a><a class="btn" href="workspace.html">Recorded</a></div><iframe class="ide-frame" title="Workspace IDE" data-ide-src="editor.html"></iframe></div>
   </div>
-  <div class="card demo-surface-card">
+  <div data-ide-demo="editor" hidden>
+<div class="card demo-surface-card">
     <div class="row" style="justify-content:space-between">
       <h2 id="editor-title" style="margin:0">notes.md</h2>
       <span class="badge on" id="editor-state">sample file, unmodified</span>
@@ -327,18 +329,9 @@ Budget ceiling: 2,000,000.
     </div>
     <pre class="diff" id="editor-diff" hidden></pre>
   </div>
-</section>
-
-<!-- Terminal -->
-<section id="view-terminal" data-panel="terminal" aria-labelledby="terminal-title" class="view">
-  <div class="card ide-launch">
-    <h2>Terminal: real workspace</h2>
-    <p class="hint">The real allowlisted terminal lives in the Workspace IDE below, inside this app, beside the real files and editor. Running workspace code there asks a single-use
-    approval. Your local token carries over in this tab
-    session only.</p>
-    <div class="ide-frame-wrap"><div class="ide-frame-bar"><p class="hint">Workspace IDE runs inside MotherShip; chat, status and token stay alive.</p><a class="btn" href="editor.html" data-tip="Open full page">Expand</a><a class="btn" href="workspace.html">Recorded</a></div><iframe class="ide-frame" title="Workspace IDE" data-ide-src="editor.html"></iframe></div>
   </div>
-  <div class="card demo-surface-card">
+  <div data-ide-demo="terminal" hidden>
+<div class="card demo-surface-card">
     <h2 id="terminal-title">Terminal (advanced) <span class="demo-badge" data-still-demo>Preview, not connected</span></h2>
     <p class="hint">Sample terminal, preview only: this card
     hides once connected, and commands here run nothing.
@@ -353,6 +346,7 @@ Commands: help · status · roles · clear
              placeholder="help" aria-label="Terminal command">
       <button class="primary icon-btn" type="submit" aria-label="Run command" data-tip="Run command"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg><span class="sr-only">Run</span></button>
     </form>
+  </div>
   </div>
 </section>
 
@@ -491,30 +485,37 @@ Commands: help · status · roles · clear
   <div class="card">
     <h2 id="settings-title">Settings</h2>
     <p class="hint" id="settings-mode"><span class="demo-badge">Preview settings</span>
-    Two states. Opened as a file: preview, changes are not saved,
-    keys are not stored. Connected: run
-    the MotherShip shortcut and it connects automatically; settings then persist on this machine, connector
-    keys go to the encrypted vault and are never displayed.
-    Each card says what it does today: wired, gate-only,
-    or <strong>not wired yet</strong> (channels disabled,
-    cannot be saved), in both states. Experimental toggles
-    are born OFF with warnings; effective state is shown
-    below.</p>
-    <details><summary>Manual token fallback</summary><div class="row"><label>Local token
+    This page has two states. Opened as a file, it is only a
+    preview: changes are not saved and keys are not stored.
+    Run the MotherShip shortcut and it connects automatically
+    to the app on this computer only (loopback); then settings
+    are saved on this machine and connector keys go into a
+    locked key store (the encrypted vault), where they are
+    never shown again. Each card below says plainly what it
+    does today: works now, only a safety switch (gate-only),
+    or <strong>not built yet</strong> (chat channels are
+    switched off and cannot be saved). Experimental switches
+    start OFF with warnings; whether each one is actually
+    running is shown below.</p>
+    <details><summary data-i18n="manualToken">Manual token fallback</summary>
+    <p class="hint">You normally never need this. It is a
+    backup way to connect this page to the app on this
+    computer by pasting a code (a local token) by hand.</p>
+    <div class="row"><label>Local token
       <input id="local-token" type="password" autocomplete="off"
        placeholder="Manual fallback only">
-    </label><button class="primary" id="connect-local">Connect</button></div></details>
+    </label><button class="primary" id="connect-local" data-i18n="connect">Connect</button></div></details>
     <p class="hint" id="connect-state" role="status">Not connected.</p>
-    <div class="setting"><label for="theme-picker">Theme</label>
-    <select id="theme-picker" aria-label="Theme">
+    <div class="setting"><label for="theme-picker" data-i18n="theme">Theme</label>
+    <select id="theme-picker" aria-label="Theme" data-i18n-aria="theme">
       <option value="hull">Hull Signal</option>
       <option value="graphite">Graphite Deck</option>
       <option value="daylight">Daylight Manifest</option>
       <option value="beacon">Beacon Contrast</option>
       <option value="monogram">Black Monogram</option>
     </select></div>
-    <div class="setting"><label for="logo-motion-picker">Logo animation</label>
-    <select id="logo-motion-picker" aria-label="Logo animation">
+    <div class="setting"><label for="logo-motion-picker" data-i18n="logoMotion">Logo animation</label>
+    <select id="logo-motion-picker" aria-label="Logo animation" data-i18n-aria="logoMotion">
       <option value="auto">Auto (follow system)</option>
       <option value="on">On (always animate)</option>
       <option value="off">Off (static logo)</option>
@@ -525,9 +526,10 @@ Commands: help · status · roles · clear
     <div id="setting-list"></div>
   </div>
   <div class="card" id="memory-persona-card">
-    <h2>Memory &amp; persona</h2>
-    <p class="hint">Saved memories are recalled automatically
-    into chat context. Kept here, out of the chatbox.</p>
+    <h2 id="settings-memory-title" data-i18n="settingsMemory">Memory &amp; persona</h2>
+    <p class="hint">Memories you save here are brought back
+    automatically when you chat. They live here, out of the
+    chatbox.</p>
     <form class="composer" id="memory-form">
       <input id="memory-text" type="text" autocomplete="off"
              placeholder="Save a memory for recall…"
@@ -537,7 +539,7 @@ Commands: help · status · roles · clear
     <div id="memory-provenance" aria-live="polite"></div>
     <p class="hint" id="memory-hint">Persona: <span
       id="persona-name">NeuGI MotherShip</span>. Saved memories
-      are recalled automatically into chat context.</p>
+      are brought back automatically when you chat.</p>
     <details id="persona-edit">
       <summary>Edit persona</summary>
       <form class="decision-form" id="persona-form">
@@ -551,210 +553,267 @@ Commands: help · status · roles · clear
           type="text" maxlength="200" autocomplete="off"
           placeholder="en or id"></label>
         <div class="row form-actions"><button class="primary icon-btn" type="submit" aria-label="Save persona" data-tip="Save persona on this machine"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="8" r="3.5"/><path d="M3.5 20a6.5 6.5 0 0 1 13 0"/><path d="M15.5 12.5l2 2 3.5-4"/></svg><span class="sr-only">Save persona</span></button></div>
-        <p class="hint" id="persona-state" role="status">Connect
-        the local app to load and save the persona on this
-        machine.</p>
+        <p class="hint" id="persona-state" role="status">Open
+        MotherShip on this computer to load and save this
+        persona here.</p>
       </form>
     </details>
   </div>
   <div class="card" id="experimental-card">
-    <h2>Experimental features: effective state</h2>
-    <p class="hint">Born OFF. Opt-in above is recorded;
-    effective state also needs a real provider. Turning a
-    toggle off stops it immediately. Full warnings in
-    docs/EXPERIMENTAL-FEATURES.md.</p>
+    <h2 id="settings-experimental-title" data-i18n="settingsExperimental">Experimental features: what is actually running</h2>
+    <p class="hint">These start switched OFF. Turning one on
+    above records your choice, but it only actually runs when
+    a real provider behind it exists (its effective state).
+    Turning a switch off stops it immediately. Full warnings
+    are in docs/EXPERIMENTAL-FEATURES.md.</p>
     <div id="experimental-status" aria-live="polite">
-    <p class="hint">Connect the local app for provider
-    status. In preview mode every experimental feature is OFF
-    and nothing runs.</p></div>
+    <p class="hint">Open MotherShip on this computer to see
+    which of these can really run. In preview every
+    experimental feature is OFF and nothing runs.</p></div>
   </div>
   <div class="card">
-    <h2>Connectors</h2>
+    <h2 id="settings-connectors-title" data-i18n="settingsConnectors">Connectors</h2>
     <p class="hint" id="connectors-hint"><span class="demo-badge">Demo connectors</span>
-    Preview mode: nothing is enabled and no key is stored. When
-    connected, Enable stores the key in the encrypted vault
-    (never displayed, removable any time) and records connector
-    consent on this machine; connectors whose provider host is
-    still a placeholder are seams only, with no Enable and no
-    key asked for or stored.</p>
+    Preview: nothing is turned on and no key is stored. When
+    connected, Enable saves the key in the locked key store
+    on this computer (the encrypted vault, never shown,
+    removable any time) and records your permission
+    (connector consent) here. Connectors whose provider is
+    not connected yet are empty placeholder slots (seams):
+    there is no Enable button and no key is asked for or
+    stored.</p>
     <div class="conn-list" id="connector-cards"></div>
     <details>
-      <summary>Advanced: add a custom connector</summary>
-      <p class="hint">There is no build button here because
-      custom connectors are built from the CLI today
-      (<code>neugi-mothership settings</code> / connector builder):
-      draft, quarantine, mock test, then your approval. Once
-      active on this machine, a custom connector row appears
-      above from the server payload and can be turned off here.</p>
+      <summary data-i18n="customConnector">Advanced: add your own connector (custom connector)</summary>
+      <p class="hint">There is no build button here and no
+      command-line builder for connectors (no CLI connector
+      builder) today: your own
+      connectors are built through the library API only.
+      Draft it, pass a safety check (quarantine), pass a
+      practice test (mock test), then your approval. Once
+      active on this computer, your connector appears in the
+      list above and can be turned off here.</p>
     </details>
   </div>
   <div class="card" id="mcp-card">
     <div class="mcp-head">
-      <h2>MCP servers</h2>
+      <h2 id="settings-mcp-title" data-i18n="settingsMcp">Extra tools you plug in (MCP servers)</h2>
       <span class="demo-badge" id="mcp-mode">Preview</span>
       <button type="button" class="icon-btn ghost-btn"
-        id="mcp-refresh" aria-label="Refresh MCP servers"
-        data-tip="Refresh MCP server list"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg><span class="sr-only">Refresh MCP servers</span></button>
+        id="mcp-refresh" aria-label="Refresh extra tools list (MCP servers)"
+        data-tip="Refresh extra tools list (MCP servers)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg><span class="sr-only">Refresh extra tools list (MCP servers)</span></button>
     </div>
-    <p class="hint">Built-in servers are read-only. Custom
-    servers are yours: test, toggle, or remove them here.
-    Test runs the command you chose on this machine and only
-    lists its tools. A tool itself runs only from chat (or
-    the registry call route) behind a single-use approval
-    card bound to the tool name and argument hash, with the
-    receipt in Proof.</p>
+    <p class="hint">These are extra tools MotherShip can use
+    (MCP servers). The built-in ones cannot be changed. Your
+    own (custom) ones can be tested, switched on or off, or
+    removed here. Test runs the command you chose on this
+    computer and only lists what the tool can do; it does not
+    use the tool. A tool itself runs only when you ask in
+    chat (or through the registry call route), after you
+    approve a one-time approval card tied to
+    that exact tool and request (the tool name and argument
+    hash), and the receipt lands in Proof.</p>
     <div class="mcp-list" id="mcp-list" aria-live="polite">
-      <p class="hint">Preview: connect the local app to see
-      built-in and custom MCP servers. Nothing is listed,
-      tested, or stored here.</p>
+      <p class="hint">Preview: open MotherShip on this
+      computer to see the built-in extra tools and your own
+      (MCP servers). Nothing is listed, tested, or stored
+      here.</p>
     </div>
     <form class="mcp-form" id="mcp-form">
       <input id="mcp-name" type="text" maxlength="80"
         autocomplete="off" placeholder="Name" disabled
-        aria-label="Custom MCP server name">
+        aria-label="Name for your extra tool (custom MCP server)">
       <select id="mcp-transport" disabled
-        aria-label="Custom MCP server transport">
+        aria-label="How the extra tool connects (custom MCP server transport)">
         <option value="stdio">stdio</option>
         <option value="http">http</option>
       </select>
       <input id="mcp-target" type="text" maxlength="500"
         autocomplete="off" disabled
-        placeholder="Command (stdio) or URL (http)"
-        aria-label="Custom MCP server command or URL">
+        placeholder="Program to run, or web address (command for stdio, URL for http)"
+        aria-label="Program to run or web address for your extra tool (custom MCP server command or URL)">
       <button type="submit" class="primary icon-btn"
-        id="mcp-add" disabled aria-label="Add custom MCP server"
-        data-tip="Add custom MCP server"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span class="sr-only">Add custom MCP server</span></button>
+        id="mcp-add" disabled aria-label="Add your own extra tool (custom MCP server)"
+        data-tip="Add your own extra tool (custom MCP server)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span class="sr-only">Add your own extra tool (custom MCP server)</span></button>
     </form>
   </div>
   <div class="card" id="egress-card">
     <div class="mcp-head">
-      <h2>Browser egress (M4)</h2>
+      <h2 id="settings-egress-title" data-i18n="settingsEgress">Websites the agent browser may contact (browser egress, M4)</h2>
       <span class="demo-badge" id="egress-mode">Preview</span>
       <button type="button" class="icon-btn ghost-btn"
-        id="egress-refresh" aria-label="Refresh browser egress policy"
-        data-tip="Refresh egress rules"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg><span class="sr-only">Refresh browser egress policy</span></button>
+        id="egress-refresh" aria-label="Refresh website rules (browser egress policy)"
+        data-tip="Refresh website rules (egress rules)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg><span class="sr-only">Refresh website rules (browser egress policy)</span></button>
     </div>
-    <p class="hint">Rules judge agent browser actions per
-    host and method: allow skips the approval card for that
-    host/method, deny refuses even with a card, the default
-    asks you. Human takeover is recorded, never blocked.</p>
+    <p class="hint">When the agent uses the browser, these
+    rules decide per website (host) and action type (method):
+    allow means it may go ahead without asking you for that
+    website and action, deny means it is refused even if you
+    would approve, and the default is to ask you first. When
+    you take over the browser yourself, that is recorded,
+    never blocked.</p>
     <div class="setting"><label for="egress-default">Default
-      for external agent actions</label>
+      when the agent wants to contact a website</label>
     <select id="egress-default" disabled
-      aria-label="Egress default">
-      <option value="approval">approval (ask me)</option>
-      <option value="deny">deny</option>
+      aria-label="Default for website contact (egress default)">
+      <option value="approval">ask me first (approval)</option>
+      <option value="deny">refuse (deny)</option>
     </select></div>
-    <div class="setting"><div><strong>Page egress
-      interception</strong>
-      <div class="hint">Experimental, born OFF. When on,
-      deny rules and the private-address guard also block
-      page-initiated requests (subresources, fetch, form
-      posts, redirects, worker fetches) before they reach
-      the network. The default above is not applied to
-      subresources. WebSocket, service-worker and WebRTC
-      egress are not intercepted, and DNS answers are not
-      pinned: a hostname that rebinds to a private address
-      is judged by hostname only.</div></div>
+    <div class="setting"><div><strong>Also check requests
+      the page itself makes (page egress interception)</strong>
+      <div class="hint">Experimental, starts switched OFF.
+      When on, your deny rules and the private-address guard
+      also block requests a web page makes on its own (extra
+      files it loads, data calls, form posts, redirects,
+      background worker calls: subresources, fetch, form
+      posts, redirects, worker fetches) before they reach the
+      network. The default above is not applied to those page
+      requests (subresources). Honest limits:
+      WebSocket, service-worker and WebRTC traffic is not
+      intercepted (egress), and DNS answers are not pinned
+      to the address
+      first checked, so a hostname that later points to a
+      private address (rebinding) is judged by its name
+      only.</div></div>
       <label class="toggle"><input type="checkbox"
         id="egress-page-mode" disabled
-        aria-label="Page egress interception"><span></span>
+        aria-label="Also check requests the page itself makes (page egress interception)"><span></span>
       </label></div>
     <p class="hint" id="egress-status" role="status">Preview:
-    connect the local app to see egress rules. Nothing is
-    listed or stored here.</p>
+    open MotherShip on this computer to see these website
+    rules (egress rules). Nothing is listed or stored
+    here.</p>
     <div class="mcp-list" id="egress-list" aria-live="polite">
     </div>
     <form class="bp-form" id="egress-form">
       <select id="egress-effect" disabled
-        aria-label="Rule effect">
-        <option value="deny">deny</option>
-        <option value="allow">allow</option>
+        aria-label="What the rule does (rule effect)">
+        <option value="deny">deny (refuse)</option>
+        <option value="allow">allow (let through)</option>
       </select>
       <input id="egress-host" type="text" maxlength="260"
         autocomplete="off" disabled
-        placeholder="host or *.domain"
-        aria-label="Rule host pattern">
+        placeholder="website, e.g. example.com or *.example.com (host pattern)"
+        aria-label="Website the rule applies to (host pattern)">
       <label class="bp-check"><input type="checkbox"
-        id="egress-method-get" checked disabled> GET</label>
+        id="egress-method-get" checked disabled> GET (just look)</label>
       <label class="bp-check"><input type="checkbox"
         id="egress-method-interact" checked disabled>
-        INTERACT</label>
+        INTERACT (click, type, send)</label>
       <button type="submit" class="primary icon-btn"
-        id="egress-add" disabled aria-label="Add egress rule"
-        data-tip="Add egress rule"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span class="sr-only">Add egress rule</span></button>
+        id="egress-add" disabled aria-label="Add website rule (egress rule)"
+        data-tip="Add website rule (egress rule)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span class="sr-only">Add website rule (egress rule)</span></button>
     </form>
-    <details><summary>Recent egress decisions</summary>
+    <details><summary data-i18n="egressDecisions">Recent decisions about website contact (egress decisions)</summary>
       <div class="mcp-list" id="egress-audit"></div>
     </details>
   </div>
   <div class="card" id="skills-card">
     <div class="mcp-head">
-      <h2>Browser skills (M5)</h2>
+      <h2 id="settings-skills-title" data-i18n="settingsSkills">Saved browser routines (browser skills, M5)</h2>
       <span class="demo-badge" id="skills-mode">Preview</span>
       <button type="button" class="icon-btn ghost-btn"
-        id="skills-refresh" aria-label="Refresh browser skills"
-        data-tip="Refresh skill list"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg><span class="sr-only">Refresh browser skills</span></button>
+        id="skills-refresh" aria-label="Refresh saved browser routines (browser skills)"
+        data-tip="Refresh routine list (skill list)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg><span class="sr-only">Refresh saved browser routines (browser skills)</span></button>
     </div>
-    <p class="hint">Declarative step lists over the existing
-    browser tools. Skills are born disabled; enabling pins
-    the descriptor hash, and editing a skill disables it
-    until you re-approve. Every step re-enters the same
-    takeover, approval and egress gates as a direct agent
-    action, so a skill cannot bypass them. Running needs
-    experimental browser control ON.</p>
+    <p class="hint">A skill is a saved list of browser steps,
+    like a recipe MotherShip can repeat. New skills start
+    switched off (born disabled): switching one on locks in a
+    fingerprint of exactly what you approved (the descriptor
+    hash), and editing a skill switches it off again until
+    you re-approve it. Every step still goes through the same
+    checks as a direct agent action (your takeover, approval
+    cards, and the website rules above), so a skill cannot
+    bypass them. Running one also needs experimental browser
+    control switched ON.</p>
     <div class="mcp-list" id="skills-list" aria-live="polite">
-      <p class="hint">Preview: connect the local app to see
-      browser skills. Nothing is listed, run, or stored
-      here.</p>
+      <p class="hint">Preview: open MotherShip on this
+      computer to see saved browser routines (browser skills).
+      Nothing is listed, run, or stored here.</p>
     </div>
     <p class="hint" id="skill-run-status" role="status"></p>
     <form class="bp-form bp-skill-form" id="skill-form">
       <input id="skill-name" type="text" maxlength="64"
-        autocomplete="off" disabled placeholder="skill-name"
+        autocomplete="off" disabled placeholder="name, e.g. check-orders"
         aria-label="Skill name">
       <input id="skill-description" type="text"
         maxlength="500" autocomplete="off" disabled
-        placeholder="What this skill does"
+        placeholder="What this routine does"
         aria-label="Skill description">
       <input id="skill-hosts" type="text" maxlength="500"
         autocomplete="off" disabled
-        placeholder="Scope hosts, comma separated (empty = none)"
-        aria-label="Skill scope hosts">
+        placeholder="Websites it may use, comma separated, empty = none (scope hosts)"
+        aria-label="Websites this routine may use (skill scope hosts)">
       <textarea id="skill-steps" rows="4" disabled
         aria-label="Skill steps as JSON"
         placeholder='Steps JSON, e.g. [{"tool":"browser_navigate","arguments":{"url":"https://example.com/"}}]'></textarea>
       <button type="submit" class="primary icon-btn"
-        id="skill-add" disabled aria-label="Add browser skill"
-        data-tip="Add browser skill (born disabled)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span class="sr-only">Add browser skill</span></button>
+        id="skill-add" disabled aria-label="Add saved browser routine (browser skill)"
+        data-tip="Add browser skill (starts switched off)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span class="sr-only">Add saved browser routine (browser skill)</span></button>
     </form>
   </div>
   <div class="card">
-    <h2>Chat channels</h2>
-    <p class="hint" id="channels-hint"><span class="demo-badge">Not wired yet, cannot be saved</span>
-    No chat transport exists yet: controls disabled in
-    either state, backend refuses to save a channel
-    choice, nothing is started here.</p>
+    <h2 id="settings-channels-title" data-i18n="settingsChannels">Chat channels</h2>
+    <p class="hint" id="channels-hint"><span class="demo-badge">Not built yet, cannot be saved</span>
+    MotherShip cannot chat through Telegram, WhatsApp, or
+    Slack yet (there is no chat transport): the controls are
+    switched off in both states, saving a channel choice is
+    refused, and nothing is started here.</p>
     <div class="conn-list" id="settings-channels"></div>
   </div>
   <div class="card" id="sense-chain-card">
-    <h2>Senses, free fallback chain, always labelled</h2>
-    <p class="hint">Savant takes text+image input natively
-    (measured 18 Dec 2026); Kilo keyless is only a fallback
-    sense, never a silent switch, never a paid model. Raw image
-    pixels bypass the text redactor: a screenshot that may
-    contain a secret needs a transcript plus redaction, or your
-    explicit approval, before any pixels are sent. Audio runs
-    keyless on a registered Kilo free chain.
-    The model that actually answered is shown exactly as the
-    response reported it (<code>served_model</code>); when a
-    fallback served, the result carries
-    <code>fallback_used: true</code> plus every attempt. Usage
-    cost must be 0 or the chain aborts. HTTP 429 hard-stops the
-    provider, no retry, no cascade. If every model fails, the
-    sense is labelled unavailable (fail closed), never faked.
-    Free entries may train on prompts, so keyless sense media is
-    non-private.</p>
+    <h2 id="settings-senses-title" data-i18n="settingsSenses">Seeing and hearing: free backup models, always labelled</h2>
+    <p class="hint">When you send an image, the main model
+    (Savant) reads text and images itself, measured 18 Dec
+    2026. If it cannot, a free backup model (Kilo, no key
+    needed) may step in. That switch is never silent and
+    never to a paid model: the result names the model that
+    actually answered. Audio uses a free backup model too,
+    with no key. Free models may train on what you send, so
+    treat keyless image and audio as not private.</p>
+    <p class="hint"><strong>Secrets in pictures:</strong>
+    images are sent as pictures, so the text secret-hider
+    (redactor) cannot clean them. If a screenshot might
+    contain a secret, send a written transcript with secrets
+    removed, or approve sending the picture explicitly,
+    before any pixels go out.</p>
+    <p class="hint"><strong>Cost and stopping:</strong> these
+    free backups must cost 0; if a price appears, the chain
+    stops. If a provider says slow down (HTTP 429),
+    MotherShip stops and does not retry or cascade to
+    others. If every model fails, it says the sense is
+    unavailable instead of faking an answer (fail
+    closed).</p>
+    <p class="hint"><strong>Scope:</strong> this is about
+    understanding what you send (text, image, audio, video
+    frames, files). Making new media (images, speech, video)
+    is not part of the core; it is only an optional
+    placeholder slot (seam: a settings switch only, no
+    Enable, and no key asked for or stored), starts OFF, is
+    not live until a real provider is connected, is never
+    required, and
+    every generation, send, or publish step asks your
+    approval first, because generation spends money. File
+    and PDF input is unverified until probed; only one free
+    model (nano-omni) claims it.</p>
+    <p class="hint"><strong>Video:</strong> frames are pulled
+    out on this computer (ffmpeg) and each frame is looked at
+    as an image with its timestamp labelled; the model does
+    not watch the video natively. One extra provider (NIM)
+    is a separate opt-in with your own key and is never
+    entered after a slow-down (429) stop.</p>
+    <details><summary>Technical details: exact model chain</summary>
+    <p class="hint">Savant takes text+image input natively;
+    Kilo keyless is only a fallback sense, never a silent
+    switch, never a paid model. The model that actually
+    answered is shown exactly as the response reported it
+    (<code>served_model</code>); when a fallback served, the
+    result carries <code>fallback_used: true</code> plus
+    every attempt. Usage cost must be 0 or the chain aborts.
+    HTTP 429 hard-stops the provider, no retry, no cascade.
+    Real/human audio accuracy is unverified (synthetic TTS
+    probe only). NIM opt-in flag:
+    <code>fallback_opt_in</code>.</p>
     <p class="hint"><strong>Vision chain:</strong>
     <code>nvidia/nemotron-3.5-super-vl:free</code> →
     <code>nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free</code>
@@ -768,20 +827,15 @@ Commands: help · status · roles · clear
     never a silent rename.</p>
     <p class="hint"><strong>Audio chain:</strong>
     <code>nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free</code>
-    alone, fail-closed. Real/human audio accuracy is
-    unverified (synthetic TTS probe only).</p>
-    <p class="hint"><strong>Scope:</strong> Multimodal scope is INPUT only: text, image, audio, video-frame and file input proof. Media generation (image, speech/TTS or video output) is out of scope for the core, only an optional BYO-key connector seam (settings toggle + vault key, never displayed), default OFF, not live until you connect your own key, never required for core/input multimodal, and no generation call without opt-in plus approval for that action's scope (generation = spending, sending generated media = send, publishing = public). File/PDF input is unverified until probed (only nano-omni claims it among the free models).</p>
-    <p class="hint"><strong>Video:</strong> frames are extracted
-    locally (ffmpeg) and each frame goes through the vision
-    chain with its frame timestamp labelled, not video-native.
-    NIM is a separate explicit opt-in with your own key
-    (<code>fallback_opt_in</code>), never entered after a 429.</p>
+    alone, fail-closed.</p>
+    </details>
   </div>
   <details class="card">
-    <summary>Advanced (hidden by default): raw configuration</summary>
+    <summary>Advanced: raw settings text (hidden by default)</summary>
     <pre class="advanced" id="raw-config">{}</pre>
-    <p class="hint" id="raw-config-hint">Preview state only, this
-    is not a saved configuration. You never need to edit this.</p>
+    <p class="hint" id="raw-config-hint">Preview only; this is
+    not your saved configuration. You never need to edit
+    this.</p>
   </details>
 </section>
 <section id="view-proof" aria-labelledby="proof-title" class="view">
@@ -798,13 +852,20 @@ Commands: help · status · roles · clear
       background handoffs in one place. Connect the local app
       to load it.</p>
     </div>
-    <iframe class="ide-frame proof-frame" id="proof-frame"
-      title="Proof surface" loading="lazy"></iframe>
+    <div class="proof-frame-stage">
+      <iframe class="ide-frame proof-frame" id="proof-frame"
+        title="Proof surface" loading="lazy"></iframe>
+      <div class="proof-loading" id="proof-loading" role="status"
+        aria-live="polite" hidden>
+        <span class="proof-loading-bar" aria-hidden="true"></span>
+        <span id="proof-loading-text">Loading…</span>
+      </div>
+    </div>
   </div>
 </section>
 </main>
 <footer class="app-footer">
-  <p>NeuGI MotherShip: the model proposes, deterministic code
+  <p id="app-footer-text">NeuGI MotherShip: the model proposes, deterministic code
   disposes. Sample surfaces are labelled preview until you
   connect the local app; connected, real files, editor and
   terminal live in the Workspace IDE.</p>

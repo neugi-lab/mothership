@@ -63,7 +63,7 @@ class DrawerSlider(unittest.TestCase):
         self.assertIn('data-tip="Close settings"',
                       read("ui/workspace.html"))
         ed = read("ui/editor.html")
-        self.assertIn("data-tip='Close tab'", ed)
+        self.assertIn('setAttribute("data-tip","Close tab")', ed)
         self.assertIn("data-tip='Delete task'", ed)
     def test_fleet_icon_is_formation_not_ufo(self):
         js = read("ui/theme.js")
@@ -74,8 +74,8 @@ class DrawerSlider(unittest.TestCase):
         self.assertNotIn("M9 6h12M9 12h12M9 18h12", js)
         self.assertIn("M8 5h11a2 2 0 0 1 2 2v6", js)
     def test_version(self):
-        self.assertIn('__version__ = "0.10.12"', read("version.py"))
-        self.assertIn("shell-v0.10.12", read("ui/sw.js"))
+        self.assertIn('__version__ = "0.10.13"', read("version.py"))
+        self.assertIn("shell-v0.10.13", read("ui/sw.js"))
 
 if __name__ == "__main__":
     unittest.main()

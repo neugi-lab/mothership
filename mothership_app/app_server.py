@@ -13,7 +13,8 @@ Security shape (fail-closed):
 - every API call needs the per-run token in
   ``X-Neugi-Token``; the token itself is never printed and
   never rides a browser command line -- launchers hand the
-  UI a single-use connect code (120 s) in the URL fragment
+  UI a single-use connect code (30 s on the auto-open desktop
+  path, 120 s on printed manual links) in the URL fragment
   and the UI exchanges it for the token over loopback
   (``POST /api/connect/exchange``);
 - Host header must be loopback (DNS-rebinding defence) and any
@@ -35,7 +36,8 @@ needs no key to run; the vault stores keys the user chooses
 to save, and local models are a privacy opt-in.
 
 Honest residual: a same-uid local process that reads the
-browser command line inside the 120 s window and wins the
+browser command line inside the code window (30 s auto-open,
+120 s manual) and wins the
 race to exchange the single-use code holds the token; the
 code is burned on first exchange either way, and loopback
 is not a sandbox against the user's own machine. Live channels stay held.
@@ -74,8 +76,8 @@ from mothership_workspace import (
     debugger_status)
 from mothership_http_refusal import (
     MAX_REFUSED_DRAIN_BYTES, MAX_REFUSED_DRAIN_SECONDS,
-    drain_refused_body, hold_expect_100,
-    send_expect_100_if_pending)
+    BodyReadTimeout, drain_refused_body, hold_expect_100,
+    read_body, send_expect_100_if_pending)
 from version import __version__
 
 from . import chat_actions, chat_transport
@@ -117,6 +119,12 @@ MAX_DECISIONS = 50
 MAX_CHAT_TOOL_ROUNDS = 4
 DECISION_TTL_SECONDS = 300
 CONNECT_CODE_TTL_SECONDS = 120
+# Auto-open launchers (desktop shell, Tauri) navigate
+# immediately, so their printed link needs only a short
+# window; a human copying a manual link keeps 120 s. The
+# internal --connect-ttl flag / NEUGI_CONNECT_TTL_SECONDS env
+# may only shorten the window, never widen it past manual.
+CONNECT_CODE_TTL_MIN_SECONDS = 5
 MAX_CONNECT_CODES = 8
 # Polling budget for /api/state + /api/events: generous for a
 # 2-second UI poll, hard cap against a runaway local client.
@@ -335,6 +343,61 @@ class ExclusiveThreadingHTTPServer(ThreadingHTTPServer):
         if isinstance(exc, (TimeoutError, ConnectionError)):
             return
         super().handle_error(request, client_address)
+
+
+def _mcp_arguments_view(arguments):
+    """Structured, canonically redacted view of MCP tool
+    arguments for the approval card.
+
+    The human must see what they are approving: benign
+    values show as-is, secret-shaped values are masked by
+    the canonical redactor and flagged
+    (``secret_masked``) instead of silently hidden behind
+    a hash. Capped in depth/items/string length and total
+    size; ``truncated`` says so honestly when a cap bit."""
+    state = {"truncated": False, "secret_masked": False}
+
+    def clean(value, depth):
+        if isinstance(value, str):
+            redacted = chat_transport.scrub_chunk(value)
+            if redacted != value:
+                state["secret_masked"] = True
+            if len(redacted) > 500:
+                state["truncated"] = True
+                return redacted[:500] + "...[truncated]"
+            return redacted
+        if isinstance(value, dict):
+            if depth >= 6:
+                state["truncated"] = True
+                return "[truncated: nested too deep]"
+            out = {}
+            for key, item in list(value.items())[:50]:
+                if len(value) > 50:
+                    state["truncated"] = True
+                clean_key = clean(str(key), depth + 1)
+                out[clean_key] = clean(item, depth + 1)
+            return out
+        if isinstance(value, (list, tuple)):
+            if depth >= 6:
+                state["truncated"] = True
+                return "[truncated: nested too deep]"
+            if len(value) > 50:
+                state["truncated"] = True
+            return [clean(item, depth + 1)
+                    for item in list(value)[:50]]
+        if value is None or isinstance(
+                value, (bool, int, float)):
+            return value
+        return clean(str(value), depth + 1)
+
+    view = clean(arguments or {}, 0)
+    encoded = json.dumps(view, ensure_ascii=False,
+                         default=str)
+    if len(encoded) > 4000:
+        state["truncated"] = True
+        view = {"_truncated_preview":
+                encoded[:4000] + "...[truncated]"}
+    return view, state["truncated"], state["secret_masked"]
 
 
 class MotherShipApp:
@@ -954,33 +1017,72 @@ class MotherShipApp:
             "answer_chars": 0, "thought_chars": 0,
             "label": label, "brain_note": None}
 
-    def _file_proposal_events(self, answer):
+    def _file_proposal_events(self, answer,
+                              composer_mode=None):
         """mothership-file blocks -> approval cards.
 
         One card per proposal on the existing decision
         store; approving writes via ws_write (the workspace
-        API owner). Refusals (no workspace, escaping or
-        secret-shaped path/content, oversized) are stated
-        in chat, never silently dropped and never written.
+        API owner). Every proposal that cannot become a
+        card (discuss mode, no workspace, escaping or
+        secret-shaped path/content, oversized) emits a
+        structured ``file_proposal`` event so chat renders
+        an honest disabled action with the reason beside
+        the proposal, plus the same reason as token text
+        for history/voice. A proposal is never silently
+        dropped, never left with only a Copy button, and
+        never written without its card.
         """
         proposals, refused = \
             chat_actions.parse_file_proposals(answer)
         events = []
+
+        def unavailable(path, reason, text):
+            events.append({
+                "type": "file_proposal", "path": path,
+                "status": "unavailable", "reason": reason})
+            events.append({"type": "token", "text": text})
+
         for item in refused:
-            events.append({"type": "token", "text": (
+            unavailable(
+                item["path"], item["reason"],
                 f"\n\nFile proposal for {item['path']} was "
                 f"not turned into an approval card: "
-                f"{item['reason']}. Nothing was written.")})
+                f"{item['reason']}. Nothing was written.")
         for proposal in proposals:
             path = proposal["path"]
+            if composer_mode == "discuss":
+                # Discuss executes/proposes nothing, but the
+                # capability prompt still teaches the block,
+                # so a model can emit one here. Say so with
+                # a disabled action instead of dropping it.
+                unavailable(
+                    path,
+                    "Discuss mode executes and proposes "
+                    "nothing, so no approval card was "
+                    "created. Switch to Build or Hybrid "
+                    "and ask again to get an approval "
+                    "card for this file.",
+                    f"\n\nFile proposal for {path} was "
+                    "not turned into an approval card: "
+                    "Discuss mode executes and proposes "
+                    "nothing. Switch to Build or Hybrid "
+                    "and ask again. Nothing was written.")
+                continue
             if self.workspace is None:
-                events.append({"type": "token", "text": (
+                unavailable(
+                    path,
+                    "No workspace is open on this server, "
+                    "so no approval card can write this "
+                    "file yet. Restart MotherShip with "
+                    "app --workspace <dir>, then ask "
+                    "again.",
                     f"\n\nFile proposal for {path} is ready, "
                     "but no workspace is open on this server, "
                     "so no approval card can write it yet. "
                     "Restart MotherShip with app --workspace "
                     "<dir>, then ask again. Nothing was "
-                    "written.")})
+                    "written.")
                 continue
             # The stream already redacts secret-shaped text
             # before it reaches here, so a proposal carrying
@@ -991,19 +1093,24 @@ class MotherShipApp:
                     or chat_transport.scrub_chunk(
                         proposal["content"]) \
                     != proposal["content"]:
-                events.append({"type": "token", "text": (
+                unavailable(
+                    path,
+                    "Refused: the content looks like it "
+                    "contains a secret, and secrets belong "
+                    "in the vault, never in a written file.",
                     f"\n\nFile proposal for {path} was "
                     "refused: the content looks like it "
                     "contains a secret, and secrets belong in "
                     "the vault, never in a written file. "
-                    "Nothing was written.")})
+                    "Nothing was written.")
                 continue
             try:
                 rel = self.workspace.validate_path(path)
             except WorkspaceError as exc:
-                events.append({"type": "token", "text": (
+                unavailable(
+                    path, f"Refused: {exc}.",
                     f"\n\nFile proposal for {path} was "
-                    f"refused: {exc}. Nothing was written.")})
+                    f"refused: {exc}. Nothing was written.")
                 continue
             # Diff against what is really there now, read
             # through the same confined workspace owner the
@@ -1024,10 +1131,11 @@ class MotherShipApp:
             except WorkspaceError as exc:
                 if exc.status != 404 or (
                         self.workspace.root / rel).is_dir():
-                    events.append({"type": "token", "text": (
+                    unavailable(
+                        path, f"Refused: {exc}.",
                         f"\n\nFile proposal for {path} was "
                         f"refused: {exc}. Nothing was "
-                        "written.")})
+                        "written.")
                     continue
             diff = chat_actions.proposal_diff(
                 rel, existing_text, proposal["content"])
@@ -1501,10 +1609,14 @@ class MotherShipApp:
                 # Final answer: file proposals become
                 # approval cards before done, so the UI
                 # renders them under this reply. Discuss
-                # mode executes/proposes nothing.
+                # mode mints no card but still answers each
+                # proposal with a disabled action + reason
+                # (never a silent Copy-only block); MCP
+                # proposals stay discuss-excluded whole.
+                extras = extras + \
+                    self._file_proposal_events(
+                        answer, composer_mode)
                 if composer_mode != "discuss":
-                    extras = extras + \
-                        self._file_proposal_events(answer)
                     extras = extras + \
                         self._mcp_proposal_events(
                             answer, mcp_tools)
@@ -1597,7 +1709,9 @@ class MotherShipApp:
         if not isinstance(body, dict):
             raise SettingsError("discuss body must be an object")
         try:
-            return self._flow().discuss(body.get("message"))
+            return self._flow().discuss(
+                body.get("message"),
+                request_id=body.get("request_id"))
         except ValueError as exc:
             raise SettingsError(str(exc)) from None
 
@@ -1777,12 +1891,18 @@ class MotherShipApp:
         gate = self.mcp_registry.check_tool_call(
             server_id, tool)
         args_hash = arguments_hash(arguments)
+        _view, _trunc, secret_masked = \
+            _mcp_arguments_view(arguments)
         card = self.create_decision(
             f"MCP tool {tool}",
             f"Call MCP tool {tool!r} on server "
             f"{server_id} (risk {gate['risk']}, arguments "
-            f"sha256 {args_hash[:16]}..., descriptor "
-            f"sha256 {gate['descriptor_hash'][:16]}...)",
+            f"shown redacted on this card"
+            + ("; secret-shaped value(s) masked"
+               if secret_masked else "")
+            + f", arguments sha256 {args_hash[:16]}..., "
+            f"descriptor sha256 "
+            f"{gate['descriptor_hash'][:16]}...)",
             "mcp:tool-call",
             mcp_call={
                 "server_id": server_id, "tool": tool,
@@ -1847,10 +1967,12 @@ class MotherShipApp:
             result = self.mcp_registry.call_tool(
                 proposal["server_id"], proposal["tool"],
                 arguments, self._mcp_stamp, approver)
-            preview = chat_transport.scrub_chunk(json.dumps(
-                {"content": result.get("content"),
-                 "structured": result.get("structured")},
-                ensure_ascii=False, default=str))[:8000]
+            full_preview = chat_transport.scrub_chunk(
+                json.dumps(
+                    {"content": result.get("content"),
+                     "structured": result.get("structured")},
+                    ensure_ascii=False, default=str))
+            preview = full_preview[:8000]
             receipt = {
                 "server": result.get("server"),
                 "tool": result.get("tool"),
@@ -1871,6 +1993,11 @@ class MotherShipApp:
                         bool(result.get("is_error")),
                     "preview": preview}),
                 "result_preview": preview,
+                # Cap is labelled, never silent: a huge
+                # result says so and names its full size.
+                "result_truncated":
+                    len(full_preview) > len(preview),
+                "result_preview_chars": len(full_preview),
                 "trusted": False,
                 "proof": "tools/call ran once after "
                          "approval card " + decision_id}
@@ -2045,14 +2172,30 @@ class MotherShipApp:
                 "diff_truncated": bool(
                     proposal.get("truncated"))}
         if record.get("_mcp_call") is not None:
-            # Hashes only: argument values never enter a
-            # view payload, the human approves the exact
-            # hash-bound call the card names.
+            # Structured arguments, canonically redacted
+            # and capped: the human approves what they can
+            # see, secret-shaped values masked and flagged,
+            # and the hash still binds the exact call.
             proposal = record["_mcp_call"]
+            if proposal.get("arguments_view") is None:
+                # Card minted before arguments were shown:
+                # derive the redacted view from the stored
+                # arguments, never the raw values.
+                derived = _mcp_arguments_view(
+                    proposal.get("arguments") or {})
+                proposal["arguments_view"] = derived[0]
+                proposal["arguments_truncated"] = derived[1]
+                proposal["arguments_secret_masked"] = \
+                    derived[2]
             view["mcp_call"] = {
                 "server_id": proposal.get("server_id"),
                 "tool": proposal.get("tool"),
                 "risk": proposal.get("risk"),
+                "arguments": proposal.get("arguments_view"),
+                "arguments_truncated": bool(
+                    proposal.get("arguments_truncated")),
+                "arguments_secret_masked": bool(
+                    proposal.get("arguments_secret_masked")),
                 "arguments_hash":
                     proposal.get("arguments_hash"),
                 "descriptor_hash":
@@ -2718,13 +2861,22 @@ class MotherShipApp:
                 raise SettingsError(
                     "mcp_call needs the pinned descriptor "
                     "hash")
+            args_view, args_truncated, args_masked = \
+                _mcp_arguments_view(mcp_call["arguments"])
             record["_mcp_call"] = {
                 "server_id": mcp_call["server_id"],
                 "tool": mcp_call["tool"],
                 "arguments": mcp_call["arguments"],
                 "arguments_hash": args_hash,
                 "descriptor_hash": descriptor_hash,
-                "risk": mcp_call.get("risk")}
+                "risk": mcp_call.get("risk"),
+                # Redacted structured view the human approves
+                # against; raw arguments stay internal and
+                # are scrubbed at terminal state, this view
+                # is already secret-free.
+                "arguments_view": args_view,
+                "arguments_truncated": args_truncated,
+                "arguments_secret_masked": args_masked}
         if connector is not None or policy_action is not None \
                 or risk is not None:
             from mothership_trust.approvals import (
@@ -2743,8 +2895,16 @@ class MotherShipApp:
             record["connector"] = connector.strip()
             record["policy_action"] = policy_action.strip()
             record["risk"] = risk_key
+            # Browser external actions are never
+            # always-allowable through this generic rule:
+            # it is keyed by action only, so approving
+            # host A would auto-approve host B. The bound
+            # mechanism is the egress allow rule
+            # (host + method) in browser policy.
             record["always_allowable"] = (
-                risk_key not in NEVER_ALWAYS
+                scope.strip() != "browser:external"
+                and normalize_key(connector) != "browser"
+                and risk_key not in NEVER_ALWAYS
                 and RISKS.index(
                     action_risk_floor(policy_action))
                 <= RISKS.index(risk_key))
@@ -2760,6 +2920,14 @@ class MotherShipApp:
             decision = self._policy().decide(
                 connector, policy_action, risk_key,
                 provenance=stamp)
+            if scope.strip() == "browser:external" or \
+                    normalize_key(connector) == "browser":
+                # A remembered generic rule (incl. one
+                # granted before this fence) never
+                # auto-approves a browser host it was not
+                # bound to; egress host/method rules are
+                # the only skip-approval path.
+                decision = {"decision": "ask"}
             if decision["decision"] == "allow":
                 record["status"] = "approved"
                 record["auto_approved"] = True
@@ -3149,6 +3317,25 @@ class MotherShipApp:
                     "spent, reconcile with evidence before "
                     "any retry")
                 return view
+            # A mothership-file block in the Frigate answer
+            # becomes the same file-write approval card chat
+            # mints (one owner, diff + base pin); the run
+            # itself wrote nothing. Card ids ride on the
+            # result so the editor can point at them.
+            if result.get("status") == "answered" and \
+                    result.get("answer"):
+                proposal_events = self._file_proposal_events(
+                    result["answer"])
+                card_ids = [e["card"]["id"] for e in
+                            proposal_events
+                            if e.get("type") == "approval"]
+                notes = [e["text"].strip() for e in
+                         proposal_events
+                         if e.get("type") == "token"]
+                if card_ids:
+                    result["file_proposal_cards"] = card_ids
+                if notes:
+                    result["file_proposal_notes"] = notes
             with self._event_lock:
                 stored = self._decisions.get(decision_id)
                 if stored is not None:
@@ -3689,10 +3876,14 @@ class MotherShipApp:
             return None
         card = self.create_decision(
             f"Browser {action} (external)",
-            f"Agent wants to {action} on {target[:160]}. "
+            f"Agent wants to {action} on {target[:100]}. "
             f"Egress policy: {decision['method']} on "
-            f"{decision['host']} needs approval (no "
-            "allow/deny rule matched).",
+            f"{decision['host'] or 'a script-bearing data page'} "
+            "needs approval (no "
+            "allow/deny rule matched). Always-allow is "
+            "not offered for browser actions; add an "
+            "egress allow rule for this host + method to "
+            "skip future cards.",
             "browser:external", connector="browser",
             policy_action=f"browser_{action}", risk="send",
             binding=fingerprint,
@@ -4634,6 +4825,78 @@ class MotherShipApp:
         return {"source_ref": ref, "quote": quote.strip(),
                 "source_text": text}
 
+    def proof_live_state(self):
+        """Live Proof data from THIS machine (one door).
+
+        Memory page and Evidence inspector used to show only
+        bundled seed/recorded data even when connected. This
+        aggregates the existing owners only: chat_memory for
+        memories, review_state for approval/task evidence.
+        Recorded benchmark surfaces stay recorded and labelled;
+        nothing here fabricates a live run."""
+        import datetime
+        now = datetime.datetime.now(
+            datetime.timezone.utc).strftime(
+                "%Y-%m-%dT%H:%M:%SZ")
+        memories = []
+        counts = {"active": 0, "superseded": 0,
+                  "archived": 0}
+        for row in self.chat_memory.list_recent(200):
+            status = ("active" if row.get("status")
+                      == "current" else "superseded")
+            counts[status] += 1
+            learned = row.get("learned_at")
+            created = ""
+            if isinstance(learned, (int, float)):
+                created = datetime.datetime.fromtimestamp(
+                    learned, datetime.timezone.utc).strftime(
+                        "%Y-%m-%dT%H:%M:%SZ")
+            memories.append({
+                "id": row.get("id"),
+                "claim": row.get("text") or "",
+                "kind": row.get("scope") or "memory",
+                "status": status,
+                "session_id": row.get("source") or "unknown",
+                "created_iso": created,
+                "superseded_by": row.get("superseded_by"),
+                "citations": []})
+        review = self.review_state()
+        items = []
+        for item in (review.get("items") or [])[:100]:
+            items.append({
+                "id": item.get("id"),
+                "kind": item.get("kind"),
+                "title": item.get("title") or "",
+                "detail": item.get("detail") or "",
+                "status": item.get("status") or "",
+                "outcome_state": item.get("outcome_state"),
+                "call_hash": item.get("call_hash"),
+                "created_at": item.get("created_at"),
+                "test_evidence": item.get("test_evidence"),
+                "requirements": item.get("requirements")})
+        pending = sum(
+            1 for i in items
+            if str(i.get("status") or "").lower()
+            in ("pending", "waiting", "awaiting"))
+        return {
+            "live": True,
+            "generated_at": now,
+            "version": __version__,
+            "memory": {
+                "schema": "neugi-memory-export/v1",
+                "exported_at": now,
+                "live": True,
+                "memories": memories,
+                "audit": {"ok": True, "counts": counts}},
+            "inspector": {
+                "live": True,
+                "items": items,
+                "counts": {"items": len(items),
+                           "pending": pending}},
+            "label": "Live data from this machine via the "
+                     "connected local app; recorded sections "
+                     "below stay labelled recorded."}
+
     def surfaces_state(self):
         stores = self._surface_stores()
         artifacts = []
@@ -5401,6 +5664,9 @@ def make_server(app, port=0):
                         200, app.discuss_state())
                 if path == "/api/review":
                     return self._send(200, app.review_state())
+                if path == "/api/proof":
+                    return self._send(
+                        200, app.proof_live_state())
                 if path == "/api/memory/explain":
                     query = parse_qs(parsed.query)
                     try:
@@ -5553,9 +5819,14 @@ def make_server(app, port=0):
                     "received_bytes": size})
             send_expect_100_if_pending(self)
             try:
-                raw = self.rfile.read(size)
-            finally:
-                self._body_consumed = True
+                # One total deadline: a slow drip must not
+                # pin this handler thread (read_body owner:
+                # mothership_http_refusal).
+                raw = read_body(self, size)
+            except BodyReadTimeout:
+                return self._send(408, {
+                    "error": "request body did not arrive "
+                             "within the total deadline"})
             try:
                 body = json.loads(raw)
             except ValueError:
@@ -5833,7 +6104,22 @@ def make_server(app, port=0):
         ("127.0.0.1", port), Handler)
 
 
-def serve(home, port=8766, seconds=None, workspace_root=None):
+def serve(home, port=8766, seconds=None, workspace_root=None,
+          connect_ttl=None):
+    if connect_ttl is None:
+        raw_ttl = os.environ.get(
+            "NEUGI_CONNECT_TTL_SECONDS", "").strip()
+        connect_ttl = int(raw_ttl) if raw_ttl.isdigit() \
+            else CONNECT_CODE_TTL_SECONDS
+    if not isinstance(connect_ttl, int) \
+            or isinstance(connect_ttl, bool) \
+            or not CONNECT_CODE_TTL_MIN_SECONDS \
+            <= connect_ttl <= CONNECT_CODE_TTL_SECONDS:
+        raise AppServerError(
+            f"connect ttl {connect_ttl!r} is not usable; pick "
+            f"{CONNECT_CODE_TTL_MIN_SECONDS}-"
+            f"{CONNECT_CODE_TTL_SECONDS} seconds (the internal "
+            "flag may only shorten the manual window)")
     if not isinstance(port, int) or isinstance(port, bool) \
             or not 0 <= port <= 65535:
         raise AppServerError(
@@ -5853,9 +6139,10 @@ def serve(home, port=8766, seconds=None, workspace_root=None):
     bound = server.server_address[1]
     print(f"NeuGI MotherShip v{__version__} app: "
           f"http://127.0.0.1:{bound}/app.html"
-          f"#connect={app.mint_connect_code()}",
+          f"#connect={app.mint_connect_code(ttl=connect_ttl)}",
           flush=True)
-    print("Open that link within 2 minutes and the app "
+    print(f"Open that link within {connect_ttl} seconds and "
+          "the app "
           "connects automatically (the single-use connect "
           "code in the fragment is exchanged for the token "
           "over loopback and scrubbed by the UI; the token "
@@ -5866,7 +6153,7 @@ def serve(home, port=8766, seconds=None, workspace_root=None):
         print(f"Workspace editor (confined to "
               f"{app.workspace.root}): "
               f"http://127.0.0.1:{bound}/editor.html"
-              f"#connect={app.mint_connect_code()}",
+              f"#connect={app.mint_connect_code(ttl=connect_ttl)}",
               flush=True)
     try:
         if seconds:

@@ -322,7 +322,7 @@ def _write_no_follow(path, text):
     planted symlink at that name (O_NOFOLLOW, fail closed)."""
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC
                  | getattr(os, "O_NOFOLLOW", 0), 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+    with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
         fh.write(text)
 
 
@@ -1911,11 +1911,11 @@ def cmd_memory(args):
                     pathlib.Path(args.out).expanduser() \
                         .write_text(
                             "window.NEUGI_MEMORY = "
-                            + json.dumps(payload) + ";\n", encoding="utf-8")
+                            + json.dumps(payload) + ";\n", encoding="utf-8", newline="\n")
                 else:
                     pathlib.Path(args.out).expanduser() \
                         .write_text(json.dumps(payload, indent=1),
-                            encoding="utf-8")
+                            encoding="utf-8", newline="\n")
             except OSError as exc:
                 say(f"Sorry: I cannot write {args.out} "
                     f"({exc.strerror or exc}).")
@@ -2656,7 +2656,7 @@ def _write_audit_out(args, result):
                 "create it first, or choose --out inside an "
                 "existing folder.")
     try:
-        with open(path, "x", encoding="utf-8") as handle:
+        with open(path, "x", encoding="utf-8", newline="\n") as handle:
             handle.write(json.dumps(result, indent=1,
                                     ensure_ascii=False) + "\n")
     except OSError as exc:
@@ -3091,7 +3091,7 @@ def cmd_coding(args):
         sample = pathlib.Path(tmp) / "sample.py"
         sample.write_text(
             "def greet(name):\n    return 'hello ' + name\n\n"
-            "def main():\n    print(greet('world'))\n", encoding="utf-8")
+            "def main():\n    print(greet('world'))\n", encoding="utf-8", newline="\n")
         repo_map = build_repo_map(tmp, token_budget=256)
         review = review_diff(
             "--- a/sample.py\n+++ b/sample.py\n@@ -1 +1 @@\n"
@@ -3405,7 +3405,101 @@ def cmd_mcp(args):
                 "printed by mcp scaffold")
         say(json.dumps(manifest, indent=1))
         return 0
+    if args.action == "call":
+        return _cmd_mcp_call(args)
     return 2
+
+
+def _cmd_mcp_call(args):
+    """One MCP tools/call through the same card owner as chat.
+
+    Mint-only by default: the card is printed and nothing
+    runs. --approve is the human verdict typed in this
+    terminal; it resolves exactly the card this command
+    minted, once, through resolve_decision (digest-bound,
+    single-use, receipt in Proof). The built-in evidence
+    server is first-party read-only, so a first CLI call
+    tests + pins it as this human act; custom servers must
+    be reviewed, tested, scoped and enabled in Settings
+    first and are never auto-pinned from the CLI.
+    """
+    try:
+        arguments = json.loads(args.args)
+    except ValueError:
+        return _human_fail(
+            "--args is not valid JSON; nothing was called.",
+            "pass a JSON object, e.g. "
+            "--args '{\"query\": \"...\"}'")
+    if not isinstance(arguments, dict):
+        return _human_fail(
+            "--args must be a JSON object; nothing was "
+            "called.",
+            "pass a JSON object, e.g. "
+            "--args '{\"query\": \"...\"}'")
+    from mothership_app.app_server import (
+        AppServerError, MotherShipApp)
+    from mothership_app.mcp_registry import McpRegistryError
+    from mothership_gateway.settings import SettingsError
+    app = MotherShipApp(_app_home(args))
+    try:
+        try:
+            card = app.mcp_call_card(
+                args.server,
+                {"tool": args.tool, "arguments": arguments})
+        except McpRegistryError:
+            if args.server != "mothership-evidence":
+                raise
+            # First-party read-only built-in: test + pin as
+            # this explicit human CLI act, then mint once.
+            app.mcp_test_server(args.server)
+            app.mcp_toggle_server(
+                args.server, {"enabled": True})
+            card = app.mcp_call_card(
+                args.server,
+                {"tool": args.tool, "arguments": arguments})
+        executed = False
+        view = card
+        if args.approve:
+            view = app.resolve_decision(card["id"], "approve")
+            executed = True
+    except (McpRegistryError, AppServerError,
+            SettingsError) as exc:
+        return _human_fail(
+            f"MCP call refused: {exc}. Nothing ran.",
+            "check the server is registered, tested, "
+            "enabled and the tool scope is on in Settings; "
+            "built-in example: neugi-mothership mcp call "
+            "--server mothership-evidence --tool "
+            "mothership_verify_citation --args "
+            "'{\"quote\": \"...\", \"source_ref\": \"x\", "
+            "\"source_text\": \"...\"}' --approve")
+    finally:
+        app.close()
+    if args.json:
+        say(json.dumps({"executed": executed, "card": view},
+                       indent=1, default=str))
+    elif not executed:
+        say(f"Approval card {view['id']} minted for MCP "
+            f"tool {args.tool} on {args.server}; nothing "
+            "ran. Re-run with --approve to run exactly "
+            "this call once, or approve it in the app.")
+        say(view.get("effect") or "")
+    else:
+        receipt = view.get("agent_result") or {}
+        say(f"MCP tool {args.tool} on {args.server}: "
+            f"outcome {view.get('outcome_state')}, "
+            f"is_error={receipt.get('is_error')}, "
+            "result is untrusted data.")
+        if receipt.get("result_preview"):
+            say(receipt["result_preview"][:2000])
+        if receipt.get("result_truncated"):
+            say("(result preview truncated; full size "
+                f"{receipt.get('result_preview_chars')} "
+                "chars, receipt in Proof)")
+        if receipt.get("error"):
+            say(f"Error: {receipt['error']}")
+    return 0 if view.get("outcome_state") in (
+        None, "pending", "succeeded") else 2
 
 
 def cmd_wiring(args):
@@ -4270,7 +4364,9 @@ def cmd_app(args):
         return serve(_app_home(args), port=args.port,
                      seconds=args.seconds,
                      workspace_root=getattr(
-                         args, "workspace", None))
+                         args, "workspace", None),
+                     connect_ttl=getattr(
+                         args, "connect_ttl", None))
     except WorkspaceError as exc:
         return _human_fail(
             str(exc) + ".",
@@ -5349,6 +5445,28 @@ def _main_impl():
     _promote.add_argument("--by", required=True)
     _promote.add_argument("--manifest-sha256", required=True,
                           help="manifest hash pinned at generation")
+    _call = mcp_sub.add_parser(
+        "call",
+        help="Mint the approval card for ONE MCP tools/call "
+             "against a registered server; nothing runs "
+             "without --approve")
+    _call.add_argument("--server", required=True,
+                       help="registered server id, e.g. "
+                            "mothership-evidence")
+    _call.add_argument("--tool", required=True,
+                       help="tool name on that server")
+    _call.add_argument("--args", default="{}",
+                       help="JSON object of tool arguments")
+    _call.add_argument("--approve", action="store_true",
+                       help="approve the exact card this "
+                            "command mints and run that one "
+                            "call once (your terminal verdict)")
+    _call.add_argument("--home", default=None,
+                       help="app home (default "
+                            "NEUGI_MOTHERSHIP_HOME or "
+                            "~/.neugi-mothership)")
+    _call.add_argument("--json", action="store_true",
+                       help="machine-readable output")
     wiring_cmd = sub.add_parser(
         "wiring", help="Gateway/connector/MCP-OAuth wiring seams")
     wiring_sub = wiring_cmd.add_subparsers(dest="action",
@@ -5579,6 +5697,12 @@ def _main_impl():
              "it, allowlisted terminal, Python LSP, "
              "breakpoint snapshots; not a native IDE")
     app_cmd.add_argument("--port", type=int, default=8766)
+    # Internal: auto-open launchers (Tauri shell) pass a
+    # short connect-code TTL; manual runs keep the 120 s
+    # default. Hidden from help on purpose.
+    app_cmd.add_argument("--connect-ttl", type=int,
+                         default=None,
+                         help=argparse.SUPPRESS)
     app_cmd.add_argument("--seconds", type=float, default=None,
                          help="stop after N seconds (testing)")
     desktop_cmd = sub.add_parser(

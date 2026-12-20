@@ -8,7 +8,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#f97002">
 
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-CBPY7v2DeKgZHeGFEtSShidQ8FggBcuA+C2m6xEVyns='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'"><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-CBPY7v2DeKgZHeGFEtSShidQ8FggBcuA+C2m6xEVyns='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="description" content="Evidence inspector and counterfactual replay audit: click any claim or pivotal fact to see its exact verbatim quote. Recorded run data.">
 <title>NeuGI MotherShip, Evidence Inspector</title>
@@ -63,7 +63,8 @@ padding:10px 16px;text-decoration:none;min-height:44px;display:inline-flex;align
 .surfaces a[aria-current="page"]{background:var(--accent);color:#2a1503;
 border-color:var(--accent);font-weight:700}
 .row{min-height:44px}.audit-fact{min-height:44px}
-footer{color:var(--muted);padding:20px}
+footer.site-footer{max-width:1180px;margin:0 auto;
+padding-left:14px;padding-right:14px}
 @media(forced-colors:active){button,a{forced-color-adjust:auto}
  .row[aria-pressed="true"]{outline:2px solid Highlight}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
@@ -105,7 +106,7 @@ font-size:15px}
 <header class="ms-proof-header">
   <div class="brand"><video class="header-logo header-logo-video" autoplay loop muted playsinline preload="auto" poster="assets/mothership-header-64.png" width="512" height="64" role="img" aria-label="MotherShip"><source src="assets/mothership-header-dot-pixel.webm" type="video/webm"></video><img class="header-logo header-logo-static" src="assets/mothership-header-64.png" srcset="assets/mothership-header-64.png 521w, assets/mothership-header-96.png 781w" sizes="(max-width:759px) 192px, 224px" alt="MotherShip" width="521" height="64" decoding="async"><h1 class="sr-only">NeuGI MotherShip</h1><span class="ms-page-name">Evidence inspector</span></div>
   <span class="ms-status">Recorded run</span>
-  <span class="ms-version">v0.10.12</span>
+  <span class="ms-version">v0.10.13</span>
   <div class="ms-header-actions"></div>
   <nav class="site-nav" aria-label="MotherShip surfaces">
     <a href="index.html">Overview</a><a href="app.html">App</a>
@@ -117,6 +118,12 @@ font-size:15px}
   </nav>
 </header>
 <main id="main" tabindex="-1">
+  <section class="wide" aria-label="Live evidence from this machine">
+    <h2>Live evidence from this machine</h2>
+    <p><button type="button" data-proof-refresh>Refresh from this machine</button>
+    <span class="hint" data-proof-live-status aria-live="polite">Recorded run shown until live refresh.</span></p>
+    <div id="proof-live-items"><p class="hint">Connect in the App, then refresh: real approval and task evidence from this machine appears here. The recorded run below stays labelled recorded.</p></div>
+  </section>
 <div class="ms-run-labels"><span class="badge" id="run-label">Run: loading…</span>
   <span class="badge" id="data-kind">Data: loading…</span>
   <span class="badge" id="consensus-label">Consensus: loading…</span>
@@ -151,7 +158,7 @@ font-size:15px}
     <div id="diffs"></div>
   </section>
 </main>
-<footer><p>NeuGI MotherShip v0.10.12, recorded data, honest labels.
+<footer class="site-footer"><p>NeuGI MotherShip v0.10.13, recorded data, honest labels.
 Accepting a diff here applies nothing.</p></footer>
 <noscript><p style="padding:16px">This inspector needs JavaScript to show the recorded evidence. Nothing is sent anywhere.</p></noscript>
 <script src="data.js"></script>
@@ -487,6 +494,7 @@ if(audit.status!=="ok"){
 
 
 </script>
+<script src="proof-live.js"></script>
 <script src="theme.js"></script>
 </body>
 </html>

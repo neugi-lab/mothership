@@ -34,6 +34,10 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from mothership_http_transport import (
+    ResponseTooLarge, open_credential, read_capped,
+    read_capped_truncate)
+
 ENDPOINT = "https://api.subq.ai/v1/systemone"
 MODEL = "subq-snap-1.3"
 
@@ -388,13 +392,19 @@ class SnapClient:
             headers={"Content-Type": "application/json",
                      "Authorization": "Bearer " + self._key})
         try:
-            with urllib.request.urlopen(request,
-                                        timeout=timeout) as resp:
-                return resp.status, json.load(resp)
+            with open_credential(request,
+                                 timeout=timeout) as resp:
+                return resp.status, json.loads(read_capped(
+                    resp, 1024 * 1024))
+        except ResponseTooLarge:
+            raise SnapError(
+                "Snap API response over 1 MiB cap; refused") \
+                from None
         except urllib.error.HTTPError as exc:
             try:
                 data = json.loads(
-                    exc.read().decode("utf-8", errors="replace"))
+                    read_capped_truncate(exc).decode(
+                        "utf-8", errors="replace"))
             except (ValueError, OSError):
                 data = {}
             return exc.code, data

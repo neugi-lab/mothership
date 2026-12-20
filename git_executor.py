@@ -716,7 +716,7 @@ class GitSandboxExecutor:
                 {k: entry[k]
                  for k in ("op", "detail", "prev_hash", "ts")},
                 sort_keys=True).encode())
-            with self.audit_path.open("a", encoding="utf-8") as fh:
+            with self.audit_path.open("a", encoding="utf-8", newline="\n") as fh:
                 fh.write(json.dumps(entry, sort_keys=True) + "\n")
                 fh.flush()
                 os.fsync(fh.fileno())
@@ -1281,6 +1281,7 @@ class GitSandboxExecutor:
                if k in os.environ}
         env.setdefault("PATH", "/usr/local/bin:/usr/bin:/bin")
         env["PYTHONDONTWRITEBYTECODE"] = "1"
+        env["PYTHONUTF8"] = "1"  # explicit: never locale/cp1252
         env["NEUGI_SANDBOX"] = "workspace-write,network-deny-requested"
         return env
 
@@ -1534,7 +1535,7 @@ class GitSandboxExecutor:
                     "approval gate: approval already consumed "
                     "(single-use; re-approve with a fresh nonce)")
             self._consumed_approvals.add(approval_key)
-            with open(spent_path, "a", encoding="utf-8") as handle:
+            with open(spent_path, "a", encoding="utf-8", newline="\n") as handle:
                 handle.write(json.dumps(
                     {"nonce": signed["nonce"],
                      "manifest_sha256": manifest_digest}) + "\n")
@@ -1671,7 +1672,7 @@ class GitSandboxExecutor:
             else:
                 manifest[rel] = None  # did not exist before
         (snap / "manifest.json").write_text(json.dumps(manifest, indent=1),
-            encoding="utf-8")
+            encoding="utf-8", newline="\n")
         self._audit("shadow_checkpoint", {"files": sorted(manifest)})
         return manifest
 

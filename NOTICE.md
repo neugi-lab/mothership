@@ -7,11 +7,10 @@ The hybrid and hybrid-hard proof corpora were built locally from a copy of
 the Django web framework at commit
 `f608b2407eb85b6874ba1b80c7fd4967bfef8164`
 (https://github.com/django/django). The corpus itself is git-ignored and is
-not distributed in this repository; `build_hybrid.py` /
-`build_hard_hybrid.py` rebuild it from upstream, and
-`results/SOURCE-HYBRID.md` records the source, commit and per-file hashes.
-Short verbatim excerpts may appear inside recorded model responses and
-citation evidence under `results/`.
+not distributed in this repository, and neither are any corpus rebuild
+scripts or recorded results: nothing in this repo rebuilds or ships that
+corpus. This notice records the upstream source and commit for provenance
+only.
 
 Django is Copyright (c) Django Software Foundation and individual
 contributors, licensed under the BSD 3-Clause License:

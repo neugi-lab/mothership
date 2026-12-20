@@ -26,7 +26,8 @@ SURFACES = ["index.html", "app.html", "feed.html", "editor.html",
             "meter.html", "v050.html"]
 # Surfaces that talk to the loopback API; the rest are recorded
 # data and must not be able to connect anywhere at all.
-CONNECTED = {"app.html", "editor.html", "feed.html"}
+CONNECTED = {"app.html", "editor.html", "feed.html",
+             "memory.html", "inspector.html"}  # proof-live.js
 
 
 def _pages():

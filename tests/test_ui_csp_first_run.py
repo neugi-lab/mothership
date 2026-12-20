@@ -69,7 +69,7 @@ class FirstRunTest(unittest.TestCase):
         desktop = (ROOT / "mothership_desktop.py").read_text(
             encoding="utf-8")
         self.assertIn(
-            'open_url = f"{url}#connect={app.mint_connect_code()}"',
+            'open_url = f"{url}#connect={app.mint_connect_code(ttl=30)}"',
             desktop)
         self.assertNotIn("#token=", desktop)
         self.assertIn("window_command(browser, open_url, profile)",
@@ -78,7 +78,7 @@ class FirstRunTest(unittest.TestCase):
         server = (ROOT / "mothership_app" / "app_server.py"
                   ).read_text(encoding="utf-8")
         self.assertIn("/app.html", server)
-        self.assertIn("#connect={app.mint_connect_code()}", server)
+        self.assertIn("#connect={app.mint_connect_code(ttl=connect_ttl)}", server)
         self.assertNotIn("#token=", server)
 
     def test_manual_paste_is_fallback_only(self):

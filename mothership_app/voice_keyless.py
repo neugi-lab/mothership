@@ -56,6 +56,8 @@ import time
 import urllib.request
 import uuid
 
+from mothership_http_transport import download_opener
+
 from .voice_duplex import (ASR_ATTRIBUTION, ASR_DISPLAY_NAME,
                            DuplexSession, EnergyVAD,
                            IdleUnload,
@@ -386,7 +388,12 @@ def _fetch_url(url):
             "SWARAI ASR Nano download URL must be https")
     request = urllib.request.Request(
         url, headers={"User-Agent": "MotherShip voice-pack"})
-    with urllib.request.urlopen(request, timeout=60) \
+    # No credential rides this leg and the artifact is
+    # SHA-256 pinned by the caller, so CDN redirects may be
+    # followed; proxy env is still ignored (one owner:
+    # mothership_http_transport.download_opener).
+    opener = download_opener()
+    with opener.open(request, timeout=60) \
             as response:
         while True:
             chunk = response.read(1024 * 1024)

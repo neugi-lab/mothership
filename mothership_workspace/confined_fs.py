@@ -51,16 +51,18 @@ MAX_TREE_ENTRIES = 2000
 MAX_TREE_DEPTH = 8
 
 _SECRET_NAME = re.compile(
-    r"(?i)^(\.env(\..*)?|.*\.(pem|key|p12|pfx|keystore)|"
+    r"(?i)^(\.env(\..*)?|\.envrc|\.htpasswd|auth\.json|"
+    r"passwords?\.txt|wallet\.dat|"
+    r".*\.(pem|key|p12|pfx|keystore|jks|kdbx|ppk)|"
     r"id_(rsa|ed25519|ecdsa|dsa)(\..*)?|credentials(\..*)?|"
     r"\.netrc|\.npmrc|\.pypirc|.*secret.*|.*token.*)$")
 _SKIP_DIRS = {".git", "__pycache__", "node_modules", ".venv",
               "venv", ".mypy_cache", ".pytest_cache"}
 # Win32 device names: CON.txt opens the console, not a file.
 _WIN_RESERVED = frozenset(
-    {"con", "prn", "aux", "nul"}
-    | {f"com{i}" for i in range(1, 10)}
-    | {f"lpt{i}" for i in range(1, 10)})
+    {"con", "prn", "aux", "nul", "conin$", "conout$"}
+    | {f"com{i}" for i in range(0, 10)}
+    | {f"lpt{i}" for i in range(0, 10)})
 
 
 class WorkspaceError(ValueError):
@@ -90,6 +92,18 @@ def is_secret_name(name):
     return bool(_SECRET_NAME.match(_canonical_name(name)))
 
 
+def canonical_component(part):
+    """One owner for path-component alias judgement.
+
+    The name a case-insensitive / Win32 filesystem would
+    actually open for ``part``: ADS suffix dropped, trailing
+    dots/spaces stripped, casefolded. Every lane (editor,
+    firewall, executor, terminal, LSP, repomap, coding)
+    judges this form, so ``.GIT``, ``.Git.`` and ``key.pem:ads``
+    cannot mean one file here and another there."""
+    return _canonical_name(part or "").casefold()
+
+
 def alias_component(part):
     """True when Win32 would open a different name than
     ``part`` spells (trailing dot/space, ADS colon, reserved
@@ -99,7 +113,28 @@ def alias_component(part):
     (tree listing, LSP index)."""
     if part != part.rstrip(". ") or ":" in part:
         return True
-    return part.split(".", 1)[0].lower() in _WIN_RESERVED
+    return canonical_component(part).split(".", 1)[0] \
+        in _WIN_RESERVED
+
+
+def is_git_component(part):
+    """True for a ``.git`` component in any case/alias form,
+    in any position including the last (a trailing ``.GIT``
+    is the repository directory itself on a case-insensitive
+    filesystem, not an ordinary folder)."""
+    return canonical_component(part) == ".git"
+
+
+def is_skip_dir_name(part):
+    """True for cache/VCS internals in any case/alias form."""
+    return canonical_component(part) in _SKIP_DIRS
+
+
+def refused_component(part):
+    """True when a path component may never be opened,
+    listed or written through any confined surface: a Win32
+    alias spelling, a ``.git`` component, or a skip-dir."""
+    return alias_component(part) or is_skip_dir_name(part)
 
 
 class ConfinedWorkspace:
@@ -132,8 +167,7 @@ class ConfinedWorkspace:
                 "name; Windows would open a different file "
                 "than the name spells, so the spelling is "
                 "refused", status=403)
-        if any(p in _SKIP_DIRS for p in parts[:-1]) or \
-                parts[0] == ".git":
+        if any(is_skip_dir_name(p) for p in parts):
             raise WorkspaceError(
                 "version-control and cache internals are not "
                 "editable here", status=403)
@@ -159,6 +193,16 @@ class ConfinedWorkspace:
             raise WorkspaceError(
                 "path resolves outside the workspace root "
                 "(symlink escape refused)", status=403)
+        if resolved_probe != self.root:
+            resolved_parts = resolved_probe.relative_to(
+                self.root).parts
+            if any(is_skip_dir_name(p)
+                   for p in resolved_parts) or \
+                    is_secret_name(resolved_parts[-1]):
+                raise WorkspaceError(
+                    "path resolves into version-control "
+                    "internals or a secret-shaped file "
+                    "(symlink alias refused)", status=403)
         if candidate.is_symlink():
             raise WorkspaceError(
                 "symlinked files are not edited here; open the "
@@ -204,6 +248,8 @@ class ConfinedWorkspace:
                     return
                 child_rel = f"{rel}/{child.name}" if rel \
                     else child.name
+                if is_skip_dir_name(child.name):
+                    continue
                 if child.is_symlink():
                     entries.append({
                         "path": child_rel, "name": child.name,
@@ -215,7 +261,7 @@ class ConfinedWorkspace:
                     # them here would only advertise a path
                     # the editor then rejects -- and .git.
                     # contents must never be enumerated.
-                    if child.name in _SKIP_DIRS or \
+                    if is_skip_dir_name(child.name) or \
                             alias_component(child.name):
                         continue
                     entries.append({

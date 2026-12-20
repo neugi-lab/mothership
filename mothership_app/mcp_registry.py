@@ -349,7 +349,7 @@ class McpRegistry:
             f".mcp-servers-{os.getpid()}-"
             f"{secrets.token_hex(4)}.tmp")
         try:
-            with open(tmp, "w", encoding="utf-8") as handle:
+            with open(tmp, "w", encoding="utf-8", newline="\n") as handle:
                 json.dump(data, handle, indent=1)
                 handle.flush()
                 os.fsync(handle.fileno())

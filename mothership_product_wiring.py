@@ -15,6 +15,9 @@ import urllib.error
 import urllib.request
 import zlib
 
+from mothership_http_transport import (
+    ResponseTooLarge, open_credential, read_capped,
+    read_capped_truncate)
 from mothership_compaction import compact_messages, redact_secrets
 from mothership_efficiency import routing
 from mothership_efficiency.clients import scrub_secret_echo
@@ -61,11 +64,16 @@ def fetch_models(provider, key=None, transport=None, timeout=30):
         def transport(url, headers, timeout):
             req = urllib.request.Request(url, headers=headers)
             try:
-                with urllib.request.urlopen(
+                with open_credential(
                         req, timeout=timeout) as resp:
-                    return resp.status, resp.read()
+                    return resp.status, read_capped(
+                        resp, 4 * 1024 * 1024)
+            except ResponseTooLarge:
+                raise RuntimeError(
+                    "model list fetch failed: response over "
+                    "4 MiB cap") from None
             except urllib.error.HTTPError as exc:
-                return exc.code, exc.read()
+                return exc.code, read_capped_truncate(exc)
     status, raw = transport(url, headers, timeout)
     text = raw.decode("utf-8", "replace") \
         if isinstance(raw, (bytes, bytearray)) else str(raw)

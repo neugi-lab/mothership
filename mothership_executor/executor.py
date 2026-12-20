@@ -367,6 +367,7 @@ class GitSandbox:
             "GIT_COMMITTER_NAME": "MotherShip Executor",
             "GIT_COMMITTER_EMAIL": "executor@mothership.local",
             "PYTHONDONTWRITEBYTECODE": "1",
+            "PYTHONUTF8": "1",
         }
 
     def _git(self, *args: str, check: bool = True) -> subprocess.CompletedProcess:
@@ -397,7 +398,7 @@ class GitSandbox:
             self.repo.mkdir(parents=True, exist_ok=True)
             self._git("init", "--quiet", "-b", "main")
             (self.repo / "README.md").write_text("# MotherShip sandbox\n",
-                encoding="utf-8")
+                encoding="utf-8", newline="\n")
             self._git("add", "-A")
             self._git("commit", "--quiet", "-m", "sandbox init")
         branch = f"mothership/{self.task_id}"
@@ -448,9 +449,15 @@ class GitSandbox:
     def _confined(self, rel: str) -> Path:
         if not isinstance(rel, str) or not rel or "\x00" in rel:
             raise PolicyError(f"bad path: {rel!r}")
-        p = Path(rel)
-        if ".git" in p.parts:
+        p = Path(rel.replace("\\", "/"))
+        from mothership_workspace.confined_fs import (
+            alias_component, is_git_component)
+        if any(is_git_component(part) for part in p.parts):
             raise PolicyError(f".git path rejected: {rel}")
+        if any(alias_component(part) for part in p.parts
+               if part not in (".", "..")):
+            raise PolicyError(
+                f"path alias spelling rejected: {rel}")
         if p.is_absolute():
             raise PolicyError(f"absolute path rejected: {rel}")
         target = (self.repo / p).resolve()
@@ -681,7 +688,8 @@ class GitSandbox:
                 # git show HEAD:.git/config and git log -- link/x
                 # must not read outside the workspace. Plain revs
                 # (HEAD, main, HEAD~1) confine trivially inside.
-                if re.search(r"(^|[/:])\.git(/|$)", arg):
+                if re.search(r"(?i)(^|[/:\\])\.git\.?([/\\]|$)",
+                             arg):
                     raise PolicyError(
                         f".git path rejected: {arg}")
                 candidate = arg.split(":", 1)[1] if ":" in arg \
@@ -850,6 +858,7 @@ class GitSandbox:
                     pass
 
         timed_out = False
+        output_capped = False
         job = None
         job_rejected = None
         with open(out_path, "wb") as out_f, open(err_path, "wb") as err_f:
@@ -882,25 +891,49 @@ class GitSandbox:
             if job_rejected is not None:
                 exit_code = proc.returncode
             else:
-                try:
-                    exit_code = proc.wait(timeout=timeout)
-                except subprocess.TimeoutExpired:
-                    timed_out = True
-                    # os.killpg/signal.SIGKILL do not exist on
-                    # Windows; there the job object terminates
-                    # the whole tree, else proc.kill() ends the
-                    # leader only (labelled residual).
-                    if job is not None:
-                        job.terminate()
-                    elif hasattr(os, "killpg") and hasattr(
-                            signal, "SIGKILL"):
+                # Poll instead of one wait: stdout/stderr land
+                # in files, and on Windows there is no
+                # RLIMIT_FSIZE to stop a flooding child filling
+                # the disk before the timeout. Past the file
+                # cap the tree is killed (best effort: job
+                # object on Windows, process group on POSIX,
+                # leader-only otherwise, labelled residual).
+                # POSIX keeps RLIMIT_FSIZE as the hard fence;
+                # this poll is the cross-platform backstop and
+                # bounds overshoot to one poll interval.
+                file_cap = max(policy.max_file_bytes,
+                               policy.max_output_bytes)
+                deadline = time.monotonic() + timeout
+                exit_code = None
+                while True:
+                    exit_code = proc.poll()
+                    if exit_code is not None:
+                        break
+                    over = False
+                    for path in (out_path, err_path):
                         try:
-                            os.killpg(proc.pid, signal.SIGKILL)
-                        except (ProcessLookupError, PermissionError):
+                            if path.stat().st_size > file_cap:
+                                over = True
+                        except OSError:
+                            pass
+                    if over or time.monotonic() >= deadline:
+                        timed_out = not over
+                        output_capped = over
+                        if job is not None:
+                            job.terminate()
+                        elif hasattr(os, "killpg") and hasattr(
+                                signal, "SIGKILL"):
+                            try:
+                                os.killpg(proc.pid,
+                                          signal.SIGKILL)
+                            except (ProcessLookupError,
+                                    PermissionError):
+                                proc.kill()
+                        else:
                             proc.kill()
-                    else:
-                        proc.kill()
-                    exit_code = proc.wait()
+                        exit_code = proc.wait()
+                        break
+                    time.sleep(0.02)
             if job is not None:
                 # Kill-on-close reaps any children the command
                 # left behind; the leader has already exited.
@@ -912,11 +945,22 @@ class GitSandbox:
                 isolation="job-object-required-unavailable",
                 duration_ms=int((time.monotonic() - start) * 1000))
         cap = self.policy.max_output_bytes
-        stdout_b = out_path.read_bytes()[:cap]
-        stderr_b = err_path.read_bytes()[:cap]
-        truncated = out_path.stat().st_size > cap or err_path.stat().st_size > cap
+        # Read capped, never whole-file: the file may be at
+        # the file cap, far above the output cap.
+        with open(out_path, "rb") as handle:
+            stdout_b = handle.read(cap)
+        with open(err_path, "rb") as handle:
+            stderr_b = handle.read(cap)
+        truncated = (output_capped
+                     or out_path.stat().st_size > cap
+                     or err_path.stat().st_size > cap)
+        if output_capped:
+            stderr_b = (stderr_b + b"\n[output file cap "
+                        b"exceeded; process killed]")[:cap]
         result = ExecResult(
-            ok=(exit_code == 0 and not timed_out), argv=argv, exit_code=exit_code,
+            ok=(exit_code == 0 and not timed_out
+                and not output_capped),
+            argv=argv, exit_code=exit_code,
             stdout=stdout_b.decode("utf-8", "replace"),
             stderr=stderr_b.decode("utf-8", "replace"),
             truncated=truncated, timed_out=timed_out,

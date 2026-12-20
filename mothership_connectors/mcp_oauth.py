@@ -47,6 +47,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from mothership_http_transport import credential_opener
+
 
 class OAuthError(ValueError):
     pass
@@ -239,15 +241,11 @@ def _http_json(method, url, form=None, timeout=15):
     req = urllib.request.Request(url, data=data, method=method,
                                  headers=headers)
 
-    class _NoRedirect(urllib.request.HTTPRedirectHandler):
-        def redirect_request(self, *a, **kw):
-            return None
-
-    # No proxies (audit A2): the default ProxyHandler reads
-    # http_proxy/HTTP_PROXY and would reroute the refresh
-    # token form post to a proxy in plaintext on http.
-    opener = urllib.request.build_opener(
-        _NoRedirect, urllib.request.ProxyHandler({}))
+    # No redirects, no proxies (audit A2): the default
+    # ProxyHandler reads http_proxy/HTTP_PROXY and would
+    # reroute the refresh token form post to a proxy in
+    # plaintext on http. One owner: mothership_http_transport.
+    opener = credential_opener()
     try:
         with opener.open(req, timeout=remaining()) as resp:
             chunks, total = [], 0
@@ -683,7 +681,7 @@ class McpOAuthClient:
                 lock_path.unlink()
                 _fd = os.open(lock_path, _flags | os.O_EXCL,
                               0o600)
-            with os.fdopen(_fd, "a+", encoding="utf-8") as lock_file:
+            with os.fdopen(_fd, "a+", encoding="utf-8", newline="\n") as lock_file:
                 try:
                     fchmod_if_available(lock_file.fileno(), 0o600)
                 except OSError:

@@ -1,5 +1,224 @@
 # Changelog
 
+## v0.10.13 (reaudit follow-up fix-all, PARTIAL)
+
+- Settings plain-first + i18n (21 Dec 2026, PARTIAL):
+  Settings copy leads with human language, technical term
+  in parentheses (locked key store (vault), on this
+  computer only (loopback), Extra tools you plug in (MCP
+  servers), Websites the agent browser may contact
+  (browser egress, M4) with the honest interception
+  limits on the surface, Saved browser routines (browser
+  skills, M5)); sense-chain plain-first with the exact
+  model chain in details. Indonesian dictionary covers
+  the 17 Settings labels/badges/help and card headings,
+  language switch applies live without reload; long
+  wired-detail text stays English and says so.
+
+- Editor mode UX (21 Dec 2026, PARTIAL): MotherShip
+  (agentic) mode no longer opens empty (right panel
+  auto-opens once, summary card when closed), visible
+  sublabels Cruiser·Code / Frigate·Vibe /
+  MotherShip·Orchestrate, canonical mode glossary in
+  docs/USAGE.md, Frigate hint, cross-mode continuity
+  (file/task/terminal/approval survive switching,
+  approval cards anti double-run), Frigate terminal
+  closed by default, narrow mode bar without overflow,
+  Arrow/Home/End with roving tabindex. Terminal command
+  history: ArrowUp/Down recall with draft preservation,
+  consecutive duplicates collapsed, 100 cap, memory-only
+  (never persisted).
+
+- Proof loading indicator (21 Dec 2026, PARTIAL):
+  switching Proof surfaces shows an i18n loading overlay
+  (role=status, aria-busy) over the previous frame until
+  the target surface loads; rapid switching stays
+  consistent, slow loads say so honestly.
+
+- Proof live refresh (21 Dec 2026, PARTIAL): Memory and
+  Evidence inspector fetch GET /api/proof from the connected
+  local app (one shared ui/proof-live.js, Refresh from this
+  machine button, auto-refresh on open). Live memories
+  replace the seed export and live approval/task evidence
+  renders above the recorded run; without a token the
+  seed/recorded data stays labelled as such. Overview,
+  Meter, Measured leaps and Recorded workspace stay
+  recorded historical data (connect-src 'none').
+
+- Full-stack dev loop (21 Dec 2026, PARTIAL): the editor
+  terminal now covers the project loop behind the same
+  single-use exact-argv approval cards. Dev servers:
+  `serve python3 <file.py>`, `serve node <file.js>`, and
+  `serve python3 -m http.server [port] [--directory dir]`
+  (bind forced to 127.0.0.1) keep running after the command
+  returns, with `serve status` / `serve stop [port]`, a
+  startup-death honest exit report, a 4-server cap, and
+  stop-on-exit. Dependencies: `python3 -m pip install
+  <packages>` installs into `.mothership-packages` inside
+  the workspace (PYTHONPATH wired for later python runs)
+  and `npm install` / `npm ci` fill `node_modules`; plain
+  registry specs only, no URLs/files/index flags. Runners:
+  `node <file.js>`, `npm test`, `npm run <script>`. Git
+  write: `git init`, `git add <explicit files>` (`git add
+  .` refused so secrets are never staged by accident),
+  `git commit -m`, `git push` (origin only, no force),
+  plus a Git panel and a Build-a-project guide in the
+  editor. Commands that need network, a loopback listener,
+  or git identity/hooks run policy-only outside the
+  no-network fence, labelled on card and result. A Frigate
+  agent answer carrying a `mothership-file` block now
+  becomes the same file-write approval card chat mints
+  (diff, base pin); the run itself still writes nothing.
+
+- Footer alignment: the app footer spans the main column
+  box and its paragraph is exempt from the 68ch reading
+  measure that stacked it into 3 left-aligned lines with
+  dead space on the right under every view; balanced
+  centred wrap, compact padding. Proof-surface footers
+  share one compact .site-footer rhythm aligned to the
+  main column edge, inspector included.
+
+- MCP tools/call matrix + CLI lane (21 Dec 2026, PARTIAL):
+  the approval semantics are now proven end-to-end against
+  a deterministic stdio fixture (echo/add/boom/huge/inject/
+  secret) in tests/test_mcp_tools_call.py: mint binds the
+  exact call and runs nothing, approve runs once with a
+  Proof receipt, reject/replay/expired/tampered-arguments/
+  unknown-tool/disabled-after-mint run nothing, boom is an
+  is_error receipt (no traceback), huge output is capped
+  and now labelled result_truncated with its full size,
+  injected instructions return as untrusted data, secret-
+  shaped output is redacted in receipt and audit, and two
+  cards cannot cross-approve. New thin CLI lane
+  `neugi-mothership mcp call --server --tool --args
+  [--approve] [--json]`: mint-only by default through the
+  same card owner as chat, --approve is the terminal
+  verdict running exactly that card once; only the
+  first-party read-only built-in is tested + pinned by a
+  first CLI call, custom servers are never auto-pinned
+  from the CLI. Live third-party provider run still
+  outstanding; label stays PARTIAL.
+
+- Skill store CRLF (21 Dec 2026, PARTIAL): a skill written on
+  Windows (text mode turned every LF into CRLF) parsed as
+  malformed frontmatter and hashed differently from its pin,
+  so every Windows skill was instantly [tampered] and the
+  evolution demo crashed on its first outcome. The skill
+  parser/hash now canonicalize CRLF/CR to LF (existing
+  Windows stores verify; real content edits still fail
+  closed), and every shipped text write pins newline="\n"
+  (all 64 sites, AST gate test) so hash-chained logs, sealed
+  stores, manifests and SHA256SUMS are byte-identical on
+  every OS. New tests/test_newline_crlf_gate.py.
+
+- Truncated replies + discuss timeout, auditor P1
+  #2/#3/#5 (21 Dec 2026, PARTIAL): a reply cut at the
+  output cap (finish_reason length/max_tokens) now keeps
+  its partial text with an honest truncated marker (EN/ID)
+  in streaming and non-streaming paths, and the done event
+  reports truncated + surfaced_reasoning; reasoning-only
+  after the one automatic retry surfaces its reasoning
+  labelled instead of an empty reply (truly empty twice
+  stays an honest error), and a chat error no longer wipes
+  a partial answer already on screen. Thoughts redaction
+  (#3) verified closed on this base: ordinary words
+  survive, secret shapes stay redacted. Discuss (#5) no
+  longer rides the UI's 5 s fetch timeout: 240 s timeout,
+  one timeout-only retry carrying a request_id the server
+  dedupes (in-flight join / result replay, failures not
+  cached), so a retry runs the model once and mints one
+  option set; HTTP errors incl. 429 never retry.
+
+- File-proposal action (21 Dec 2026, PARTIAL, deep-dive
+  P1 #4): a mothership-file proposal in chat no longer
+  shows only Copy. The markdown fence now accepts the
+  path= info string and renders a named "File proposal:
+  <path> (not saved yet)" block (Copy secondary); the
+  working action stays the existing single-use approval
+  card, relabelled "Approve once and write" (+ Reject,
+  diff + base_sha256 pin, Proof receipt). Discuss mode
+  previously dropped proposals silently and
+  no-workspace/refused proposals had prose only; both now
+  emit a structured file_proposal event rendered as a
+  disabled action with the honest reason. Nothing writes
+  without its card; replay still executes nothing.
+
+- Empty-reply + chat redaction (21 Dec 2026, PARTIAL): a
+  reasoning-only live reply (thoughts arrived, answer never
+  did) now retries once automatically at the next effort
+  tier with a final-answer instruction; errors incl. 429
+  are never retried, usage aggregates both calls, and the
+  done event reports finish_reason + empty_reply_retries.
+  Output budgets rise (low 512 / default 2048 / high 4096 /
+  max 8192) so reasoning plus a complete code block fits.
+  Chat egress/inbound redaction moves to the strong
+  secret-shape layer (one owner, scrub_chunk): the full
+  prose layer ate ordinary words ("full-stack, stdlib
+  Python" -> wall of [REDACTED]) in prompt and thoughts;
+  labelled/provider/card shapes and split-value
+  continuations stay redacted, vault exact-secret gate
+  unchanged, full prose layer stays on defense surfaces.
+
+- Cek-ketinggalan batch (21 Dec 2026, PARTIAL, version stays
+  0.10.12): four fix lanes integrated into one candidate
+  tree. Security: browser URL validation refuses backslash,
+  whitespace/control and userinfo spellings, script-bearing
+  data: URLs need approval, private-literal and
+  DNS-private egress is denied even under an allow rule,
+  browser actions can no longer be always-allowed (use a
+  host+method egress allow), safe-tier terminal git is
+  argument-allowlisted per subcommand (branch is list-only),
+  `.GIT` case-alias and other path aliases share one owner
+  in confined_fs, secret-shape redaction is one canonical
+  layer, and MCP approval cards show redacted capped
+  arguments. Transport: one credential HTTP owner
+  (mothership_http_transport) with no-redirect, no proxy
+  environment and capped reads, MCP stdio is explicit
+  UTF-8 bytes, children get PYTHONUTF8, LSP/DAP headers
+  and HTTP bodies are capped with a total deadline,
+  terminal/executor output is spool/file capped, Chromium
+  launches sandbox-first with a labelled `--no-sandbox`
+  fallback, real-OS sandbox tests exist for macOS
+  sandbox-exec and Windows Job Objects (CI proves them),
+  and the Tauri spawn passes a 30 s connect TTL. Docs:
+  MCP OAuth 2.1 + PKCE loopback-proven stated honestly,
+  token TTL, Wingman/BYOK, media seam and browser/voice
+  wiring corrected with an anti-stale gate. UI: editor
+  logo no longer overlaps on mobile, one IDE iframe for
+  Files/Editor/Terminal, coarse-pointer targets reach
+  44 px, editor tablist/tree/separator/modal follow APG,
+  menu i18n has one dictionary, palette reaches Proof,
+  drawer Escape works from iframes, and approval/proof
+  badges share one source. PARTIAL residuals stay:
+  physical mic/Mac/signing/live-key proof, DNS pinning
+  with CONNECT proxy policy and full pinned HTTPS, BYOK
+  local, Telegram channels, multi-project, full-content
+  i18n, and computer_use as a next-dev design.
+
+- Windows reaudit v0.10.12 closed: install from the public
+  artifact, 779 tests, and every claimed delta proven live
+  on Windows; label stays PARTIAL for the physical/key/
+  certificate residuals. Proof surface labels in Bahasa
+  Indonesia verified live in Chromium (a[data-proof]).
+- docs/MCP.md no longer claims tools/call is unwired; it
+  states the approval-bound lane that shipped, fixture-
+  proven, live provider still outstanding.
+- R3 race window narrowed on the auto-open desktop path:
+  connect code TTL 30 s there, printed manual links keep
+  120 s. Same-uid race residual remains, documented.
+
+- Measured for this release: full suite and package
+  numbers in the release notes, secret scan clean,
+  SBOM attached. Residuals: physical Windows/macOS
+  reaudit of this build, mic/ear gate,
+  signing/Gatekeeper/SmartScreen (unsigned), DNS pin
+  (stage A resolve-and-block only), R3 same-uid
+  connect-code race (window narrowed to 30 s for
+  auto-open), MCP live third-party provider,
+  multi-project switcher, full i18n, chat channels /
+  BYOK local / computer_use not product paths yet.
+  Label PARTIAL, not stable.
+
 ## v0.10.12 (audit residuals fix-all, PARTIAL)
 
 - Lane F1 core-security residuals:

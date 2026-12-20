@@ -90,6 +90,9 @@ import time
 import urllib.request
 from urllib.parse import urlparse
 
+from mothership_http_transport import (
+    open_credential, read_capped)
+
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 VIEWPORT = (1280, 800)
 
@@ -377,30 +380,184 @@ class BrowserError(ValueError):
         super().__init__(message)
 
 
-def is_external_url(url):
-    """True for http(s) beyond this machine."""
+def _normalised_hostname(hostname):
+    """Hostname as Chromium judges it: casefolded, trailing
+    dot(s) stripped (``LOCALHOST.`` is loopback)."""
+    return (hostname or "").strip().casefold().rstrip(".")
+
+
+def _numeric_address(host):
+    """inet_aton-style numeric spelling -> IPv4Address/None.
+
+    Chromium resolves ``2130706433``, ``0x7f000001``,
+    ``0177.0.0.1`` and ``127.1`` as addresses; urlparse sees
+    only an opaque hostname. Parsing them here keeps the
+    loopback/private judgement honest instead of trusting
+    the spelling."""
+    import ipaddress
+    labels = host.split(".")
+    if not labels or len(labels) > 4 or not all(labels):
+        return None
+    values = []
+    for label in labels:
+        try:
+            if label.casefold().startswith("0x"):
+                values.append(int(label, 16))
+            elif len(label) > 1 and label.startswith("0") \
+                    and label.isdigit():
+                values.append(int(label, 8))
+            elif label.isdigit():
+                values.append(int(label, 10))
+            else:
+                return None
+        except ValueError:
+            return None
+    if len(values) == 1:
+        number = values[0]
+    else:
+        if any(v > 255 for v in values[:-1]):
+            return None
+        tail_bits = 8 * (4 - (len(values) - 1))
+        if values[-1] >= (1 << tail_bits):
+            return None
+        number = values[-1]
+        for i, v in enumerate(values[:-1]):
+            number |= v << (8 * (3 - i))
+    if number > 0xFFFFFFFF:
+        return None
+    return ipaddress.IPv4Address(number)
+
+
+def _is_plain_loopback_host(host):
+    """Unambiguous loopback spellings only. Numeric
+    spellings (2130706433) are deliberately NOT plain:
+    they stay external so egress can deny them instead of
+    silently treating an obscured address as local."""
+    import ipaddress
+    if host in ("localhost",) or host.endswith(".localhost"):
+        return True
     try:
-        parsed = urlparse(url or "")
+        address = ipaddress.ip_address(host)
     except ValueError:
         return False
-    return parsed.scheme in ("http", "https") and (
-        (parsed.hostname or "") not in LOOPBACK_HOSTS)
+    return address.is_loopback and not getattr(
+        address, "ipv4_mapped", None)
+
+
+def _url_shape_refused(url):
+    """True when Chromium and urlparse would disagree on
+    the host: backslash (Chromium treats ``\\`` as ``/`` in
+    special schemes, so ``https://evil.example\\@localhost/``
+    navigates to evil.example while urlparse reads userinfo
+    + localhost), any whitespace/control character anywhere
+    (Chromium strips tab/newline inside URLs), or userinfo
+    on http(s) (credential-bearing, host-obscuring)."""
+    try:
+        parsed = urlparse(url)
+    except ValueError:
+        return True
+    if parsed.scheme not in ("http", "https"):
+        return False
+    if any(ord(ch) <= 0x20 or ord(ch) == 0x7F for ch in url):
+        return True
+    if "\\" in url:
+        return True
+    if (
+            parsed.username or parsed.password
+            or "@" in parsed.netloc):
+        return True
+    return False
+
+
+_DATA_SCRIPT_RE = re.compile(
+    r"<\s*script\b|\bon[a-z]+\s*=|javascript\s*:|"
+    r"<\s*(iframe|object|embed|form|base)\b|"
+    r"<\s*meta[^>]+http-equiv\s*=\s*[\"']?refresh|"
+    r"srcdoc\s*=", re.IGNORECASE)
+
+
+def data_url_is_script_bearing(url):
+    """True for data:text/html carrying script/active
+    content (percent- or base64-encoded). Such a page is
+    agent-authored code with a network-capable origin
+    shape, so it is judged external (approval), never as a
+    harmless local page."""
+    if not isinstance(url, str):
+        return False
+    head, _, payload = url.partition(",")
+    if not head.casefold().startswith("data:text/html"):
+        return False
+    text = payload
+    if head.casefold().rstrip().endswith(";base64"):
+        try:
+            text = base64.b64decode(
+                payload, validate=False).decode(
+                    "utf-8", "replace")
+        except Exception:
+            return True  # undecodable active payload: fail closed
+    else:
+        from urllib.parse import unquote
+        text = unquote(payload)
+    return bool(_DATA_SCRIPT_RE.search(text))
+
+
+def is_external_url(url):
+    """True for http(s) beyond this machine, and fail-closed
+    True for anything whose host judgement could disagree
+    with Chromium (backslash/whitespace/control/userinfo,
+    missing host, script-bearing data:). A malformed URL
+    must need approval/deny, never slip through as local."""
+    if not isinstance(url, str) or not url:
+        return False
+    if url == "about:blank":
+        return False
+    if url.casefold().startswith("data:"):
+        return data_url_is_script_bearing(url)
+    try:
+        parsed = urlparse(url)
+    except ValueError:
+        return True
+    if parsed.scheme not in ("http", "https"):
+        # Unknown/other schemes are refused by
+        # validate_navigate_url; for a tab already showing
+        # one, fail closed as external.
+        return parsed.scheme not in ("about", "")
+    if _url_shape_refused(url) or not parsed.hostname:
+        return True
+    host = _normalised_hostname(parsed.hostname)
+    if _is_plain_loopback_host(host):
+        return False
+    return True
 
 
 def validate_navigate_url(url):
     if not isinstance(url, str) or not url.strip():
         raise BrowserError("url must be non-empty text")
-    url = url.strip()
+    if url != url.strip():
+        raise BrowserError(
+            "url with leading/trailing whitespace is refused; "
+            "Chromium strips it and could judge a different "
+            "host than this check")
     if len(url) > 200_000:
         raise BrowserError("url is too long")
+    if _url_shape_refused(url):
+        raise BrowserError(
+            "url contains a backslash, whitespace/control "
+            "character, or userinfo; Chromium would judge a "
+            "different host than urlparse, so the spelling "
+            "is refused")
     parsed = urlparse(url)
     if parsed.scheme in ("http", "https"):
         if not parsed.hostname:
             raise BrowserError("url has no host")
+        try:
+            _ = parsed.port
+        except ValueError:
+            raise BrowserError("url has an invalid port")
         return url
     if parsed.scheme == "about" and url == "about:blank":
         return url
-    if parsed.scheme == "data" and url.startswith(
+    if parsed.scheme == "data" and url.casefold().startswith(
             "data:text/html"):
         return url
     raise BrowserError(
@@ -513,9 +670,12 @@ def discover_browser_binary(environ=None, system=None,
 
 
 def _http_json(url, method="GET", timeout=3.0):
+    # Loopback CDP: proxy env must never reroute it and a
+    # redirect must never be followed off loopback; body
+    # fail-closed at the cap (mothership_http_transport).
     req = urllib.request.Request(url, method=method)
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        raw = resp.read(1_000_000)
+    with open_credential(req, timeout=timeout) as resp:
+        raw = read_capped(resp, 1_000_000)
     return json.loads(raw or b"null")
 
 
@@ -865,6 +1025,7 @@ class BrowserController:
         self._proc = None
         self._launched = False
         self._provider = None      # cdp-attach | cdp-launched
+        self._sandbox = None       # honest launch label
         self._binary = None
         self._browser_name = None
         self._base = None       # loopback CDP http base
@@ -1616,6 +1777,7 @@ class BrowserController:
             "mode": self.mode,
             "takeover": self.mode == "takeover",
             "provider": self._provider,
+            "sandbox": self._sandbox,
             "browser": self._browser_name,
             "url": self._url,
             "title": self._title,
@@ -1631,7 +1793,8 @@ class BrowserController:
             "page_egress": self.page_egress_status(),
             "log": list(self._log[-12:]),
             "label": (
-                "Browser is live over loopback CDP; "
+                "Browser is live over loopback CDP "
+                f"(sandbox: {self._sandbox}); "
                 + ("you have taken over: click the "
                    "screenshot or type in the drawer to "
                    "drive this page yourself; your input "
@@ -1766,6 +1929,8 @@ class BrowserController:
         self._active_tab_id = tab.tab_id
         self._base = base
         self._provider = "cdp-attach"
+        self._sandbox = ("unknown (attached CDP endpoint; "
+                         "not launched by MotherShip)")
         self._launched = False
         self._browser_name = str(
             version.get("Browser") or "Chromium")[:120]
@@ -1792,7 +1957,17 @@ class BrowserController:
         budget = launch_timeout_s()
         deadline = time.monotonic() + budget
         last_error = None
-        for attempt in (1, 2):
+        # Chromium sandbox first, always. --no-sandbox is a
+        # fallback earned only by proof: two sandboxed
+        # launches that exited before CDP answered (the
+        # root/container shape). A sandboxed process that is
+        # alive but slow keeps its budget and fails honestly
+        # below; it never earns the fallback, because slow
+        # is not proof the sandbox is impossible. The status
+        # label states which mode actually launched.
+        sandbox_plan = (True, True, False)
+        sandbox = True
+        for attempt, sandbox in enumerate(sandbox_plan, 1):
             for stale in ("DevToolsActivePort", "SingletonLock",
                           "SingletonSocket", "SingletonCookie"):
                 (profile / stale).unlink(missing_ok=True)
@@ -1805,10 +1980,12 @@ class BrowserController:
                 f"--remote-debugging-port={port}",
                 f"--user-data-dir={profile}",
                 "--no-first-run", "--no-default-browser-check",
-                "--disable-gpu", "--no-sandbox",
+                "--disable-gpu",
                 "--disable-dev-shm-usage", "--mute-audio",
                 f"--window-size={VIEWPORT[0]},{VIEWPORT[1]}",
             ]
+            if not sandbox:
+                args.append("--no-sandbox")
             if "headless" not in pathlib.Path(binary).name:
                 args.append("--headless=new")
             args.append("about:blank")
@@ -1858,7 +2035,8 @@ class BrowserController:
                 last_error = BrowserError(
                     "local Chromium exited code "
                     f"{exited} before answering loopback CDP "
-                    f"on port {port}"
+                    f"on port {port} "
+                    f"({'sandboxed' if sandbox else 'no-sandbox fallback'})"
                     + (f"; browser log tail: {tail}" if tail
                        else ""), 504)
             self._launched = True  # so close kills the proc
@@ -1895,6 +2073,10 @@ class BrowserController:
             page["webSocketDebuggerUrl"], tab)
         self._active_tab_id = tab.tab_id
         self._base = base
+        self._sandbox = (
+            "chromium-sandbox" if sandbox else
+            "no-sandbox-fallback (sandboxed launch exited "
+            "before CDP answered; renderer sandbox OFF)")
         self._provider = "cdp-launched"
         self._binary = binary
         self._browser_name = str(
@@ -1917,6 +2099,7 @@ class BrowserController:
                     self._proc.kill()
             self._proc = None
             self._launched = False
+        self._sandbox = None
         self._provider = None
         self._base = None
 

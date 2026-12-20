@@ -30,6 +30,10 @@ import time
 import urllib.error
 import urllib.request
 
+from mothership_http_transport import (
+    ResponseTooLarge, open_credential, read_capped,
+    read_capped_truncate)
+
 from . import routing
 from .cache import small_task_key
 
@@ -312,9 +316,13 @@ def small_request(provider, model, prompt, max_tokens=512,
             data=json.dumps(payload).encode(), method="POST",
             headers=headers)
         try:
-            with urllib.request.urlopen(
+            # Credential leg: no redirects (Authorization
+            # would ride along), no proxy env, capped body
+            # (mothership_http_transport, one owner).
+            with open_credential(
                     request, timeout=timeout) as resp:
-                data = json.load(resp)
+                data = json.loads(read_capped(
+                    resp, 4 * 1024 * 1024))
             content = data["choices"][0]["message"]["content"] or ""
             return {"content": content,
                     "usage": data.get("usage") or {},
@@ -324,8 +332,9 @@ def small_request(provider, model, prompt, max_tokens=512,
                     "attempts": attempt}
         except urllib.error.HTTPError as exc:
             try:
-                detail = _scrub_detail(exc.read().decode(
-                    "utf-8", errors="replace"), key)[:300]
+                detail = _scrub_detail(
+                    read_capped_truncate(exc).decode(
+                        "utf-8", errors="replace"), key)[:300]
             except Exception:
                 # A body read that raises is still a
                 # structured provider error, never raw.
@@ -340,6 +349,7 @@ def small_request(provider, model, prompt, max_tokens=512,
                 raise last_error from None
         except (urllib.error.URLError, ConnectionError,
                 TimeoutError, http.client.HTTPException,
+                ResponseTooLarge,
                 json.JSONDecodeError, KeyError, IndexError,
                 TypeError, AttributeError) as exc:
             phase = "connect" if isinstance(
@@ -402,12 +412,13 @@ def core_request(provider, model, prompt, max_tokens=8192,
             data=json.dumps(payload).encode(), method="POST",
             headers=headers)
         try:
-            response = urllib.request.urlopen(
+            response = open_credential(
                 request, timeout=timeout)
         except urllib.error.HTTPError as exc:
             try:
-                detail = _scrub_detail(exc.read().decode(
-                    "utf-8", errors="replace"), key)[:300]
+                detail = _scrub_detail(
+                    read_capped_truncate(exc).decode(
+                        "utf-8", errors="replace"), key)[:300]
             except Exception:
                 detail = ""
             retryable = exc.code == 429 or exc.code >= 500
@@ -445,10 +456,13 @@ def core_request(provider, model, prompt, max_tokens=8192,
             saw_done = False
             try:
                 with response as resp:
-                    body = resp.read().decode(
-                        "utf-8", errors="replace")
+                    # SSE for a giant-context reply is big
+                    # but not unbounded: 32 MiB fail-closed.
+                    body = read_capped(
+                        resp, 32 * 1024 * 1024).decode(
+                            "utf-8", errors="replace")
             except (urllib.error.URLError, ConnectionError,
-                    TimeoutError, OSError,
+                    TimeoutError, OSError, ResponseTooLarge,
                     http.client.HTTPException) as exc:
                 last_error = ProviderError(
                     provider, "read",

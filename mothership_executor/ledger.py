@@ -159,7 +159,7 @@ class OutcomeLedger:
             dir=str(self._anchor_path.parent),
             prefix=self._anchor_path.name + ".", suffix=".tmp")
         try:
-            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
                 if hasattr(os, "fchmod"):  # absent on Windows
                     os.fchmod(handle.fileno(), 0o600)
                 handle.write(json.dumps(body, sort_keys=True))

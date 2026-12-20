@@ -220,7 +220,7 @@ def main(argv):
     sbom = build_sbom(root, out_path, args.timestamp)
     text = json.dumps(sbom, indent=2, sort_keys=True) + "\n"
     if args.out:
-        Path(args.out).write_text(text, encoding="utf-8")
+        Path(args.out).write_text(text, encoding="utf-8", newline="\n")
         files = sum(1 for c in sbom["components"] if c["type"] == "file")
         libraries = sum(1 for c in sbom["components"]
                         if c["type"] == "library")

@@ -116,14 +116,23 @@ class DocsReferences(unittest.TestCase):
         self.assertEqual(missing, [])
 
     def test_experimental_doc_matches_registry(self):
+        # Exact-match gate (F4/F5): experimental toggles AND
+        # the related opt-in gates must carry the registry
+        # label, help, and wired strings verbatim, so a doc
+        # seam claim cannot drift from settings.py again.
         from mothership_gateway.settings import (
             SETTINGS_SCHEMA)
         doc = read("docs/EXPERIMENTAL-FEATURES.md")
-        for key, spec in SETTINGS_SCHEMA.items():
-            if key.startswith("experimental_"):
-                self.assertIn(key, doc)
-                self.assertIn(spec["label"], doc)
-                self.assertTrue(spec["wired"] in doc, key)
+        keys = [k for k in SETTINGS_SCHEMA
+                if k.startswith("experimental_")]
+        keys += ["voice_replies", "voice_speaker",
+                 "media_generation"]
+        for key in keys:
+            spec = SETTINGS_SCHEMA[key]
+            self.assertIn(key, doc)
+            self.assertIn(spec["label"], doc, key)
+            self.assertTrue(spec["help"] in doc, key)
+            self.assertTrue(spec["wired"] in doc, key)
 
 
 class SnapVoiceHonesty(unittest.TestCase):
@@ -169,7 +178,7 @@ class PlaceholderConnectorSeam(unittest.TestCase):
 
     def test_ui_offers_no_enable_or_key_for_seam(self):
         js = read("ui/mothership-app.js")
-        self.assertTrue("seam, not connected" in js)
+        self.assertTrue("not connected yet" in js)
         self.assertTrue("no key to paste" in js)
         for name in ("email", "calendar",
                      "media_generation"):
@@ -225,6 +234,140 @@ class SampleCardsAndA11y(unittest.TestCase):
             self.assertTrue(label in js, label)
         self.assertIn("[data-proof]", js)
         self.assertIn('id="proof-hint"', read("ui/app.html"))
+
+
+class StaleClaimsGate(unittest.TestCase):
+    """Cek ketinggalan 21 Dec 2026 (lane3-docs): F1-F8 stale
+    claims must not return. Each pair is (files, banned flat
+    phrases) plus required facts where a rewrite could
+    silently drop the honest bound."""
+
+    def flat(self, p):
+        return " ".join(read(p).split())
+
+    def test_token_connect_code_truth(self):
+        for f in ("docs/DESKTOP.md", "docs/USAGE.md",
+                  "docs/THREAT-MODEL.md"):
+            text = self.flat(f)
+            for stale in ("token prints once",
+                          "one-time token print",
+                          "hands the per-run local token to",
+                          "injects the token via URL fragment",
+                          "per-run token from the child's"):
+                self.assertNotIn(stale, text, f)
+            self.assertIn("30 s", text, f)
+            self.assertIn("120 s", text, f)
+            self.assertIn("connect code", text, f)
+        src = read("mothership_app/app_server.py")
+        self.assertIn("30 s on the auto-open desktop", src)
+        self.assertIn("120 s manual", src)
+
+    def test_wingman_drone_no_overclaim(self):
+        for f in ("README.md", "docs/USAGE.md",
+                  "docs/ARCHITECTURE.md"):
+            text = self.flat(f)
+            for stale in ("its own model, and its own key",
+                          "own memory, model, and vault key",
+                          "every drone has a kill switch",
+                          "Per-lane model and key selection",
+                          "providers plug in per lane"):
+                self.assertNotIn(stale, text, f)
+            self.assertIn("memory scope", text, f)
+            self.assertIn("shared BYOK", text, f)
+            self.assertIn("in-flight", text, f)
+
+    def test_browser_voice_wired_truth(self):
+        from mothership_gateway.settings import (
+            SETTINGS_SCHEMA)
+        browser = SETTINGS_SCHEMA[
+            "experimental_browser_control"]["wired"]
+        self.assertIn("launches a local Chromium", browser)
+        self.assertNotIn("drawer stays disabled", browser)
+        voice = SETTINGS_SCHEMA[
+            "experimental_voice_control"]
+        for text in (voice["help"], voice["wired"]):
+            self.assertIn("not distributed", text)
+            self.assertIn("no download command", text)
+            self.assertIn("download-swarai-asr-nano", text)
+        for f in ("README.md", "docs/USAGE.md"):
+            text = self.flat(f)
+            self.assertIn("born OFF", text, f)
+            self.assertIn("takeover", text.lower(), f)
+        usage = self.flat("docs/USAGE.md")
+        self.assertNotIn("Chat does not call them yet", usage)
+        self.assertIn("chat does call them", usage)
+
+    def test_media_seam_exact(self):
+        from mothership_gateway.settings import (
+            SETTINGS_SCHEMA)
+        spec = SETTINGS_SCHEMA["media_generation"]
+        for text in (spec["help"], spec["wired"]):
+            self.assertIn("no Enable", text)
+            self.assertIn("no key", text)
+        doc = self.flat("docs/EXPERIMENTAL-FEATURES.md")
+        self.assertNotIn(
+            "seam is not live until the media_generation "
+            "connector is enabled with your vault key", doc)
+
+    def test_connector_etalase_truth(self):
+        html = self.flat("ui/app.html")
+        self.assertNotIn("built from the CLI today", html)
+        self.assertIn("library API only", html)
+        self.assertIn("no CLI connector builder", html)
+        js = read("ui/mothership-app.js")
+        self.assertNotIn("Pick a folder", js)
+        self.assertNotIn("Reply language and app menus", js)
+        self.assertIn("srv.wiring", js)
+        self.assertNotIn(
+            '"Loopback-proven; live held: enabling records '
+            'consent "', js)
+        for host in ("api.duckduckgo.com", "en.wikipedia.org",
+                     "api.openalex.org", "api.crossref.org",
+                     "hn.algolia.com"):
+            self.assertIn(host, js)
+        from mothership_gateway.settings import (
+            BUILTIN_CONNECTORS)
+        self.assertEqual(
+            len(BUILTIN_CONNECTORS["websearch"]["hosts"]), 5)
+        self.assertNotIn(
+            "Pick a folder",
+            " ".join(BUILTIN_CONNECTORS["files"]["setup"]))
+
+    def test_minor_stale_sweep(self):
+        notice = read("NOTICE.md")
+        for stale in ("build_hybrid.py", "build_hard_hybrid",
+                      "results/SOURCE-HYBRID.md"):
+            self.assertNotIn(stale, notice)
+        executor = self.flat("docs/executor.md")
+        self.assertIn("sandbox-exec", executor)
+        self.assertIn("Job Object", executor)
+        self.assertIn("PARTIAL", executor)
+        innovations = self.flat("docs/INNOVATIONS.md")
+        self.assertNotIn(
+            "physical Windows reaudit of the current batch",
+            innovations)
+        self.assertIn("receipts in Proof", innovations)
+        self.assertIn("no longer a next item", innovations)
+        self.assertIn("mothership_gateway/settings.py",
+                      innovations)
+        desktop = self.flat("docs/DESKTOP.md")
+        self.assertNotIn("First CI run", desktop)
+        threat = self.flat("docs/THREAT-MODEL.md")
+        self.assertIn("--no-sandbox", threat)
+        self.assertIn("R11", threat)
+        self.assertIn("R4a", threat)
+        self.assertIn("R4b", threat)
+        self.assertNotIn(
+            "DPAPI unproven on physical Windows", threat)
+        for f in ("README.md", "docs/INSTALL.md"):
+            self.assertIn("CI currently tests Python 3.12 only",
+                          self.flat(f), f)
+        html = self.flat("ui/app.html")
+        self.assertNotIn(
+            "Approving records the approval only, no live "
+            "action is executed (live held)", html)
+        js = read("ui/mothership-app.js")
+        self.assertIn('demoRun.hidden=true', js)
 
 
 if __name__ == "__main__":

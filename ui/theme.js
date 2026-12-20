@@ -182,6 +182,7 @@
       pop.className = "ms-about-popover";
       pop.id = "ms-about-popover";
       pop.setAttribute("role", "dialog");
+      pop.setAttribute("aria-modal", "false");
       pop.setAttribute("aria-label", "About MotherShip");
       pop.hidden = true;
       pop.innerHTML = "<h2>NeuGI MotherShip</h2>"
@@ -355,7 +356,8 @@ document.addEventListener("DOMContentLoaded", function () {
   host.innerHTML =
     '<div class="drawer-scrim" id="drawer-scrim" hidden></div>'
     + '<aside class="browser-drawer" id="browser-drawer" role="dialog"'
-    + ' aria-labelledby="drawer-title" aria-hidden="true" inert>'
+    + ' aria-modal="false" aria-labelledby="drawer-title"'
+    + ' aria-hidden="true" inert>'
     + '<div class="drawer-resize" id="drawer-resize" role="separator"'
     + ' aria-orientation="vertical" tabindex="0"'
     + ' aria-label="Resize browser panel"'
@@ -564,7 +566,9 @@ document.addEventListener("DOMContentLoaded", function () {
     var connected = !!(statusLine
       && statusLine.classList.contains("connected"));
     if (hdrState) {
-      hdrState.textContent = connected ? "Connected" : "Preview";
+      hdrState.textContent = connected
+        ? (document.body.dataset.msConnectedLabel || "Connected")
+        : (document.body.dataset.msPreviewLabel || "Preview");
       hdrState.classList.toggle("on", connected);
     }
     if (drawerSession && badge && badge.textContent.trim()) {
@@ -572,6 +576,18 @@ document.addEventListener("DOMContentLoaded", function () {
     }
   }
   mirrorState();
+  document.addEventListener("ms-language", function (e) {
+    var t = e.detail && e.detail.chrome
+      && e.detail.chrome.theme;
+    if (!t) return;
+    var kicker = $(".drawer-kicker", drawer);
+    if (kicker) kicker.textContent = t.drawerKicker;
+    var title = $("#drawer-title", drawer);
+    if (title) title.textContent = t.drawerTitle;
+    window.MSSetLabel(closeBtn,
+      e.detail.chrome.browserClose, e.detail.chrome.close);
+    mirrorState();
+  });
   if (window.MutationObserver) {
     if (badge) new MutationObserver(mirrorState).observe(badge,
       { childList: true, characterData: true, subtree: true });
@@ -721,6 +737,7 @@ document.addEventListener("DOMContentLoaded", function () {
     panel.className = "float-panel float-panel-" + spec.key;
     panel.id = "float-" + spec.key;
     panel.setAttribute("role", "dialog");
+    panel.setAttribute("aria-modal", "false");
     panel.setAttribute("aria-labelledby", "float-title-" + spec.key);
     panel.setAttribute("aria-hidden", "true");
     panel.setAttribute("inert", "");
@@ -789,6 +806,7 @@ document.addEventListener("DOMContentLoaded", function () {
       { attributes: true, attributeFilter: ["class"] });
   }
 
+  var themeLabels = null;
   function setBadge(key, count) {
     var badge = ui[key].badge;
     badge.hidden = !count;
@@ -796,28 +814,54 @@ document.addEventListener("DOMContentLoaded", function () {
     var spec = PANELS.filter(function (p) {
       return p.key === key;
     })[0];
+    var label = spec ? spec.label : key;
+    var open = themeLabels ? themeLabels.openPanel : "Open ";
+    var waiting = themeLabels ? themeLabels.waiting : " waiting";
     window.MSSetLabel(ui[key].btn,
-      "Open " + key + " panel"
-        + (count ? ", " + count + " waiting" : ""),
-      spec ? spec.tip : "Open " + key + " panel");
+      open + label.toLowerCase()
+        + (themeLabels ? (themeLabels.panel || "") : " panel")
+        + (count ? ", " + count + waiting : ""),
+      spec ? spec.tip : open + label);
   }
+  /* Panel wording follows the one dictionary in
+     mothership-app.js via ms-language; no second dict. */
+  document.addEventListener("ms-language", function (e) {
+    var t = e.detail && e.detail.chrome
+      && e.detail.chrome.theme;
+    if (!t) return;
+    themeLabels = t;
+    PANELS.forEach(function (spec) {
+      if (t[spec.key]) spec.label = t[spec.key];
+      if (t[spec.key + "Tip"]) spec.tip = t[spec.key + "Tip"];
+      if (t[spec.key + "Kicker"])
+        spec.kicker = t[spec.key + "Kicker"];
+      var el = ui[spec.key];
+      el.panel.querySelector(".drawer-kicker")
+        .textContent = spec.kicker;
+      el.panel.querySelector("h2").textContent = spec.label;
+      var lbl = el.btn.querySelector(".hdr-icon-label");
+      if (lbl) lbl.textContent = spec.label;
+      window.MSSetLabel(
+        el.panel.querySelector(".float-close"),
+        t.closePanel + spec.label.toLowerCase()
+          + (t.panel || ""),
+        e.detail.chrome.close);
+      setBadge(spec.key,
+        el.badge.hidden ? 0
+          : parseInt(el.badge.textContent, 10) || 0);
+    });
+  });
 
-  /* Approvals: badge always; a NEW card slides the panel in,
-     unless the user is mid-typing (then the badge waits). */
-  var decisionList = $("#decision-list"), pendingSeen = 0;
-  function pendingCount() {
-    if (!decisionList) return 0;
-    /* Count real approval cards only. The empty render is a
-       .hint paragraph and the empty-state block is .state-empty;
-       neither is a pending decision, so neither may light the
-       badge. Real cards are the direct children carrying
-       data-decision (decisionCardHtml in mothership-app.js);
-       every renderDecisions caller passes pending cards only. */
-    return Array.prototype.filter.call(decisionList.children,
-      function (c) { return c.hasAttribute("data-decision"); }).length;
-  }
-  function syncApprovals(first) {
-    var n = pendingCount();
+  /* Approvals badge: ONE source, the /api/review
+     pending_count mothership-app.js publishes as
+     ms-approval-count (same number as the Proof badge).
+     Counting #decision-list cards here could disagree
+     with the review payload, so that second source is
+     gone. A count increase still slides the panel in,
+     unless the user is mid-typing. */
+  var pendingSeen = parseInt(
+    document.body.dataset.approvalCount || "0", 10) || 0;
+  function syncApprovals(n, first) {
     setBadge("approvals", n);
     var typing = /INPUT|TEXTAREA|SELECT/
       .test(document.activeElement && document.activeElement.tagName || "");
@@ -826,11 +870,10 @@ document.addEventListener("DOMContentLoaded", function () {
     }
     pendingSeen = n;
   }
-  syncApprovals(true);
-  if (decisionList && window.MutationObserver) {
-    new MutationObserver(function () { syncApprovals(false); })
-      .observe(decisionList, { childList: true });
-  }
+  syncApprovals(pendingSeen, true);
+  document.addEventListener("ms-approval-count", function (e) {
+    syncApprovals((e.detail && e.detail.count) || 0, false);
+  });
 
   /* Discuss options: badge only, never steal the screen. */
   var discussOptions = $("#discuss-options");
@@ -1286,79 +1329,163 @@ document.addEventListener("error", function (e) {
 /* Command palette (innovation, 20 Dec 2026): Ctrl/Cmd+K
    jumps anywhere in the shell, keyboard only, no mouse
    hunting through rails. App surface only; actions reuse
-   the same buttons the human would click. */
+   the same buttons the human would click. Proof surfaces
+   are first-class items: on desktop #nav-more is hidden
+   (the sidebar shows the Proof cluster inline), so the
+   old "Proof surfaces" item clicked a hidden button and
+   did nothing. Each surface now opens in the Proof view
+   through its rail link, same as clicking the rail.
+   Labels follow the one dictionary in mothership-app.js
+   via ms-language. APG combobox: aria-expanded/controls/
+   activedescendant on the input, listbox/option with
+   aria-selected, Esc closes and returns focus. */
 document.addEventListener("DOMContentLoaded", function () {
   if (!document.querySelector("nav.thumb")) return;
-  var ITEMS = [
-    ["Chat", "chat"], ["Files", "files"], ["Editor", "editor"],
-    ["Terminal", "terminal"], ["Artifacts", "artifacts"],
-    ["Roles", "roles"], ["Settings", "settings"],
-    ["Proof surfaces", "proof"]
-  ];
+  var VIEWS = ["chat", "files", "editor", "terminal",
+    "artifacts", "roles", "settings"];
+  var PROOF = ["index.html", "feed.html", "editor.html",
+    "workspace.html", "inspector.html", "memory.html",
+    "meter.html", "v050.html"];
+  var labels = {
+    nav: { chat: "Chat", files: "Files", editor: "Editor",
+      terminal: "Terminal", artifacts: "Artifacts",
+      roles: "Roles", settings: "Settings",
+      proofSurfaces: "Proof surfaces" },
+    proofLinks: { "index.html": "Overview",
+      "feed.html": "Feed", "editor.html": "Workspace IDE",
+      "workspace.html": "Recorded workspace",
+      "inspector.html": "Evidence inspector",
+      "memory.html": "Memory", "meter.html": "Meter",
+      "v050.html": "Measured leaps" },
+    theme: { palette: "Command palette",
+      palettePlaceholder: "Jump to… (Esc closes)",
+      paletteJump: "Jump to",
+      browserPanel: "Browser panel (Ctrl+B)",
+      cycleTheme: "Cycle theme",
+      sidepanel: "Collapse / expand sidepanel",
+      proofSurfaces: "Proof surfaces" }
+  };
   var box = document.createElement("div");
   box.className = "ms-palette";
   box.hidden = true;
   box.innerHTML = '<div class="ms-palette-card" role="dialog"'
-    + ' aria-label="Command palette">'
+    + ' aria-modal="true" aria-label="Command palette">'
     + '<input type="text" id="ms-palette-input"'
+    + ' role="combobox" aria-expanded="false"'
+    + ' aria-controls="ms-palette-list"'
+    + ' aria-autocomplete="list"'
     + ' placeholder="Jump to… (Esc closes)"'
     + ' aria-label="Jump to">'
-    + '<ul class="ms-palette-list" role="listbox"></ul></div>';
+    + '<ul class="ms-palette-list" id="ms-palette-list"'
+    + ' role="listbox" aria-label="Command palette"></ul></div>';
   document.body.appendChild(box);
+  var card = box.querySelector(".ms-palette-card");
   var input = box.querySelector("input");
   var list = box.querySelector("ul");
-  var actions = ITEMS.map(function (pair) {
-    return { label: pair[0], run: function () {
-      if (pair[1] === "proof") {
+  function openProof(href) {
+    var link = document.querySelector(
+      'a[data-proof="' + href + '"]');
+    if (link) { link.click(); return; }
+    var more = document.querySelector("#nav-more");
+    if (more && more.offsetParent !== null) more.click();
+  }
+  function buildActions() {
+    var actions = VIEWS.map(function (view) {
+      return { label: labels.nav[view] || view,
+        run: function () {
+          var btn = document.querySelector(
+            '[data-view-link="' + view + '"]');
+          if (btn) btn.click();
+        } };
+    });
+    actions.push({
+      label: labels.theme.proofSurfaces
+        || labels.nav.proofSurfaces,
+      run: function () {
         var more = document.querySelector("#nav-more");
-        if (more) more.click();
-        return;
-      }
-      var btn = document.querySelector(
-        '[data-view-link="' + pair[1] + '"]');
-      if (btn) btn.click();
-    } };
-  });
-  actions.push({ label: "Browser panel (Ctrl+B)", run: function () {
-    var b = document.querySelector("#drawer-open");
-    if (b) b.click();
-  } });
-  actions.push({ label: "Cycle theme", run: function () {
-    if (!window.MSTheme) return;
-    var themes = window.MSTheme.themes;
-    var next = themes[(themes.indexOf(
-      window.MSTheme.get()) + 1) % themes.length];
-    window.MSTheme.set(next);
-    var picker = document.querySelector("#theme-picker");
-    if (picker) picker.value = next;
-  } });
-  actions.push({ label: "Collapse / expand sidepanel",
-    run: function () {
-      var t = document.querySelector("#sidebar-toggle");
-      if (t) t.click();
-    } });
-  var shown = actions, sel = 0;
+        if (more && more.offsetParent !== null
+            && window.innerWidth <= 899) {
+          more.click();
+          var first = document.querySelector(
+            "a[data-proof]");
+          if (first) first.focus({ preventScroll: true });
+          return;
+        }
+        openProof("index.html");
+      } });
+    PROOF.forEach(function (href) {
+      actions.push({
+        label: (labels.theme.proofSurfaces
+            || labels.nav.proofSurfaces) + ": "
+          + (labels.proofLinks[href] || href),
+        run: function () { openProof(href); } });
+    });
+    actions.push({ label: labels.theme.browserPanel,
+      run: function () {
+        var b = document.querySelector("#drawer-open");
+        if (b) b.click();
+      } });
+    actions.push({ label: labels.theme.cycleTheme,
+      run: function () {
+        if (!window.MSTheme) return;
+        var themes = window.MSTheme.themes;
+        var next = themes[(themes.indexOf(
+          window.MSTheme.get()) + 1) % themes.length];
+        window.MSTheme.set(next);
+        var picker = document.querySelector("#theme-picker");
+        if (picker) picker.value = next;
+      } });
+    actions.push({ label: labels.theme.sidepanel,
+      run: function () {
+        var t = document.querySelector("#sidebar-toggle");
+        if (t) t.click();
+      } });
+    return actions;
+  }
+  var actions = buildActions();
+  var shown = actions, sel = 0, opener = null;
   function render() {
     list.innerHTML = "";
     shown.forEach(function (a, i) {
       var li = document.createElement("li");
       li.textContent = a.label;
+      li.id = "ms-palette-opt-" + i;
       li.setAttribute("role", "option");
+      li.setAttribute("aria-selected",
+        i === sel ? "true" : "false");
       li.className = i === sel ? "sel" : "";
       li.addEventListener("click", function () {
-        close(); a.run();
+        close(false); a.run();
       });
       list.appendChild(li);
     });
+    input.setAttribute("aria-expanded",
+      box.hidden ? "false" : "true");
+    if (shown[sel]) {
+      input.setAttribute("aria-activedescendant",
+        "ms-palette-opt-" + sel);
+    } else {
+      input.removeAttribute("aria-activedescendant");
+    }
   }
   function open() {
+    opener = document.activeElement;
     box.hidden = false;
     input.value = "";
     shown = actions; sel = 0;
     render();
     input.focus();
   }
-  function close() { box.hidden = true; }
+  function close(restoreFocus) {
+    box.hidden = true;
+    input.setAttribute("aria-expanded", "false");
+    input.removeAttribute("aria-activedescendant");
+    if (restoreFocus && opener && opener.focus
+        && document.contains(opener)) {
+      opener.focus({ preventScroll: true });
+    }
+    opener = null;
+  }
   input.addEventListener("input", function () {
     var q = input.value.toLowerCase();
     shown = actions.filter(function (a) {
@@ -1373,20 +1500,87 @@ document.addEventListener("DOMContentLoaded", function () {
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
       sel = Math.max(sel - 1, 0); render();
+    } else if (e.key === "Home") {
+      e.preventDefault(); sel = 0; render();
+    } else if (e.key === "End") {
+      e.preventDefault();
+      sel = Math.max(shown.length - 1, 0); render();
     } else if (e.key === "Enter" && shown[sel]) {
-      var a = shown[sel]; close(); a.run();
-    } else if (e.key === "Escape") close();
+      var a = shown[sel]; close(false); a.run();
+    } else if (e.key === "Escape") {
+      e.preventDefault(); close(true);
+    } else if (e.key === "Tab") {
+      /* Modal palette: the input is the only tab stop. */
+      e.preventDefault(); input.focus();
+    }
   });
   box.addEventListener("click", function (e) {
-    if (e.target === box) close();
+    if (e.target === box) close(true);
   });
   document.addEventListener("keydown", function (e) {
     if ((e.metaKey || e.ctrlKey)
         && e.key.toLowerCase() === "k") {
       e.preventDefault();
-      if (box.hidden) open(); else close();
+      if (box.hidden) open(); else close(true);
     }
   });
+  document.addEventListener("ms-language", function (e) {
+    var d = e.detail || {};
+    if (d.nav) labels.nav = d.nav;
+    if (d.proof && d.proof.links)
+      labels.proofLinks = d.proof.links;
+    if (d.chrome && d.chrome.theme)
+      labels.theme = d.chrome.theme;
+    card.setAttribute("aria-label", labels.theme.palette);
+    list.setAttribute("aria-label", labels.theme.palette);
+    input.setAttribute("placeholder",
+      labels.theme.palettePlaceholder);
+    input.setAttribute("aria-label", labels.theme.paletteJump);
+    actions = buildActions();
+    if (!box.hidden) {
+      shown = actions; sel = 0; render();
+    }
+  });
+});
+
+/* Embedded Escape bridge + mobile overlay trap.
+   Inside the IDE/Proof iframe, Escape posts to the parent
+   shell, which owns closing drawer/float/About (one owner
+   in mothership-app.js). A frame-local modal (editor
+   overlay, palette) still closes itself first. Drawer and
+   float panels are non-modal on desktop (push, chat stays
+   usable); only the small-screen overlay form traps Tab. */
+document.addEventListener("keydown", function (e) {
+  if (e.key === "Escape" && window.top !== window.self
+      && !document.querySelector(".overlay.open")
+      && !document.querySelector(
+        ".ms-palette:not([hidden])")) {
+    try {
+      window.parent.postMessage({ type: "ms-escape" },
+        location.origin);
+    } catch (err) {}
+  }
+  if (e.key !== "Tab" || window.innerWidth > 759) return;
+  var panel = document.body.classList.contains("drawer-open")
+    ? document.querySelector("#browser-drawer")
+    : document.querySelector(".float-panel.open");
+  if (!panel) return;
+  var focusables = Array.prototype.filter.call(
+    panel.querySelectorAll(
+      "button,input,select,textarea,a[href],[tabindex]"),
+    function (el) {
+      return !el.disabled && el.offsetParent !== null
+        && el.getAttribute("tabindex") !== "-1";
+    });
+  if (!focusables.length) return;
+  var first = focusables[0];
+  var last = focusables[focusables.length - 1];
+  if (e.shiftKey && document.activeElement === first) {
+    e.preventDefault(); last.focus();
+  } else if (!e.shiftKey
+      && document.activeElement === last) {
+    e.preventDefault(); first.focus();
+  }
 });
 
 /* Service worker registration: ONE owner (20 Dec 2026 logo

@@ -26,6 +26,7 @@ const state = {settings:{language:"English",
    the connect code below). connectorServer/vaultKeys mirror the
    loopback API; in demo mode they stay empty and cards are demo. */
 let localConnected=false;
+let proofBadgeCount=0;
 /* Rail wording for the active language, set by applyLanguage
    (I18N is declared further down; setSidebar runs at load). */
 let navDict=null;
@@ -43,9 +44,42 @@ function toast(text){const t=$("#toast");
   toastTimer=setTimeout(hideToast,6000);}
 document.addEventListener("click",e=>{
   if(e.target.closest("#toast-close"))hideToast();});
+const IDE_MODES={files:{panel:"explorer",
+  title:"Files: real workspace",
+  hint:"Real files live in the Workspace IDE below, inside "+
+   "this app: confined folder, save, terminal, LSP. Your "+
+   "local token carries over in this tab session only. The "+
+   "recorded workspace is a separate labelled surface, not "+
+   "the real editor."},
+ editor:{panel:"editor",title:"Editor: real workspace",
+  hint:"The real editor is the Workspace IDE below, inside "+
+   "this app: open, edit and save real text files in one "+
+   "confined folder, with terminal and Python LSP. Your "+
+   "local token carries over in this tab session only."},
+ terminal:{panel:"terminal",title:"Terminal: real workspace",
+  hint:"The real allowlisted terminal lives in the "+
+   "Workspace IDE below, inside this app, beside the real "+
+   "files and editor. Running workspace code there asks a "+
+   "single-use approval. Your local token carries over in "+
+   "this tab session only."}};
 function show(view){
+  /* Files/Editor/Terminal are modes of the ONE Workspace
+     IDE view (one iframe, one session, one tab state).
+     The frame node never moves: moving an iframe reloads
+     it in Chromium and would drop the editor state. */
+  const ideMode=IDE_MODES[view]?view:null;
+  const section=ideMode?"ide":view;
+  if(ideMode){
+    const host=$("#view-ide"),meta=IDE_MODES[ideMode];
+    if(host){host.dataset.panel=meta.panel;
+      host.dataset.ideMode=ideMode;}
+    const title=$("#ide-title"),hint=$("#ide-hint");
+    if(title)title.textContent=meta.title;
+    if(hint)hint.textContent=meta.hint;
+    $$("[data-ide-demo]").forEach(d=>{
+      d.hidden=d.dataset.ideDemo!==ideMode;});}
   $$(".view").forEach(v=>v.classList.toggle(
-    "active", v.id==="view-"+view));
+    "active", v.id==="view-"+section));
   $$("nav.thumb button[data-view-link]").forEach(b=>{
     const on=b.dataset.viewLink===view;
     b.setAttribute("aria-pressed", on ? "true":"false");
@@ -57,7 +91,7 @@ function show(view){
     a.removeAttribute("aria-current"));
   /* Workspace IDE embeds inside the shell (lazy, once per
      frame); chat/status/token context stays alive. */
-  $$("#view-"+view+" iframe[data-ide-src]").forEach(f=>{
+  $$("#view-"+section+" iframe[data-ide-src]").forEach(f=>{
     if(!f.src)f.src=f.dataset.ideSrc;});
   if(view==="settings"&&typeof loadMcpServers==="function")
     loadMcpServers().catch(err=>{
@@ -78,7 +112,7 @@ function show(view){
         mcpEl("p","hint","Browser skills not loaded: "+
           err.message+". Use refresh to retry."));});
   window.scrollTo(0,0);
-  const head=$("#view-"+view+" h2, #view-"+view+" h3");
+  const head=$("#view-"+section+" h2, #view-"+section+" h3");
   if(head){head.setAttribute("tabindex","-1");
     head.focus({preventScroll:true});}
 }
@@ -135,6 +169,65 @@ document.addEventListener("click",e=>{
 document.addEventListener("keydown",e=>{
   const pop=$("#about-popover");
   if(e.key==="Escape"&&pop&&!pop.hidden)setAbout(false,true);});
+/* Escape inside an embedded frame (IDE / Proof surface)
+   reaches this parent via postMessage; closing drawer,
+   float panel or About stays owned here, never duplicated
+   per frame. Same-origin frames we embedded only. */
+window.addEventListener("message",e=>{
+  if(e.origin!==location.origin)return;
+  if(!e.data||e.data.type!=="ms-escape")return;
+  const frames=[$("#ide-frame"),$("#proof-frame")];
+  if(!frames.some(f=>f&&f.contentWindow===e.source))return;
+  if(document.body.classList.contains("drawer-open")){
+    const c=$("#drawer-close");if(c)c.click();return;}
+  const openFloat=$(".float-panel.open .float-close");
+  if(openFloat){openFloat.click();return;}
+  const pop=$("#about-popover");
+  if(pop&&!pop.hidden)setAbout(false,true);});
+/* Proof loading indicator, one owner (21 Dec 2026
+   reaudit): surfaces take 1-2.5s in the frame, and the
+   old surface under the new title read as the wrong
+   page. Show the overlay on a real src change, clear it
+   on that surface's load event (pathname-checked, so a
+   rapid second click is not cleared by the first load),
+   say so honestly if it drags, and never trap the frame
+   behind the overlay if load never fires. */
+let proofLoadTimer=null,proofExpected=null;
+function proofLoadingSay(name,slow){
+  const dict=(I18N[state.settings.language]||I18N.English).proof;
+  const text=$("#proof-loading-text");
+  if(text&&dict)text.textContent=
+    (slow?dict.loadingSlow:dict.loading).replace("{name}",name);}
+function clearProofLoading(){
+  proofExpected=null;
+  if(proofLoadTimer){clearTimeout(proofLoadTimer);
+    proofLoadTimer=null;}
+  const box=$("#proof-loading");
+  if(box)box.hidden=true;
+  const view=$("#view-proof");
+  if(view)view.removeAttribute("aria-busy");}
+function setProofLoading(name,target){
+  proofExpected=target;
+  const box=$("#proof-loading");
+  if(box)box.hidden=false;
+  const view=$("#view-proof");
+  if(view)view.setAttribute("aria-busy","true");
+  proofLoadingSay(name,false);
+  if(proofLoadTimer)clearTimeout(proofLoadTimer);
+  proofLoadTimer=setTimeout(()=>{
+    if(proofExpected!==target)return;
+    proofLoadingSay(name,true);
+    proofLoadTimer=setTimeout(()=>{
+      if(proofExpected===target)clearProofLoading();},15000);
+  },20000);}
+const proofFrameEl=$("#proof-frame");
+if(proofFrameEl)proofFrameEl.addEventListener("load",()=>{
+  if(!proofExpected)return;
+  let path="";
+  try{path=proofFrameEl.contentWindow.location.pathname;}
+  catch(_){path="";}
+  if(!path||path.endsWith("/"+proofExpected))
+    clearProofLoading();});
 document.addEventListener("click", e=>{
   const more=e.target.closest("#nav-more");
   if(more){const open=$("#thumb").classList.toggle("proof-open");
@@ -148,8 +241,10 @@ document.addEventListener("click", e=>{
   if(proof){e.preventDefault();
     const frame=$("#proof-frame"),title=$("#proof-title"),
       expand=$("#proof-expand");
-    if(frame&&frame.getAttribute("src")!==proof.dataset.proof)
-      frame.src=proof.dataset.proof;
+    if(frame&&frame.getAttribute("src")!==proof.dataset.proof){
+      setProofLoading(proof.textContent.trim(),
+        proof.dataset.proof);
+      frame.src=proof.dataset.proof;}
     if(title)title.textContent=proof.textContent.trim();
     if(expand)expand.href=proof.dataset.proof;
     show("proof");
@@ -185,7 +280,8 @@ const CHANNELS=["Telegram","WhatsApp","Slack"];
 const CONNECTORS=[
  {name:"websearch",label:"Web search (built-in, keyless)",
   needsKey:false,vaultKey:null,scopes:["read"],
-  hosts:["api.duckduckgo.com","en.wikipedia.org"],
+  hosts:["api.duckduckgo.com","en.wikipedia.org",
+   "api.openalex.org","api.crossref.org","hn.algolia.com"],
   setup:["Built in, keyless","Tap Enable"],
   help:"Built-in keyless research. No key."},
  {name:"browser",label:"Browser",needsKey:false,vaultKey:null,
@@ -196,51 +292,60 @@ const CONNECTORS=[
  {name:"email",label:"Email",needsKey:false,placeholder:true,
   vaultKey:"email_api_key",scopes:["read","send"],
   hosts:["api.mail.example"],
-  setup:["Seam only: no mail provider is connected yet",
-   "No key is asked for or stored for a placeholder host"],
-  help:"Seam only: no mail provider is connected yet."},
+  setup:["Not connected yet: no mail provider is plugged in (placeholder slot)",
+   "No key is asked for or stored while it is only a placeholder"],
+  help:"Not connected yet: no mail provider is plugged in (placeholder slot)."},
  {name:"calendar",label:"Calendar",needsKey:false,
   placeholder:true,
   vaultKey:"calendar_api_key",scopes:["read","write"],
   hosts:["api.calendar.example"],
-  setup:["Seam only: no calendar provider is connected yet",
-   "No key is asked for or stored for a placeholder host"],
-  help:"Seam only: no calendar provider is connected yet."},
+  setup:["Not connected yet: no calendar provider is plugged in (placeholder slot)",
+   "No key is asked for or stored while it is only a placeholder"],
+  help:"Not connected yet: no calendar provider is plugged in (placeholder slot)."},
  {name:"files",label:"Files",needsKey:false,vaultKey:null,
   scopes:["read","write"],hosts:[],
-  setup:["Pick a folder","MotherShip only sees that folder"],
+  setup:["There is no folder picker yet: turning this on "+
+    "only records your permission (consent)",
+   "No folder is picked, read, or written by this connector"],
   help:"No folder chosen yet, enabling records consent "+
    "only; no folder is picked, read, or written."},
  {name:"subq",label:"SubQ Savant + Snap (your key)",
   needsKey:true,vaultKey:"subq_api_key",scopes:["spending"],
   hosts:["api.subq.ai"],
   setup:["Get a SubQ API key from your own SubQ account",
-   "Paste it once, it goes into the vault and is never displayed",
-   "Tick spending scope and tap Enable; each Frigate agent "+
-   "run still asks approval and shows token usage"],
-  help:"BYOK core brain. Default off. Frigate agent runs use "+
-   "one capped Savant call per approval on your own key."},
- {name:"byok",label:"BYOK other model (your key)",
+   "Paste it once; it goes into the locked key store (vault) and is never shown again",
+   "Tick the spending permission and tap Enable; each Frigate agent "+
+   "run still asks your approval and shows token usage"],
+  help:"The main brain, using your own key (BYOK). Starts "+
+   "off. Frigate agent runs make one capped Savant call per "+
+   "approval, on your key."},
+ {name:"byok",label:"Another AI provider, your own key (BYOK)",
   needsKey:true,vaultKey:"byok_api_key",scopes:["spending"],
   hosts:["api.openai.com","api.x.ai","api.deepseek.com",
    "generativelanguage.googleapis.com","api.groq.com",
    "openrouter.ai","api.mistral.ai","api.together.xyz"],
-  setup:["Default API is SubQ Savant; this is only for another provider you choose",
-   "Set BYOK base URL (allowlisted host only) + model in Settings below, paste the key once into the vault",
-   "Choose Other API as the brain to drive chat with it; incomplete BYOK blocks Savant instead of silently using it"],
-  help:"BYOK other model. Default API stays SubQ. Key in vault, never displayed; drives chat when Other API is the brain and config is complete, allowlisted hosts only."},
+  setup:["The default is SubQ Savant; this is only for another provider you choose",
+   "Set the provider address (BYOK base URL, approved providers only) and model in Settings below, then paste the key once into the locked key store (vault)",
+   "Choose Other API as the brain to drive chat with it; incomplete setup blocks Savant instead of silently using it"],
+  help:"Use a different AI provider with your own key (BYOK). "+
+   "The default stays SubQ. Your key sits in the locked key "+
+   "store (vault) and is never shown; this drives chat only "+
+   "when Other API is chosen as the brain, setup is complete, "+
+   "and the provider is on the approved list (allowlisted "+
+   "hosts only)."},
  {name:"media_generation",
-  label:"Media generation (optional, your key)",
+  label:"Media generation (optional, not connected yet)",
   needsKey:false,placeholder:true,
   vaultKey:"media_generation_api_key",scopes:["spending"],
   hosts:["api.media-generation.example"],
-  setup:["Seam only: no generation provider is connected yet",
-   "No key is asked for or stored for a placeholder host"],
-  help:"Seam only: no generation provider is connected "+
-   "yet. Never required for core or input multimodal. "+
-   "Generation would be spending scope; sending or "+
-   "publishing generated media would need its own "+
-   "send/public approval."}];
+  setup:["Not connected yet: no media generation provider is plugged in (placeholder slot)",
+   "No key is asked for or stored while it is only a placeholder"],
+  help:"Not connected yet: no media generation provider is "+
+   "plugged in (placeholder slot). Never required for core "+
+   "chat or for understanding what you send. Generation "+
+   "would need spending permission; sending or publishing "+
+   "generated media would need its own send/public "+
+   "approval."}];
 /* Consent facts shown before Enable (v0.7.0 lane B P1-2):
    scopes offered, provider hosts, setup steps. Enable grants
    read-only by default; send/write are separate opt-ins. */
@@ -257,18 +362,19 @@ function consentHtml(c,srv){
     if(Array.isArray(srv.granted_scopes)){
       const notGranted=scopes.filter(
         x=>!srv.granted_scopes.includes(x));
-      h+=`<br>Granted scopes: ${esc(srv.granted_scopes.join(", ")||"none")}`+
+      h+=`<br>Permissions you granted (granted scopes): ${esc(srv.granted_scopes.join(", ")||"none")}`+
        (notGranted.length?`<br>Not granted: ${esc(notGranted.join(", "))}`:"");
-    }else h+=`<br>Granted scopes: not reported by the `+
-     `server payload, audit with settings list on this machine`;
-  }else if(srv)h+=`<br>Granted scopes: none (not enabled)`;
-  else h+=`<br>Granted scopes: none (preview, nothing enabled)`;
+    }else h+=`<br>Permissions you granted: the app did not `+
+     `report them (no server payload field); check with the `+
+     `settings list on this machine`;
+  }else if(srv)h+=`<br>Permissions you granted: none (not turned on)`;
+  else h+=`<br>Permissions you granted: none (preview, nothing turned on)`;
   h+=
-   `<br>Provider hosts: ${esc(hosts.length?hosts.join(", "):"none (no provider host; local only)")}`;
-  if(setup.length)h+=`<br>Setup: ${esc(setup.join("; "))}`;
-  if(c.name==="files")h+=`<br>Folder: no folder chosen yet, `+
-   `enabling records consent only; no folder is picked, `+
-   `read, or written.`;
+   `<br>Websites it would contact (provider hosts): ${esc(hosts.length?hosts.join(", "):"none (stays on this computer only)")}`;
+  if(setup.length)h+=`<br>How to set up: ${esc(setup.join("; "))}`;
+  if(c.name==="files")h+=`<br>Folder: no folder chosen yet; `+
+   `enabling only records your permission (consent), and no `+
+   `folder is picked, read, or written.`;
   return h+"</p>";}
 function scopeOptIns(c,srv){
   const scopes=(srv&&srv.scopes)||c.scopes||[];
@@ -276,16 +382,18 @@ function scopeOptIns(c,srv){
   if(!extra.length)return "";
   return extra.map(x=>`<label class="hint" style="display:block">`+
    `<input type="checkbox" data-scope-for="${esc(c.name)}" `+
-   `value="${esc(x)}"> Also allow "${esc(x)}" (opt-in, `+
-   `off by default; Enable alone grants read-only)</label>`
+   `value="${esc(x)}"> Also allow "${esc(x)}" (extra `+
+   `permission, off by default; Enable alone allows reading `+
+   `only)</label>`
   ).join("");}
 function channelCard(name){
   /* Dead control: no transport, backend refuses saves,
      so disabled in both states. */
   return `<article class="conn-row"><div class="conn-main"><h3>${esc(name)}
-   <span class="badge">not wired yet</span></h3>
-   <p class="hint">Not wired yet: no ${esc(name)} transport
-   exists; cannot be saved or connected here.</p></div>
+   <span class="badge">not built yet</span></h3>
+   <p class="hint">Not built yet: MotherShip cannot send or
+   receive ${esc(name)} messages yet (no transport), so this
+   cannot be saved or connected here.</p></div>
    <div class="conn-side"><button type="button" data-channel="${esc(name)}"
    aria-disabled="true"
    aria-label="${esc(name)} channel not available yet"
@@ -300,16 +408,18 @@ function connectorCard(c){
       (c.vaultKey&&vaultKeys.includes(c.vaultKey));
     const seam=!!(c.placeholder||srv.placeholder);
     const wiring=seam
-      ? "Seam only: the provider host is a placeholder, so "+
-        "there is nothing to enable here and no key is "+
-        "asked for or stored."
-      : "Loopback-proven; live held: enabling records consent "+
-        "on this machine, no live provider is called yet.";
+      ? "Not connected yet: this is an empty placeholder slot "+
+        "(seam), so there is nothing to turn on here and no "+
+        "key is asked for or stored."
+      : (typeof srv.wiring==="string"&&srv.wiring
+        ? srv.wiring+"."
+        : "Turning it on records your permission (consent) "+
+          "on this computer.");
     return `<article class="conn-row"><div class="conn-main"><h3>${esc(c.label)}
-     <span class="badge ${on?"on":""}">${seam?"seam, not connected":on?"enabled":"off"}</span>
+     <span class="badge ${on?"on":""}">${seam?"not connected yet":on?"enabled":"off"}</span>
      ${srv.custom?`<span class="badge">custom</span>`:""}
      ${srv.needs_retest?`<span class="badge">needs retest</span>`:""}
-     ${c.needsKey?`<span class="badge ${keyStored?"on":""}">${keyStored?"key in vault":"no key"}</span>`:""}</h3>
+     ${c.needsKey?`<span class="badge ${keyStored?"on":""}">${keyStored?"key saved in locked store":"no key"}</span>`:""}</h3>
      <p class="hint">${esc(c.help)} ${esc(wiring)}${srv.needs_retest&&srv.reason?" "+esc(srv.reason):""}</p>
      ${consentHtml(c,srv)}
      ${on||srv.custom||seam?"":scopeOptIns(c,srv)}</div><div class="conn-side">
@@ -318,13 +428,14 @@ function connectorCard(c){
         `and no key to paste.</p>`
        :c.needsKey&&!on?`<input type="password" autocomplete="new-password"
        data-key-for="${esc(c.name)}"
-       placeholder="${keyStored?"Key already in vault, paste to replace":"Paste API key, stored in the encrypted vault"}"
+       placeholder="${keyStored?"Key already saved, paste to replace it":"Paste API key; it is stored locked away (encrypted vault)"}"
        aria-label="${esc(c.label)} API key">`:""}
      ${seam&&!on?""
        :srv.custom&&!on&&!srv.needs_retest
        ?`<p class="hint">Custom connectors activate only `+
-        `through the CLI quarantine test + your approval; `+
-        `there is no one-tap enable here.</p>`
+        `through the library-API quarantine test + your `+
+        `approval (no CLI builder); there is no one-tap `+
+        `enable here.</p>`
        :`<button data-connector="${esc(c.name)}" aria-label="${on||srv.needs_retest?"Turn off ":"Enable "}${esc(c.label)}">
      ${on||srv.needs_retest?"Turn off":"Enable"}</button>`}
      ${c.vaultKey&&keyStored?`<button data-vault-revoke="${esc(c.name)}">
@@ -333,18 +444,21 @@ function connectorCard(c){
   const on=state.connectors[c.name];
   if(c.placeholder){
     return `<article class="conn-row"><div class="conn-main"><h3>${esc(c.label)}
-     <span class="badge">seam, not connected</span></h3>
-     <p class="hint">${esc(c.help)} Preview: nothing is enabled
-     or stored, and no key is asked for a placeholder host.</p>
+     <span class="badge">not connected yet</span></h3>
+     <p class="hint">${esc(c.help)} Preview: nothing is turned
+     on or stored, and no key is asked for while this is only
+     a placeholder.</p>
      ${consentHtml(c,null)}</div><div class="conn-side">
      <p class="hint">Not available yet: no provider is
      connected, so there is no Enable and no key to paste.</p>
      </div></article>`;}
   return `<article class="conn-row"><div class="conn-main"><h3>${esc(c.label)}
    <span class="badge ${on?"on":""}">${on?"preview on":"off"}</span></h3>
-   <p class="hint">${esc(c.help)} Preview: nothing is enabled or stored.
-   Connect via <code>neugi-mothership app</code> to store keys in
-   the vault and record consent.</p>
+   <p class="hint">${esc(c.help)} Preview: nothing is turned on
+   or stored. Open MotherShip on this computer
+   (<code>neugi-mothership app</code>) to save keys in the
+   locked key store (vault) and record your permission
+   (consent).</p>
    ${consentHtml(c,null)}</div><div class="conn-side">
    ${c.needsKey&&!on?`<input type="password" autocomplete="new-password"
      data-key-for="${esc(c.name)}"
@@ -412,9 +526,9 @@ function renderCards(clearKeyFor){
 document.addEventListener("click", async e=>{
   const ch=e.target.closest("[data-channel]");
   if(ch){if(ch.getAttribute("aria-disabled")==="true"){
-      toast("Not wired yet: no chat "+
-      "transport exists, so this cannot be saved or "+
-      "connected.");return;}
+      toast("Not built yet: MotherShip cannot chat through "+
+      "this channel yet (no transport), so this cannot be "+
+      "saved or connected.");return;}
     const n=ch.dataset.channel;
     if(settingsSaveInFlight.has("channels_enabled")){
       toast("Still saving the previous change; "+
@@ -429,8 +543,8 @@ document.addEventListener("click", async e=>{
       const r=await persistSetting("channels_enabled");
       settingsSaveInFlight.delete("channels_enabled");
       if(r==="saved")toast("Channel choice cleared. "+
-        n+" is not connected, no live channel was started "+
-        "(not wired yet, cannot be saved).");
+        n+" is not connected and no live channel was started "+
+        "(not built yet, cannot be saved).");
       else if(r==="failed"){
         // The card must not keep showing an unsaved value.
         state.settings.channels_enabled=prevChannels;
@@ -451,9 +565,9 @@ document.addEventListener("click", async e=>{
     try{
       const r=await api("/api/vault/revoke",{name:spec.vaultKey});
       if(!r||r.revoked!==true)
-        throw new Error("server did not confirm key removal");
+        throw new Error("the app did not confirm the key was removed");
       await refreshConnectedState();
-      toast(spec.label+" key removed from the vault.");
+      toast(spec.label+" key removed from the locked key store (vault).");
     }catch(err){toast("Key not removed: "+err.message);
       renderCards();}
     return;}
@@ -476,20 +590,20 @@ document.addEventListener("click", async e=>{
           const r=await api("/api/connectors",
             {name:n,action:"revoke"});
           if(!r||r.enabled!==false)
-            throw new Error("server did not confirm turn-off");
+            throw new Error("the app did not confirm turn-off");
           await refreshConnectedState();
           toast(spec.label+" turned off on this machine. "+
-            "Any vault key stays until you remove it.");
+            "Any saved key stays in the locked store until you remove it.");
         }else{
           if(spec.needsKey&&typed){
             const put=await api("/api/vault/put",
               {name:spec.vaultKey,secret:typed});
             if(!put||put.stored!==true)
-              throw new Error("server did not confirm vault store");
+              throw new Error("the app did not confirm the key was stored");
           }else if(spec.needsKey&&!srv.key_stored&&
               !vaultKeys.includes(spec.vaultKey)){
-            toast("Paste a key first, Enable stores it in "+
-              "the encrypted vault, never displays it.");
+            toast("Paste a key first. Enable stores it locked "+
+              "away on this computer (encrypted vault) and never shows it.");
             renderCards();
             const f=document.querySelector(
               "input[data-key-for='"+CSS.escape(n)+"']");
@@ -510,15 +624,15 @@ document.addEventListener("click", async e=>{
             throw new Error("server did not confirm enable");
           await refreshConnectedState();
           toast(spec.label+" enabled on this machine"+
-            (spec.needsKey?"; key is in the vault":"")+
-            ". Granted scopes: "+
+            (spec.needsKey?"; key is saved in the locked store":"")+
+            ". Permissions granted (scopes): "+
             (Array.isArray(r.scopes)?r.scopes.join(", ")
              :granted.join(", "))+
             (n==="subq"
              ? ". Frigate agent runs now execute one capped "+
                "Savant call per approval on your key."
-             : ". No live provider is called yet "+
-               "(placeholder / live-held wiring)."));}
+             : ". No live provider is called yet; this only "+
+               "records your permission on this computer (live held)."));}
       }catch(err){toast("Not changed: "+err.message);
         renderCards();}
       return;}
@@ -555,22 +669,149 @@ const I18N={
    hint:"Permukaan bukti terbuka di dalam MotherShip; "+
     "obrolan, status, dan token tetap hidup.",
    expand:"Perluas",expandTip:"Buka halaman penuh",
+   loading:"Memuat {name}…",
+   loadingSlow:"Masih memuat {name}… permukaan ini lambat; "+
+    "tombol Perluas membuka halaman penuhnya.",
    links:{"index.html":"Ringkasan","feed.html":"Umpan",
     "editor.html":"IDE Workspace",
     "workspace.html":"Workspace terekam",
     "inspector.html":"Inspektur bukti",
     "memory.html":"Memori","meter.html":"Meteran",
     "v050.html":"Lompatan terukur"}},
+  chrome:{skip:"Lewati ke konten utama",
+   connected:"Tersambung",preview:"Pratinjau",
+   about:"Tentang",aboutTitle:"Tentang MotherShip",
+   aboutAria:"Tentang MotherShip",closeAbout:"Tutup tentang",
+   close:"Tutup",
+   aboutTagline:"Kapal induk pembawa bukti, ditenagai "+
+    "SubQ Savant + refleks Snap · ",
+   browser:"Browser",browserAria:"Buka panel browser",
+   browserTip:"Panel browser",browserClose:"Tutup panel browser",
+   surfaces:"Permukaan MotherShip",
+   footer:"NeuGI MotherShip: model mengusulkan, kode "+
+    "deterministik memutuskan. Permukaan contoh berlabel "+
+    "pratinjau sampai aplikasi lokal tersambung; saat "+
+    "tersambung, berkas, editor, dan terminal asli hidup "+
+    "di Workspace IDE.",
+   pendingOne:"1 persetujuan menunggu",
+   pendingMany:" persetujuan menunggu",
+   settingsCards:{memory:"Memori & persona",
+    experimental:"Fitur eksperimental: yang benar-benar berjalan",
+    connectors:"Konektor",mcp:"Alat tambahan yang kamu pasang (server MCP)",
+    egress:"Situs yang boleh dihubungi browser agen (egress browser, M4)",
+    skills:"Rutinitas browser tersimpan (skill browser, M5)",
+    channels:"Kanal obrolan",
+    senses:"Melihat dan mendengar: model cadangan gratis, selalu berlabel"},
+   /* Labels theme.js renders (float panels, drawer,
+      palette): sent via ms-language event + dataset, so
+      theme.js keeps no second dictionary. */
+   theme:{activity:"Aktivitas",discuss:"Diskusi",
+    approvals:"Persetujuan",fleet:"Armada",
+    activityTip:"Aktivitas: keadaan langsung, papan tulis, peristiwa",
+    discussTip:"Diskusi: opsi, ketuk atau Gas",
+    approvalsTip:"Persetujuan: kartu sekali pakai, kedaluwarsa",
+    fleetTip:"Armada: jalur Wingman dan tugas Drone",
+    activityKicker:"Keadaan langsung, papan tulis, peristiwa",
+    discussKicker:"Opsi, ketuk atau Gas",
+    approvalsKicker:"Sekali pakai, kartu kedaluwarsa",
+    fleetKicker:"Kapten MotherShip, Drone sekali jalan, jalur Wingman (desain)",
+    openPanel:"Buka panel ",closePanel:"Tutup panel ",panel:"",
+    waiting:", menunggu",
+    drawerKicker:"Permukaan MotherShip",drawerTitle:"Browser",
+    palette:"Palet perintah",palettePlaceholder:"Lompat ke… (Esc menutup)",
+    paletteJump:"Lompat ke",browserPanel:"Panel browser (Ctrl+B)",
+    cycleTheme:"Ganti tema",
+    sidepanel:"Ciutkan / lebarkan panel sisi",
+    proofSurfaces:"Permukaan bukti"}},
+  wizardFull:{titles:{1:"Sambungkan mesin ini",
+    2:"Persetujuan konektor: cakupan dan host",
+    3:"Cakupan diberikan: tinjau dan selesai"},
+   manual:"Cadangan token manual",start:"Mulai penyiapan",
+   skipChat:"Lewati, langsung obrolan",back:"Kembali",
+   continue:"Lanjut",done:"Selesai, mulai obrolan"},
   wizardStep:["Langkah "," dari 3, "],
   wizard:{1:"Selamat datang, sambungkan",
    2:"Persetujuan konektor, cakupan dan host",
    3:"Cakupan diberikan, tinjau dan selesai"},
   settingsTitle:"Pengaturan",
-  labels:{language:"Bahasa",model_provider:"Otak (penyedia model)",
+  headings:{settingsMemory:"Memori & persona",
+   settingsExperimental:"Fitur eksperimental: yang benar-benar berjalan",
+   settingsConnectors:"Konektor",settingsMcp:"Alat tambahan yang kamu pasang (server MCP)",
+   settingsEgress:"Situs yang boleh dihubungi browser agen (egress browser, M4)",
+   settingsSkills:"Rutinitas browser tersimpan (skill browser, M5)",
+   settingsChannels:"Kanal obrolan",
+   settingsSenses:"Melihat dan mendengar: model cadangan gratis, selalu berlabel",
+   theme:"Tema",logoMotion:"Animasi logo",
+   manualToken:"Fallback token manual",connect:"Sambungkan",
+   customConnector:"Lanjutan: tambah konektor sendiri (konektor kustom)",
+   egressDecisions:"Keputusan terakhir soal kontak situs (keputusan egress)"},
+  notWired:"Belum terhubung, tidak bisa disimpan",
+  labels:{language:"Bahasa",model_provider:"Otak (AI mana yang berpikir)",
+   byok_base_url:"Alamat penyedia lain (URL dasar BYOK)",
+   byok_model:"Nama model penyedia lain (model BYOK)",
    approval_mode:"Persetujuan",channels_enabled:"Kanal obrolan",
    web_search:"Pencarian web",voice_replies:"Balasan suara",
-   voice_speaker:"Suara pembicara"},
-  help:{language:"Bahasa balasan dan menu aplikasi (preview)."},
+   voice_speaker:"Suara pembicara",
+   experimental_computer_use:"Eksperimental: kendali komputer",
+   experimental_voice_control:"Eksperimental: kendali suara",
+   experimental_screen_watch:"Eksperimental: pantau layar",
+   experimental_browser_control:"Eksperimental: kendali browser",
+   experimental_memory_provenance:"Eksperimental: asal-usul memori",
+   experimental_plan_annotation:"Eksperimental: anotasi rencana",
+   proactive_daemon:"Pembantu latar (daemon proaktif)",
+   media_generation:"Pembuatan media (opsional, belum terhubung)"},
+  badges:{language:"Label halaman saja",
+   model_provider:"Terhubung sebagai gerbang keamanan",
+   byok_base_url:"Menggerakkan obrolan via Other API",
+   byok_model:"Menggerakkan obrolan via Other API",
+   approval_mode:"Terhubung di CLI fix",
+   channels_enabled:"Belum terhubung, tidak bisa disimpan",
+   web_search:"Terhubung, tanpa kunci",
+   voice_replies:"Suara lokal tanpa kunci, gerbang eksperimental",
+   voice_speaker:"Suara sintetik SWARAI Nano 1-6",
+   experimental_computer_use:"Eksperimental, default MATI, peringatan",
+   experimental_voice_control:"Eksperimental, default MATI, peringatan",
+   experimental_screen_watch:"Eksperimental, default MATI, peringatan",
+   experimental_browser_control:"Eksperimental, default MATI, peringatan",
+   experimental_memory_provenance:"Eksperimental, default MATI, peringatan",
+   experimental_plan_annotation:"Eksperimental, default MATI, peringatan",
+   proactive_daemon:"Terhubung, loop tick lokal",
+   media_generation:"Gerbang saja, pembuatan belum terhubung"},
+  help:{language:"Bahasa menu dan label halaman ini; langsung "+
+    "berubah tanpa muat ulang. Detail teknis panjang di bawah "+
+    "tiap pengaturan tetap Bahasa Inggris.",
+   model_provider:"Tempat proses berpikir terjadi.",
+   byok_base_url:"URL dasar https penyedia Anda sendiri. "+
+    "Kunci masuk vault konektor BYOK, tidak pernah di sini.",
+   byok_model:"Nama model di penyedia BYOK Anda.",
+   approval_mode:"Mengirim, menghapus, belanja, menerbitkan "+
+    "selalu bertanya.",
+   channels_enabled:"Ngobrol dengan MotherShip setelah "+
+    "transport ada.",
+   web_search:"Riset bawaan tanpa kunci. Tanpa kunci, tanpa biaya.",
+   voice_replies:"Bacakan balasan obrolan dengan suara.",
+   voice_speaker:"Suara sintetik mana yang membacakan balasan suara.",
+   experimental_computer_use:"Peringatan: agen bisa salah baca "+
+    "layar atau bertindak pada elemen yang salah. Tindakan "+
+    "berisiko tetap bertanya.",
+   experimental_voice_control:"Peringatan: eksperimental, "+
+    "default MATI; fallback pengenalan suara browser bisa "+
+    "mengirim audio ke vendor browser di sebagian browser.",
+   experimental_screen_watch:"Peringatan: isi layar sensitif; "+
+    "rahasia disamarkan sebelum akses model.",
+   experimental_browser_control:"Peringatan: isi halaman adalah "+
+    "data tak tepercaya; takeover menjeda agen sampai Anda "+
+    "melanjutkan.",
+   experimental_memory_provenance:"Peringatan: eksperimental, "+
+    "default MATI.",
+   experimental_plan_annotation:"Peringatan: eksperimental, "+
+    "default MATI.",
+   proactive_daemon:"Pemeriksaan latar hanya di mesin ini.",
+   media_generation:"Slot placeholder (seam) untuk pembuatan "+
+    "gambar / suara (TTS) / video: belum ada penyedia yang "+
+    "terhubung, jadi tidak ada Enable dan tidak ada kunci "+
+    "yang diminta atau disimpan. Tidak wajib untuk obrolan "+
+    "inti atau memahami kirimanmu."},
   chips:{fillLabel:"Isi composer: ",
    fillTip:"Isi composer, belum terkirim",
    droneTip:"Jalankan sekarang sebagai tugas Drone background; laporan balik ke chat ini",
@@ -614,17 +855,82 @@ const I18N={
    hint:"Proof surfaces open inside MotherShip; chat, "+
     "status and token stay alive.",
    expand:"Expand",expandTip:"Open full page",
+   loading:"Loading {name}…",
+   loadingSlow:"Still loading {name}… this surface is slow; "+
+    "Expand opens it as a full page.",
    links:{"index.html":"Overview","feed.html":"Feed",
     "editor.html":"Workspace IDE",
     "workspace.html":"Recorded workspace",
     "inspector.html":"Evidence inspector",
     "memory.html":"Memory","meter.html":"Meter",
     "v050.html":"Measured leaps"}},
+  chrome:{skip:"Skip to main content",
+   connected:"Connected",preview:"Preview",
+   about:"About",aboutTitle:"About MotherShip",
+   aboutAria:"About MotherShip",closeAbout:"Close about",
+   close:"Close",
+   aboutTagline:"A proof-carrying mothership powered by "+
+    "SubQ Savant + Snap reflex · ",
+   browser:"Browser",browserAria:"Open browser drawer",
+   browserTip:"Browser drawer",browserClose:"Close browser drawer",
+   surfaces:"MotherShip surfaces",
+   footer:"NeuGI MotherShip: the model proposes, "+
+    "deterministic code disposes. Sample surfaces are "+
+    "labelled preview until you connect the local app; "+
+    "connected, real files, editor and terminal live in "+
+    "the Workspace IDE.",
+   pendingOne:"1 pending approval",
+   pendingMany:" pending approvals",
+   settingsCards:{memory:"Memory & persona",
+    experimental:"Experimental features: what is actually running",
+    connectors:"Connectors",mcp:"Extra tools you plug in (MCP servers)",
+    egress:"Websites the agent browser may contact (browser egress, M4)",
+    skills:"Saved browser routines (browser skills, M5)",
+    channels:"Chat channels",
+    senses:"Seeing and hearing: free backup models, always labelled"},
+   theme:{activity:"Activity",discuss:"Discuss",
+    approvals:"Approvals",fleet:"Fleet",
+    activityTip:"Activity: live state, blackboard, events",
+    discussTip:"Discuss: options, tap or Gas",
+    approvalsTip:"Approvals: single-use, expiring cards",
+    fleetTip:"Fleet: Wingman lanes and Drone tasks",
+    activityKicker:"Live state, blackboard, events",
+    discussKicker:"Options, tap or Gas",
+    approvalsKicker:"Single-use, expiring cards",
+    fleetKicker:"MotherShip captain, Drone one-shot, Wingman lane (design)",
+    openPanel:"Open ",closePanel:"Close ",panel:" panel",
+    waiting:" waiting",
+    drawerKicker:"MotherShip surface",drawerTitle:"Browser",
+    palette:"Command palette",
+    palettePlaceholder:"Jump to… (Esc closes)",
+    paletteJump:"Jump to",browserPanel:"Browser panel (Ctrl+B)",
+    cycleTheme:"Cycle theme",
+    sidepanel:"Collapse / expand sidepanel",
+    proofSurfaces:"Proof surfaces"}},
+  wizardFull:{titles:{1:"Connect this machine",
+    2:"Connector consent: scopes and hosts",
+    3:"Granted scopes: review and finish"},
+   manual:"Manual token fallback",start:"Start setup",
+   skipChat:"Skip, just chat",back:"Back",
+   continue:"Continue",done:"Done, start chatting"},
   wizardStep:["Step "," of 3, "],
   wizard:{1:"Welcome, connect",
    2:"Connector consent: scopes and hosts",
    3:"Granted scopes: review and finish"},
-  settingsTitle:"Settings",labels:{},help:{},
+  settingsTitle:"Settings",
+  headings:{settingsMemory:"Memory & persona",
+   settingsExperimental:"Experimental features: what is actually running",
+   settingsConnectors:"Connectors",settingsMcp:"Extra tools you plug in (MCP servers)",
+   settingsEgress:"Websites the agent browser may contact (browser egress, M4)",
+   settingsSkills:"Saved browser routines (browser skills, M5)",
+   settingsChannels:"Chat channels",
+   settingsSenses:"Seeing and hearing: free backup models, always labelled",
+   theme:"Theme",logoMotion:"Logo animation",
+   manualToken:"Manual token fallback",connect:"Connect",
+   customConnector:"Advanced: add your own connector (custom connector)",
+   egressDecisions:"Recent decisions about website contact (egress decisions)"},
+  notWired:"Not wired yet, cannot be saved",
+  labels:{},badges:{},help:{},
   chips:{fillLabel:"Fill composer: ",
    fillTip:"Fills the composer, not sent yet",
    droneTip:"Runs now as a background Drone task; the report returns to this chat",
@@ -701,6 +1007,20 @@ function applyLanguage(){
     .contains("sidebar-collapsed"));
   const title=$("#settings-title");
   if(title)title.textContent=dict.settingsTitle;
+  /* Settings card headings and main static labels follow the
+     language in place (data-i18n keys into dict.headings);
+     switching back restores English from the same dict. */
+  if(dict.headings)$$("[data-i18n]").forEach(el=>{
+    const label=dict.headings[el.dataset.i18n];
+    if(label)el.textContent=label;});
+  if(dict.headings)$$("[data-i18n-aria]").forEach(el=>{
+    const label=dict.headings[el.dataset.i18nAria];
+    if(label)el.setAttribute("aria-label",label);});
+  /* Re-render the settings list here so every caller gets the
+     no-reload switch (labels/help/badges), not only the change
+     handler. All applyLanguage callers run after SETTINGS is
+     defined; renderSettings preserves focus. */
+  renderSettings();
   /* Chips follow the language too; dataset mode is set by
      renderChips, so early calls before chips exist skip. */
   const chipHost=$("#chat-chips");
@@ -708,6 +1028,90 @@ function applyLanguage(){
     renderStarterChips();
   else if(chipHost&&chipHost.dataset.chipsMode==="followup")
     renderFollowupChips();
+  /* Chrome around the views follows the same dictionary:
+     skip link, About, Browser, groups, footer, Settings
+     card titles, header state. theme.js renders the float
+     panels, drawer and palette; it receives these labels
+     via dataset + the ms-language event and keeps no
+     dictionary of its own. Proof/editor iframe content
+     stays English, a labelled boundary (next-dev). */
+  const c=dict.chrome;
+  if(c){
+    const skip=$("#skip-link");
+    if(skip)skip.textContent=c.skip;
+    const foot=$("#app-footer-text");
+    if(foot)foot.textContent=c.footer;
+    const aboutOpen=$("#about-open");
+    if(aboutOpen)setLabel(aboutOpen,c.aboutAria,c.about);
+    const aboutClose=$("#about-close");
+    if(aboutClose)setLabel(aboutClose,c.closeAbout,c.close);
+    const aboutTitle=$("#about-title");
+    if(aboutTitle)aboutTitle.textContent=c.aboutTitle;
+    const tag=$(".about-tagline");
+    if(tag&&tag.firstChild)
+      tag.firstChild.textContent=c.aboutTagline;
+    const drawerOpen=$("#drawer-open");
+    if(drawerOpen){setLabel(drawerOpen,c.browserAria,
+        c.browserTip);
+      const lbl=drawerOpen.querySelector(".hdr-icon-label");
+      if(lbl)lbl.textContent=c.browser;}
+    $$(".surfaces[role='group']").forEach(g=>
+      g.setAttribute("aria-label",c.surfaces));
+    for(const[key,id]of Object.entries({
+      memory:"#settings-memory-title",
+      experimental:"#settings-experimental-title",
+      connectors:"#settings-connectors-title",
+      mcp:"#settings-mcp-title",
+      egress:"#settings-egress-title",
+      skills:"#settings-skills-title",
+      channels:"#settings-channels-title",
+      senses:"#settings-senses-title"})){
+      const el=$(id);
+      if(el&&c.settingsCards[key])
+        el.textContent=c.settingsCards[key];}
+    document.body.dataset.msConnectedLabel=c.connected;
+    document.body.dataset.msPreviewLabel=c.preview;
+    const hdr=$("#hdr-state"),sl=$("#status-line");
+    if(hdr)hdr.textContent=sl&&sl.classList.contains(
+      "connected")?c.connected:c.preview;
+    document.dispatchEvent(new CustomEvent("ms-language",
+      {detail:{lang:lang,nav:dict.nav,chrome:c,
+        proof:dict.proof}}));}
+  renderWizard();
+  if(typeof setProofBadge==="function")
+    setProofBadge(proofBadgeCount);
+}
+/* Wizard follows the language switch too: progress line,
+   step titles and its buttons re-render in place. The
+   long honest copy stays owned by the connected/preview
+   label pair; titles and controls are menu chrome. */
+function renderWizard(){
+  const dict=I18N[state.settings.language]||I18N.English;
+  const w=dict.wizardFull;
+  if(!w)return;
+  let step=1;
+  [1,2,3].forEach(i=>{
+    const el=$("#wizard-"+i);
+    if(el&&!el.hidden)step=i;});
+  const prog=$("#wizard-progress");
+  if(prog)prog.textContent=dict.wizardStep[0]+step+
+    dict.wizardStep[1]+dict.wizard[step];
+  const t1=$("#welcome-title");
+  if(t1)t1.textContent=w.titles[1];
+  const t2=$("#wizard-2-title");
+  if(t2)t2.textContent=w.titles[2];
+  const t3=$("#wizard-3-title");
+  if(t3)t3.textContent=w.titles[3];
+  const manual=$("#wizard-1 summary");
+  if(manual)manual.textContent=w.manual;
+  const setBtn=(sel,text)=>{const b=$(sel);
+    if(b)b.textContent=text;};
+  setBtn('#wizard-1 [data-wizard="2"]',w.start);
+  setBtn('#wizard-1 [data-view-link="chat"]',w.skipChat);
+  setBtn('#wizard-2 [data-wizard="1"]',w.back);
+  setBtn('#wizard-2 [data-wizard="3"]',w.continue);
+  setBtn('#wizard-3 [data-wizard="2"]',w.back);
+  setBtn('#wizard-3 [data-view-link="chat"]',w.done);
 }
 /* Settings wiring honesty, mirroring backend schema:
    wired (language menus, approval CLI fix, web search),
@@ -716,73 +1120,86 @@ function applyLanguage(){
    disabled). */
 const SETTINGS=[
  {key:"language",label:"Language",badge:"Page menus only",
-  help:"Reply language and app menus.",
-  wired:"Page menus only: changes some labels on this page "+
-   "(nav, settings title, wizard steps); it does not change "+
-   "reply language or where live runs send your workspace.",
+  help:"App menu language only.",
+  wired:"Changes labels on this page only (menus, Settings "+
+   "headings and labels, wizard steps, chips), immediately, "+
+   "no reload. The long detail text under each setting "+
+   "stays in English. It does not change the language "+
+   "replies come in, or where live runs send your "+
+   "workspace.",
   kind:"choice",choices:["English","Bahasa Indonesia"]},
- {key:"model_provider",label:"Brain (model provider)",
+ {key:"model_provider",label:"Brain (which AI model thinks)",
   help:"Where the thinking happens.",kind:"choice",
-  badge:"Wired as safety gate",
-  wired:"Default API is SubQ Savant (text+image native). "+
-   "Wired as a safety gate in CLI fix/assist: Kilo/Local not wired yet as a live brain; "+
-   "Other API drives chat via BYOK when its allowlisted "+
-   "config is complete, otherwise it blocks default live runs "+
-   "instead of silently sending workspace to Savant; does "+
-   "NOT keep code on this machine. --live overrides.",
+  badge:"Works as a safety switch",
+  wired:"Default is SubQ Savant (reads text and images "+
+   "itself). This choice works as a safety switch in CLI "+
+   "fix/assist: Kilo and Local are not wired yet as a live "+
+   "brain. Other API drives chat with your own key (BYOK) "+
+   "when its approved provider setup (allowlisted config) "+
+   "is complete; otherwise it blocks default live runs "+
+   "instead of silently sending your workspace to Savant. "+
+   "It does NOT keep code on this machine. --live overrides.",
   choices:["SubQ Savant","Kilo keyless (no key)",
    "Local model","Other API"]},
- {key:"byok_base_url",label:"BYOK base URL (other model)",
-  kind:"text",badge:"Drives chat via Other API",
-  wired:"Default API is SubQ Savant. With Other API as brain, "+
-   "an allowlisted host (OpenAI/xAI/DeepSeek/Gemini/Groq/"+
-   "OpenRouter/Mistral/Together) + model + vault key + "+
-   "spending scope drives chat; a typed host outside the "+
-   "allowlist never receives the key, and incomplete BYOK "+
-   "blocks Savant instead of silently using it.",
-  help:"https base URL of your own provider. Key goes in the BYOK connector vault, never here."},
- {key:"byok_model",label:"BYOK model (other model)",
-  kind:"text",badge:"Drives chat via Other API",
-  wired:"Model sent to your BYOK provider when Other API "+
-   "drives chat; see BYOK base URL.",
-  help:"Model name at your BYOK provider."},
+ {key:"byok_base_url",label:"Other provider address (BYOK base URL)",
+  kind:"text",badge:"Used when Other API is the brain",
+  wired:"The default is SubQ Savant. With Other API as the "+
+   "brain, an approved provider (allowlisted host: OpenAI, "+
+   "xAI, DeepSeek, Gemini, Groq, OpenRouter, Mistral, or "+
+   "Together) plus model, your key in the locked store "+
+   "(vault key), and spending permission (scope) drives "+
+   "chat. A typed address outside the approved list "+
+   "(allowlist) never receives the key, and incomplete "+
+   "setup blocks Savant instead of silently using it.",
+  help:"The https address of your own provider. Your key goes in the connector's locked key store (vault), never in this box."},
+ {key:"byok_model",label:"Other provider model name (BYOK model)",
+  kind:"text",badge:"Used when Other API is the brain",
+  wired:"Model name sent to your own provider when Other "+
+   "API drives chat; see the provider address above (BYOK "+
+   "base URL).",
+  help:"Model name at your own provider (BYOK)."},
  {key:"approval_mode",label:"Approvals",
   help:"Sending, deleting, spending, publishing always ask.",
-  badge:"Wired in CLI fix",
-  wired:"Wired in CLI fix: every-time asks per edit, "+
-   "risky-things asks once for exact diff + tests, "+
-   "read-only stops before applying. --approve overrides "+
-   "one run. Send/delete/spend/publish always ask.",
+  badge:"Works in CLI fix",
+  wired:"Works in CLI fix: ask every time means per edit; "+
+   "ask for risky things asks once for the exact change "+
+   "plus tests; read-only stops before applying anything. "+
+   "--approve overrides one run. Sending, deleting, "+
+   "spending, and publishing always ask.",
   kind:"choice",choices:["Ask me every time",
   "Ask for risky things","Read-only without asking"]},
  {key:"channels_enabled",label:"Chat channels",kind:"multi",
   choices:["Telegram","WhatsApp","Slack"],disabled:true,
-  badge:"Not wired yet, cannot be saved",
-  wired:"Not wired yet: no chat transport exists, so "+
-   "saving is refused by the backend. Boxes disabled; "+
-   "connects nothing, starts no transport.",
-  help:"Talk to MotherShip once a transport exists."},
+  badge:"Not built yet, cannot be saved",
+  wired:"Not built yet: MotherShip cannot chat through "+
+   "these channels yet (no transport), so saving is "+
+   "refused. Boxes are switched off; this connects nothing "+
+   "and starts nothing.",
+  help:"Talk to MotherShip through chat apps, once that exists."},
  {key:"web_search",label:"Web search",kind:"toggle",
-  badge:"Wired, keyless",
-  wired:"Wired: gates keyless research; off = no egress.",
-  help:"Built-in keyless research. No key, no cost."},
+  badge:"Works, no key needed",
+  wired:"Works: controls built-in web research; off means "+
+   "no web requests go out (no egress).",
+  help:"Built-in web research. No key, no cost."},
  {key:"voice_replies",label:"Voice replies",kind:"toggle",
-  badge:"Keyless local voice, experimental-gated",
-  wired:"Wired keyless, SWARAI Duplex Nano System: "+
-   "replies are spoken by browser/OS speechSynthesis, "+
-   "the public path today (the local SWARAI Nano TTS "+
-   "voice pack is not distributed yet and has no "+
-   "download command; local TTS only where that pack "+
-   "was installed by hand), only while experimental "+
-   "voice control is ON; the status card names the "+
-   "provider that will speak.",
+  badge:"Free local voice, experimental",
+  wired:"Works with no key (SWARAI Duplex Nano System): "+
+   "replies are spoken by your browser or system voice "+
+   "(speechSynthesis), which is the public path today. The "+
+   "local SWARAI Nano voice pack is not distributed yet and "+
+   "has no download command; local speech (TTS) only works "+
+   "where that pack was installed by hand. Only while "+
+   "experimental voice control is ON; the status card names "+
+   "the voice that will speak.",
   help:"Speak chat replies aloud."},
  {key:"voice_speaker",label:"Voice speaker",kind:"choice",
   badge:"SWARAI Nano synthetic voices 1-6",
-  wired:"Wired keyless: sent as the speaker to local "+
-   "SWARAI Nano TTS on every spoken reply (anonymous "+
-   "synthetic voices); the browser speechSynthesis "+
-   "fallback uses the browser/OS voice instead.",
+  wired:"Works with no key, local voice pack only: this "+
+   "choice is sent as the speaker to the local SWARAI Nano "+
+   "voice (TTS) only where that pack was installed by hand "+
+   "(it is not distributed and has no download command). "+
+   "The browser or system fallback voice, the public path "+
+   "today, ignores this choice.",
   help:"Which synthetic voice speaks voice replies.",
   choices:["Synthetic voice 1 (female)",
    "Synthetic voice 2 (female)",
@@ -792,105 +1209,115 @@ const SETTINGS=[
    "Synthetic voice 6 (male)"]},
  {key:"experimental_computer_use",
   label:"Experimental: computer use",kind:"toggle",
-  badge:"Experimental, default OFF, warning",
-  wired:"Opt-in recorded on this machine. No computer-use "+
-   "provider is bundled, so effective state stays OFF "+
-   "with the reason in the status card below.",
+  badge:"Experimental, starts OFF, warning",
+  wired:"Your opt-in is recorded on this computer. No "+
+   "computer-use provider is included, so it stays actually "+
+   "OFF; the reason is in the status card below.",
   help:"Warning: agent could misread the screen or act on "+
    "the wrong element. Risky actions still ask."},
  {key:"experimental_voice_control",
   label:"Experimental: voice control",kind:"toggle",
-  badge:"Experimental, default OFF, warning",
-  wired:"Wired keyless, SWARAI Duplex Nano System: "+
-   "local SWARAI Nano TTS + local SWARAI ASR Nano "+
-   "(based on Whisper tiny, MIT) when the voice pack "+
-   "is installed locally (audio stays on this machine, "+
-   "no key, models not in repo, never downloaded "+
-   "silently; explicit install: python -m "+
-   "mothership_app.voice_keyless "+
-   "download-swarai-asr-nano); browser speech is the "+
-   "labelled fallback. Tap-to-talk half-duplex today, "+
-   "Indonesian accuracy limited; transcript is context-"+
-   "checked by Savant before any command, nothing auto-sent.",
-  help:"Warning: experimental, default OFF; the browser "+
-   "speech-recognition fallback may send audio to the "+
-   "browser vendor in some browsers."},
+  badge:"Experimental, starts OFF, warning",
+  wired:"Works with no key (SWARAI Duplex Nano System): "+
+   "listening is local SWARAI ASR Nano (based on Whisper "+
+   "tiny, MIT; the only voice download, installed "+
+   "explicitly: python -m mothership_app.voice_keyless "+
+   "download-swarai-asr-nano; models are not in the repo "+
+   "and never downloaded silently). Replies use your "+
+   "browser or system voice today: the local SWARAI Nano "+
+   "voice pack (TTS) is not distributed and has no download "+
+   "command, so local speech only works where it was "+
+   "installed by hand. Tap-to-talk, one side at a time "+
+   "(half-duplex); Indonesian accuracy is limited. The "+
+   "transcript is context-checked by Savant before any "+
+   "command, and nothing is auto-sent.",
+  help:"Warning: experimental, starts OFF; the browser "+
+   "listening fallback (speech recognition) may send audio "+
+   "to the browser vendor in some browsers."},
  {key:"experimental_screen_watch",
   label:"Experimental: screen watch",kind:"toggle",
-  badge:"Experimental, default OFF, warning",
-  wired:"Opt-in recorded. No screen-capture provider is "+
-   "bundled, so effective state stays OFF with reason.",
+  badge:"Experimental, starts OFF, warning",
+  wired:"Your opt-in is recorded. No screen-capture "+
+   "provider is included, so it stays actually OFF, with "+
+   "the reason shown.",
   help:"Warning: screen content is sensitive; secrets are "+
    "redacted before model access."},
  {key:"experimental_browser_control",
   label:"Experimental: browser control",kind:"toggle",
-  badge:"Experimental, default OFF, warning",
-  wired:"Wired: the Browser drawer drives a real local "+
-   "Chromium over loopback CDP (launched headless, or "+
-   "NEUGI_BROWSER_CDP_URL attach): navigate, click, type, "+
-   "screenshot, takeover. External actions ask approval.",
+  badge:"Experimental, starts OFF, warning",
+  wired:"Works: the Browser drawer drives a real Chromium "+
+   "browser on this computer, in a window you do not see "+
+   "(headless, over loopback CDP; or attach with "+
+   "NEUGI_BROWSER_CDP_URL): navigate, click, type, "+
+   "screenshot, takeover. Actions on outside websites ask "+
+   "your approval.",
   help:"Warning: page content is untrusted data; takeover "+
    "pauses the agent until you resume."},
  {key:"experimental_memory_provenance",
-  label:"Experimental: memory provenance",kind:"toggle",
-  badge:"Experimental, default OFF, warning",
-  wired:"Wired: new memories record source, version, "+
-   "validity and relation at write time; the Memory card "+
-   "can explain where a fact came from. Off stores nothing "+
-   "extra.",
-  help:"Warning: experimental, default OFF."},
+  label:"Experimental: where memories came from",kind:"toggle",
+  badge:"Experimental, starts OFF, warning",
+  wired:"Works: new memories record their source, version, "+
+   "validity, and relation when saved, so the Memory card "+
+   "can explain where a fact came from (provenance). Off "+
+   "stores nothing extra.",
+  help:"Warning: experimental, starts OFF."},
  {key:"experimental_plan_annotation",
   label:"Experimental: plan annotation",kind:"toggle",
-  badge:"Experimental, default OFF, warning",
-  wired:"Wired: approval cards carrying a plan freeze its "+
-   "lines and hash so you can comment per line before "+
-   "approving. Off stores no plan on cards.",
-  help:"Warning: experimental, default OFF."},
- {key:"proactive_daemon",label:"Proactive daemon",
-  kind:"toggle",badge:"Wired, local tick loop",
-  wired:"Wired: app server ticks the ProactiveEngine "+
-   "(heartbeat deltas, cron, goal signals, digest) "+
-   "delta-only with anti-spam budgets; sends nothing "+
-   "anywhere by itself. Status in Roles view.",
+  badge:"Experimental, starts OFF, warning",
+  wired:"Works: approval cards that carry a plan freeze "+
+   "its lines and fingerprint (hash) so you can comment "+
+   "line by line before approving. Off stores no plan on "+
+   "cards.",
+  help:"Warning: experimental, starts OFF."},
+ {key:"proactive_daemon",label:"Background helper (proactive daemon)",
+  kind:"toggle",badge:"Works, checks in locally",
+  wired:"Works: the app on this computer periodically "+
+   "checks for things worth surfacing (heartbeat changes, "+
+   "schedules, goal signals, digest), only when something "+
+   "changed and within anti-spam limits. It sends nothing "+
+   "anywhere by itself. Status is in the Roles view.",
   help:"Background checks on this machine only."},
  {key:"media_generation",
-  label:"Media generation (optional, your key)",kind:"toggle",
-  badge:"Gate only, generation not wired yet",
-  wired:"Wired as an opt-in gate only, generation not "+
-   "wired yet: toggle alone enables nothing, makes no "+
-   "call; the connector is a placeholder seam (no Enable, "+
-   "no key stored) until a real provider is connected, "+
-   "and each generation would still need approval "+
-   "(spending scope).",
-  help:"Optional BYO-key plug for image / speech (TTS) / video "+
-   "generation. Not required for core or input multimodal. "+
-   "Key goes to the vault and is never displayed; each "+
-   "generation asks spending-scope approval."}];
+  label:"Media generation (optional, not connected yet)",
+  kind:"toggle",
+  badge:"Safety switch only, generation not built yet",
+  wired:"Works as an opt-in safety switch only; generation "+
+   "is not built yet. The toggle alone enables nothing and "+
+   "makes no call; the connector is an empty placeholder "+
+   "slot (seam: no Enable, no key stored) until a real "+
+   "provider is connected, and each generation would still "+
+   "need your approval (spending permission).",
+  help:"Placeholder slot (seam) for making images, speech "+
+   "(TTS), or video: no provider is connected yet, so "+
+   "there is no Enable and no key is asked for or stored. "+
+   "Not required for core chat or for understanding what "+
+   "you send; a future generation would ask spending "+
+   "approval."}];
 function renderSettings(){
   const savedFocus=captureFocus();
   const dict=I18N[state.settings.language]||I18N.English;
   $("#setting-list").innerHTML=SETTINGS.map(s=>`
    <div class="setting"><div><strong>${esc(dict.labels[s.key]||s.label)}</strong>
    <div class="hint">${esc(dict.help[s.key]||s.help)}</div>
-   <div class="hint"><span class="demo-badge">${esc(s.badge||"")}</span>
+   <div class="hint"><span class="demo-badge">${esc((dict.badges&&dict.badges[s.key])||s.badge||"")}</span>
    ${esc(s.wired||"")}</div></div>
    ${s.kind==="toggle"
      ? `<label class="toggle"><input type="checkbox"
         data-setting="${esc(s.key)}" ${state.settings[s.key]?"checked":""}
-        ${s.disabled?"disabled aria-disabled=\"true\" data-tip=\"Not wired yet, cannot be saved\"":""}
-        aria-label="${esc(s.label)}"><span></span></label>`
+        ${s.disabled?"disabled aria-disabled=\"true\" data-tip=\"${esc(dict.notWired||'Not wired yet, cannot be saved')}\"":""}
+        aria-label="${esc(dict.labels[s.key]||s.label)}"><span></span></label>`
      : s.kind==="multi"
      ? `<div>${s.choices.map(c=>`<label style="display:block">
         <input type="checkbox" data-setting-multi="${esc(s.key)}"
-        value="${esc(c)}" ${s.disabled?"disabled aria-disabled=\"true\" data-tip=\"Not wired yet, cannot be saved\"":""}
+        value="${esc(c)}" ${s.disabled?"disabled aria-disabled=\"true\" data-tip=\"${esc(dict.notWired||'Not wired yet, cannot be saved')}\"":""}
         ${Array.isArray(state.settings[s.key])&&state.settings[s.key].includes(c)
           ?"checked":""}> ${esc(c)}</label>`).join("")}</div>`
      : s.kind==="text"
      ? `<input type="text" data-setting="${esc(s.key)}"
         value="${esc(state.settings[s.key]||"")}"
         placeholder="${s.key==="byok_base_url"?"api.example.com/v1 (https)":"model-name"}"
-        aria-label="${esc(s.label)}">`
-     : `<select data-setting="${esc(s.key)}" ${s.disabled?"disabled aria-disabled=\"true\" data-tip=\"Not wired yet, cannot be saved\"":""} aria-label="${esc(dict.labels[s.key]||s.label)}">
+        aria-label="${esc(dict.labels[s.key]||s.label)}">`
+     : `<select data-setting="${esc(s.key)}" ${s.disabled?"disabled aria-disabled=\"true\" data-tip=\"${esc(dict.notWired||'Not wired yet, cannot be saved')}\"":""} aria-label="${esc(dict.labels[s.key]||s.label)}">
         ${s.choices.map(c=>`<option ${c===state.settings[s.key]
           ?"selected":""}>${esc(c)}</option>`).join("")}</select>`}
    </div>`).join("");
@@ -969,9 +1396,12 @@ async function api(path,body,token,timeoutMs){
       throw e;}
     return data;
   }catch(e){
-    if(e&&e.name==="AbortError")
-      throw new Error("local app did not answer within "+
+    if(e&&e.name==="AbortError"){
+      const timeoutError=new Error(
+        "local app did not answer within "+
         Math.round((timeoutMs||5000)/1000)+" seconds");
+      timeoutError.timeout=true;
+      throw timeoutError;}
     throw e;
   }finally{clearTimeout(timer);}}
 function validatedSettings(health,data){
@@ -1069,29 +1499,32 @@ function setConnectedLabels(version,keys){
   const sl=$("#status-line");
   if(sl)sl.classList.add("connected");
   const hs=$("#hdr-state");
-  if(hs){hs.textContent="Connected";hs.classList.add("on");}
+  if(hs){hs.textContent=document.body.dataset.msConnectedLabel||"Connected";hs.classList.add("on");}
   ["#hdr-version","#about-version"].forEach(sel=>{
     const el=$(sel);if(el)el.textContent="v"+version;});
   const mode=$("#settings-mode");
   if(mode)mode.textContent="Connected: settings save on "+
-    "this machine, except channels (not wired yet, "+
-    "disabled, backend-refused). Keys go to the encrypted "+
-    "vault, never displayed. Approvals wired in CLI fix; "+
-    "Brain is a safety gate; media generation gate-only.";
+    "this computer, except chat channels (not built yet, "+
+    "switched off, saving refused). Keys go to the locked "+
+    "key store (encrypted vault) and are never shown. "+
+    "Approvals work in CLI fix; Brain is a safety switch; "+
+    "media generation is a safety switch only.";
   const ch=$("#connectors-hint");
   if(ch)ch.textContent="Connected: Enable stores the key in "+
-    "the encrypted vault (never displayed, removable any time) "+
-    "and records connector consent on this machine. "+
-    "Placeholder-host connectors are seams only: no Enable, "+
-    "no key asked for or stored.";
+    "the locked key store on this computer (encrypted vault, "+
+    "never shown, removable any time) and records your "+
+    "permission (connector consent) here. Connectors whose "+
+    "provider is not connected yet are placeholder slots "+
+    "(seams): no Enable, and no key asked for or stored.";
   const chan=$("#channels-hint");
-  if(chan)chan.textContent="Not wired yet, cannot be saved: "+
-    "no chat transport, controls disabled, backend refuses "+
-    "a channel choice; nothing started here.";
+  if(chan)chan.textContent="Not built yet, cannot be saved: "+
+    "MotherShip cannot chat through these channels yet (no "+
+    "transport), controls are switched off, saving a channel "+
+    "choice is refused, and nothing is started here.";
   const raw=$("#raw-config-hint");
-  if(raw)raw.textContent="Page state mirror only, the saved "+
-    "settings live on this machine, not in this text. You "+
-    "never need to edit this.";
+  if(raw)raw.textContent="This only mirrors the page state; "+
+    "your saved settings live on this computer, not in this "+
+    "text. You never need to edit this.";
   const w1=$("#wizard-1-copy");
   if(w1)w1.textContent="Connected to the local MotherShip: "+
     "settings, vault, and connector consent are real on this "+
@@ -1124,14 +1557,14 @@ function setConnectedLabels(version,keys){
     "Chat wired: dummy until SubQ key connected";
   $("#connect-state").textContent=
     "Connected to NeuGI MotherShip v"+version+
-    " on this machine. Settings persist; vault keys stored: "+
-    (keys.join(", ")||"none")+
-    ". Live state/events, blackboard, and approval cards poll "+
-    "the local server; chat is wired (dummy until SubQ key "+
-    "connected); real files/editor/terminal are in the "+
-    "Workspace IDE (editor.html); channels "
-    +"are not wired yet; browser + keyless voice are "
-    +"experimental, born OFF.";}
+    " on this computer. Settings are saved here; keys in the "+
+    "locked store (vault): "+(keys.join(", ")||"none")+
+    ". Live state, events, blackboard, and approval cards "+
+    "update from the app on this computer; chat works "+
+    "(labelled dummy until your SubQ key is connected); real "+
+    "files, editor, and terminal are in the Workspace IDE "+
+    "(editor.html); chat channels are not built yet; browser "+
+    "and keyless voice are experimental and start OFF.";}
 function setDemoLabels(){
   /* Undo setConnectedLabels after a failed re-connect: the
      page must not keep claiming "Connected" in the header
@@ -1159,19 +1592,19 @@ function setDemoLabels(){
   const sl=$("#status-line");
   if(sl)sl.classList.remove("connected");
   const hs=$("#hdr-state");
-  if(hs){hs.textContent="Preview";hs.classList.remove("on");}
+  if(hs){hs.textContent=document.body.dataset.msPreviewLabel||"Preview";hs.classList.remove("on");}
   const mode=$("#settings-mode");
-  if(mode)mode.textContent="Preview settings: changes not saved, keys not stored. Launch MotherShip from its shortcut or run neugi-mothership desktop to connect automatically. "+
-    "Channels not wired yet, disabled, unsavable.";
+  if(mode)mode.textContent="Preview settings: changes are not saved and keys are not stored. Launch MotherShip from its shortcut, or run neugi-mothership desktop, to connect automatically. "+
+    "Chat channels are not built yet, switched off, and cannot be saved.";
   const ch=$("#connectors-hint");
-  if(ch)ch.textContent="Preview connectors. Preview mode: nothing "+
-    "is enabled and no key is stored.";
+  if(ch)ch.textContent="Preview connectors: nothing is "+
+    "turned on and no key is stored.";
   const chan=$("#channels-hint");
-  if(chan)chan.textContent="Not wired yet, cannot be "+
-    "saved: no chat transport exists and these controls "+
-    "are disabled.";
+  if(chan)chan.textContent="Not built yet, cannot be saved: "+
+    "MotherShip cannot chat through these channels yet (no "+
+    "transport) and these controls are switched off.";
   const raw=$("#raw-config-hint");
-  if(raw)raw.textContent="Preview state only, this is not a "+
+  if(raw)raw.textContent="Preview only; this is not your "+
     "saved configuration. You never need to edit this.";
   const w1=$("#wizard-1-copy");
   if(w1)w1.textContent="This wizard is a preview: opened "+
@@ -1274,9 +1707,10 @@ async function connectLocal(opts){
     startLivePolling();
     renderBrowser();
     if(opts&&opts.auto)show("chat");
-    toast("Connected. Settings, vault, consent, chat, "+
-      "surfaces, proactive daemon real; channels unwired, "+
-      "experimental born OFF.");
+    toast("Connected. Settings, locked key store, your "+
+      "permissions, chat, surfaces, and the background helper "+
+      "are real on this computer; chat channels are not built "+
+      "yet and experimental features start OFF.");
   }catch(e){
     localConnected=false;
     connectorServer={};vaultKeys=[];
@@ -1858,6 +2292,7 @@ async function pollLive(){
 function startLivePolling(){
   stopLivePolling();liveDelay=2000;
   $("#decision-card").hidden=true;
+  const demoRun=$("#demo-run");if(demoRun)demoRun.hidden=true;
   $("#decision-mode").textContent=
     "Connected, single-use, loopback-proven; live held";
   refreshLiveState().then(data=>{
@@ -1874,6 +2309,7 @@ function renderDemoDynamic(){
   Object.assign(uiTrack,{counts:{},lastAt:{},total:0,pending:0,last:0,costSum:0,costN:0,spanSum:0,spanN:0,seen:0,prevRole:"",prevAt:0});
   $("#live-dot").classList.remove("on");
   $("#decision-card").hidden=false;
+  const demoRun=$("#demo-run");if(demoRun)demoRun.hidden=false;
   $("#decision-mode").textContent=
     "Sample simulation, not connected";
   $("#roles-badge").textContent="Preview, roles and "+
@@ -2262,7 +2698,7 @@ document.addEventListener("click",async e=>{
 $("#persona-form").addEventListener("submit",async e=>{
   e.preventDefault();
   if(!localConnected){toast(
-    "Preview: connect the local app to save the persona.");return;}
+    "Preview: open MotherShip on this computer to save the persona.");return;}
   const fields={};
   for(const key of ["name","vibe","tone","language"]){
     const value=$("#persona-field-"+key).value.trim();
@@ -2391,12 +2827,23 @@ function makeCopyButton(cls,label,tip,getText){
       setLabel(btn,tip,tip);
       btn.classList.remove("copied");},1600);});
   return btn;}
-function mdCodeBlock(lang,code){
+function mdCodeBlock(lang,code,path){
   const wrap=mdEl("div","md-code");
   const head=mdEl("div","md-code-head");
-  head.appendChild(mdEl("span","md-code-lang",lang||"code"));
+  /* A mothership-file block is a file-write proposal, not
+     plain code: name the target path in the header and
+     state it is not saved yet. The working action is the
+     approval card rendered under this reply (or the
+     disabled action with its reason when no card could be
+     created); Copy stays secondary. */
+  const isProposal=lang==="mothership-file"&&path;
+  if(isProposal)wrap.classList.add("md-proposal");
+  head.appendChild(mdEl("span","md-code-lang",
+    isProposal?"File proposal: "+path+" (not saved yet)"
+      :(lang||"code")));
   head.appendChild(makeCopyButton("md-copy","Copy",
-    "Copy code",()=>code));
+    isProposal?"Copy proposed file content":"Copy code",
+    ()=>code));
   const pre=mdEl("pre");
   pre.appendChild(mdEl("code",null,code));
   wrap.appendChild(head);wrap.appendChild(pre);
@@ -2414,7 +2861,13 @@ function mdTable(rows){
 function splitTableRow(line){
   return line.trim().replace(/^\||\|$/g,"")
     .split("|").map(c=>c.trim());}
-const MD_FENCE=/^\s*(```+|~~~+)\s*([\w+-]*)\s*$/;
+/* Fence info string: language plus the one structured
+   extra MotherShip emits, path=<relative> on
+   mothership-file proposals. Without the path group the
+   proposal fence never matched, the file content was
+   inline-rendered as prose, and the closing fence opened
+   a stray code block: proposal shown with only Copy. */
+const MD_FENCE=/^\s*(```+|~~~+)\s*([\w+-]*)(?:[ \t]+path=([^\s`]+))?\s*$/;
 const MD_HEADING=/^(#{1,6})\s+(.+?)\s*#*\s*$/;
 const MD_HR=/^\s*([-*_])(\s*\1){2,}\s*$/;
 const MD_UL=/^(\s*)[-*+]\s+(.*)$/;
@@ -2444,7 +2897,7 @@ function renderMarkdownInto(container,source,depth){
         if(close&&close[1][0]===marker){i++;break;}
         buf.push(lines[i]);i++;}
       container.appendChild(
-        mdCodeBlock(lang,buf.join("\n")));
+        mdCodeBlock(lang,buf.join("\n"),fence[3]));
       continue;}
     const heading=line.match(MD_HEADING);
     if(heading){
@@ -2538,7 +2991,11 @@ function renderChatApprovalCard(card,label,browserTool){
   const isBrowser=card.scope==="browser:external"&&
     browserTool&&browserTool.action;
   const approve=mdEl("button","primary",
-    isBrowser?"Approve browser action":"Approve write");
+    isBrowser?"Approve browser action"
+    :card.scope==="workspace:file-write"
+      ?"Approve once and write"
+    :card.scope==="mcp:tool-call"
+      ?"Approve once and run":"Approve once");
   approve.type="button";
   const reject=mdEl("button","","Reject");
   reject.type="button";
@@ -2637,6 +3094,35 @@ function renderChatApprovalCard(card,label,browserTool){
       fw.diff||"(no line changes)"));
     box.appendChild(det);}
   box.appendChild(row);box.appendChild(status);
+  log.appendChild(box);
+  window.scrollTo(0,document.body.scrollHeight);}
+/* File proposal that could not become an approval card
+   (discuss mode, no workspace, refused path/content): the
+   server sends a structured file_proposal event and chat
+   renders the same action row as a card, disabled, with
+   the honest reason. Never a silent Copy-only proposal. */
+function renderChatFileProposalUnavailable(event){
+  const log=$("#chat-log");if(!log||!event)return;
+  const box=mdEl("div","msg");
+  box.appendChild(mdEl("strong","",
+    "Write file "+(event.path||"proposed path")));
+  box.appendChild(mdEl("div","hint",
+    (event.reason||"No approval card could be created.")+
+    " Nothing was written."));
+  const row=mdEl("div","row");
+  const approve=mdEl("button","primary",
+    "Approve once and write");
+  approve.type="button";approve.disabled=true;
+  approve.setAttribute("aria-disabled","true");
+  setLabel(approve,event.reason||"Unavailable",
+    event.reason||"Unavailable");
+  const reject=mdEl("button","","Reject");
+  reject.type="button";reject.disabled=true;
+  row.appendChild(approve);row.appendChild(reject);
+  box.appendChild(row);
+  box.appendChild(mdEl("div","proof",
+    "No approval card · action unavailable · "+
+    "nothing written"));
   log.appendChild(box);
   window.scrollTo(0,document.body.scrollHeight);}
 async function streamChat(text,sentAttachments,mode){
@@ -2787,6 +3273,11 @@ async function streamChat(text,sentAttachments,mode){
             proof.textContent="Streaming… "+
               fmtElapsed(firstTokenAt-startedAt);}
           answer+=event.text;scheduleReveal();}
+        else if(event.type==="retry"){
+          proof.textContent="Empty reply from the model; "+
+            "retrying once automatically with a bigger "+
+            "output budget (max "+(event.max_tokens||"")+
+            " tokens)…";}
         else if(event.type==="recall"){
           recalled=event.memories.length;}
         else if(event.type==="done"){
@@ -2805,7 +3296,15 @@ async function streamChat(text,sentAttachments,mode){
               ?" · attached "+comp.attachments.join(", "):"");
           proof.textContent=event.label+" · recalled "+
             recalled+" · first token "+
-            Math.round(event.first_token_ms)+" ms";
+            Math.round(event.first_token_ms)+" ms"+
+            (event.empty_reply_retries
+              ?" · empty reply retried once automatically"
+              :"")+
+            (event.truncated
+              ?" · reply truncated at the output limit":"")+
+            (event.surfaced_reasoning
+              ?" · no final answer; reasoning shown instead"
+              :"");
           proof.setAttribute("aria-label",full);
           const badge=$("#chat-mode-badge");
           if(badge)badge.textContent=
@@ -2819,10 +3318,20 @@ async function streamChat(text,sentAttachments,mode){
         else if(event.type==="approval"){
           renderChatApprovalCard(event.card,event.label,
             event.browser_tool);}
+        else if(event.type==="file_proposal"){
+          renderChatFileProposalUnavailable(event);}
         else if(event.type==="error"){
           errorShown=true;
-          body.replaceChildren();
-          body.textContent=event.message;
+          /* A partial reply already on screen is never
+             wiped by a later error (P1 #2): keep the
+             truncated text, append the error below it. */
+          if(answer){shown=answer.length;
+            renderMarkdownInto(body,answer);
+            const note=mdEl("div","proof");
+            note.textContent="["+event.message+"]";
+            body.appendChild(note);}
+          else{body.replaceChildren();
+            body.textContent=event.message;}
           proof.textContent=(event.setup_steps||[]).join(" ");}
         window.scrollTo(0,document.body.scrollHeight);}}}
   catch(err){
@@ -2862,7 +3371,7 @@ $("#memory-form").addEventListener("submit", async e=>{
   const input=$("#memory-text"), text=input.value.trim();
   if(!text)return;
   if(!localConnected){toast(
-    "Preview: connect the local app to save memories.");return;}
+    "Preview: open MotherShip on this computer to save memories.");return;}
   try{
     /* One idempotency key per unsaved text: a double submit
        or retry after a lost response dedupes server-side. */
@@ -3155,6 +3664,7 @@ async function refreshProofBadge(){
     the badge via markTokenStale inside api(). */}}
 function setProofBadge(count){
   const n=Number(count)||0;
+  proofBadgeCount=n;
   const showBadge=localConnected&&n>0;
   /* One badge, two placements: the Proof rail button
      (mobile/collapsed) and the sidebar Proof label
@@ -3163,11 +3673,22 @@ function setProofBadge(count){
     badge.hidden=!showBadge;
     badge.textContent=showBadge?String(n):"";}
   const btn=$("#nav-more");
+  const dict=I18N[state.settings.language]||I18N.English;
+  const c=dict.chrome||{};
+  const pending=n===1?(c.pendingOne||"1 pending approval")
+    :n+(c.pendingMany||" pending approvals");
   if(btn)setLabel(btn,showBadge
-    ?"Proof surfaces, "+n+" pending approval"+
-     (n===1?"":"s"):"Proof surfaces",
-    showBadge?n+" pending approval"+(n===1?"":"s")
-      :"Proof surfaces");}
+    ?dict.nav.proofSurfaces+", "+pending
+    :dict.nav.proofSurfaces,
+    showBadge?pending:dict.nav.proofSurfaces);
+  /* One badge source: /api/review pending_count drives the
+     Proof badge AND the Approvals float badge (theme.js
+     listens; it no longer counts #decision-list cards,
+     which could disagree with the review payload). */
+  document.body.dataset.approvalCount=String(
+    showBadge?n:0);
+  document.dispatchEvent(new CustomEvent(
+    "ms-approval-count",{detail:{count:showBadge?n:0}}));}
 
 /* Voice pill: one derivation over the existing state machine.
    Listening = mic capture live, speaking = TTS playback live
@@ -3273,9 +3794,9 @@ function renderMcpPreview(){
   if(mode)mode.textContent="Preview";
   setMcpFormEnabled(false);
   list.replaceChildren(mcpEl("p","hint",
-    "Preview: connect the local app to see built-in and "+
-    "custom MCP servers. Nothing is listed, tested, or "+
-    "stored here."));}
+    "Preview: open MotherShip on this computer to see the "+
+    "built-in extra tools and your own (MCP servers). "+
+    "Nothing is listed, tested, or stored here."));}
 function mcpIsBuiltin(s){
   return s.kind==="default"||s.builtin===true||
     s.kind==="builtin"||s.source==="builtin"||
@@ -3313,8 +3834,8 @@ function renderMcpServers(servers){
   list.replaceChildren();
   if(!servers.length){
     list.appendChild(mcpEl("p","hint",
-      "No MCP servers reported by the local app yet. Add a "+
-      "custom server below."));return;}
+      "No extra tools reported by the app on this computer "+
+      "yet (no MCP servers). Add your own below."));return;}
   for(const s of servers){
     const builtin=mcpIsBuiltin(s);
     const enabled=s.enabled!==false;
@@ -3415,30 +3936,32 @@ async function mcpAction(action,id,btn){
       const status=data&&typeof data.status==="string"
         ?data.status:"";
       if(/^error/i.test(status))
-        toast("MCP test failed: "+status+
+        toast("Extra tool test failed (MCP): "+status+
           ". No tool was called.");
       else{
         const n=data?mcpToolCount(data):null;
-        toast("MCP test ok"+(n==null?""
+        toast("Extra tool test ok (MCP)"+(n==null?""
           :": "+n+" tool"+(n===1?"":"s")+" listed")+
           ". Review, then enable. No tool was called.");}}
     else toast(action==="remove"
-      ?"Custom MCP server removed."
+      ?"Your extra tool was removed (custom MCP server)."
       :action==="reapprove"
-      ?"Descriptors re-approved and pinned. Tool scopes "+
-       "reset to least privilege; enable the server when ready."
-      :"MCP server "+(body.enabled?"enabled":"disabled")+".");
+      ?"Tool descriptions re-approved and locked in (pinned). "+
+       "Tool permissions reset to the safest minimum (least "+
+       "privilege); enable the server when ready."
+      :"Extra tool server (MCP) "+
+       (body.enabled?"enabled":"disabled")+".");
     await loadMcpServers();
   }catch(err){
     if(btn)btn.disabled=false;
-    toast("MCP "+action+" failed: "+err.message);}}
+    toast("Extra tool "+action+" failed (MCP): "+err.message);}}
 const mcpListEl=$("#mcp-list");
 if(mcpListEl)mcpListEl.addEventListener("click",async e=>{
   const scopeBtn=e.target.closest("[data-mcp-scope]");
   if(scopeBtn){
     if(scopeBtn.disabled)return;
     if(!localConnected){toast(
-      "Preview: connect the local app first; nothing ran.");
+      "Preview: open MotherShip on this computer first; nothing ran.");
       return;}
     scopeBtn.disabled=true;
     try{
@@ -3448,25 +3971,25 @@ if(mcpListEl)mcpListEl.addEventListener("click",async e=>{
         {tool:scopeBtn.dataset.mcpTool,
          enabled:scopeBtn.dataset.mcpScopeOn!=="1"},
         null,15000);
-      toast("Tool scope updated for "+
-        scopeBtn.dataset.mcpTool+".");
+      toast("Tool permission updated for "+
+        scopeBtn.dataset.mcpTool+" (scope).");
       await loadMcpServers();
     }catch(err){
       scopeBtn.disabled=false;
-      toast("Tool scope not changed: "+err.message);}
+      toast("Tool permission not changed (scope): "+err.message);}
     return;}
   const btn=e.target.closest("[data-mcp-action]");
   if(!btn||btn.disabled)return;
   if(!localConnected){toast(
-    "Preview: connect the local app first; nothing ran.");
+    "Preview: open MotherShip on this computer first; nothing ran.");
     return;}
   mcpAction(btn.dataset.mcpAction,btn.dataset.mcpId,btn);});
 const mcpFormEl=$("#mcp-form");
 if(mcpFormEl)mcpFormEl.addEventListener("submit",async e=>{
   e.preventDefault();
   if(!localConnected){toast(
-    "Preview: connect the local app to add a custom MCP "+
-    "server; nothing was stored.");return;}
+    "Preview: open MotherShip on this computer to add your "+
+    "own extra tool (custom MCP server); nothing was stored.");return;}
   const name=$("#mcp-name").value.trim();
   const transport=$("#mcp-transport").value;
   const target=$("#mcp-target").value.trim();
@@ -3480,21 +4003,22 @@ if(mcpFormEl)mcpFormEl.addEventListener("submit",async e=>{
   try{
     await api("/api/mcp/servers",body,null,15000);
     $("#mcp-name").value="";$("#mcp-target").value="";
-    toast("Custom MCP server added, born disabled. Test "+
-      "it to list its tools, review, then enable; nothing "+
-      "was called.");
+    toast("Your extra tool was added and starts switched off "+
+      "(custom MCP server, born disabled). Test it to list "+
+      "what it can do, review, then enable; nothing was "+
+      "called.");
     await loadMcpServers();
-  }catch(err){toast("MCP server not added: "+err.message);}
+  }catch(err){toast("Extra tool not added (MCP server): "+err.message);}
   finally{add.disabled=!localConnected;}});
 const mcpRefreshEl=$("#mcp-refresh");
 if(mcpRefreshEl)mcpRefreshEl.addEventListener("click",()=>{
   if(!localConnected){renderMcpPreview();toast(
-    "Preview: connect the local app to list MCP servers.");
+    "Preview: open MotherShip on this computer to list extra tools (MCP servers).");
     return;}
   loadMcpServers()
-    .then(()=>toast("MCP server list refreshed."))
+    .then(()=>toast("Extra tools list refreshed (MCP servers)."))
     .catch(err=>toast(
-      "MCP servers not loaded: "+err.message));});
+      "Extra tools list not loaded (MCP servers): "+err.message));});
 renderMcpPreview();
 /* Browser egress (M4) + skills (M5) cards (Settings). One
    owner for both surfaces, reusing api()/toast()/mcpEl()/
@@ -3531,9 +4055,9 @@ function renderEgressPreview(){
   if(mode)mode.textContent="Preview";
   setEgressFormEnabled(false);
   const status=$("#egress-status");
-  if(status)status.textContent="Preview: connect the "+
-    "local app to see egress rules. Nothing is listed or "+
-    "stored here.";
+  if(status)status.textContent="Preview: open MotherShip "+
+    "on this computer to see these website rules (egress "+
+    "rules). Nothing is listed or stored here.";
   const list=$("#egress-list");
   if(list)list.replaceChildren();
   const audit=$("#egress-audit");
@@ -3552,23 +4076,23 @@ function renderEgress(view,counters){
   if(status){
     const c=counters||{};
     status.textContent=view.page_egress==="deny_list"
-      ?"Page egress interception ON: "+
-       (c.intercepted_tabs||0)+"/"+(c.total_tabs||0)+
-       " tabs intercepted, "+(c.paused||0)+" paused, "+
-       (c.continued||0)+" continued, "+(c.blocked||0)+
-       " blocked this session."
-      :"Page egress interception OFF: page-initiated "+
-       "requests are observed in the network buffer, "+
-       "not blocked.";}
+      ?"Page-request checking is ON (page egress "+
+       "interception): "+(c.intercepted_tabs||0)+"/"+
+       (c.total_tabs||0)+" tabs checked (intercepted), "+
+       (c.paused||0)+" paused, "+(c.continued||0)+
+       " continued, "+(c.blocked||0)+" blocked this session."
+      :"Page-request checking is OFF (page egress "+
+       "interception): requests pages make on their own are "+
+       "watched in the network list (buffer), not blocked.";}
   const list=$("#egress-list");
   if(list){
     list.replaceChildren();
     const rules=Array.isArray(view.rules)?view.rules:[];
     if(!rules.length)list.appendChild(mcpEl("p","hint",
-      "No egress rules yet. Agent actions follow the "+
-      "default above; add a deny rule to refuse a host "+
-      "outright, or an allow rule to skip its approval "+
-      "card."));
+      "No website rules yet (egress rules). Agent actions "+
+      "follow the default above; add a deny rule to refuse a "+
+      "website outright, or an allow rule to skip its "+
+      "approval card."));
     for(const rule of rules){
       const row=mcpEl("div","mcp-row");
       const dot=mcpEl("span","mcp-status-dot"+
@@ -3589,8 +4113,8 @@ function renderEgress(view,counters){
       row.appendChild(main);
       const actions=mcpEl("div","mcp-actions");
       actions.appendChild(bpIconButton("remove",rule.id,
-        "Remove egress rule for "+rule.host,
-        "Remove this egress rule"));
+        "Remove website rule for "+rule.host+" (egress rule)",
+        "Remove this website rule (egress rule)"));
       row.appendChild(actions);
       list.appendChild(row);}}
   const audit=$("#egress-audit");
@@ -3624,41 +4148,41 @@ if(egressListEl)egressListEl.addEventListener("click",
     const btn=e.target.closest("[data-bp-action]");
     if(!btn||btn.disabled)return;
     if(!localConnected){toast(
-      "Preview: connect the local app first; nothing ran.");
+      "Preview: open MotherShip on this computer first; nothing ran.");
       return;}
     btn.disabled=true;
     try{
       await api("/api/browser/egress/rules/"+
         encodeURIComponent(btn.dataset.bpId)+"/remove",
         {},null,15000);
-      toast("Egress rule removed.");
+      toast("Website rule removed (egress rule).");
       await loadEgress();
     }catch(err){
       btn.disabled=false;
-      toast("Egress rule not removed: "+err.message);}});
+      toast("Website rule not removed (egress rule): "+err.message);}});
 const egressFormEl=$("#egress-form");
 if(egressFormEl)egressFormEl.addEventListener("submit",
   async e=>{
     e.preventDefault();
     if(!localConnected){toast(
-      "Preview: connect the local app to add an egress "+
-      "rule; nothing was stored.");return;}
+      "Preview: open MotherShip on this computer to add a "+
+      "website rule (egress rule); nothing was stored.");return;}
     const host=$("#egress-host").value.trim();
     const methods=[];
     if($("#egress-method-get").checked)methods.push("GET");
     if($("#egress-method-interact").checked)
       methods.push("INTERACT");
     if(!host||!methods.length){toast(
-      "Host and at least one method are required.");return;}
+      "Website (host) and at least one action type (method) are required.");return;}
     const add=$("#egress-add");add.disabled=true;
     try{
       await api("/api/browser/egress/rules",
         {effect:$("#egress-effect").value,host:host,
          methods:methods},null,15000);
       $("#egress-host").value="";
-      toast("Egress rule added.");
+      toast("Website rule added (egress rule).");
       await loadEgress();
-    }catch(err){toast("Egress rule not added: "+
+    }catch(err){toast("Website rule not added (egress rule): "+
       err.message);}
     finally{add.disabled=!localConnected;}});
 const egressDefaultEl=$("#egress-default");
@@ -3687,27 +4211,28 @@ if(egressPageModeEl)egressPageModeEl.addEventListener(
       const tabs=Array.isArray(data.tabs)?data.tabs:[];
       const failed=tabs.filter(t=>t.error);
       toast(on
-        ?"Page egress interception ON (deny rules + "+
-         "private-address guard). WebSocket and "+
-         "service-worker egress are not intercepted."
+        ?"Page-request checking ON (page egress interception: "+
+         "deny rules plus private-address guard). Some traffic "+
+         "types are not checked (WebSocket and service-worker "+
+         "egress are not intercepted)."
          +(failed.length?" "+failed.length+" tab(s) "+
-           "refused interception; see status.":"")
-        :"Page egress interception OFF.");
+           "refused checking; see status.":"")
+        :"Page-request checking OFF (page egress interception).");
       await loadEgress();
     }catch(err){
-      toast("Page egress mode not changed: "+err.message);
+      toast("Page-request checking not changed (page egress mode): "+err.message);
       loadEgress().catch(()=>{});}
     finally{egressPageModeEl.disabled=!localConnected;}});
 const egressRefreshEl=$("#egress-refresh");
 if(egressRefreshEl)egressRefreshEl.addEventListener(
   "click",()=>{
     if(!localConnected){renderEgressPreview();toast(
-      "Preview: connect the local app to list egress "+
-      "rules.");return;}
+      "Preview: open MotherShip on this computer to list "+
+      "website rules (egress rules).");return;}
     loadEgress()
-      .then(()=>toast("Egress policy refreshed."))
+      .then(()=>toast("Website rules refreshed (egress policy)."))
       .catch(err=>toast(
-        "Egress policy not loaded: "+err.message));});
+        "Website rules not loaded (egress policy): "+err.message));});
 renderEgressPreview();
 
 function setSkillFormEnabled(on){
@@ -3720,8 +4245,9 @@ function renderSkillsPreview(){
   setSkillFormEnabled(false);
   const list=$("#skills-list");
   if(list)list.replaceChildren(mcpEl("p","hint",
-    "Preview: connect the local app to see browser "+
-    "skills. Nothing is listed, run, or stored here."));}
+    "Preview: open MotherShip on this computer to see saved "+
+    "browser routines (browser skills). Nothing is listed, "+
+    "run, or stored here."));}
 let skillRunHeld=null;
 function renderSkillRunStatus(text){
   const el=$("#skill-run-status");
@@ -3735,8 +4261,9 @@ function renderSkills(skills){
   list.replaceChildren();
   if(!skills.length){
     list.appendChild(mcpEl("p","hint",
-      "No browser skills yet. Add one below; it is born "+
-      "disabled until you review and enable it."));return;}
+      "No saved browser routines yet (browser skills). Add "+
+      "one below; it starts switched off (born disabled) "+
+      "until you review and enable it."));return;}
   for(const skill of skills){
     const enabled=skill.enabled===true;
     const pin=String(skill.pin_status||"unpinned");
@@ -3857,7 +4384,7 @@ if(skillsListEl)skillsListEl.addEventListener("click",
     const btn=e.target.closest("[data-bp-action]");
     if(!btn||btn.disabled)return;
     if(!localConnected){toast(
-      "Preview: connect the local app first; nothing ran.");
+      "Preview: open MotherShip on this computer first; nothing ran.");
       return;}
     const action=btn.dataset.bpAction;
     const id=btn.dataset.bpId;
@@ -3890,8 +4417,8 @@ if(skillFormEl)skillFormEl.addEventListener("submit",
   async e=>{
     e.preventDefault();
     if(!localConnected){toast(
-      "Preview: connect the local app to add a browser "+
-      "skill; nothing was stored.");return;}
+      "Preview: open MotherShip on this computer to add a "+
+      "browser routine (browser skill); nothing was stored.");return;}
     const name=$("#skill-name").value.trim();
     const description=$("#skill-description").value.trim();
     const hosts=$("#skill-hosts").value.split(",")
@@ -3914,22 +4441,23 @@ if(skillFormEl)skillFormEl.addEventListener("submit",
       $("#skill-description").value="";
       $("#skill-hosts").value="";
       $("#skill-steps").value="";
-      toast("Browser skill added, born disabled. Review "+
-        "its scope and hash, then enable it.");
+      toast("Browser routine added, starts switched off "+
+        "(born disabled). Review what it may use (scope) and "+
+        "its fingerprint (hash), then enable it.");
       await loadSkills();
-    }catch(err){toast("Browser skill not added: "+
+    }catch(err){toast("Browser routine not added (browser skill): "+
       err.message);}
     finally{add.disabled=!localConnected;}});
 const skillsRefreshEl=$("#skills-refresh");
 if(skillsRefreshEl)skillsRefreshEl.addEventListener(
   "click",()=>{
     if(!localConnected){renderSkillsPreview();toast(
-      "Preview: connect the local app to list browser "+
-      "skills.");return;}
+      "Preview: open MotherShip on this computer to list "+
+      "browser routines (browser skills).");return;}
     loadSkills()
-      .then(()=>toast("Browser skill list refreshed."))
+      .then(()=>toast("Browser routine list refreshed (browser skills)."))
       .catch(err=>toast(
-        "Browser skills not loaded: "+err.message));});
+        "Browser routines not loaded (browser skills): "+err.message));});
 renderSkillsPreview();
 
 let voiceStatusCache=null,voiceRecorder=null,voiceChunks=[];
@@ -4387,7 +4915,25 @@ $("#discuss-form").addEventListener("submit",async e=>{
   if(!localConnected){toast("Preview: connect the local app to discuss for real; nothing was executed.");return;}
   $("#discuss-send").disabled=true;
   try{
-    const data=await api("/api/discuss",{message:text});
+    /* Discuss is a full model turn, not a 5 s local call
+       (P1 #5): generous timeout, and one bounded retry
+       on timeout only, carrying the same request_id so
+       the server joins/replays the first call instead of
+       running the model twice or minting duplicate
+       options. HTTP errors (incl. 429) never retry. */
+    const discussRequestId=(window.crypto&&crypto.randomUUID)
+      ?crypto.randomUUID()
+      :("discuss-"+Date.now()+"-"+
+        Math.random().toString(36).slice(2));
+    const discussBody={message:text,
+      request_id:discussRequestId};
+    let data;
+    try{data=await api("/api/discuss",discussBody,null,240000);}
+    catch(err){
+      if(!err||!err.timeout)throw err;
+      toast("Discuss is taking long; still waiting on "+
+        "the same request...");
+      data=await api("/api/discuss",discussBody,null,240000);}
     input.value="";
     $("#chat-log").insertAdjacentHTML("beforeend",
       `<div class="msg me"></div>`);

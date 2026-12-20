@@ -142,7 +142,7 @@ class OrganismEvolution:
     def _write_profile(self, config):
         tmp = self.profile_path.with_suffix(".json.tmp")
         tmp.write_text(json.dumps(config, indent=1, sort_keys=True),
-            encoding="utf-8")
+            encoding="utf-8", newline="\n")
         tmp.replace(self.profile_path)
 
     def measure(self):
@@ -600,7 +600,7 @@ class OrganismEvolution:
             sha_before = _sha256_file(clone.profile_path)
 
             def crash_apply():
-                clone.profile_path.write_text('{"partial": ', encoding="utf-8")
+                clone.profile_path.write_text('{"partial": ', encoding="utf-8", newline="\n")
                 raise RuntimeError("injected crash mid-apply")
 
             report = clone._gated("drill-crash", [clone.profile_path],
@@ -630,7 +630,7 @@ class OrganismEvolution:
                                     injected="tamper")
             tampered_path.write_text(
                 "\n".join(lines[:-1] + [json.dumps(record)]) + "\n",
-                    encoding="utf-8")
+                    encoding="utf-8", newline="\n")
             drills.append({
                 "name": "evolution_log_tamper_detected",
                 "passed": not HashChainLog(tampered_path).verify()

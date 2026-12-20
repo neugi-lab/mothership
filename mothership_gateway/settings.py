@@ -91,9 +91,13 @@ SETTINGS_SCHEMA = {
     "language": {"label": "Language", "kind": "choice",
                  "choices": ["English", "Bahasa Indonesia"],
                  "default": "English",
-                 "help": "App menu language.",
-                 "wired": "page menus only: changes some labels "
-                          "in the app page; it does not change "
+                 "help": "App menu language only.",
+                 "wired": "page labels only: changes nav, "
+                          "Settings headings and labels, "
+                          "wizard steps and chips on this page "
+                          "immediately, no reload; the long "
+                          "technical detail under each setting "
+                          "stays in English. It does not change "
                           "reply language or where live runs "
                           "send your workspace"},
     "model_provider": {"label": "Brain (model provider)",
@@ -241,32 +245,37 @@ SETTINGS_SCHEMA = {
                 "and the local SWARAI Nano TTS is "
                 "present (browser speechSynthesis "
                 "fallback uses the browser/OS voice).",
-        "wired": "wired keyless: sent as the speaker to "
-                 "local SWARAI Nano TTS on every spoken "
-                 "reply; no effect on the browser "
-                 "fallback voice"},
+        "wired": "wired keyless, local-pack only: sent as "
+                 "the speaker to local SWARAI Nano TTS "
+                 "only where that TTS pack was installed "
+                 "by hand (it is not distributed with "
+                 "MotherShip and has no download command); "
+                 "no effect on the browser/OS fallback "
+                 "voice, which is the public path today"},
     # Generative media seam (owner 14 Dec 2026): optional
     # BYO-key connector plug only. Default OFF, never a
     # requirement for core/input multimodal, not live until
     # the user connects their own key and approves the
     "media_generation": {
-        "label": "Media generation (optional, your key)",
+        "label": "Media generation (optional seam)",
         "kind": "toggle", "default": False,
-        "help": "Optional plug for image / speech (TTS) / "
-                "video generation through a provider YOU "
-                "connect with your own API key (vault, never "
-                "displayed). Default off. Not required for "
-                "core or input multimodal (text/image/audio/"
-                "video-frame/file input). Generation is "
-                "spending scope, sending generated media is "
-                "send scope, publishing it is public scope: "
-                "each action asks approval for its own scope.",
-        "wired": "wired as an opt-in gate only, generation "
-                 "not wired yet: this toggle alone enables "
-                 "no generation and "
-                 "makes no call; the media_generation "
-                 "connector is a placeholder seam (no "
-                 "Enable, no key stored) until a real "
+        "help": "Placeholder seam for image / speech (TTS) / "
+                "video generation: no generation provider "
+                "is connected yet, so there is no Enable "
+                "and no key is asked for or stored. Default "
+                "off. Not required for core or input "
+                "multimodal (text/image/audio/video-frame/"
+                "file input). If a real provider is ever "
+                "connected, generation would be spending "
+                "scope, sending generated media send scope, "
+                "and publishing it public scope, each "
+                "asking approval for its own scope.",
+        "wired": "opt-in gate only, generation not wired "
+                 "yet: this toggle alone enables no "
+                 "generation and makes no call; the "
+                 "media_generation connector is a "
+                 "placeholder seam (no Enable, no key "
+                 "asked for or stored) until a real "
                  "provider is connected, and each "
                  "generation would still need approval "
                  "(spending scope)"},
@@ -288,25 +297,38 @@ SETTINGS_SCHEMA = {
         "default": False,
         "help": "Speak to the agent and hear replies. "
                 "Warning: experimental, default OFF; "
-                "SWARAI Duplex Nano System, local SWARAI "
-                "Nano TTS + SWARAI ASR Nano (based on "
-                "Whisper tiny by OpenAI, MIT; ggml via "
-                "whisper.cpp, MIT; NeuGI did not train "
-                "the ASR weights). Tap-to-talk "
-                "half-duplex today, Indonesian accuracy "
-                "limited, transcript context-checked by "
-                "Savant before any command, nothing "
-                "auto-sent; browser speech fallback may "
-                "send audio to the browser vendor.",
-        "wired": "wired keyless: chunked SWARAI Nano "
-                 "TTS, energy-VAD gated SWARAI ASR Nano, "
-                 "barge-in/cancel, lazy load + idle "
-                 "unload; voice pack installed locally, "
-                 "models not in repo, never downloaded "
-                 "silently (explicit install: python -m "
+                "SWARAI Duplex Nano System, tap-to-talk "
+                "half-duplex today. Listening is SWARAI "
+                "ASR Nano (based on Whisper tiny by "
+                "OpenAI, MIT; ggml via whisper.cpp, MIT; "
+                "NeuGI did not train the ASR weights), "
+                "downloaded only by the explicit command "
+                "python -m mothership_app.voice_keyless "
+                "download-swarai-asr-nano. Spoken replies "
+                "use the "
+                "browser/OS speech fallback today: the "
+                "local SWARAI Nano TTS voice pack is not "
+                "distributed with MotherShip and has no "
+                "download command, so local TTS speaks "
+                "only where that pack was installed by "
+                "hand. Indonesian accuracy limited, "
+                "transcript context-checked by Savant "
+                "before any command, nothing auto-sent; "
+                "browser speech fallback may send audio "
+                "to the browser vendor.",
+        "wired": "wired keyless: energy-VAD gated SWARAI "
+                 "ASR Nano listening, barge-in/cancel, "
+                 "lazy load + idle unload; replies spoken "
+                 "by browser/OS speechSynthesis (public "
+                 "path today; chunked local SWARAI Nano "
+                 "TTS only where that pack was installed "
+                 "by hand, it is not distributed and has "
+                 "no download command). Models are not "
+                 "in the repo and never download silently; "
+                 "the only download is the explicit ASR "
+                 "install: python -m "
                  "mothership_app.voice_keyless "
-                 "download-swarai-asr-nano); browser "
-                 "speech labelled fallback"},
+                 "download-swarai-asr-nano"},
     "experimental_screen_watch": {
         "label": "Experimental: screen watch", "kind": "toggle",
         "default": False,
@@ -323,10 +345,16 @@ SETTINGS_SCHEMA = {
         "help": "Agent drives a browser via DevTools (CDP). "
                 "Warning: experimental; navigation/click/type "
                 "still need approval per category.",
-        "wired": "opt-in recorded; a loopback CDP endpoint "
-                 "is probed when configured "
-                 "(NEUGI_BROWSER_CDP_URL); without one the "
-                 "drawer stays disabled with the reason"},
+        "wired": "wired: with this ON, starting the "
+                 "browser drawer launches a local Chromium "
+                 "headless over loopback CDP when no "
+                 "NEUGI_BROWSER_CDP_URL is configured, or "
+                 "attaches to that loopback CDP endpoint "
+                 "when it is; navigate/click/type/screenshot "
+                 "and human takeover run on that one "
+                 "session, external actions ask approval. "
+                 "OFF means no browser tools are offered "
+                 "in chat and the drawer does not start"},
     "experimental_memory_provenance": {
         "label": "Experimental: memory provenance",
         "kind": "toggle", "default": False,
@@ -1798,8 +1826,10 @@ BUILTIN_CONNECTORS = {
     "files": {
         "label": "Files", "scopes": ["read", "write"],
         "auth": "none", "vault_key": None, "hosts": [],
-        "setup": ["Pick a folder",
-                  "MotherShip only sees that folder"]},
+        "setup": ["No folder picker: enabling records "
+                  "consent only",
+                  "No folder is picked, read, or written "
+                  "by this connector"]},
     # SubQ core brain BYOK: Savant (Frigate agent runs) + Snap
     # reflex on the user's own key. Default OFF: no key stored,
     # connector not enabled, and every Frigate run still needs

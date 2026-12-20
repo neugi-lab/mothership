@@ -120,7 +120,7 @@ def budget_lock(store):
         finally:
             held[key] -= 1
         return
-    with open(lock_path, "a+", encoding="utf-8") as lock:
+    with open(lock_path, "a+", encoding="utf-8", newline="\n") as lock:
         flock_exclusive(lock)
         held[key] = 1
         try:

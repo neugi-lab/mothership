@@ -30,7 +30,8 @@ Usage:
 
 Security posture is inherited, not weakened: the server still binds
 loopback only, every API call still needs the per-run token. The launcher
-passes a single-use connect code (120 s) once in the URL fragment
+passes a single-use connect code (30 s on this auto-open
+path; printed manual links keep 120 s) once in the URL fragment
 (#connect=...), which browsers never send to the server or write to
 server logs; the UI exchanges it for the token over loopback, moves the
 token to tab sessionStorage, and scrubs the fragment immediately. The
@@ -47,13 +48,14 @@ import subprocess
 import sys
 import threading
 import time
-import urllib.request
 import webbrowser
+
+from mothership_http_transport import open_credential
 
 try:
     from version import __version__
 except ImportError:  # pragma: no cover - packaged tree has it
-    __version__ = "0.10.12"
+    __version__ = "0.10.13"
 
 APP_NAME = "NeuGI MotherShip"
 WINDOW_SIZE = "1440,920"
@@ -151,7 +153,8 @@ def _wait_ready(url, timeout=15.0):
     last = None
     while time.monotonic() < deadline:
         try:
-            with urllib.request.urlopen(url, timeout=2) as resp:
+            # Loopback probe: proxy env must not reroute it.
+            with open_credential(url, timeout=2) as resp:
                 if resp.status == 200:
                     return True
         except Exception as exc:  # server still starting
@@ -177,7 +180,7 @@ def launch(home=None, workspace=None, port=0, seconds=None,
     server = make_server(app, port=port)
     bound = server.server_address[1]
     url = f"http://127.0.0.1:{bound}/app.html"
-    open_url = f"{url}#connect={app.mint_connect_code()}"
+    open_url = f"{url}#connect={app.mint_connect_code(ttl=30)}"
     thread = threading.Thread(target=server.serve_forever,
                               kwargs={"poll_interval": 0.1},
                               daemon=True)
@@ -277,7 +280,7 @@ def _write_new(path, text, force=False):
         raise FileExistsError(
             f"{path} already exists; pass --force to replace it")
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
+    path.write_text(text, encoding="utf-8", newline="\n")
     return path
 
 

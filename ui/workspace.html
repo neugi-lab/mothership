@@ -5,7 +5,7 @@
 <link rel="apple-touch-icon" sizes="180x180" href="neugi-mothership-icon-180.png">
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#f97002">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-l3T5JDSYWEjauvT0+aF9i8kC6+2mi9OXNd3AVpTRkrI='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-lY5ZIqFbvQFAOpQdKixyFxkL9NDuKNg9BYR3kgrU5Fw='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="description" content="NeuGI MotherShip workspace IDE: explorer, editor, terminal, chat composer, artifacts and the proof-carrying blackboard over recorded run data."><title>NeuGI MotherShip, Workspace</title><link rel="stylesheet" href="theme.css">
 <link rel="stylesheet" href="app-shell.css">
 <script src="theme.js"></script>
@@ -610,13 +610,42 @@ body.ms-reduced-motion button:active{transform:none}
  .center{height:100%;min-height:0}
  .rail{min-height:0;overflow:hidden}
 }
+
+/* Mode taxonomy UX (21 Des): sublabels are visible text, not
+   tooltip-only, at every width. Desktop stacks name over
+   sublabel inside the button; narrow puts the switch on its
+   own full-width header row instead of shrinking to icons,
+   so name + sublabel stay readable and tappable. */
+.mode-switch button{display:inline-flex;align-items:center;gap:6px;
+ text-align:left}
+.mode-txt{display:grid;line-height:1.1;min-width:0}
+.mode-name{white-space:nowrap}
+.mode-sub{font-size:10px;font-weight:400;color:var(--faint);
+ white-space:nowrap}
+.mode-switch button[aria-pressed="true"] .mode-sub{color:inherit;
+ opacity:.85}
+@media(max-width:900px){
+ .top{flex-wrap:wrap}
+ .mode-switch{order:8;flex:1 1 100%;overflow:visible}
+ .mode-switch button{flex:1 1 0;width:auto;min-width:0;
+  min-height:44px;padding:5px 4px;font-size:12px;
+  justify-content:center;text-align:center}
+ .mode-switch button svg{display:none}
+ .mode-txt{justify-items:center}
+ .mode-sub{font-size:10px}
+ .panel{top:104px}
+}
+@media(max-width:380px){
+ .mode-switch button{font-size:11px;padding:5px 2px}
+ .mode-sub{font-size:9px}
+}
 </style></head><body>
 <a class="skip skip-link" href="#main">Skip to main content</a>
 <a class="skip skip-link" href="#claims-heading">Skip to blackboard claims</a>
-<header class="top"><h1 class="brand" style="font-size:15px;margin:0" aria-label="NeuGI MotherShip / workspace"><video class="header-logo header-logo-video" autoplay loop muted playsinline preload="auto" poster="assets/mothership-header-64.png" width="512" height="64" role="img" aria-label="MotherShip"><source src="assets/mothership-header-dot-pixel.webm" type="video/webm"></video><img class="header-logo header-logo-static" src="assets/mothership-header-64.png" srcset="assets/mothership-header-64.png 521w, assets/mothership-header-96.png 781w" sizes="(max-width:759px) 192px, 224px" alt="MotherShip" width="521" height="64" decoding="async"><span aria-hidden="true">/ workspace</span></h1><span class="pill ms-version">v0.10.12</span>
+<header class="top"><h1 class="brand" style="font-size:15px;margin:0" aria-label="NeuGI MotherShip / workspace"><video class="header-logo header-logo-video" autoplay loop muted playsinline preload="auto" poster="assets/mothership-header-64.png" width="512" height="64" role="img" aria-label="MotherShip"><source src="assets/mothership-header-dot-pixel.webm" type="video/webm"></video><img class="header-logo header-logo-static" src="assets/mothership-header-64.png" srcset="assets/mothership-header-64.png 521w, assets/mothership-header-96.png 781w" sizes="(max-width:759px) 192px, 224px" alt="MotherShip" width="521" height="64" decoding="async"><span aria-hidden="true">/ workspace</span></h1><span class="pill ms-version">v0.10.13</span>
 <label class="search"><span>Search</span><input id="search" type="search" aria-label="Search files and claims" placeholder="Files, claims, runs"><kbd>Ctrl K</kbd></label>
 <button type="button" class="pill" id="palette-open" aria-label="Commands" data-tip="Command palette. Run workspace actions by name. Shortcut: Ctrl P"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 6l5 6-5 6M12.5 18H19"/></svg>Commands <kbd>Ctrl P</kbd></button><button type="button" class="pill" id="shortcuts-open" aria-label="Shortcuts" data-tip="Keyboard shortcuts for this workspace. Shortcut: ?"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.3A2.6 2.6 0 1 1 12 12.4V14"/><path d="M12 17h.01"/></svg>Shortcuts <kbd>?</kbd></button><button type="button" id="side-toggle" class="pill" aria-expanded="false" aria-controls="side-panel" aria-label="Files and claims" data-tip="Files and claims panel. Shortcut: Ctrl B"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>Files &amp; claims</button>
-<span class="mode-switch" role="group" aria-label="Interface mode"><button type="button" data-mode="developer" aria-pressed="true" aria-label="Cruiser mode" data-tip="Cruiser · Daily driver. Code, files, and terminal, nothing in the way."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5"/></svg>Cruiser</button><button type="button" data-mode="vibe-coder" aria-pressed="false" aria-label="Frigate mode" data-tip="Frigate · Prompt to preview. Describe it, see it, iterate."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9.5l5 2.5-5 2.5z"/></svg>Frigate</button><button type="button" data-mode="mothership" aria-pressed="false" aria-label="MotherShip mode" data-tip="MotherShip · Full organism. Giant-context audit, evidence, and approvals."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l4 8-4-2.4L8 11z"/><path d="M12 8.6V21"/><path d="M4.5 10l3 6-3-1.8L2 16z"/><path d="M19.5 10l3 6-3-1.8L17 16z"/><path d="M4.5 14.2V20M19.5 14.2V20"/></svg>MotherShip</button></span>
+<span class="mode-switch" role="group" aria-label="Interface mode"><button type="button" data-mode="developer" aria-pressed="true" aria-label="Cruiser mode, Code" tabindex="0" data-tip="Cruiser · Daily driver: code, files, terminal. Arrow keys switch mode."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5"/></svg><span class="mode-txt"><span class="mode-name">Cruiser</span><small class="mode-sub">Code</small></span></button><button type="button" data-mode="vibe-coder" aria-pressed="false" aria-label="Frigate mode, Vibe" tabindex="-1" data-tip="Frigate · Prompt to preview: describe, see, iterate. Arrow keys switch."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9.5l5 2.5-5 2.5z"/></svg><span class="mode-txt"><span class="mode-name">Frigate</span><small class="mode-sub">Vibe</small></span></button><button type="button" data-mode="mothership" aria-pressed="false" aria-label="MotherShip mode, Orchestrate" tabindex="-1" data-tip="MotherShip · Full organism: audit, evidence, approvals. Arrow keys switch."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l4 8-4-2.4L8 11z"/><path d="M12 8.6V21"/><path d="M4.5 10l3 6-3-1.8L2 16z"/><path d="M19.5 10l3 6-3-1.8L17 16z"/><path d="M4.5 14.2V20M19.5 14.2V20"/></svg><span class="mode-txt"><span class="mode-name">MotherShip</span><small class="mode-sub">Orchestrate</small></span></button></span>
 <button type="button" class="pill" id="settings-open" aria-label="Settings" aria-expanded="false" aria-controls="settings-panel" aria-haspopup="dialog" data-tip="Settings. Overlay panel over the workspace: the layout does not move. Shortcut: Ctrl comma"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>Settings <kbd>Ctrl ,</kbd></button><details class="hdr-more"><summary data-tip="Run labels. Overlay panel over the workspace: the header stays one slim row.">Run labels<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></summary><div class="hdr-panel"><span class="pill" id="run-label">Run: loading…</span><span class="pill" id="data-kind">Data: loading…</span><span class="pill" id="consensus-label">Consensus: loading…</span><details class="payload"><summary>Payload label: recorded run data</summary><span id="payload-label">loading…</span></details>
 <div class="surfaces" role="group" aria-label="MotherShip surfaces">
 <a href="index.html">Overview</a><a href="app.html">App</a><a href="feed.html">Feed</a><a href="editor.html">Workspace IDE</a><a href="workspace.html" aria-current="page">Recorded workspace</a><a href="inspector.html">Evidence inspector</a><a href="memory.html">Memory</a><a href="meter.html">Meter</a><a href="v050.html">Measured leaps</a>
@@ -1135,8 +1164,9 @@ function setMode(mode,quiet){
  MODES.forEach(m=>body.classList.toggle("mode-"+m,m===mode));
  applyLayout(modeStates[mode]||MODE_DEFAULTS[mode]);
  document.querySelectorAll(".mode-switch button[data-mode]")
-  .forEach(b=>b.setAttribute("aria-pressed",
-   String(b.dataset.mode===mode)));
+  .forEach(b=>{const on=b.dataset.mode===mode;
+   b.setAttribute("aria-pressed",String(on));
+   b.tabIndex=on?0:-1;});
  moveIndicator();
  if(window.__msSyncSettings)window.__msSyncSettings();
  if(captured)nanoPlay(captured);
@@ -1156,6 +1186,19 @@ try{const savedModeRaw=JSON.parse(
 }catch(e){setMode("developer",true);}
 document.querySelectorAll(".mode-switch button[data-mode]")
  .forEach(b=>{b.onclick=()=>setMode(b.dataset.mode);});
+if(modeSwitch)modeSwitch.addEventListener("keydown",e=>{
+ if(!["ArrowRight","ArrowLeft","Home","End"].includes(e.key))
+  return;
+ const btns=[...modeSwitch.querySelectorAll(
+  "button[data-mode]")];
+ const i=btns.indexOf(document.activeElement);
+ if(i<0)return;
+ e.preventDefault();
+ const next=e.key==="Home"?btns[0]
+  :e.key==="End"?btns[btns.length-1]
+  :btns[(i+(e.key==="ArrowRight"?1:-1)+btns.length)
+   %btns.length];
+ setMode(next.dataset.mode);next.focus();});
 moveIndicator();
 requestAnimationFrame(()=>body.classList.add("nano-ready"));
 addEventListener("resize",moveIndicator);
@@ -1442,6 +1485,7 @@ const SHORTCUTS=[
  ["Ctrl J","Collapse or show the terminal panel"],
  ["Alt 1 to 5","Explorer, search, source, runs, agents"],
  ["Alt M","Cycle interface mode: Cruiser, Frigate, MotherShip"],
+ ["Arrow keys on mode switch","Move between Cruiser, Frigate, MotherShip"],
  ["Ctrl ,","Settings overlay panel, over the workspace"],
  ["Arrow keys on a grip","Resize the panel beside the grip"],
  ["?","This shortcut list"],

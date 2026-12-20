@@ -14,10 +14,16 @@ Contract, in short:
   `classify_write`); sensitive paths are refused
   (`is_sensitive_path`), and secret-shaped output is
   redacted before it enters any transcript.
-- Isolation is labelled by what the host proves (bubblewrap
-  on Linux when available, otherwise policy-only), never
-  claimed stronger than measured. See docs/THREAT-MODEL.md
-  for the residuals, including the same-uid bound.
+- Isolation is labelled by what the host proves, never
+  claimed stronger than measured: bubblewrap on Linux when
+  its probe passes, `sandbox-exec` deny-default profile on
+  macOS and a Job Object on Windows when their probes pass
+  (both PARTIAL: implemented and probe-gated, not yet proven
+  on physical Mac/Windows hardware; the Job Object is
+  process-tree containment, not AppContainer, and stays
+  same-user with the filesystem open), otherwise
+  policy-only. See docs/THREAT-MODEL.md for the residuals,
+  including the same-uid bound.
 - Every run leaves a receipt: what was approved, what ran,
   and the test result after the change.
 

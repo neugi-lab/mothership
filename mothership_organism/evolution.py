@@ -147,12 +147,12 @@ def checkpoint_tree(paths, dest, label=""):
     sums = {rel: _sha256(dest / rel) for rel in copied}
     (dest / "SHA256SUMS").write_text(
         "".join(f"{digest}  {rel}\n" for rel, digest in
-                sorted(sums.items())), encoding="utf-8")
+                sorted(sums.items())), encoding="utf-8", newline="\n")
     manifest = {"label": label, "created_at": time.time(),
                 "files": copied, "sha256": sums,
                 "targets": targets}
     (dest / "MANIFEST.json").write_text(json.dumps(manifest, indent=1),
-        encoding="utf-8")
+        encoding="utf-8", newline="\n")
     return manifest
 
 
@@ -367,7 +367,7 @@ class EvolutionGate:
                     "after_score": None, "regressions": 1})
                 (self.workdir / f"cycle-{cycle_id}.json"
                  ).write_text(json.dumps(report, indent=1,
-                                         default=str), encoding="utf-8")
+                                         default=str), encoding="utf-8", newline="\n")
                 self._prune_checkpoints(checkpoint_dir)
                 return report
             after = measure_fn()
@@ -397,7 +397,7 @@ class EvolutionGate:
                 "baseline_score": (baseline or {}).get("score"),
                 "after_score": (after or {}).get("score")})
             (self.workdir / f"cycle-{cycle_id}.json").write_text(
-                json.dumps(report, indent=1, default=str), encoding="utf-8")
+                json.dumps(report, indent=1, default=str), encoding="utf-8", newline="\n")
             raise
         # D-08 containment + secret mutation: anything changed
         # outside the declared targets (within the declared
@@ -432,7 +432,7 @@ class EvolutionGate:
                 "baseline_score": baseline["score"],
                 "after_score": after["score"], "regressions": 1})
             (self.workdir / f"cycle-{cycle_id}.json").write_text(
-                json.dumps(report, indent=1, default=str), encoding="utf-8")
+                json.dumps(report, indent=1, default=str), encoding="utf-8", newline="\n")
             self._prune_checkpoints(checkpoint_dir)
             return report
         # Empty or uncounted held-out can never keep a change
@@ -488,7 +488,7 @@ class EvolutionGate:
             "after_score": after["score"],
             "regressions": after.get("regressions", 0)})
         (self.workdir / f"cycle-{cycle_id}.json").write_text(
-            json.dumps(report, indent=1, default=str), encoding="utf-8")
+            json.dumps(report, indent=1, default=str), encoding="utf-8", newline="\n")
         self._prune_checkpoints(checkpoint_dir)
         return report
 

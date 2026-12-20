@@ -133,13 +133,21 @@ def _is_secret_rel(parts):
     .env.example/.sample/.template stay readable but still pass
     the content scan below.
     """
-    # Canonical Win32 name: key.pem. / key.pem:ads open
-    # key.pem there, so the alias spelling is secret too.
-    parts = tuple(part.split(":", 1)[0].rstrip(". ")
+    # One path-alias owner (confined_fs): canonical
+    # Win32/casefold name, so key.pem. / key.pem:ads /
+    # .GIT/config are secret too, in any position.
+    from mothership_workspace.confined_fs import (
+        canonical_component, is_secret_name)
+    raw_parts = tuple(parts)
+    parts = tuple(canonical_component(part)
                   for part in parts)
     if any(part in _SECRET_DIRS for part in parts):
         return True
-    name = parts[-1].lower() if parts else ""
+    name = parts[-1] if parts else ""
+    if raw_parts and is_secret_name(raw_parts[-1]) and not (
+            name.startswith(".env.") and name.endswith(
+                (".example", ".sample", ".template"))):
+        return True
     if name == ".env" or (name.startswith(".env.") and not
                           name.endswith((".example", ".sample",
                                         ".template"))):

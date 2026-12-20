@@ -120,7 +120,12 @@ th { color: var(--accent); }
 .badge { font-weight: 700; }
 .badge.yes { color: var(--accent); }
 .badge.no { color: var(--warn); }
-.site-footer { color: var(--muted); padding: 24px 20px 44px; }
+/* Proof-surface footer: same 20px edge as the .wrap main
+   column, compact vertical rhythm (was 24px/44px padding at
+   body font size, a 115-134px block under every surface). */
+.site-footer { color: var(--muted); padding: 14px 20px 20px;
+  font-size: .88rem; line-height: 1.45; }
+.site-footer p { margin: 0; text-wrap: balance; }
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; animation: none !important; }
 }
@@ -784,7 +789,6 @@ body.app-shell .ide-launch .btn{display:inline-flex;align-items:center;
   min-height:44px;text-decoration:none}
 body.app-shell .ide-launch .btn.primary{background:var(--accent);
   color:var(--accent-ink);border-color:var(--accent);font-weight:700}
-body.app-shell.ms-connected .demo-surface-card{display:none}
 
 /* Browser panel v0.10.0 (Rangga: mechanism was swapped).
    Left floating rail = bridge/menu. Browser panel slides

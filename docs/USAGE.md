@@ -5,6 +5,213 @@ approvals, and the `neugi-mothership` command line for scripted
 work. Both talk to the same local install and the same data
 folder (`~/.neugi-mothership` by default).
 
+## Modes: one glossary
+
+MotherShip uses three different vocabularies, and they answer
+three different questions. They are not three names for one
+switch, and changing one never changes another:
+
+1. **Intent mode** (chat and TUI): what may your next message
+   do? `hybrid`, `plan`, `build`, or `discuss`.
+2. **Interface mode** (editor and recorded workspace): which
+   panels are in front of you? Cruiser, Frigate, or MotherShip.
+3. **Fleet** (app): who does background work? A Drone or a
+   Wingman. These are workers, not modes.
+
+The same word always means the same thing below. Where a word
+is reused in a second place (MotherShip the product versus
+MotherShip the interface mode, Frigate the interface mode
+versus a Frigate agent run), the table says so explicitly.
+
+### Intent modes: hybrid, plan, build, discuss
+
+The chat composer selector and the TUI/CLI `--mode` flag share
+one value list, so `plan` in chat and `plan` in the TUI are the
+same intent. What differs is the surface: chat answers in the
+window, the TUI only queues items (queued items do not run in
+the TUI, and no model call happens there).
+
+| Mode | Meaning | What can happen |
+| --- | --- | --- |
+| `hybrid` (default) | Follow the message: discuss, plan, draft, code, or propose, as asked | Chat may propose a file write or tool call, always behind an approval card. An explicit Drone command dispatches a Drone |
+| `plan` | Give a concrete plan with steps and risks; claim nothing executed | Chat offers no browser or MCP tools. If the reply still contains a file proposal, it becomes an approval card only; nothing is applied without your approval. In the TUI it queues a read-only item |
+| `build` | Build-ready output, not just talk | Chat may propose file writes and tool calls behind approval cards; risky actions never execute silently. In the TUI, Enter queues a build item for approval |
+| `discuss` | Brainstorm and compare options; decide nothing yet | Chat executes and proposes nothing: no file cards, no tools, no Drone dispatch. Replies end with tappable options. The separate Discuss card is the same intent with an explicit exit: tap a preference, or Gas to run one option as a background task |
+
+Keys in chat: Enter sends in the selected mode, Shift+Enter
+adds a line, and Ctrl+Enter (Cmd+Enter on Mac) switches the
+selector to `build` and sends. That switch is visible and
+stays on `build` for later messages until you change it or
+reload the page; it is not a one-message override.
+
+Keys in the TUI (`neugi-mothership tui --mode <mode>`): the
+prompt is named after the active mode, Enter queues in that
+mode, `/build <text>` queues a build item for approval in
+`hybrid` mode, and `q` quits. In `plan` and `discuss`, a
+direct build request is refused, not silently turned into a
+discussion. `neugi-mothership hybrid --discuss <text>` queues
+one item the same way and prints its lane and status as JSON;
+it does not run it. Despite its name, the `hybrid` command is
+not a fifth mode: it reports or queues on the same core
+session the TUI uses.
+
+### Interface modes: Cruiser, Frigate, MotherShip
+
+Cruiser, Frigate, and MotherShip are layouts. Switching
+changes which panels are visible and restores the layout you
+saved for that mode. It does not change the chat intent mode,
+the brain, your key, or any permission: approvals stay
+hash-bound and single-use in every layout. MotherShip the
+interface mode is not a stronger brain than Cruiser; it is
+the same product with the organism, research, evidence, and
+approval panels in front of you.
+
+| Mode | Sublabel | Use it for |
+| --- | --- | --- |
+| Cruiser | daily driver | Your real files: focus task, file tree, editor, search, terminal |
+| Frigate | prompt to preview | Describing a change and iterating against a live preview beside the prompt |
+| MotherShip | full organism | Giant-context audit work: research sources, evidence, approvals, ledger, agents |
+
+Two surfaces share these names but not the same data. The
+editor (`editor.html`, opened with `--workspace`) works on
+your real, confined folder. The recorded workspace
+(`workspace.html`) shows recorded claims and a recorded
+terminal, not your files; its Frigate preview is local and
+sandboxed, and its mode note links to the matching editor
+mode for real files. Same name, same layout intent, different
+data: check which surface you are on before trusting a file
+or terminal you see.
+
+In the editor's Frigate mode, **Iterate** records the prompt
+and refreshes the sandboxed preview from the open buffer; no
+model runs. **Request agent run** is the separate Frigate
+agent run: approving its single-use card runs one capped
+Savant call on your own key and returns text to review. It
+edits no file for you; you apply anything you keep yourself,
+in Cruiser or through chat/`fix` approval.
+
+### Fleet: Drone and Wingman
+
+You talk to MotherShip; the fleet works behind it. Neither is
+a mode you switch into.
+
+- **Drone**: a one-shot background task. Dispatch it from the
+  app, from the Drone chip, or by typing an explicit command
+  such as "Run it as a Drone: <task>" in chat (any intent mode
+  except `discuss`). It runs one capped model turn, hands a
+  report back into chat, and is gone. The dispatch tap is the
+  approval for that one turn.
+- **Wingman**: a persistent lane you create in the Fleet
+  panel when you want a standing team member, with its own
+  name, role, memory scope, and provider pin (captain brain
+  or your BYOK brain; a BYOK pin never silently falls back to
+  the captain key). Zero Wingmen is the default.
+
+A Drone or Wingman turn produces a report. It cannot approve
+anything, widen its scope, or execute file, shell, or browser
+actions. Each lane and the whole fleet have a kill switch;
+killing stops delivery and future work, but a provider call
+already sent may still finish and bill on your key.
+
+### Frigate, chat, or `fix`: which one?
+
+- **Chat** (`hybrid` for everyday asks, `build` when you want
+  build-ready output): questions, explanations, drafts, and
+  small proposed file writes that land only after you approve
+  the card. Best when the conversation is the work.
+- **Frigate**: visual iteration. Describe it, see the preview,
+  adjust. Best for pages and UI you judge by looking. When an
+  agent run proposes a file, it becomes the same file-write
+  approval card chat mints (diff shown, base pinned);
+  approving that second card writes it, rejecting writes
+  nothing. The run itself never writes.
+- **`fix`** (CLI): a whole-repo coding task with named tests.
+  It plans, shows the exact diff, waits for hash-bound
+  approval, applies, then runs the tests you declared.
+  `--allow-prefix` bounds where edits may land. Best when the
+  change must prove itself against a test suite. See
+  "Fix a repo, with approval" below.
+- **Cruiser**: you driving by hand, files and terminal, no
+  agent in the loop.
+- **Drone**: a report you want later while you keep working.
+  **Wingman**: the same, but a standing lane with memory.
+
+### Build a full-stack project in the editor
+
+1. Ask in chat for the files. Each proposed file arrives as an
+   approval card with a unified diff; approve to write it
+   through the confined workspace, reject to write nothing.
+2. Test from the editor terminal: `python3 -m unittest
+   discover -s tests` or `npm test`. Code runs need a
+   single-use approval card bound to the exact command.
+3. Install dependencies the same way: `python3 -m pip install
+   requests==2.32.3` installs into `.mothership-packages`
+   inside the workspace (later python runs get it on
+   PYTHONPATH), and `npm install` fills `node_modules`.
+   Plain registry package names only; URLs, files, and index
+   flags are refused. Installs need the network, so they run
+   policy-only outside the no-network fence, labelled on the
+   card and the result.
+4. Run a dev server: `serve python3 backend.py`, `serve node
+   server.js`, or `serve python3 -m http.server 8810
+   --directory frontend` (bind forced to 127.0.0.1). The
+   server keeps running after the command returns; `serve
+   status` lists servers with their output tail, `serve stop
+   [port]` ends them, and they end when MotherShip exits. A
+   server that dies on startup reports its real exit code and
+   output instead of pretending to serve.
+5. Ship it from the Git panel (Cruiser/MotherShip modes) or
+   the terminal: `git add <files>` (explicit paths only,
+   `git add .` is refused so secrets are never staged by
+   accident), `git commit -m "message"`, `git push` (origin
+   only, no force). Each write is its own approval card; git
+   write runs policy-only because it needs your git identity
+   and may run hooks.
+
+The terminal is still not a shell: no pipes, no redirects, no
+free-form commands. Read-only inspection (`pwd`, `ls`, `wc`,
+`head`, `tail`, `git status/diff/log/branch`, `serve
+status/stop`) runs at once; everything that executes code,
+touches the network, or mutates state asks first.
+
+### Mode continuity: what sticks, what resets
+
+| Choice | Sticks where | Resets when |
+| --- | --- | --- |
+| Chat intent mode | The open page; Ctrl+Enter moves it to `build` and it stays there | Page reload returns to `hybrid`. It is not synced to the TUI or editor |
+| TUI/CLI `--mode` | That one invocation (default `hybrid`) | Every new `tui` or `hybrid` run starts from the flag |
+| Editor interface mode | Saved in this browser, with a separate saved layout per mode | A mode hash in the URL (below) overrides the saved mode on load |
+| Recorded workspace mode | Saved in this browser, with a separate saved layout per mode | Clearing browser storage returns to Cruiser. It has no mode hash of its own |
+| Drone tasks, Wingman lanes | The app data folder; Wingmen persist until you kill them | A Drone ends with its handoff; it has no persistent identity |
+
+Switching interface mode never loses the other modes' layouts:
+each mode restores its own panel sizes and visibility. It
+also never carries an approval across: a card approved in one
+layout is the same hash-bound, single-use card in another.
+
+### Shortcuts and mode hashes
+
+| Where | Keys or hash | Effect |
+| --- | --- | --- |
+| Chat | Enter / Shift+Enter | Send in the selected intent mode / new line |
+| Chat | Ctrl+Enter or Cmd+Enter | Switch selector to `build` and send |
+| TUI | Enter, `/build <text>`, `q` | Queue in active mode, queue a build item, quit |
+| Editor | Ctrl+Shift+M | Cycle Cruiser, Frigate, MotherShip |
+| Editor | Ctrl+Alt+1, 2, 3 | Cruiser, Frigate, MotherShip directly |
+| Editor | Ctrl+Shift+V / R / A / D | Frigate prompt, MotherShip source search, organism refresh, Cruiser focus task done |
+| Editor | `editor.html#cruiser`, `#frigate`, `#mothership` | Open in that interface mode; the hash wins over the saved mode on load |
+| Recorded workspace | Alt+M | Cycle Cruiser, Frigate, MotherShip |
+| Recorded workspace | Arrow keys, Home, End on the mode switch | Move between modes; the focused mode activates |
+
+Two hash expectations worth knowing. First, switching mode
+inside the editor does not rewrite the URL hash, so reloading
+a tab whose hash still says `#frigate` returns to Frigate even
+if you switched to Cruiser before reloading; remove the hash
+to go back to the saved mode. Second, the recorded workspace
+has no mode hash: its Cruiser and Frigate notes link out to
+`editor.html#cruiser` and `editor.html#frigate` for real
+files, which is a surface change, not just a mode change.
+
 ## First run
 
 After the one-line install the app window opens by itself. If it
@@ -17,9 +224,13 @@ neugi-mothership desktop --workspace .   # app plus editor for this folder
 ```
 
 The server binds `127.0.0.1` only and the app connects
-automatically: the launcher hands the per-run local token to the
-UI in the URL fragment, the UI stores it only in that tab session
-and scrubs the fragment. Manual token paste in Settings is only a
+automatically: the launcher hands the UI a single-use connect
+code in the URL fragment (30 s on the auto-open desktop path,
+120 s on printed manual links), the UI exchanges it for the
+per-run token over loopback, stores the token only in that tab
+session, and scrubs the fragment. The token itself never
+enters a browser command line and is never printed to the
+launcher terminal. Manual token paste in Settings is only a
 fallback. Ctrl-C in that terminal stops the server.
 
 Check the install any time:
@@ -127,12 +338,21 @@ is the Microsoft Store stub on your machine.
 You talk to MotherShip. Behind it:
 
 - **Drones** are one-shot background tasks. Dispatch one from the
-  app, watch activity and progress in the drawer, stop it with
-  the kill switch, and read the handoff card when it lands.
+  app, watch activity and progress in the drawer, and read the
+  handoff card when it lands. There is no per-Drone kill switch:
+  stopping is per Wingman lane plus a global fleet stop. Queued
+  work cancels and a running result is discarded on completion,
+  but an in-flight provider call may still finish and bill on
+  your key; stopping cannot un-spend a call already sent.
 - **Wingmen** are persistent lanes you create in the app's Fleet
-  panel when you want a standing team: each with its own memory,
-  model, and vault key. MotherShip orchestrates; you keep one
-  conversation.
+  panel when you want a standing team: each lane has its own
+  memory scope (`memory_scope`) and pins one of two brains, the
+  captain's main brain or the one shared BYOK brain. It is not
+  a private model or vault key per lane: every BYOK-pinned lane
+  shares the same BYOK configuration and key, and a BYOK-pinned
+  lane never silently falls back to the main key. MotherShip
+  orchestrates; you keep one conversation. Full definitions:
+  "Modes: one glossary" above.
 
 Approvals for writes, shell commands, and anything irreversible
 appear as cards. Approve once, or reject; the decision and its
@@ -153,8 +373,14 @@ meets the normal approval card first.
 
 ## Ask about this page
 
-Open the browser drawer from the rail, load the page you want
-to discuss, then tap **Ask about this page**. The page title,
+Browser control is experimental and born OFF. Enable
+**Experimental: browser control** in Settings first, then open
+the browser drawer from the rail and start the browser: with no
+`NEUGI_BROWSER_CDP_URL` configured, MotherShip launches a local
+Chromium headless over loopback CDP itself (attach to your own
+loopback CDP endpoint is the alternative). Load the page you
+want to discuss (navigate, or take over and drive it by hand,
+then resume), then tap **Ask about this page**. The page title,
 URL, and screenshot status are put into the composer as
 structured context, and you type your question as usual
 ("summarize this in five bullets", "what does this error
@@ -172,12 +398,17 @@ Limits worth knowing:
 - Page content is untrusted input. MotherShip treats
   instructions inside a page as content to discuss, not
   commands to follow, and the prompt-injection scan applies.
-- Browser agent tools (M1) exist on the local API: snapshot
-  with stable element refs, find, click/fill/press by ref,
-  and wait, approval-gated for external actions and paused
-  during human takeover. Chat does not call them yet; that
-  function-calling lane is a stated residual, and Ask about
-  this page stays read-only context.
+- Browser agent tools (M1) exist on the local API and chat
+  does call them: in direct chat with experimental browser
+  control ON (not discuss/plan mode, not a background lane)
+  the model may emit one structured browser-tool call per
+  round, validated against the tool schema and run through
+  the same approval gate (snapshot with stable element refs,
+  find, click/fill/press by ref, wait; external actions
+  approval-gated, everything paused during human takeover).
+  With the toggle OFF the catalogue is not offered and a tool
+  block executes nothing. Ask about this page itself stays
+  read-only context.
 
 ## MCP servers (one card)
 
@@ -223,6 +454,14 @@ the token-authenticated loopback API; that route only
 mints the card, it never calls the tool itself. Tool
 results are untrusted data, labelled as such, and stored
 arguments are scrubbed from the card once it resolves.
+From a terminal the same card lane is
+`neugi-mothership mcp call --server <id> --tool <name>
+--args '<json>'` (mints only, nothing runs) plus
+`--approve` to run exactly that card once; `--json` for
+machine-readable output. Custom servers must already be
+tested, scoped and enabled in Settings; only the built-in
+read-only evidence server is tested + pinned by a first
+CLI call.
 
 Warning, stdio commands: a stdio entry is a program that runs
 on your machine with your permissions the moment it connects

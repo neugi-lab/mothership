@@ -43,8 +43,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from mothership_gateway.gateway import CHANNELS, GatewayError, \
     verify_signature
 from mothership_http_refusal import (
-    drain_refused_body, hold_expect_100,
-    send_expect_100_if_pending)
+    BodyReadTimeout, drain_refused_body, hold_expect_100,
+    read_body, send_expect_100_if_pending)
 
 LOOPBACK_HOSTS = ("127.0.0.1", "::1", "localhost")
 MAX_BODY = 262_144
@@ -668,9 +668,13 @@ class WebhookReceiver:
             return
         send_expect_100_if_pending(handler)
         try:
-            body = handler.rfile.read(length) if length else b""
-        finally:
-            handler._body_consumed = True
+            body = read_body(handler, length)
+        except BodyReadTimeout:
+            handler._reply(408, {
+                "ok": False,
+                "error": "request body did not arrive "
+                         "within the total deadline"})
+            return
         secret = self._secrets.get(channel)
         if not secret:
             handler._reply(503, {

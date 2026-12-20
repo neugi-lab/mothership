@@ -7,7 +7,7 @@
 <link rel="apple-touch-icon" sizes="180x180" href="neugi-mothership-icon-180.png">
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#f97002">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-LNutJfQaZ7Vfdyxi8Gc3OLaR8dhPGrWqBPpHle9QEvo='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-INzsbiz6uvg9X20RLXSwyKJbyN8uLq0VDN7Af3RhM04='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="stylesheet" href="styles.css">
@@ -21,13 +21,14 @@
 <header class="ms-proof-header">
   <div class="brand"><video class="header-logo header-logo-video" autoplay loop muted playsinline preload="auto" poster="assets/mothership-header-64.png" width="512" height="64" role="img" aria-label="MotherShip"><source src="assets/mothership-header-dot-pixel.webm" type="video/webm"></video><img class="header-logo header-logo-static" src="assets/mothership-header-64.png" srcset="assets/mothership-header-64.png 521w, assets/mothership-header-96.png 781w" sizes="(max-width:759px) 192px, 224px" alt="MotherShip" width="521" height="64" decoding="async"><h1 class="sr-only">NeuGI MotherShip</h1><span class="ms-page-name">Memory</span></div>
   <span class="ms-status">Seed export</span>
-  <span class="ms-version">v0.10.12</span>
+  <span class="ms-version">v0.10.13</span>
   <div class="ms-header-actions"></div>
   <nav class="site-nav" aria-label="MotherShip surfaces"><a href="index.html">Overview</a><a href="app.html">App</a><a href="feed.html">Feed</a><a href="editor.html">Workspace IDE</a><a href="workspace.html">Recorded workspace</a><a href="inspector.html">Evidence inspector</a><a href="memory.html" aria-current="page">Memory</a><a href="meter.html">Meter</a><a href="v050.html">Measured leaps</a></nav>
 </header>
 <main class="wrap" id="main" tabindex="-1">
   <h2>Memory Inspector</h2>
-  <p><span class="eyebrow-demo">Exported data, Seed export (sample data, exported 2026-12-13), not your memories; read-only. Your live memories are recalled in the App chat and saved via the connected local app, not on this recorded page.</span></p>
+  <p><button type="button" data-proof-refresh>Refresh from this machine</button> <span class="hint" data-proof-live-status aria-live="polite">Seed export shown until live refresh.</span></p>
+  <p><span class="eyebrow-demo" id="memory-source-label">Exported data, Seed export (sample data, exported 2026-12-13), not your memories; read-only. Your live memories are recalled in the App chat and saved via the connected local app, not on this recorded page.</span></p>
   <p class="lede">Every memory carries verbatim proof. Tap a memory to
   inspect its citation, origin session and lifecycle state. Superseded
   and archived memories stay visible and labelled, nothing is silently
@@ -69,6 +70,7 @@
   "use strict";
   var data = window.NEUGI_MEMORY || {memories: [], audit: {}};
   var memories = Array.isArray(data.memories) ? data.memories : [];
+  var live = false;
   var summary = document.getElementById("summary-body");
   var list = document.getElementById("memories");
   var proof = document.getElementById("proof");
@@ -80,14 +82,33 @@
     node.textContent = text == null ? "" : String(text);
     return node;
   }
-  var counts = (data.audit && data.audit.counts) || {};
-  summary.appendChild(el("p",
-    "Exported " + (data.exported_at || "date unknown") +
-    " · audit " + (data.audit && data.audit.ok ? "passed" : "not passed / unknown") +
-    " · active " + (counts.active || 0) +
-    " · superseded " + (counts.superseded || 0) +
-    " · archived " + (counts.archived || 0) +
-    ". This page only displays the export; it cannot edit memory."));
+  function renderSummary() {
+    var counts = (data.audit && data.audit.counts) || {};
+    summary.textContent = "";
+    summary.appendChild(el("p",
+      (live ? "Live from this machine " : "Exported ") +
+      (data.exported_at || "date unknown") +
+      " · audit " + (data.audit && data.audit.ok ? "passed" : "not passed / unknown") +
+      " · active " + (counts.active || 0) +
+      " · superseded " + (counts.superseded || 0) +
+      " · archived " + (counts.archived || 0) +
+      ". This page is read-only; it cannot edit memory."));
+  }
+  renderSummary();
+  document.addEventListener("neugi-proof-live", function (ev) {
+    var liveData = ev.detail && ev.detail.memory;
+    if (!liveData || !Array.isArray(liveData.memories)) return;
+    data = liveData;
+    memories = liveData.memories;
+    live = true;
+    selected = null;
+    var label = document.getElementById("memory-source-label");
+    if (label) label.textContent = "Live memories from this " +
+      "machine (connected local app), read-only. Seed export " +
+      "replaced; refresh again any time.";
+    renderSummary();
+    render();
+  });
   function showProof(mem) {
     selected = mem;
     proof.textContent = "";
@@ -101,8 +122,11 @@
       (mem.supersedes ? " · supersedes " + mem.supersedes : ""), "hint"));
     var citations = Array.isArray(mem.citations) ? mem.citations : [];
     if (!citations.length)
-      proof.appendChild(el("p",
-        "No citation in this export, treat this memory as unverified."));
+      proof.appendChild(el("p", live
+        ? "Live memory; source shown above, no verbatim " +
+          "citation stored for this entry."
+        : "No citation in this export, treat this memory " +
+          "as unverified."));
     citations.forEach(function (cit) {
       proof.appendChild(el("blockquote", cit.quote || ""));
       var sha = typeof cit.quote_sha256 === "string"
@@ -165,8 +189,9 @@
 
 </script>
 <footer class="wrap site-footer">
-  <p>NeuGI MotherShip v0.10.12, the model proposes, deterministic code disposes.</p>
+  <p>NeuGI MotherShip v0.10.13, the model proposes, deterministic code disposes.</p>
 </footer>
+<script src="proof-live.js"></script>
 <script src="theme.js"></script>
 </body>
 </html>

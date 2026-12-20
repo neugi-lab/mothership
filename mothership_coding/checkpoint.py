@@ -47,7 +47,7 @@ class ShadowCheckpoints:
             info = self.shadow / "info"
             info.mkdir(exist_ok=True)
             (info / "exclude").write_text(
-                "\n".join(_EXCLUDES) + "\n", encoding="utf-8")
+                "\n".join(_EXCLUDES) + "\n", encoding="utf-8", newline="\n")
 
     def _git(self, *args, raw=False, check=True):
         env = {k: os.environ[k] for k in
@@ -179,7 +179,9 @@ class ShadowCheckpoints:
                 "ls-tree", "-r", "-z", "--name-only", cid
             ).stdout.split("\x00")) - {""}
             for extra in sorted(current - in_ckpt):
-                if any(seg == ".git"
+                from mothership_workspace.confined_fs import (
+                    is_git_component)
+                if any(is_git_component(seg)
                        for seg in extra.split("/")):
                     continue
                 target = self.workspace / extra

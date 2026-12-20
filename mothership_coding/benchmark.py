@@ -180,7 +180,7 @@ def _write_files(root, files):
     for rel, content in files.items():
         target = root / rel
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(content, encoding="utf-8")
+        target.write_text(content, encoding="utf-8", newline="\n")
 
 
 def _meter(value, kind):

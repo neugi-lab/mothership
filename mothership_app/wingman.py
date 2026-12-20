@@ -76,8 +76,8 @@ def _clean_text(value, cap, what):
     # Secret-shaped lane identity is refused at the door, same
     # redactor as chat egress; a name that would be redacted
     # is not stored in any form.
-    from .chat_transport import redact_text, scrub_chunk
-    if redact_text(text) != text or scrub_chunk(text) != text:
+    from .chat_transport import redact_text
+    if redact_text(text) != text:
         raise FleetError(
             f"{what} looks like it contains a secret; "
             "secrets belong in the vault, never in a lane name")
@@ -112,7 +112,7 @@ class Fleet:
     def _save(self, data):
         tmp = self.path.with_name(
             f".fleet-{os.getpid()}-{uuid.uuid4().hex[:8]}.tmp")
-        tmp.write_text(json.dumps(data), encoding="utf-8")
+        tmp.write_text(json.dumps(data), encoding="utf-8", newline="\n")
         tmp.replace(self.path)
 
     def _mutate(self, fn):

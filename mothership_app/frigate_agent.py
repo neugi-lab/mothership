@@ -15,6 +15,10 @@ own key (BYOK):
   the exact setup steps -- never a fabricated answer;
 - the prompt is the approved card detail (capped by the card
   itself); file buffer content is not sent;
+- when the answer carries a ``mothership-file`` proposal
+  block, the caller turns it into the same single-use
+  file-write approval card chat uses (diff shown, base
+  pinned); the Frigate run itself still writes nothing;
 - output is capped (``MAX_OUTPUT_TOKENS``) and the provider
   usage block is recorded verbatim; cost is shown only when
   the provider reports it, otherwise "not reported";
@@ -32,6 +36,8 @@ import urllib.error
 import urllib.request
 
 from mothership_app.chat_transport import MOTHERSHIP_IDENTITY
+from mothership_http_transport import (
+    ResponseTooLarge, credential_opener, read_capped)
 
 HOST = "api.subq.ai"
 PATH = "/v1/chat/completions"
@@ -58,10 +64,14 @@ _SYSTEM = (
     "You are the Frigate agent inside NeuGI MotherShip. "
     + MOTHERSHIP_IDENTITY + " The "
     "user approved this one run. Answer the request directly "
-    "and concisely. If it asks for a code or HTML change, "
-    "give the concrete change. Do not claim you edited files, "
-    "ran code, or browsed anything: you only produce text "
-    "for the user to review and apply.")
+    "and concisely. If it asks for a code or HTML change to "
+    "a named file, emit the complete new file content in "
+    "exactly one fenced block: ```mothership-file "
+    "path=<relative/path> then the content then ```. That "
+    "block becomes a file-write approval card showing the "
+    "diff; nothing is written until the user approves that "
+    "second card. Do not claim you edited files, ran code, "
+    "or browsed anything.")
 
 
 def live_transport(request):
@@ -79,18 +89,11 @@ def live_transport(request):
             "Frigate egress refused: only POST "
             f"https://{HOST}{PATH} is allowed")
 
-    class _NoRedirect(urllib.request.HTTPRedirectHandler):
-        def redirect_request(self, req, fp, code, msg,
-                             headers, newurl):
-            # Refuse every redirect: following one would carry
-            # the Authorization header to a new host.
-            if code not in (301, 302, 303, 307, 308):
-                return None
-            raise RuntimeError(
-                f"Frigate egress refused: redirect {code} to "
-                "a new location is not followed")
-
-    opener = urllib.request.build_opener(_NoRedirect)
+    # Refuse every redirect (following one would carry the
+    # Authorization header to a new host) and ignore proxy
+    # env: one owner in mothership_http_transport. A redirect
+    # now surfaces as HTTPError with its 3xx code below.
+    opener = credential_opener()
     req = urllib.request.Request(
         f"https://{HOST}{PATH}",
         data=request["body"], method="POST",
@@ -98,13 +101,17 @@ def live_transport(request):
     try:
         with opener.open(req, timeout=TIMEOUT_SECONDS) as resp:
             return {"status": resp.status,
-                    "body": resp.read(1024 * 1024)}
+                    "body": read_capped(resp, 1024 * 1024)}
     except urllib.error.HTTPError as exc:
         # Body may explain (quota, bad key); cap it. It never
         # contains our key: the provider echoes errors, and the
         # vault gate refuses results carrying the secret.
         return {"status": exc.code,
                 "body": exc.read(4096) if exc.fp else b""}
+    except ResponseTooLarge:
+        raise RuntimeError(
+            "SubQ API response over 1 MiB cap; refused, no "
+            "answer was produced") from None
     except urllib.error.URLError as exc:
         raise RuntimeError(
             f"SubQ API unreachable ({exc.reason}); no answer "

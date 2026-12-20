@@ -14,9 +14,17 @@ interpreted) and classified:
   secret-shaped files, or binary content.
 - ``approval``: anything that executes workspace code or can
   mutate state (``python3 <file>``, ``python3 -m unittest``,
-  ``python3 -m py_compile``). Runs only after the human
-  approves a single-use card bound to the exact argv + cwd;
-  the approval is consumed by one run and expires.
+  ``node <file.js>``, ``npm test`` / ``npm run <script>``,
+  ``python3 -m pip install <pkg>`` into the confined
+  ``.mothership-packages`` dir, ``npm install``, git
+  add/commit/push/init, and ``serve ...`` dev servers).
+  Runs only after the human approves a single-use card
+  bound to the exact argv + cwd; the approval is consumed
+  by one run and expires. Commands that inherently need
+  the network (pip/npm install, git push) or a loopback
+  listener (serve) cannot run inside the no-network
+  bubblewrap fence; they run policy-only and both the
+  approval card and the result say so in plain words.
 - everything else is refused with the allowlist named.
 
 Execution shape: argv list, ``shell=False``, cwd confined to
@@ -28,6 +36,7 @@ workspace-only binds, no network; see sandbox.py); where
 that is unavailable it is labelled policy-only, the same-uid
 residual in full, never claimed as isolation.
 """
+import atexit
 import os
 import pathlib
 import re
@@ -38,21 +47,38 @@ import sys
 import threading
 import time
 
-from .confined_fs import WorkspaceError, is_secret_name
+from mothership_process import run_capped
+
+from .confined_fs import (WorkspaceError, alias_component,
+                          is_secret_name, is_skip_dir_name)
 
 TIMEOUT_SECONDS = 20
 OUTPUT_CAP = 32 * 1024
 APPROVAL_TTL_SECONDS = 300
 MAX_PENDING_APPROVALS = 20
+MAX_SERVERS = 4
+SERVER_OUTPUT_CAP = 16 * 1024
+# Approval-tier commands that need network or a loopback
+# listener; the no-network fence would only break them, so
+# they run policy-only with the label on card and result.
+NETWORK_LABEL = ("policy-only (runs as your uid outside "
+                 "the no-network fence: this command needs "
+                 "network, a loopback listener, or your "
+                 "git identity/hooks)")
+_PACKAGE_SPEC = re.compile(
+    r"^[A-Za-z0-9][A-Za-z0-9._-]*"
+    r"(\[[A-Za-z0-9,._-]+\])?"
+    r"((==|>=|<=|~=|!=|>|<)[A-Za-z0-9.*+!_-]+)?$")
+_NPM_SPEC = re.compile(
+    r"^(@[A-Za-z0-9._-]+/)?[A-Za-z0-9][A-Za-z0-9._-]*"
+    r"(@[A-Za-z0-9.*+!_-]+)?$")
+_PLAIN_ARG = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/:=+-]*$")
 
 # Backslash is deliberately not a metacharacter: with
 # shell=False it is only a Windows path separator, and
 # confinement below (resolve + secret-name check on both
 # separators) is what keeps such paths inside the root.
 _METACHARS = re.compile(r"[;&|<>$`\n\r\x00]|\$\(|&&|\|\|")
-_SECRET_VALUE = re.compile(
-    r"(?i)\b(api[_-]?key|secret|token|password|passwd)\b"
-    r"\s*[:=]\s*\S+")
 _ENV_ALLOW = ("PATH", "LANG", "LC_ALL", "TERM", "TMPDIR",
               # Windows children (git/python) need these to
               # start at all; none of them is a secret.
@@ -61,10 +87,49 @@ _READONLY = {"pwd", "ls", "wc", "head", "tail"}
 _GIT_READONLY = {"status", "diff", "log", "branch"}
 _FLAG = re.compile(r"^-[A-Za-z0-9][A-Za-z0-9_-]*(=[^ ]*)?$")
 _BUILTIN_FILE_CAP = 8 * 1024 * 1024
+# Per-subcommand argument allowlists for safe-tier git.
+# Anything not listed is refused, never guessed benign:
+# branch is list-only (a bare positional creates a branch,
+# -D/-m delete/rename one), and log/diff patch flags
+# (-p/--patch/-u/--unified/-c/--cc) are absent because a
+# patch prints file contents, secrets included, that the
+# confined editor would never open.
+_GIT_SAFE_FLAGS = {
+    "status": {"--short", "-s", "--porcelain", "-b",
+               "--branch", "--ahead-behind",
+               "--no-ahead-behind"},
+    "diff": {"--stat", "--name-only", "--name-status",
+             "--shortstat", "--numstat", "--cached",
+             "--staged", "--check"},
+    "log": {"--oneline", "--stat", "--name-only",
+            "--name-status", "--shortstat", "--decorate",
+            "--no-decorate", "--graph", "--all",
+            "--first-parent"},
+    "branch": {"--list", "-l", "-a", "--all", "-r",
+               "--remotes", "-v", "-vv", "--verbose",
+               "--show-current"},
+}
+_GIT_VALUE_FLAGS = {
+    "status": {"--porcelain"},
+    "diff": set(),
+    "log": {"--max-count"},
+    "branch": set(),
+}
 
 
 def redact(text):
-    return _SECRET_VALUE.sub(r"\1=[redacted]", text)
+    """Canonical redactor, one owner (injection_defense).
+
+    The old label-only pattern let JWTs, github_pat_/glpat-
+    tokens, Google keys, credential URLs, private keys and
+    aws_secret values through terminal output and DAP reprs.
+    Fail closed when the canonical redactor is unavailable:
+    no redactor, no raw output."""
+    try:
+        from injection_defense import redact_secret_shapes
+    except Exception:
+        return "[redacted: redactor unavailable]"
+    return redact_secret_shapes(text)
 
 
 class ApprovalStore:
@@ -119,6 +184,9 @@ class WorkspaceTerminal:
         self.workspace = workspace
         self.approvals = ApprovalStore()
         self.history = []
+        self._servers = {}
+        self._server_lock = threading.Lock()
+        atexit.register(self.stop_all_servers)
 
     # -- classification ---------------------------------------
     def parse(self, command_line):
@@ -151,32 +219,382 @@ class WorkspaceTerminal:
 
     def _confined_arg(self, arg):
         """Path arguments must stay inside the root and must
-        not name secret-shaped files."""
+        not name secret-shaped files. Judged by the same
+        confinement owner as the editor (ConfinedWorkspace
+        ._resolve): symlink components/final, .git in any
+        case/position, skip dirs, alias spellings and the
+        resolved target's secret name are all refused, so
+        ``head notes.txt`` (symlink to .env) and
+        ``head .git/config`` cannot leak what the editor
+        would never open."""
         if arg.startswith("-"):
             if not _FLAG.match(arg):
                 raise WorkspaceError(f"refused flag shape: {arg}")
             return
-        if arg.startswith("\\\\") or \
-                re.match(r"^[A-Za-z]:", arg):
+        self._builtin_path(arg)
+
+    def _resolve_git(self):
+        return self._resolve_program(
+            "git", ("git.exe", "git") if os.name == "nt"
+            else ("git",))
+
+    def _resolve_program(self, label, names):
+        """Absolute executable from PATH, never one inside
+        the workspace (a workspace shim on PATH must not
+        inherit an allowlisted tier). PATH entries are
+        searched in order; a workspace-resident hit is
+        skipped for a later system one, and refused when it
+        is the only hit."""
+        root = self.workspace.root
+        refused_workspace_git = False
+        for entry in os.environ.get("PATH", "").split(
+                os.pathsep):
+            if not entry:
+                continue
+            for name in names:
+                candidate = pathlib.Path(entry) / name
+                if not candidate.is_file() or not os.access(
+                        candidate, os.X_OK):
+                    continue
+                # Absolute spelling for exec (resolving the
+                # final symlink would rename a multicall
+                # wrapper, e.g. git -> hatch-git, and break
+                # it); the workspace check judges both the
+                # spelling and the resolved target.
+                absolute = candidate if candidate.is_absolute() \
+                    else pathlib.Path.cwd() / candidate
+                resolved = candidate.resolve()
+                if absolute == root or root in absolute.parents \
+                        or resolved == root \
+                        or root in resolved.parents:
+                    refused_workspace_git = True
+                    continue
+                return str(absolute)
+        if refused_workspace_git:
             raise WorkspaceError(
-                "drive and UNC paths are refused; use a "
-                "workspace-relative path", status=403)
-        if is_secret_name(re.split(r"[/\\]", arg)[-1]):
+                f"{label} resolves inside the workspace; "
+                "refusing to run a workspace-resident "
+                f"{label} in an allowlisted tier", status=403)
+        raise WorkspaceError(
+            f"{label} executable not found on PATH")
+
+    def _classify_git(self, argv):
+        subcommand = argv[1]
+        allowed = _GIT_SAFE_FLAGS[subcommand]
+        value_flags = _GIT_VALUE_FLAGS[subcommand]
+        pathspec_only = False
+        list_pattern_ok = False
+        i = 2
+        while i < len(argv):
+            arg = argv[i]
+            i += 1
+            if arg == "--" and not pathspec_only:
+                pathspec_only = True
+                continue
+            if pathspec_only:
+                self._confined_arg(arg)
+                continue
+            if arg.startswith("-") and arg != "-":
+                name, eq, value = arg.partition("=")
+                if name in ("-n", "--max-count") \
+                        and subcommand == "log":
+                    if eq:
+                        if not value.isdigit():
+                            raise WorkspaceError(
+                                f"refused git flag: {arg}")
+                    elif i < len(argv) and argv[i].isdigit():
+                        i += 1
+                    else:
+                        raise WorkspaceError(
+                            "git log -n needs a number")
+                    continue
+                if subcommand == "log" and re.fullmatch(
+                        r"-\d+", arg):
+                    continue
+                if name in value_flags and eq:
+                    if subcommand == "status" and value not in (
+                            "v1", "v2"):
+                        raise WorkspaceError(
+                            f"refused git flag: {arg}")
+                    continue
+                if arg in allowed:
+                    if subcommand == "branch" and arg in (
+                            "--list", "-l"):
+                        list_pattern_ok = True
+                    continue
+                raise WorkspaceError(
+                    f"refused git {subcommand} flag: {arg} "
+                    "(safe tier is an explicit allowlist; "
+                    "patch/mutation flags never run here)")
+            # Positional: branch positional creates a branch
+            # unless it is a --list pattern.
+            if subcommand == "branch":
+                if list_pattern_ok:
+                    continue
+                raise WorkspaceError(
+                    "git branch safe tier is list-only: "
+                    "git branch [--list [pattern] | -a | -r | "
+                    "-v | --show-current]")
+            if arg.startswith("!") or "::" in arg:
+                raise WorkspaceError(
+                    f"refused git argument: {arg}")
+            if ":" in arg:
+                # rev:path form: judge the path part.
+                _rev, _sep, path_part = arg.partition(":")
+                if path_part:
+                    self._confined_arg(path_part)
+                continue
+            self._confined_arg(arg)
+        return ("safe", "read-only git",
+                [self._resolve_git()] + argv[1:])
+
+    # -- full-stack dev loop (approval tier) ----------------
+    def _plain_args(self, args):
+        for arg in args:
+            if arg.startswith("-"):
+                raise WorkspaceError(
+                    f"refused flag argument: {arg} (flags are "
+                    "not allowlisted here; name plain values)")
+            if "/" in arg or arg.endswith(
+                    (".py", ".js", ".json", ".html", ".txt")):
+                self._confined_arg(arg)
+            elif not _PLAIN_ARG.match(arg):
+                raise WorkspaceError(
+                    f"refused argument shape: {arg}")
+
+    def _classify_git_write(self, argv):
+        sub = argv[1]
+        git = self._resolve_git()
+        if sub == "init":
+            if len(argv) != 2:
+                raise WorkspaceError(
+                    "git init takes no arguments here")
+            return ("approval",
+                    "creates a git repository in the "
+                    "workspace root (policy-only)", [git, "init"])
+        if sub == "add":
+            paths = argv[2:]
+            if not paths:
+                raise WorkspaceError(
+                    "git add needs explicit file paths here "
+                    "(git add . and -A are refused so secret "
+                    "files are never staged by accident)")
+            for path in paths:
+                if path in (".", "./") or path.startswith("-"):
+                    raise WorkspaceError(
+                        "git add needs explicit file paths "
+                        "here (git add . and -A are refused "
+                        "so secret files are never staged "
+                        "by accident)")
+                self._confined_arg(path)
+            return ("approval",
+                    "stages exactly these files for the "
+                    "next commit (policy-only)",
+                    [git, "add", "--"] + paths)
+        if sub == "commit":
+            if len(argv) < 4 or argv[2] != "-m":
+                raise WorkspaceError(
+                    'git commit is allowlisted as: '
+                    'git commit -m "message" (commits what '
+                    "git add staged; identity comes from "
+                    "your git config)")
+            message = " ".join(argv[3:]).strip()
+            if not message or len(message) > 200 or \
+                    message.startswith("-"):
+                raise WorkspaceError(
+                    "commit message must be 1-200 plain "
+                    "characters")
+            return ("approval",
+                    "commits the staged files with this "
+                    "exact message (policy-only; hooks "
+                    "may run)",
+                    [git, "commit", "-m", message])
+        if sub == "push":
+            rest = argv[2:]
+            if rest and not (len(rest) == 2
+                             and rest[0] == "origin"
+                             and re.fullmatch(
+                                 r"[A-Za-z0-9][A-Za-z0-9._/-]*",
+                                 rest[1])
+                             and ".." not in rest[1]):
+                raise WorkspaceError(
+                    "git push is allowlisted as: git push, "
+                    "or git push origin <branch> (no force, "
+                    "no delete, no tags, no other remotes)")
+            return ("approval",
+                    "pushes to origin over the network with "
+                    "your git credentials; policy-only, "
+                    "outside the no-network fence",
+                    [git, "push"] + rest)
+        raise WorkspaceError(
+            "git is allowlisted as: status, diff, log, "
+            "branch (read-only), and approved init, "
+            "add <files>, commit -m, push")
+
+    def _classify_pip_install(self, specs):
+        if not specs:
             raise WorkspaceError(
-                "secret-shaped files are not readable through "
-                "the terminal either", status=403)
-        # Backslash is a separator on every platform here,
-        # so ..\\outside cannot slip past a POSIX resolve
-        # as a literal filename and escape on Windows.
-        normalized = arg.replace("\\", "/")
-        target = (self.workspace.root / normalized).resolve() \
-            if not os.path.isabs(normalized) else \
-            pathlib.Path(normalized).resolve()
-        if target != self.workspace.root and \
-                self.workspace.root not in target.parents:
+                "pip install needs package names, e.g. "
+                "python3 -m pip install requests==2.32.3")
+        for spec in specs:
+            if not _PACKAGE_SPEC.match(spec):
+                raise WorkspaceError(
+                    f"refused package spec: {spec!r} (plain "
+                    "PyPI names with optional version pins "
+                    "only; no URLs, files, or index flags)")
+        return ("approval",
+                "downloads these packages from PyPI and "
+                "installs them into .mothership-packages "
+                "inside the workspace (install code runs; "
+                "policy-only, network access)",
+                [sys.executable, "-m", "pip", "install",
+                 "--target", ".mothership-packages",
+                 "--no-input",
+                 "--disable-pip-version-check"] + specs)
+
+    def _resolve_npm(self):
+        # Windows npm is a .cmd shim CreateProcess cannot
+        # run; drive npm-cli.js with node.exe instead when
+        # that layout exists. Elsewhere plain npm.
+        if os.name == "nt":
+            try:
+                node = self._resolve_program(
+                    "node", ("node.exe", "node"))
+            except WorkspaceError:
+                node = None
+            if node:
+                cli = (pathlib.Path(node).parent
+                       / "node_modules" / "npm" / "bin"
+                       / "npm-cli.js")
+                if cli.is_file():
+                    return [node, str(cli)]
+        return [self._resolve_program(
+            "npm", ("npm.cmd", "npm") if os.name == "nt"
+            else ("npm",))]
+
+    def _classify_node(self, argv):
+        rest = argv[1:]
+        if not rest or rest[0].startswith("-") or not \
+                rest[0].endswith((".js", ".mjs", ".cjs")):
             raise WorkspaceError(
-                f"path outside the workspace root: {arg}",
-                status=403)
+                "node is allowlisted as: node <file.js> "
+                "[plain args] (no -e, no flags)")
+        self._confined_arg(rest[0])
+        self._plain_args(rest[1:])
+        node = self._resolve_program(
+            "node", ("node.exe", "node") if os.name == "nt"
+            else ("node",))
+        return ("approval",
+                "runs workspace JavaScript with your "
+                "privileges", [node] + rest)
+
+    def _classify_npm(self, argv):
+        rest = argv[1:]
+        if rest[:1] == ["test"] and len(rest) == 1:
+            return ("approval",
+                    "runs the package.json test script "
+                    "(arbitrary workspace code)",
+                    self._resolve_npm() + ["test"])
+        if rest[:1] == ["run"] and len(rest) == 2 and \
+                re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9:_-]*",
+                             rest[1]):
+            return ("approval",
+                    f"runs the package.json script "
+                    f"{rest[1]!r} (arbitrary workspace "
+                    "code; a dev server here still stops "
+                    "at the terminal timeout, use serve "
+                    "for a long-running server)",
+                    self._resolve_npm() + rest)
+        if rest[:1] == ["ci"] and len(rest) == 1:
+            return ("approval",
+                    "reinstalls node_modules from the "
+                    "lockfile over the network (lifecycle "
+                    "scripts run; policy-only)",
+                    self._resolve_npm() + ["ci"])
+        if rest[:1] == ["install"]:
+            specs = rest[1:]
+            for spec in specs:
+                if not _NPM_SPEC.match(spec):
+                    raise WorkspaceError(
+                        f"refused package spec: {spec!r} "
+                        "(plain registry names only; no "
+                        "URLs, files, or flags)")
+            return ("approval",
+                    "installs npm packages into "
+                    "node_modules over the network "
+                    "(lifecycle scripts run; policy-only)",
+                    self._resolve_npm() + rest)
+        raise WorkspaceError(
+            "npm is allowlisted as: npm test, npm run "
+            "<script>, npm install [packages], npm ci "
+            "(each needs approval)")
+
+    def _classify_serve(self, argv):
+        rest = argv[1:]
+        if rest == ["status"]:
+            return "safe", "lists dev servers", argv
+        if rest[:1] == ["stop"] and len(rest) <= 2 and \
+                (len(rest) == 1 or rest[1].isdigit()):
+            return "safe", "stops dev servers", argv
+        if rest[:3] == ["python3", "-m", "http.server"] or \
+                rest[:3] == ["python", "-m", "http.server"]:
+            port, directory = 8000, None
+            i = 3
+            while i < len(rest):
+                arg = rest[i]
+                if arg == "--directory" and \
+                        i + 1 < len(rest):
+                    directory = rest[i + 1]
+                    self._confined_arg(directory)
+                    i += 2
+                elif arg.isdigit() and port == 8000:
+                    port = int(arg)
+                    i += 1
+                else:
+                    raise WorkspaceError(
+                        "serve http is allowlisted as: "
+                        "serve python3 -m http.server "
+                        "[port] [--directory dir] (bind is "
+                        "forced to 127.0.0.1)")
+            if not 1024 <= port <= 65535:
+                raise WorkspaceError(
+                    "dev server port must be 1024-65535")
+            exec_argv = [sys.executable, "-m",
+                         "http.server", str(port),
+                         "--bind", "127.0.0.1"]
+            if directory:
+                exec_argv += ["--directory", directory]
+            return ("approval",
+                    f"starts a dev server on "
+                    f"http://127.0.0.1:{port} (loopback "
+                    "only; runs until serve stop or "
+                    "MotherShip exits; policy-only)",
+                    exec_argv)
+        if rest[:1] in (["python3"], ["python"]) and \
+                len(rest) >= 2 and \
+                rest[1].endswith(".py") and \
+                not rest[1].startswith("-"):
+            self._confined_arg(rest[1])
+            self._plain_args(rest[2:])
+            return ("approval",
+                    "starts this Python file as a "
+                    "long-running dev server (runs until "
+                    "serve stop or MotherShip exits; "
+                    "policy-only)",
+                    [sys.executable] + rest[1:])
+        if rest[:1] == ["node"]:
+            _tier, _reason, exec_argv = \
+                self._classify_node(rest)
+            return ("approval",
+                    "starts this JavaScript file as a "
+                    "long-running dev server (runs until "
+                    "serve stop or MotherShip exits; "
+                    "policy-only)", exec_argv)
+        raise WorkspaceError(
+            "serve is allowlisted as: serve python3 -m "
+            "http.server [port] [--directory dir], serve "
+            "python3 <file.py>, serve node <file.js>, "
+            "serve status, serve stop [port]")
 
     def classify(self, argv):
         """Return (tier, reason, exec_argv)."""
@@ -192,15 +610,15 @@ class WorkspaceTerminal:
                 self._confined_arg(arg)
             return "safe", "read-only allowlisted command", argv
         if program == "git":
-            if len(argv) < 2 or argv[1] not in _GIT_READONLY:
-                raise WorkspaceError(
-                    "only read-only git is allowlisted: "
-                    "git status, git diff, git log, git branch")
-            for arg in argv[2:]:
-                if arg.startswith("-c") or arg == "--exec-path":
-                    raise WorkspaceError("refused git flag")
-                self._confined_arg(arg)
-            return "safe", "read-only git", argv
+            if len(argv) >= 2 and argv[1] in _GIT_READONLY:
+                return self._classify_git(argv)
+            if len(argv) >= 2 and argv[1] in (
+                    "init", "add", "commit", "push"):
+                return self._classify_git_write(argv)
+            raise WorkspaceError(
+                "git is allowlisted as: status, diff, log, "
+                "branch (read-only), and approved init, "
+                "add <files>, commit -m, push")
         if program in ("python3", "python"):
             rest = argv[1:]
             if rest[:2] == ["-m", "py_compile"] and len(rest) > 2:
@@ -210,6 +628,14 @@ class WorkspaceTerminal:
                         "byte-compiles workspace files",
                         [sys.executable, "-m", "py_compile"]
                         + rest[2:])
+            if rest[:2] == ["-m", "pip"]:
+                if rest[2:3] != ["install"]:
+                    raise WorkspaceError(
+                        "pip is allowlisted as: python3 -m "
+                        "pip install <packages> (into "
+                        ".mothership-packages in the "
+                        "workspace)")
+                return self._classify_pip_install(rest[3:])
             if rest[:2] == ["-m", "unittest"]:
                 for arg in rest[2:]:
                     self._confined_arg(arg)
@@ -227,14 +653,28 @@ class WorkspaceTerminal:
                         [sys.executable] + rest)
             raise WorkspaceError(
                 "python is allowlisted as: python3 <file.py>, "
-                "python3 -m unittest ..., or "
-                "python3 -m py_compile <file.py> "
-                "(each needs approval)")
+                "python3 -m unittest ..., python3 -m "
+                "py_compile <file.py>, or python3 -m pip "
+                "install <packages> (each needs approval)")
+        if program in ("pip", "pip3"):
+            if argv[1:2] != ["install"]:
+                raise WorkspaceError(
+                    "pip is allowlisted as: pip install "
+                    "<packages> (into .mothership-packages "
+                    "in the workspace)")
+            return self._classify_pip_install(argv[2:])
+        if program == "node":
+            return self._classify_node(argv)
+        if program == "npm":
+            return self._classify_npm(argv)
+        if program == "serve":
+            return self._classify_serve(argv)
         raise WorkspaceError(
             f"{program!r} is not on the terminal allowlist. "
             "Allowed: pwd, ls, wc, head, tail, git "
-            "status/diff/log/branch, and approved python3 "
-            "runs. There is no free-form shell here.")
+            "status/diff/log/branch, serve status/stop, "
+            "and approved python3/node/npm/pip/git-write/"
+            "serve runs. There is no free-form shell here.")
 
     # -- confined builtins (pwd/ls/wc/head/tail) ----------
     # No subprocess: these run the same on Windows and
@@ -244,27 +684,20 @@ class WorkspaceTerminal:
     # violations raise WorkspaceError (403), as classify
     # already promised.
     def _builtin_path(self, arg):
-        if arg.startswith("\\\\") or \
+        """Confined target via the editor's owner. Absolute,
+        drive and UNC spellings are refused before the
+        resolver (which tolerates a leading slash); ``.``
+        is the root itself."""
+        if arg in (".", "./"):
+            return self.workspace.root
+        if arg.startswith("\\\\") or arg.startswith("/") \
+                or arg.startswith("\\") or \
                 re.match(r"^[A-Za-z]:", arg):
             raise WorkspaceError(
-                "drive and UNC paths are refused; use a "
-                "workspace-relative path", status=403)
-        if is_secret_name(re.split(r"[/\\]", arg)[-1]):
-            raise WorkspaceError(
-                "secret-shaped files are not readable "
-                "through the terminal either", status=403)
+                "drive, UNC and absolute paths are refused; "
+                "use a workspace-relative path", status=403)
         normalized = arg.replace("\\", "/")
-        if os.path.isabs(normalized) or \
-                normalized.startswith("/"):
-            target = pathlib.Path(normalized).resolve()
-        else:
-            target = (self.workspace.root /
-                      normalized).resolve()
-        if target != self.workspace.root and \
-                self.workspace.root not in target.parents:
-            raise WorkspaceError(
-                f"path outside the workspace root: {arg}",
-                status=403)
+        target, _rel = self.workspace._resolve(normalized)
         return target
 
     def _builtin_read(self, arg):
@@ -332,6 +765,25 @@ class WorkspaceTerminal:
                 continue
             for child in sorted(target.iterdir(),
                                 key=lambda p: p.name.lower()):
+                if is_skip_dir_name(child.name) or \
+                        alias_component(child.name) or \
+                        is_secret_name(child.name):
+                    # Never enumerate .git (any case), cache
+                    # internals or secret-shaped names, even
+                    # with -a.
+                    continue
+                if child.is_symlink():
+                    resolved = child.resolve()
+                    root = self.workspace.root
+                    if resolved != root and \
+                            root not in resolved.parents:
+                        continue
+                    rel_parts = resolved.relative_to(
+                        root).parts if resolved != root else ()
+                    if is_secret_name(resolved.name) or \
+                            any(is_skip_dir_name(part)
+                                for part in rel_parts):
+                        continue
                 if not show_all and \
                         child.name.startswith("."):
                     continue
@@ -466,6 +918,186 @@ class WorkspaceTerminal:
             out.append("".join(chosen))
         return "".join(out), exit_code
 
+    # -- dev servers (serve ...) ----------------------------
+    @staticmethod
+    def _is_network_command(argv):
+        if argv[:1] == ["serve"]:
+            return True
+        if argv[:1] == ["git"] and argv[1:2] in (
+                ["push"], ["add"], ["commit"], ["init"]):
+            # Git write needs the user's git identity and
+            # may run hooks; the fence's throwaway home
+            # breaks both, so it is policy-only labelled.
+            return True
+        if argv[:1] == ["npm"] and argv[1:2] in (
+                ["install"], ["ci"]):
+            return True
+        if argv[:1] in (["pip"], ["pip3"]):
+            return True
+        return argv[:1] in (["python3"], ["python"]) and \
+            argv[1:3] == ["-m", "pip"]
+
+    @staticmethod
+    def _timeout_for(argv):
+        if WorkspaceTerminal._is_network_command(argv) \
+                and argv[:1] != ["serve"]:
+            return 300
+        if argv[:1] == ["npm"]:
+            return 120
+        return TIMEOUT_SECONDS
+
+    def _server_view(self, record):
+        proc = record["proc"]
+        alive = proc.poll() is None
+        return {
+            "id": record["id"], "argv": record["argv"],
+            "port": record["port"],
+            "url": (f"http://127.0.0.1:{record['port']}"
+                    if record["port"] else None),
+            "alive": alive,
+            "exit_code": None if alive else proc.returncode,
+            "uptime_seconds": round(
+                time.monotonic() - record["started"], 1),
+            "output": redact("".join(
+                record["output"])[-SERVER_OUTPUT_CAP:])}
+
+    def _drain_server(self, record):
+        try:
+            for line in record["proc"].stdout:
+                record["output"].append(line)
+                total = sum(len(x) for x in record["output"])
+                while total > SERVER_OUTPUT_CAP and \
+                        len(record["output"]) > 1:
+                    total -= len(record["output"].pop(0))
+        except Exception:
+            pass
+
+    def _start_server(self, argv, exec_argv, env):
+        with self._server_lock:
+            alive = [r for r in self._servers.values()
+                     if r["proc"].poll() is None]
+            if len(alive) >= MAX_SERVERS:
+                raise WorkspaceError(
+                    f"already {MAX_SERVERS} dev servers "
+                    "running; serve stop first")
+            port = None
+            if "http.server" in exec_argv:
+                port = int(exec_argv[
+                    exec_argv.index("http.server") + 1])
+                if any(r["port"] == port for r in alive):
+                    raise WorkspaceError(
+                        f"a dev server already uses port "
+                        f"{port}; serve stop {port} first")
+            try:
+                proc = subprocess.Popen(
+                    exec_argv, cwd=str(self.workspace.root),
+                    env=env, stdin=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT, text=True,
+                    encoding="utf-8", errors="replace")
+            except OSError as exc:
+                raise WorkspaceError(
+                    f"could not start dev server: {exc}")
+            record = {
+                "id": "srv_" + secrets.token_hex(4),
+                "argv": list(argv), "port": port,
+                "proc": proc, "started": time.monotonic(),
+                "output": []}
+            self._servers[record["id"]] = record
+        threading.Thread(target=self._drain_server,
+                         args=(record,), daemon=True).start()
+        # Give it a beat: a server that dies on startup
+        # (bad port, syntax error) must report its real
+        # exit and output, never a fake "serving".
+        deadline = time.monotonic() + 0.8
+        while time.monotonic() < deadline:
+            if proc.poll() is not None:
+                break
+            time.sleep(0.05)
+        view = self._server_view(record)
+        if not view["alive"]:
+            return {"status": "ran", "tier": "approval",
+                    "argv": argv,
+                    "exit_code": view["exit_code"],
+                    "timed_out": False,
+                    "isolation": NETWORK_LABEL,
+                    "seconds": view["uptime_seconds"],
+                    "output": view["output"] or
+                    "dev server exited during startup\n",
+                    "output_truncated": False,
+                    "server": view}
+        return {"status": "serving", "tier": "approval",
+                "argv": argv, "exit_code": None,
+                "timed_out": False,
+                "isolation": NETWORK_LABEL,
+                "seconds": view["uptime_seconds"],
+                "output": view["output"],
+                "output_truncated": False,
+                "server": view,
+                "note": "Dev server running"
+                + (f" at {view['url']}" if view["url"]
+                   else " (port is whatever the program "
+                   "binds; see its output)")
+                + ". serve status lists it, serve stop"
+                + (f" {port}" if port else "")
+                + " ends it; it also ends when MotherShip "
+                "exits."}
+
+    def _serve_status(self):
+        with self._server_lock:
+            records = list(self._servers.values())
+        views = [self._server_view(r) for r in records]
+        if not views:
+            text = "no dev servers started this session\n"
+        else:
+            text = "".join(
+                f"{v['id']} {'alive' if v['alive'] else 'exited'}"
+                f" {' '.join(v['argv'])}"
+                f"{' ' + v['url'] if v['url'] else ''}\n"
+                for v in views)
+        return {"status": "ran", "tier": "safe",
+                "argv": ["serve", "status"], "exit_code": 0,
+                "timed_out": False,
+                "isolation": "not-applicable (non-code, "
+                "confined)", "seconds": 0.0,
+                "output": text, "output_truncated": False,
+                "servers": views}
+
+    def _serve_stop(self, argv):
+        wanted = int(argv[2]) if len(argv) == 3 else None
+        stopped = []
+        with self._server_lock:
+            records = list(self._servers.values())
+        for record in records:
+            if wanted is not None and \
+                    record["port"] != wanted:
+                continue
+            proc = record["proc"]
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=3)
+                stopped.append(record["id"])
+        text = (f"stopped {len(stopped)} dev server(s)\n"
+                if stopped else
+                "no matching running dev server\n")
+        return {"status": "ran", "tier": "safe",
+                "argv": argv, "exit_code": 0,
+                "timed_out": False,
+                "isolation": "not-applicable (non-code, "
+                "confined)", "seconds": 0.0,
+                "output": text, "output_truncated": False,
+                "stopped": stopped}
+
+    def stop_all_servers(self):
+        try:
+            self._serve_stop(["serve", "stop"])
+        except Exception:
+            pass
+
     # -- execution --------------------------------------------
     def run(self, command_line, approval_id=None):
         argv = self.parse(command_line)
@@ -477,7 +1109,9 @@ class WorkspaceTerminal:
             return {"status": "approval_required", "tier": tier,
                     "argv": argv, "reason": reason,
                     "approval": pending,
-                    "isolation": isolation_status()["effective"],
+                    "isolation": NETWORK_LABEL
+                    if self._is_network_command(argv)
+                    else isolation_status()["effective"],
                     "note": "Approving runs this exact command "
                             "once in the workspace root, fenced "
                             "as labelled in isolation. Consent "
@@ -488,10 +1122,24 @@ class WorkspaceTerminal:
         env = {k: os.environ[k] for k in _ENV_ALLOW
                if k in os.environ}
         env["PYTHONDONTWRITEBYTECODE"] = "1"
+        env["PYTHONUTF8"] = "1"  # explicit: never locale/cp1252
         env["NO_COLOR"] = "1"
+        packages = self.workspace.root / \
+            ".mothership-packages"
+        if packages.is_dir():
+            env["PYTHONPATH"] = str(packages)
+        if argv[:1] == ["serve"] and tier == "safe":
+            if argv[1:2] == ["status"]:
+                return self._serve_status()
+            return self._serve_stop(argv)
+        if argv[:1] == ["serve"]:
+            return self._start_server(argv, exec_argv, env)
         isolation = "not-applicable (non-code, confined)"
         scratch = None
-        if tier == "approval":
+        if tier == "approval" and \
+                self._is_network_command(argv):
+            isolation = NETWORK_LABEL
+        elif tier == "approval":
             from .sandbox import cleanup, wrap_code_argv
             exec_argv, isolation, scratch = wrap_code_argv(
                 exec_argv, self.workspace.root, env)
@@ -515,25 +1163,27 @@ class WorkspaceTerminal:
             del self.history[:-50]
             return entry
         try:
-            proc = subprocess.run(
+            # Spool-capped capture: capture_output buffered a
+            # flooding child's whole output before OUTPUT_CAP
+            # trimmed it. The spool keeps the tail; total
+            # bytes still drive the truncated flag honestly.
+            captured = run_capped(
                 exec_argv, cwd=str(self.workspace.root), env=env,
-                shell=False, capture_output=True, text=True,
-                timeout=TIMEOUT_SECONDS, encoding="utf-8", errors="replace")
-            output = (proc.stdout or "") + (proc.stderr or "")
-            exit_code, timed_out = proc.returncode, False
-        except subprocess.TimeoutExpired as exc:
-            output = ((exc.stdout or b"").decode("utf-8", "replace")
-                      if isinstance(exc.stdout, bytes)
-                      else (exc.stdout or ""))
-            exit_code, timed_out = None, True
-        except OSError as exc:
-            output, exit_code, timed_out = \
-                f"could not start: {exc}", None, False
+                timeout=self._timeout_for(argv),
+                spool_cap=max(OUTPUT_CAP, 256 * 1024))
+            output = captured["output"]
+            exit_code = captured["exit_code"]
+            timed_out = captured["timed_out"]
+            total_bytes = captured["total_bytes"]
+            if captured["spawn_error"]:
+                output = (f"could not start: "
+                          f"{captured['spawn_error']}")
+                total_bytes = len(output)
         finally:
             if scratch:
                 from .sandbox import cleanup
                 cleanup(scratch)
-        truncated = len(output) > OUTPUT_CAP
+        truncated = total_bytes > OUTPUT_CAP
         entry = {
             "status": "ran", "tier": tier, "argv": argv,
             "exit_code": exit_code, "timed_out": timed_out,
