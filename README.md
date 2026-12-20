@@ -25,8 +25,10 @@ bound: CI currently tests Python 3.12 only, so 3.10/3.11 are a
 stated floor, not a CI-proven matrix. Everything
 else is handled by the installer. A SubQ API key powers the
 default Savant brain; without one, the app, doctor, demo, scan,
-and memory still run offline, and other providers plug in later
-through Settings (BYOK).
+and memory still run offline, and other providers plug in
+through Settings today: shared BYOK for hosted providers,
+or BYOK local for a loopback Ollama / LM Studio style
+endpoint (born disabled, loopback-only).
 
 Linux and macOS:
 
@@ -238,9 +240,51 @@ drawer, so the main view stays clean on desktop and mobile alike.
 ## What's inside
 
 - Chat with streaming, memory recall with provenance, and one-tap
-  options when a decision is yours to make
+  options when a decision is yours to make. Discuss, pick an
+  option, tap Gas: the task runs in the background and the result
+  returns as a card.
+- **Workspace IDE in the same shell**, three modes for three jobs:
+  Cruiser (code: files, editor, terminal with history, debugger,
+  outline, problems), Frigate (vibe: prompt to preview, iterate,
+  request an agent run that returns as an approval card), and
+  MotherShip (orchestrate: sources, organism, approvals, evidence,
+  ledger, Proof boundary). Layout is remembered per mode.
+- **Full-stack loop without leaving the app:** approval-gated
+  terminal (allowlist, single-use approval for code execution),
+  `pip` / `npm` installs into the workspace, dev servers you can
+  start, check, and stop (`serve`), and a Git panel
+  (init, add explicit files, commit, push to origin, no force).
+- **Multi-project:** a persistent project registry with a header
+  switcher. Switching needs no restart, confinement stays one
+  owner per project, and an approval card always writes in the
+  project it was minted in, even after you switch.
 - Workspace files, terminal, and browser control behind the approval
-  gate, with race-safe writes and idempotent dispatch
+  gate, with race-safe writes and idempotent dispatch. Proof
+  surfaces load in-shell with a loading indicator, and Memory /
+  Evidence inspector refresh live from this machine when connected
+  (recorded surfaces stay labelled recorded).
+- **MCP through one door:** built-in read-only evidence server plus
+  your own stdio or HTTP servers, born disabled, descriptor-pinned.
+  HTTP servers can authenticate with `bearer_env` (you name the
+  environment variable; the token is never stored or shown).
+  Every `tools/call` is minted as a single-use, digest-bound
+  approval card first; reject or replay executes nothing, and the
+  receipt lands in Proof. A dev CLI mirrors it:
+  `neugi-mothership mcp call --server ... --tool ... --args '{...}'`.
+- **Egress you can audit:** browser page-egress policy with an
+  audit tail, and the Python HTTP leg pins DNS: resolve once per
+  hop, refuse private or metadata answers, connect to the
+  validated IP with the real hostname for SNI, certificate, and
+  Host. Browser traffic is resolve-and-block today, not a
+  CONNECT proxy; that limit is stated, not hidden.
+- **Channels, honestly labelled:** Telegram is a real channel,
+  born disabled, with a mandatory chat allowlist and inbound
+  treated as untrusted; file proposals still need an approval
+  card. WhatsApp and Slack are shown disabled, not faked.
+- **Bahasa Indonesia / English:** switch language in Settings with
+  no reload. Static UI coverage is 93% (426/458 strings) today;
+  the rest is stated plainly instead of pretending to be 100%.
+  Settings copy is plain language first, technical term second.
 - Voice in and out (experimental, off by default): SWARAI Duplex
   Nano System, tap-to-talk half-duplex today with local
   streaming voice-activity endpointing. Spoken replies use
@@ -259,8 +303,9 @@ drawer, so the main view stays clean on desktop and mobile alike.
   `python3 -m mothership_app.voice_keyless download-swarai-asr-nano`
   (SHA256-verified into `~/.neugi/voice-pack`, plus a whisper.cpp
   `whisper-cli` binary there or `NEUGI_WHISPER_CLI`)
-- Wingman lanes pin the main brain or the one shared BYOK brain;
-  keys in a local vault
+- Wingman lanes pin the main brain, the one shared BYOK brain, or
+  BYOK local (loopback-only local model, born disabled, anti-SSRF
+  validation); keys in a local vault
 - Secret redaction on everything that leaves the machine
 - Doctor, clean install, rollback checkpoint, and uninstall that
   keeps your data
@@ -304,7 +349,7 @@ proof. Unsigned: see docs/SIGNING.md.
 | --- | --- |
 | `harness.py`, `agent_loop.py`, `neugi_cli.py` | Core harness, agent loop, CLI |
 | `mothership_security_core.py` | Canonical secret-redaction engine (one copy, imported by every lane) |
-| `tests/` | Unit tests: redaction, package check, vault HMAC, config consumption, CLI smoke |
+| `tests/` | 1,016 tests: approval and confinement, MCP tools/call, DNS pin, multi-project, i18n, redaction, package check, vault, CLI |
 | `mothership_snap/` | Snap reflex layer: routing, redaction, approval |
 | `mothership_trust/` | Authority, approvals, firewall, citations, ledger |
 | `mothership_app/` | App server, chat transport, Wingman lanes, voice |
