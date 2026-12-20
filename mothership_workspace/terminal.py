@@ -568,13 +568,16 @@ class WorkspaceTerminal:
             # reverse-DNS lookup hangs >10 s on macOS
             # runners before the socket ever listens.
             code = (
-                "import functools,http.server,sys;"
-                "h=functools.partial("
+                "import functools,http.server,socketserver,sys\n"
+                "class S(http.server.ThreadingHTTPServer):"
+                "\n def server_bind(self):"
+                "\n  socketserver.TCPServer.server_bind(self)"
+                "\n  self.server_name='127.0.0.1'"
+                "\n  self.server_port=self.server_address[1]"
+                "\nh=functools.partial("
                 "http.server.SimpleHTTPRequestHandler,"
                 "directory=sys.argv[2]);"
-                "s=http.server.ThreadingHTTPServer("
-                "('127.0.0.1',int(sys.argv[1])),h);"
-                "s.server_name='127.0.0.1';"
+                "s=S(('127.0.0.1',int(sys.argv[1])),h);"
                 "print('Serving HTTP on 127.0.0.1 port',"
                 "sys.argv[1],flush=True);"
                 "s.serve_forever()")
