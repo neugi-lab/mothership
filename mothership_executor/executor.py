@@ -933,7 +933,10 @@ class GitSandbox:
                             proc.kill()
                         exit_code = proc.wait()
                         break
-                    time.sleep(0.02)
+                    # 2 ms: a flooding writer on Windows
+                    # overshot the cap by 12 MB inside one
+                    # 20 ms poll plus kill latency.
+                    time.sleep(0.002)
             if job is not None:
                 # Kill-on-close reaps any children the command
                 # left behind; the leader has already exited.

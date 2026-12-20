@@ -81,6 +81,9 @@ _PLAIN_ARG = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/:=+-]*$")
 # separators) is what keeps such paths inside the root.
 _METACHARS = re.compile(r"[;&|<>$`\n\r\x00]|\$\(|&&|\|\|")
 _ENV_ALLOW = ("PATH", "LANG", "LC_ALL", "TERM", "TMPDIR",
+              # Dev servers/git identity need the real home;
+              # without HOME macOS python startup stalls.
+              "HOME", "USERPROFILE",
               # Windows children (git/python) need these to
               # start at all; none of them is a secret.
               "SystemRoot", "PATHEXT", "TEMP", "TMP")
@@ -1014,6 +1017,7 @@ class WorkspaceTerminal:
         # alive after a beat (slow interpreter startup on
         # macOS runners outlived the old 0.8 s window).
         deadline = time.monotonic() + (10.0 if port else 0.8)
+        connected = not port
         while time.monotonic() < deadline:
             if proc.poll() is not None:
                 break
@@ -1021,10 +1025,33 @@ class WorkspaceTerminal:
                 try:
                     with socket.create_connection(
                             ("127.0.0.1", port), timeout=0.25):
+                        connected = True
                         break
                 except OSError:
                     pass
             time.sleep(0.05)
+        if port and not connected \
+                and proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+            view = self._server_view(record)
+            return {"status": "ran", "tier": "approval",
+                    "argv": argv,
+                    "exit_code": view["exit_code"],
+                    "timed_out": True,
+                    "isolation": NETWORK_LABEL,
+                    "seconds": view["uptime_seconds"],
+                    "output": (view["output"]
+                               + "dev server did not accept "
+                               f"connections on 127.0.0.1:"
+                               f"{port} within 10 s; "
+                               "stopped\n"),
+                    "output_truncated": False,
+                    "server": view}
         view = self._server_view(record)
         if not view["alive"]:
             return {"status": "ran", "tier": "approval",

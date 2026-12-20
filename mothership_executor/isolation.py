@@ -431,7 +431,15 @@ def build_sandbox_profile(argv, repo, home, tmp,
         # and metadata reads even /usr/bin/touch aborts
         # under deny-default on current macOS.
         "(allow mach-lookup)",
+        "(allow mach-register)",
+        "(allow ipc-posix-shm)",
+        "(allow ipc-posix-sem)",
         "(allow file-read-metadata)",
+        # dyld maps the shared cache executable; without
+        # this even /usr/bin/touch aborts (SIGABRT).
+        "(allow file-map-executable "
+        + " ".join(f"(subpath {_sbpl_path(p)})" for p in ro)
+        + ")", 
         '(allow file-ioctl (subpath "/dev"))',
         "(allow file-read* "
         + " ".join(f"(subpath {_sbpl_path(p)})" for p in ro)

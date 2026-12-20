@@ -59,7 +59,7 @@ class TerminalFullStack(unittest.TestCase):
     def test_serve_http_loopback_status_stop(self):
         result = self.approve(
             "serve python3 -m http.server 18810")
-        self.assertEqual(result["status"], "serving")
+        self.assertEqual(result["status"], "serving", result)
         self.assertEqual(result["server"]["url"],
                          "http://127.0.0.1:18810")
         self.assertIn("policy-only", result["isolation"])

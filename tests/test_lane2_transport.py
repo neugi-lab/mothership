@@ -361,7 +361,8 @@ class OutputSpool(unittest.TestCase):
                          3000005 + (os.name == "nt"))
         self.assertTrue(result["spool_truncated"])
         self.assertLessEqual(len(result["output"]), 65536)
-        self.assertTrue(result["output"].endswith("tail\n"))
+        self.assertTrue(result["output"].rstrip("\r\n")
+                        .endswith("tail"))
 
     def test_coding_terminal_output_capped(self):
         from mothership_coding.loop import CommandTable
