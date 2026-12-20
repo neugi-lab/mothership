@@ -45,6 +45,14 @@
       if (img.getAttribute("srcset") !== srcset)
         img.setAttribute("srcset", srcset);
     });
+    /* Poster is the themed static logo too, so the first
+       frame / blocked-autoplay state never shows the slim
+       silver logo on Daylight or Monogram. */
+    document.querySelectorAll("video.header-logo-video")
+      .forEach(function (video) {
+        if (video.getAttribute("poster") !== src)
+          video.setAttribute("poster", src);
+      });
   }
   function set(name) {
     var theme = apply(name);
@@ -328,6 +336,19 @@ document.addEventListener("DOMContentLoaded", function () {
        disabled and readOnly there. */
     + '<button type="button" id="drawer-takeover" aria-disabled="true" data-tip="Take over: you drive, the agent pauses">Take over</button>'
     + '<button type="button" id="drawer-close-browser" aria-disabled="true" data-tip="Close the drawer browser session">Close</button>'
+    + '</div>'
+    /* Tab strip: shell only. mothership-app.js renders the
+       tabs from backend state (browserState.tabs, the one
+       registry) and wires switch/close/new; hidden until
+       the browser is running with at least one tab. */
+    + '<div class="drawer-tabs" id="drawer-tabs" hidden>'
+    + '<div class="drawer-tab-strip" id="drawer-tab-strip"'
+    + ' role="tablist" aria-label="Browser tabs"></div>'
+    + '<button type="button" class="drawer-tab-new"'
+    + ' id="drawer-tab-new" aria-disabled="true"'
+    + ' aria-label="New tab" data-tip="New tab">'
+    + '<svg viewBox="0 0 24 24" aria-hidden="true">'
+    + '<path d="M12 5v14M5 12h14"/></svg></button>'
     + '</div>'
     + '<label class="drawer-url">Address<span class="drawer-url-row">'
     + '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/>'
@@ -1061,6 +1082,96 @@ document.addEventListener("DOMContentLoaded", function () {
   window.addEventListener("resize", hide);
 });
 
+/* Animated WebM logo playback: ONE owner for every
+   surface (20 Dec 2026 consistency fix). This used to live
+   in mothership-app.js, so only app.html animated while
+   editor/workspace/proof pages stayed static. theme.js is
+   loaded by every surface, so playback lives here beside
+   swapLogo; app-shell.css owns sizing/blend/fallback.
+   Static sibling shows on reduced motion (system or the
+   workspace setting), forced colours, load/codec error
+   and blocked autoplay; playback pauses hidden/offscreen
+   instead of burning cycles in a hidden proof frame. */
+(function () {
+  function init() {
+    var videos = document.querySelectorAll(
+      "video.header-logo-video");
+    if (!videos.length) return;
+    var reduced = window.matchMedia
+      ? window.matchMedia("(prefers-reduced-motion: reduce)")
+      : { matches: false };
+    videos.forEach(function (video) {
+      var visible = true;
+      var retryArmed = false;
+      function wantsMotion() {
+        return !reduced.matches && !(document.body
+          && document.body.classList
+            .contains("ms-reduced-motion"));
+      }
+      function fail() {
+        video.dataset.logoFailed = "1";
+        video.classList.add("logo-static-only");
+        video.pause();
+      }
+      function blocked() {
+        if (video.dataset.logoFailed || !wantsMotion()) return;
+        video.classList.add("logo-static-only");
+        if (retryArmed) return;
+        retryArmed = true;
+        var retry = function () {
+          retryArmed = false;
+          video.classList.remove("logo-static-only");
+          sync();
+        };
+        document.addEventListener("pointerdown", retry,
+          { once: true });
+        document.addEventListener("keydown", retry,
+          { once: true });
+      }
+      function sync() {
+        if (video.dataset.logoFailed) { video.pause(); return; }
+        if (!wantsMotion() || document.hidden || !visible) {
+          video.pause();
+          return;
+        }
+        if (!video.paused) return;
+        var played;
+        try { played = video.play(); }
+        catch (e) { blocked(); return; }
+        if (played && played.catch) played.catch(blocked);
+      }
+      if (video.canPlayType
+          && !video.canPlayType('video/webm; codecs="vp9"')
+          && !video.canPlayType("video/webm")) {
+        fail();
+        return;
+      }
+      video.addEventListener("playing", function () {
+        if (!video.dataset.logoFailed)
+          video.classList.remove("logo-static-only");
+      });
+      video.addEventListener("error", fail, true);
+      document.addEventListener("visibilitychange", sync);
+      if (reduced.addEventListener)
+        reduced.addEventListener("change", sync);
+      if (window.IntersectionObserver) {
+        new IntersectionObserver(function (entries) {
+          visible = entries[0].isIntersecting;
+          sync();
+        }, { threshold: 0.01 }).observe(video);
+      }
+      if (window.MutationObserver && document.body) {
+        new MutationObserver(sync).observe(document.body,
+          { attributes: true, attributeFilter: ["class"] });
+      }
+      sync();
+    });
+  }
+  if (document.readyState === "loading")
+    document.addEventListener("DOMContentLoaded", init);
+  else init();
+})();
+
 /* Logo never breaks (20 Dec 2026, Rangga screenshot: broken
    glyph + alt text, no animated WebM). Fallback chain for
    every header logo img: theme asset -> root logo webp ->
@@ -1076,7 +1187,7 @@ document.addEventListener("error", function (e) {
     return;
   }
   var mark = document.createElement("span");
-  mark.className = "header-wordmark";
+  mark.className = "header-wordmark header-logo-static";
   mark.textContent = "MotherShip";
   mark.setAttribute("role", "img");
   mark.setAttribute("aria-label", "MotherShip");

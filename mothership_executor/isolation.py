@@ -526,6 +526,14 @@ def _normalise_host(host):
         return None
 
 
+def normalise_egress_host(host):
+    """Public host normalisation for other egress-policy
+    owners (browser M4): lowercased, trailing dot stripped,
+    IDNA-encoded, or None when malformed. One owner for the
+    spelling rules so policies cannot drift apart."""
+    return _normalise_host(host)
+
+
 _FAKE_IP_NET = ipaddress.ip_network("198.18.0.0/15")
 
 

@@ -19,7 +19,7 @@ button,input,textarea{font:inherit;color:inherit}button{cursor:pointer;backgroun
 button:focus-visible,input:focus-visible,textarea:focus-visible,a:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .skip{position:absolute;left:-9999px}.skip:focus{left:8px;top:8px;z-index:99;background:var(--accent);color:var(--on-accent);padding:6px 10px}
 .top{min-height:40px;display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;padding:4px 10px;border-bottom:1px solid var(--line);background:var(--panel)}
-.brand{font-weight:650;white-space:nowrap;display:flex;align-items:center;gap:8px}.brand img.header-logo{height:26px;width:auto;display:block;flex:0 1 auto}.brand span{color:var(--muted);font-weight:400}
+.brand{font-weight:650;white-space:nowrap;display:flex;align-items:center;gap:8px}.brand span{color:var(--muted);font-weight:400}
 .brand .stage{color:var(--accent);font-weight:650}
 .pill{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line2);border-radius:4px;padding:1px 8px;color:var(--muted);font-size:12px;max-width:100%;overflow-wrap:anywhere}
 .dot{width:7px;height:7px;border-radius:50%;background:currentColor;flex:0 0 auto}
@@ -204,12 +204,12 @@ body.mode-developer{font-size:12.5px}
  .top{position:relative}
  .brand{position:absolute;left:50%;top:6px;pointer-events:none;
   transform:translateX(-50%);z-index:2}
- .brand img.header-logo{height:24px}
+
  .brand span{display:none}
 }
 @media(max-width:900px){
  .top{gap:4px 6px;padding:6px 8px}
- .brand img.header-logo{height:22px}
+
  .brand span,.top a,#root-pill,#conn-pill{display:none}
  #palette-btn kbd{display:none}
  .mode-switch{order:8;flex:1 1 100%;overflow-x:auto}
@@ -233,12 +233,12 @@ input:focus::placeholder,textarea:focus::placeholder{opacity:.55}
 #code::placeholder{color:#8f8271}
 @media(min-width:901px){
  .brand{top:50%;transform:translate(-50%,-50%)}
- .brand img.header-logo{height:22px}
+
 }
 @media(max-width:900px){
  .top{position:relative}
  .brand{position:absolute;left:50%;top:9px;transform:translateX(-50%);z-index:2;pointer-events:none}
- .brand img.header-logo{height:20px}
+
  .top{padding:5px 8px}
  .top .sp{order:1;flex:0 0 calc(100% - 82px)}
  #connect-btn{order:2;min-height:32px}
@@ -276,7 +276,7 @@ button:disabled:active{transform:none}
 @media(max-width:900px){
  .top{flex-wrap:nowrap;min-height:47px;padding:5px 8px;gap:4px}
  .brand{top:50%;transform:translate(-50%,-50%)}
- .brand img.header-logo{width:104px;height:auto}
+
  .mode-switch{order:1;flex:0 0 auto}
  #palette-btn{order:2;margin-left:0}.top .sp{display:none}
  #connect-btn{order:3;margin-left:auto;min-height:36px;padding:4px 10px}
@@ -290,11 +290,11 @@ button:disabled:active{transform:none}
  .mode-switch button svg{display:block;width:16px;height:16px}
 }
 @media(max-width:380px){
- .brand img.header-logo{width:92px}
+
  .mode-switch button{width:30px}#palette-btn{width:30px}
 }
 @media(max-width:340px){
- .brand img.header-logo{width:84px}#palette-btn{display:none}
+#palette-btn{display:none}
  #connect-btn{padding:4px 6px}
 }
 @media(prefers-reduced-motion:reduce){
@@ -303,15 +303,15 @@ button:disabled:active{transform:none}
 
 /* Turn 2 UX: logo must not collide at phone widths. */
 @media(max-width:430px){
- .brand img.header-logo{width:76px;height:auto}
+
  #palette-btn{display:none!important}
 }
-@media(max-width:340px){.brand img.header-logo{width:68px;height:auto}}
+
 @media(max-width:1180px){#root-pill,.top a{display:none}}
 </style></head><body>
 <a class="skip" href="#code">Skip to editor</a>
 <header class="top">
- <div class="brand"><img class="header-logo" src="assets/mothership-header-64.png" srcset="assets/mothership-header-64.png 521w, assets/mothership-header-96.png 781w" sizes="(max-width:759px) 225px, 260px" alt="MotherShip" width="521" height="64" decoding="async"><span>Workspace IDE</span> <span class="pill ms-version">v0.10.7</span></div>
+ <div class="brand"><video class="header-logo header-logo-video" autoplay loop muted playsinline preload="metadata" poster="assets/mothership-header-64.png" width="512" height="64" role="img" aria-label="MotherShip"><source src="assets/mothership-header-dot-pixel.webm" type="video/webm"></video><img class="header-logo header-logo-static" src="assets/mothership-header-64.png" srcset="assets/mothership-header-64.png 521w, assets/mothership-header-96.png 781w" sizes="(max-width:759px) 225px, 260px" alt="MotherShip" width="521" height="64" decoding="async"><span>Workspace IDE</span> <span class="pill ms-version">v0.10.8</span></div>
  <span class="pill" id="conn-pill" data-tip="Loopback only; token is the human-act evidence"><span class="dot warn"></span><span id="conn-text">Not connected</span></span>
  <div class="mode-switch" role="group" aria-label="Workspace mode">
   <button data-mode-btn="developer" aria-pressed="true" aria-label="Cruiser mode" data-tip="Cruiser · Daily driver. Code, files, and terminal, nothing in the way."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5"/></svg>Cruiser</button>

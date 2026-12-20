@@ -76,28 +76,20 @@ class SidepanelThemeTest(unittest.TestCase):
         # Rangga 20 Dec 2026: animated WebM on all logos, a
         # filter per theme instead of hiding it on
         # Daylight/Monogram. WebM bg is baked black, no alpha.
-        styles = _read("styles.css")
-        self.assertNotIn(
-            'html[data-theme="daylight"] body.app-shell header '
-            'video.header-logo,\n'
-            'html[data-theme="monogram"] body.app-shell header '
-            'video.header-logo{\n  display:none!important;',
-            styles)
-        self.assertIn("mix-blend-mode:screen", styles)
-        self.assertIn(
-            'html[data-theme="daylight"] body.app-shell header '
-            'video.header-logo{\n'
-            '  filter:invert(1) hue-rotate(180deg);\n'
-            '  mix-blend-mode:multiply;',
-            styles)
-        self.assertIn(
-            'html[data-theme="monogram"] body.app-shell header '
-            'video.header-logo{\n'
-            '  filter:grayscale(1) contrast(1.1);',
-            styles)
-        html = _read("app.html")
-        self.assertIn(
-            "assets/mothership-header-dot-pixel.webm", html)
+        # Consistency fix: app-shell.css is the only logo CSS
+        # owner and every surface carries the same pair.
+        css = _read("app-shell.css")
+        self.assertIn("mix-blend-mode:screen", css)
+        self.assertIn("filter:invert(1) hue-rotate(180deg)", css)
+        self.assertIn("mix-blend-mode:multiply", css)
+        self.assertIn("filter:grayscale(1) contrast(1.1)", css)
+        self.assertNotIn("header-logo", _read("styles.css"))
+        for name in ("app.html", "editor.html", "workspace.html",
+                     "index.html", "feed.html", "inspector.html",
+                     "memory.html", "meter.html", "v050.html"):
+            self.assertIn(
+                "assets/mothership-header-dot-pixel.webm",
+                _read(name), name)
 
     def test_demo_surface_copy_not_visible_in_chatbox(self):
         # Rangga 20 Dec 2026: the demo-surface sentence does

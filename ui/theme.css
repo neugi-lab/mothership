@@ -284,8 +284,6 @@ body{font-size:.94rem;line-height:1.45}
   background:var(--panel,var(--surface))}
 .ms-proof-header .brand{display:flex;align-items:center;gap:10px;
   min-width:0;flex:none}
-.ms-proof-header .brand img.header-logo{height:32px!important;
-  width:auto;display:block}
 .ms-proof-header .ms-page-name{font-family:var(--font-display);
   font-size:1.02rem;letter-spacing:-.01em;color:var(--text);
   white-space:nowrap}
@@ -366,5 +364,4 @@ header.top .theme-quick select{width:100px;max-width:100px;
 @media(max-width:759px){
   .ms-proof-header{padding:6px 10px}
   .ms-proof-header .ms-status{display:none}
-  .ms-proof-header .brand img.header-logo{height:26px!important}
 }

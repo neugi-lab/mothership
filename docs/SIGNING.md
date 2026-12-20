@@ -5,8 +5,9 @@ code-signed or notarized.** There is no Windows code-signing
 certificate, no Apple Developer ID certificate, no notarization
 credential, and no updater signing key. CI now does produce a
 checked SBOM artifact and a build-provenance attestation for
-desktop bundles (below); neither is a code signature, and no
-published release carries them yet. SmartScreen on Windows
+desktop bundles (below); neither is a code signature. The SBOM
+rides with published releases; attested desktop bundles do not
+yet. SmartScreen on Windows
 and Gatekeeper on macOS will warn, and the docs say so wherever
 a download is offered (docs/DESKTOP.md). This page records what
 integrity protection exists now, exactly what is missing, and
@@ -50,9 +51,9 @@ attestation proves origin. That is the gap signing closes.
 | Apple notarization credentials | None | `APPLE_ID`, app-specific `APPLE_PASSWORD`, `APPLE_TEAM_ID` CI secrets |
 | Signing config in Tauri | Absent: no `certificateThumbprint`, no `signingIdentity`, no hardened-runtime entitlements file | `src-tauri/tauri.conf.json`, `src-tauri/entitlements.plist` |
 | Tauri updater plugin + keypair | Not installed; no updater endpoint, no public key in config | `tauri-plugin-updater`, keypair held offline/CI secret |
-| Build provenance attestation (SLSA / GitHub attestations) | Wired in CI for desktop bundles; not yet proven by a completed run or attached to a published release | `.github/workflows/desktop.yml` (job-scoped `id-token: write`, `attestations: write`) |
+| Build provenance attestation (SLSA / GitHub attestations) | Wired in CI for desktop bundles; proven by completed desktop runs (macOS attestation finder fixed after v0.10.6, green in v0.10.7 CI) | `.github/workflows/desktop.yml` (job-scoped `id-token: write`, `attestations: write`) |
 | Signature over `SHA256SUMS` / release archive | None | Release assets (`.minisig` or Sigstore bundle) |
-| SBOM in release assets | Generated, `--check`-validated, and uploaded as a CI artifact per push/PR/tag; attaching it to the GitHub release is still a manual step, not yet done for any release | Release asset `mothership-vX.Y.Z.sbom.cdx.json` |
+| SBOM in release assets | Generated, `--check`-validated, uploaded as a CI artifact per push/PR/tag, and attached to published GitHub releases (since v0.10.2) | Release asset `mothership-vX.Y.Z.sbom.cdx.json` |
 | Immutable release enforcement | Policy below; not yet enforced by repo settings we can verify from here | GitHub release settings + tag protection |
 
 ## Windows: Authenticode, step by step
@@ -158,7 +159,8 @@ a Linux "signing" claim beyond that.
 
 Two artifacts should ride with every release from now on; both
 are free and need no certificate, and both are now produced by
-CI. Neither has ridden with a published release yet:
+CI. The SBOM rides with published releases since v0.10.2;
+attested desktop bundles do not yet:
 
 1. **SBOM.** `python3 tools/sbom.py --out
    mothership-vX.Y.Z.sbom.cdx.json` emits a deterministic
@@ -266,12 +268,13 @@ these hold:
 
 ## Order of work
 
-1. SBOM attached to releases (CI artifact exists; manual
-   attach at publish time is the remaining step).
+1. SBOM attached to releases (done since v0.10.2; keep the
+   manual attach in the immutable publish step).
 2. Signed `SHA256SUMS` + installer verification (free, biggest
    origin-proof gain).
-3. Provenance attestation proven by a completed desktop run
-   whose bundles ride with a release (wiring is in CI now).
+3. Attested desktop bundles riding with a release
+   (attestation itself proven by completed desktop CI runs,
+   green including macOS in v0.10.7).
 4. Immutable releases + tag protection in repo settings.
 5. Windows Authenticode and Apple notarization when the owner
    buys the identities; verify on real hardware; only then

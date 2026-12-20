@@ -39,7 +39,7 @@ class HeaderDesignTest(unittest.TestCase):
         self.assertNotIn("Connected locally", visible)
         self.assertNotIn('class="subtitle"', html)
         for token in ('class="hdr-state" id="hdr-state"',
-                      'id="hdr-version">v0.10.7<',
+                      'id="hdr-version">v0.10.8<',
                       'id="about-open"',
                       'aria-haspopup="dialog"',
                       'aria-controls="about-popover"',
@@ -119,15 +119,19 @@ class HeaderDesignTest(unittest.TestCase):
         self.assertTrue(
             (UI / "assets"
              / "mothership-header-dot-pixel.webm").exists())
-        js = read("mothership-app.js")
+        js = read("theme.js")
         self.assertIn("prefers-reduced-motion: reduce", js)
         self.assertIn("logo-static-only", js)
         self.assertIn("visibilitychange", js)
+        self.assertNotIn("header-logo-video",
+                         read("mothership-app.js"))
         css = read("app-shell.css")
-        self.assertIn("body.logo-static-only header video", css)
+        self.assertIn("video.header-logo-video.logo-static-only",
+                      css)
         self.assertRegex(
             css, r"prefers-reduced-motion:reduce\)\{[^}]*"
-                 r"video\.header-logo\{display:none")
+                 r"video\.header-logo\.header-logo-video\{"
+                 r"\s*display:none")
 
     def test_one_design_system_tokens(self):
         css = read("app-shell.css")

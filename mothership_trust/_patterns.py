@@ -579,7 +579,23 @@ class JsonStore:
         with os.fdopen(fd, "w") as handle:
             handle.write(json.dumps(self.data, indent=1,
                                     sort_keys=True))
+            # fsync before the atomic replace (lane B): a
+            # crash must not resurrect the previous document
+            # or a torn one -- decision-card proof and spent
+            # single-use state ride this write.
+            handle.flush()
+            os.fsync(handle.fileno())
         tmp.replace(self.path)
+        if os.name != "nt":
+            try:
+                dir_fd = os.open(self.path.parent,
+                                 os.O_RDONLY)
+                try:
+                    os.fsync(dir_fd)
+                finally:
+                    os.close(dir_fd)
+            except OSError:
+                pass
         self._write_anchor()
         self._snapshot_base()
 

@@ -19,7 +19,6 @@
 html{font-size:14.4px}
 body.app-shell{line-height:1.45}
 body.app-shell header{padding:8px 14px;gap:10px}
-body.app-shell header img,body.app-shell .header-logo{height:36px}
 body.app-shell .subtitle{font-size:.78rem}
 body.app-shell main{padding:12px 16px 20px}
 body.app-shell .card{padding:var(--card-pad);margin:0 0 var(--card-gap);
@@ -250,16 +249,74 @@ body.app-shell nav.thumb .sidebar-toggle{
   border-radius:var(--ctl-radius) var(--ctl-radius) 0 0}
 body.app-shell.sidebar-collapsed nav.thumb .sidebar-toggle{
   padding:10px 0}
-/* Animated logo fallback: JS adds .logo-static-only on load
-   error / blocked autoplay; reduced motion swaps in CSS. */
-body.logo-static-only header video.header-logo{
+/* Animated WebM logo: ONE owner for every surface
+   (20 Dec 2026 consistency fix). app.html used to be the
+   only animated logo while editor/workspace/proof pages
+   stayed static, with sizing rules scattered over
+   styles.css, theme.css and inline page styles. Now every
+   surface carries the same video+static pair, theme.js is
+   the only playback owner, and this block is the only
+   sizing/blend/fallback rule. Video (512x64) and static
+   (521x64) share one exact 8:1 box, so swapping between
+   animated, reduced-motion and error states never shifts
+   the header. The WebM has a baked black background and
+   no alpha: screen drops the black on dark themes,
+   Daylight inverts (hue-rotate keeps the orange orange)
+   and multiply drops the resulting white, Monogram goes
+   grayscale. Static stays the reduced-motion, forced-
+   colours, load-error and blocked-autoplay fallback. */
+:root{--logo-h:28px}
+body header video.header-logo.header-logo-video,
+body header img.header-logo.header-logo-static,
+body header .header-logo-static.header-wordmark{
+  width:min(calc(var(--logo-h)*8),72vw)!important;
+  height:auto!important;aspect-ratio:8/1;object-fit:contain;
+  display:block;flex:0 1 auto}
+body header video.header-logo.header-logo-video{
+  mix-blend-mode:screen}
+body header img.header-logo.header-logo-static,
+body header .header-logo-static.header-wordmark{
   display:none!important}
-body.logo-static-only header img.header-logo-static{
+html[data-theme="daylight"] body header
+  video.header-logo.header-logo-video{
+  filter:invert(1) hue-rotate(180deg);
+  mix-blend-mode:multiply}
+html[data-theme="monogram"] body header
+  video.header-logo.header-logo-video{
+  filter:grayscale(1) contrast(1.1)}
+body header video.header-logo-video.logo-static-only{
+  display:none!important}
+body header video.header-logo-video.logo-static-only
+  + img.header-logo.header-logo-static,
+body header video.header-logo-video.logo-static-only
+  + .header-logo-static.header-wordmark{
   display:block!important}
+@media(max-width:759px){
+  :root{--logo-h:24px}
+  body header video.header-logo.header-logo-video,
+  body header img.header-logo.header-logo-static,
+  body header .header-logo-static.header-wordmark{
+    width:min(calc(var(--logo-h)*8),62vw)!important}}
 @media(prefers-reduced-motion:reduce){
-  body.app-shell header video.header-logo{display:none!important}
-  body.app-shell header img.header-logo-static{
-    display:block!important}
+  body header video.header-logo.header-logo-video{
+    display:none!important}
+  body header img.header-logo.header-logo-static,
+  body header .header-logo-static.header-wordmark{
+    display:block!important}}
+body.ms-reduced-motion header
+  video.header-logo.header-logo-video{display:none!important}
+body.ms-reduced-motion header
+  img.header-logo.header-logo-static,
+body.ms-reduced-motion header
+  .header-logo-static.header-wordmark{display:block!important}
+@media(forced-colors:active){
+  body header video.header-logo.header-logo-video{
+    display:none!important}
+  body header img.header-logo.header-logo-static,
+  body header .header-logo-static.header-wordmark{
+    display:block!important}}
+
+@media(prefers-reduced-motion:reduce){
   .about-popover{transition:none}}
 @media(max-width:759px){
   /* Bottom bar has no sidebar to collapse. */
@@ -272,14 +329,6 @@ body.logo-static-only header img.header-logo-static{
     min-width:var(--touch-h);height:var(--touch-h);
     min-height:var(--touch-h)}
   .about-popover{right:12px;width:calc(100vw - 24px)}
-}
-@media(max-width:759px){
-  /* Logo was 120x15 on phones; row one has room now that the
-     tagline/status text left the header. */
-  body.app-shell header video.header-logo{
-    width:min(168px,44vw)!important;height:auto!important}
-  body.app-shell header img.header-logo-static{
-    width:min(168px,44vw)!important;height:auto!important}
 }
 
 /* Composer clean (20 Dec 2026, Rangga screenshot): chatbox is a

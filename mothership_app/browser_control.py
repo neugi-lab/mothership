@@ -50,7 +50,10 @@ are read-only per-tab ring buffers fed by CDP events
 (Runtime/Log/Network domains), capped, with headers and
 post data never recorded, text redacted through the
 canonical redactor and labelled untrusted. Egress policy
-and a skill registry remain later milestones.
+(M4) and the skill registry (M5) live in browser_policy.py;
+the gate that enforces them before approval, and the skill
+runner that re-enters browser_action per step, live in
+app_server. This controller remains the only CDP driver.
 """
 import base64
 import contextlib
@@ -74,6 +77,25 @@ from urllib.parse import urlparse
 
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 VIEWPORT = (1280, 800)
+
+
+def nav_timeout_s():
+    """Total navigation budget (ack + commit evidence).
+
+    Slow machines (Windows reaudit v0.10.7) can take >20s
+    for Chrome to even ack Page.navigate; that is slow,
+    not dead. One budget covers ack and commit wait, and
+    an ack timeout falls through to commit evidence
+    instead of failing a navigation that may still land.
+    NEUGI_BROWSER_NAV_TIMEOUT_S overrides, clamped so a
+    typo cannot hang the drawer forever or starve it.
+    """
+    raw = os.environ.get("NEUGI_BROWSER_NAV_TIMEOUT_S", "")
+    try:
+        value = float(raw) if raw.strip() else 45.0
+    except ValueError:
+        value = 45.0
+    return min(180.0, max(5.0, value))
 # Keys a human may send as keys (not text): name ->
 # (CDP key, code, windowsVirtualKeyCode). Printable text
 # goes through human_type / Input.insertText instead, so
@@ -2076,9 +2098,19 @@ class BrowserController:
             before_url = self._before_url()
             loaded = self._cdp.expect_event(
                 "Page.loadEventFired")
+            budget = nav_timeout_s()
+            result = {}
             try:
                 result = self._cdp.call(
-                    "Page.navigate", {"url": url}, timeout=20)
+                    "Page.navigate", {"url": url},
+                    timeout=min(20.0, budget))
+            except BrowserError as exc:
+                if exc.status != 504:
+                    self._cdp.discard_event(loaded)
+                    raise
+                # Ack timed out on a slow machine: the
+                # navigation may still commit. Evidence
+                # decides below, not the ack clock.
             except Exception:
                 self._cdp.discard_event(loaded)
                 raise
@@ -2087,8 +2119,10 @@ class BrowserController:
                 raise BrowserError(
                     f"navigation failed: {result['errorText']}",
                     502)
+            remaining = budget - (time.monotonic() - started)
             state = self._await_navigation(
-                loaded, before_url, url, timeout=20)
+                loaded, before_url, url,
+                timeout=max(1.0, remaining))
             self._snapshot = None
             self._sync_history()
             self._note(source, "navigate", url[:160])
@@ -2127,18 +2161,29 @@ class BrowserController:
                 target_url = entries[target].get("url")
             loaded = self._cdp.expect_event(
                 "Page.loadEventFired")
+            budget = nav_timeout_s()
             try:
                 if direction == "reload":
-                    self._cdp.call("Page.reload", timeout=10)
+                    self._cdp.call(
+                        "Page.reload",
+                        timeout=min(20.0, budget))
                 else:
                     self._cdp.call(
                         "Page.navigateToHistoryEntry",
-                        {"entryId": entry_id}, timeout=15)
+                        {"entryId": entry_id},
+                        timeout=min(20.0, budget))
+            except BrowserError as exc:
+                if exc.status != 504:
+                    self._cdp.discard_event(loaded)
+                    raise
+                # Same slow-ack recovery as _navigate.
             except Exception:
                 self._cdp.discard_event(loaded)
                 raise
+            remaining = budget - (time.monotonic() - started)
             state = self._await_navigation(
-                loaded, before_url, target_url, timeout=20)
+                loaded, before_url, target_url,
+                timeout=max(1.0, remaining))
             self._snapshot = None
             self._sync_history()
             self._note(source, direction,

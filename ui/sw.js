@@ -19,7 +19,7 @@
  * restart (connected UI, chat rejecting the token, fragment
  * not scrubbed). Bump with version.py every release; the
  * static guard test pins CACHE to __version__. */
-const CACHE = "neugi-mothership-shell-v0.10.7";
+const CACHE = "neugi-mothership-shell-v0.10.8";
 const SHELL = [
   "./app.html", "./editor.html", "./mothership-app.js", "./theme.css", "./theme.js", "./index.html", "./feed.html", "./workspace.html",
   "./inspector.html", "./v050.html", "./memory.html",
@@ -28,7 +28,10 @@ const SHELL = [
   "./meter-data.js", "./manifest.webmanifest",
   "./assets/mothership-header-64.png",
   "./assets/mothership-header-96.png",
+  "./assets/mothership-black-monogram-header-96.png",
+  "./assets/mothership-white-monogram-header-96.png",
   "./assets/mothership-header-dot-pixel.webm",
+  "./neugi-mothership-logo.webp",
   "./neugi-mothership-icon-192.png",
   "./neugi-mothership-icon-512.png",
   "./favicon.ico",

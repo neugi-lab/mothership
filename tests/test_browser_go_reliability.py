@@ -154,6 +154,60 @@ class NavigateEvidence(unittest.TestCase):
             loaded, OLD["url"], OLD["url"], timeout=2)
         self.assertEqual(state["ready"], "complete")
 
+    def test_slow_navigate_ack_recovers_on_commit(self):
+        # Windows reaudit v0.10.7: Chrome ack >20s on a
+        # slow machine failed a navigation that landed.
+        # Ack timeout now falls through to commit
+        # evidence inside one budget.
+        new = {"url": "http://127.0.0.1/b", "title": "B",
+               "ready": "complete"}
+        c = nav_controller([OLD, new])
+        real_call = c._cdp.call
+
+        def slow_ack(method, params=None, timeout=20.0):
+            if method == "Page.navigate":
+                raise BrowserError(
+                    "CDP Page.navigate timed out after "
+                    f"{timeout}s", 504)
+            return real_call(method, params, timeout)
+
+        c._cdp.call = slow_ack
+        with mock.patch.dict(os.environ, {
+                "NEUGI_BROWSER_NAV_TIMEOUT_S": "10"}):
+            nav = c._navigate("http://127.0.0.1/b")
+        self.assertEqual(nav["url"], "http://127.0.0.1/b")
+        self.assertEqual(nav["title"], "B")
+        self.assertEqual(c._cdp._slots, [])
+
+    def test_slow_ack_never_commits_still_504(self):
+        c = nav_controller([OLD])
+        real_call = c._cdp.call
+
+        def slow_ack(method, params=None, timeout=20.0):
+            if method == "Page.navigate":
+                raise BrowserError(
+                    "CDP Page.navigate timed out", 504)
+            return real_call(method, params, timeout)
+
+        c._cdp.call = slow_ack
+        with mock.patch.dict(os.environ, {
+                "NEUGI_BROWSER_NAV_TIMEOUT_S": "5"}):
+            # Shrink the await leg too: budget is the
+            # env value, so patch monotonic-free by
+            # asserting only the honest 504 + no leak.
+            with self.assertRaises(BrowserError) as ctx:
+                c._navigate("http://127.0.0.1/b")
+        self.assertEqual(ctx.exception.status, 504)
+        self.assertEqual(c._cdp._slots, [])
+
+    def test_nav_timeout_env_clamped(self):
+        cases = {"": 45.0, "abc": 45.0, "1": 5.0,
+                 "9999": 180.0, "60": 60.0}
+        for raw, want in cases.items():
+            with mock.patch.dict(os.environ, {
+                    "NEUGI_BROWSER_NAV_TIMEOUT_S": raw}):
+                self.assertEqual(bc.nav_timeout_s(), want)
+
     def test_refused_history_leaks_no_waiter(self):
         c = nav_controller([OLD])
         with self.assertRaises(BrowserError) as ctx:

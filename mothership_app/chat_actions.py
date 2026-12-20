@@ -177,8 +177,12 @@ MAX_TOOL_ARGUMENT_CHARS = 10000
 MAX_DIFF_CHARS = 20000
 
 
-def _validate_arguments(tool, arguments):
-    """Error string, or None when arguments fit the schema."""
+def validate_browser_tool_arguments(tool, arguments):
+    """Error string, or None when arguments fit the schema.
+
+    One owner for BROWSER_TOOL_SCHEMA argument validation:
+    chat tool blocks and browser skill descriptors (M5) both
+    validate through here."""
     if not isinstance(arguments, dict):
         return "arguments must be a JSON object"
     params = tool.get("parameters") or {}
@@ -289,7 +293,7 @@ def parse_browser_tool_calls(answer, schema):
                                "the documented browser "
                                "tools exist"}]
     arguments = payload.get("arguments", {})
-    error = _validate_arguments(tool, arguments)
+    error = validate_browser_tool_arguments(tool, arguments)
     if error:
         return [], [{"reason": error}]
     return [{"name": tool["name"],

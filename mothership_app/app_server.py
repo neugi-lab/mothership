@@ -54,6 +54,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
+from mothership_trust._patterns import JsonStore, PatternError
 from mothership_trust.authority import (
     AuthorityError, mint_human_stamp)
 from mothership_gateway.settings import (
@@ -76,6 +77,8 @@ from .discuss_flow import DiscussFlow
 from .wingman import Fleet, FleetError
 from .voice_keyless import SPEAKERS as VOICE_SPEAKERS
 from .voice_keyless import VoiceError, VoiceKeyless
+from .browser_policy import (
+    BrowserPolicy, BrowserPolicyError)
 from .mcp_registry import McpRegistry, McpRegistryError
 
 MAX_BODY = 64 * 1024
@@ -118,6 +121,8 @@ _EVENT_ROLE = {
     "workspace.saved": "Executor",
     "workspace.write_failed": "Critic",
     "proof.file_write": "Executor",
+    "browser.egress": "Executor",
+    "browser.skill": "Executor",
     "chat.drone_dispatched": "Executor",
     "chat.file_proposed": "Reviewer",
     "workspace.terminal": "Executor",
@@ -321,6 +326,18 @@ class MotherShipApp:
         self._events = collections.deque(maxlen=MAX_EVENTS)
         self._seq = 0
         self._decisions = {}
+        # Decision cards + Proof ledger persist in the app
+        # home beside settings/vault/approval-policy, in the
+        # same HMAC-sealed JsonStore every other store uses
+        # (atomic same-dir temp + replace, mode 0600). A card
+        # that only lived in memory vanished on restart: its
+        # single-use proof, pending verdict and uncertain
+        # outcome all went with it. Load is fail-closed: a
+        # tampered/corrupt store refuses new cards with the
+        # reason surfaced, it never silently starts empty.
+        self._decision_store = None
+        self._decision_store_error = None
+        self._load_decisions()
         self._approval_policy = None
         self._policy_lock = threading.Lock()
         # Chat idempotency: request_id -> {"state": in-flight}
@@ -377,6 +394,15 @@ class MotherShipApp:
         # default evidence server is seeded on first read,
         # custom servers are born disabled (mcp_registry.py).
         self.mcp_registry = McpRegistry(self.home)
+        # Browser M4/M5 policy owner: egress rules + skill
+        # registry + shared audit (browser_policy.py). Lazy
+        # files under the home; defaults preserve pre-M4
+        # approval behaviour and no skills exist until added.
+        self.browser_policy = BrowserPolicy(self.home)
+        # In-memory skill runs held for approval (bounded,
+        # expiring; a restart forgets them fail-closed, like
+        # decision cards).
+        self._skill_runs = {}
 
     # -- API ------------------------------------------------------
     def health(self):
@@ -1542,13 +1568,20 @@ class MotherShipApp:
                 "the setup steps are shown. Token usage "
                 "is recorded on the card.")
         elif record["scope"] == "browser:external":
-            effect = ("approving authorises this ONE "
-                      "external browser action in the "
-                      "drawer browser; chat or the drawer "
-                      "then runs it once with this card and "
-                      "the card is consumed. It cannot "
-                      "approve a different action, and "
-                      "rejecting runs nothing.")
+            effect = ("approving runs this ONE external "
+                      "browser action once in the drawer "
+                      "browser through the same browser "
+                      "owner, then the card is consumed. It "
+                      "cannot approve a different action, "
+                      "and rejecting runs nothing."
+                      if record.get("_browser_action")
+                      else "approving authorises this ONE "
+                      "external browser action, but this "
+                      "card carries no stored action to run "
+                      "(minted without one); approve it "
+                      "where it was raised (chat or drawer) "
+                      "so that surface can run the exact "
+                      "action once. Rejecting runs nothing.")
         elif record["scope"] == "workspace:file-write":
             proposal = record.get("_file_write") or {}
             effect = (
@@ -1587,6 +1620,13 @@ class MotherShipApp:
                 "effect": effect}
         if record.get("agent_result") is not None:
             view["agent_result"] = record["agent_result"]
+        if record["scope"] == "browser:external":
+            # Whether approving can auto-run the exact
+            # action (stored payload present) or only
+            # authorise the raising surface's retry. The
+            # payload itself never enters a view.
+            view["browser_runnable"] = bool(
+                record.get("_browser_action"))
         if record.get("_file_write") is not None:
             # Diff summary only: the proposed content stays
             # server-side on the card record, never in a view
@@ -1747,9 +1787,186 @@ class MotherShipApp:
                     record["status"] = "expired"
                     record["outcome_state"] = "not_executed"
                     expired.append(record["action"])
+            if expired and self._decision_store is not None:
+                try:
+                    self._persist_decisions()
+                except AppServerError as exc:
+                    # Expiry still holds in memory (the card
+                    # can never resolve); the failure is
+                    # surfaced, not swallowed.
+                    self._decision_store_warning = str(exc)
         for action in expired:
             self._emit("decision.expired",
                        f"Approval card expired unused: {action}")
+
+    # -- decision persistence (lane B) -------------------------
+    # One owner: this card store. Every mutation write-through
+    # persists the whole bounded card set (MAX_DECISIONS) to
+    # the sealed store before the effect it authorises runs,
+    # so a restart can neither resurrect a spent card nor
+    # lose an uncertain outcome. The seal is integrity, not
+    # encryption: the file is mode 0600 in the app home, and
+    # a stored browser action payload is scrubbed the moment
+    # the card reaches a terminal state.
+    _DECISION_STATUSES = ("pending", "approved", "rejected",
+                          "expired", "consumed")
+
+    def _load_decisions(self):
+        self._decision_store_warning = None
+        try:
+            store = JsonStore(
+                self.home / "decision-cards.json",
+                "decision_card")
+        except (PatternError, OSError) as exc:
+            self._decision_store_error = (
+                "approval card store could not be loaded "
+                f"({exc}); cards are unavailable and no new "
+                "card will be minted until the store is "
+                "repaired or moved aside by hand")
+            return
+        self._decision_store = store
+        items = store.data.get("items")
+        if not isinstance(items, dict):
+            self._decision_store_error = (
+                "approval card store is malformed (items is "
+                "not an object); refusing to guess")
+            self._decision_store = None
+            return
+        now = int(time.time())
+        changed = False
+        for key, record in items.items():
+            if not self._valid_loaded_decision(key, record):
+                self._decision_store_error = (
+                    f"approval card {key!r} in the store is "
+                    "malformed; refusing to load a partial "
+                    "proof ledger")
+                self._decision_store = None
+                self._decisions = {}
+                return
+            changed |= self._normalize_loaded_decision(
+                record, now)
+            self._decisions[key] = record
+        if changed:
+            try:
+                self._persist_decisions()
+            except AppServerError as exc:
+                self._decision_store_warning = str(exc)
+
+    @classmethod
+    def _valid_loaded_decision(cls, key, record):
+        return isinstance(record, dict) \
+            and record.get("id") == key \
+            and isinstance(key, str) and key.startswith("dec_") \
+            and all(isinstance(record.get(f), str)
+                    and record[f].strip()
+                    for f in ("action", "detail", "scope")) \
+            and record.get("status") in cls._DECISION_STATUSES \
+            and all(isinstance(record.get(f), (int, float))
+                    and not isinstance(record.get(f), bool)
+                    for f in ("created_at", "expires_at")) \
+            and isinstance(record.get("call_hash"), str) \
+            and len(record["call_hash"]) == 64 \
+            and isinstance(record.get("requirements"), list) \
+            and isinstance(record.get("proof_ledger"), list)
+
+    @classmethod
+    def _proof_chain_ok(cls, record):
+        prev = "0" * 64
+        for entry in record.get("proof_ledger") or []:
+            if not isinstance(entry, dict) \
+                    or entry.get("prev") != prev:
+                return False
+            body = {k: entry.get(k) for k in
+                    ("requirement", "evidence", "ts", "prev")}
+            if entry.get("hash") != cls._hash_payload(body):
+                return False
+            prev = entry["hash"]
+        return True
+
+    def _normalize_loaded_decision(self, record, now):
+        """Restart honesty for one loaded card. Returns True
+        when the record changed and must be re-persisted."""
+        changed = False
+        outcome = record.get("outcome_state", "pending")
+        hash_ok = hmac.compare_digest(
+            str(record.get("call_hash") or ""),
+            self._exact_call_hash(record))
+        if not hash_ok or not self._proof_chain_ok(record):
+            reason = ("exact call hash does not match the "
+                      "stored card" if not hash_ok else
+                      "Proof ledger hash chain is broken")
+            if record["status"] == "pending":
+                record["status"] = "rejected"
+                record["outcome_state"] = "not_executed"
+            elif outcome not in ("failed", "not_executed"):
+                record["outcome_state"] = "uncertain"
+            record.setdefault("agent_result", {
+                "error": reason + "; card burned on load, "
+                         "nothing was executed by this load",
+                "saved": False})
+            changed = True
+        elif record["status"] == "pending" \
+                and now >= record["expires_at"]:
+            record["status"] = "expired"
+            record["outcome_state"] = "not_executed"
+            changed = True
+        elif outcome == "executing" or (
+                record["status"] == "approved"
+                and outcome == "approved") or (
+                record["status"] == "consumed"
+                and record.get("agent_result") is None):
+            # Approved/executing/consumed with no recorded
+            # result: the process stopped inside the effect
+            # window. It may or may not have happened, so it
+            # is uncertain, spent, and never auto-replayed;
+            # a human reconciles with evidence.
+            record["outcome_state"] = "uncertain"
+            record.setdefault("agent_result", {
+                "error": "app restarted before this card's "
+                         "outcome was recorded; outcome "
+                         "uncertain, reconcile with evidence "
+                         "before any retry",
+                "saved": None})
+            changed = True
+        if record["status"] in ("rejected", "expired",
+                                "consumed") \
+                and record.pop("_browser_action", None) \
+                is not None:
+            changed = True
+        return changed
+
+    def _persist_decisions(self):
+        """Write-through snapshot of the card set. Caller
+        holds _event_lock (or is __init__). Raises
+        AppServerError when the snapshot cannot be stored;
+        callers that authorise an effect must persist first
+        and execute only on success."""
+        if self._decision_store is None:
+            raise AppServerError(
+                self._decision_store_error
+                or "approval card store unavailable", 500)
+        try:
+            items = json.loads(json.dumps(
+                self._decisions, sort_keys=True,
+                allow_nan=False))
+        except (TypeError, ValueError) as exc:
+            raise AppServerError(
+                "approval card is not persistable "
+                f"({exc}); nothing was executed", 500) from exc
+        self._decision_store.data["items"] = items
+        try:
+            self._decision_store._save()
+        except (PatternError, OSError) as exc:
+            raise AppServerError(
+                "approval card could not be persisted "
+                f"({exc}); nothing was executed on this "
+                "verdict", 500) from exc
+
+    def _require_decision_store(self):
+        if self._decision_store is None:
+            raise AppServerError(
+                self._decision_store_error
+                or "approval card store unavailable", 500)
 
     @staticmethod
     def _plan_lines(plan):
@@ -1851,11 +2068,15 @@ class MotherShipApp:
                           "the card",
                  "evidence": None})
         elif record.get("scope") == "browser:external":
-            reqs.append(
+            reqs += [
                 {"id": "exact_binding_consumed",
                  "label": "Approval consumed by the exact "
                           "bound browser action",
-                 "evidence": None})
+                 "evidence": None},
+                {"id": "egress_decision",
+                 "label": "Egress policy decision recorded "
+                          "for this host/method (M4)",
+                 "evidence": None}]
         return reqs
 
     def _add_evidence(self, record, requirement_id, evidence):
@@ -1893,10 +2114,26 @@ class MotherShipApp:
             record["outcome_state"] = desired
         return record["outcome_state"]
 
+    # Exact browser-action fields the approval fingerprint
+    # pins; the stored payload carries only these.
+    _BROWSER_ACTION_FIELDS = ("action", "url", "selector",
+                              "text", "x", "y", "submit",
+                              "ref", "key", "tab_id",
+                              "activate")
+
+    @classmethod
+    def _browser_fingerprint(cls, body):
+        return hashlib.sha256(json.dumps(
+            {k: body.get(k)
+             for k in cls._BROWSER_ACTION_FIELDS},
+            sort_keys=True, default=str).encode()
+        ).hexdigest()
+
     def create_decision(self, action, detail, scope,
                         connector=None, policy_action=None,
                         risk=None, binding=None, plan=None,
-                        file_write=None):
+                        file_write=None, browser_action=None):
+        self._require_decision_store()
         for label, value, cap in (("action", action, 120),
                                   ("detail", detail, 400),
                                   ("scope", scope, 120)):
@@ -1944,6 +2181,32 @@ class MotherShipApp:
             # authorises the exact action it was minted
             # for, consumed once. Never in the view.
             record["_binding"] = str(binding)
+        if browser_action is not None:
+            # Internal only (the browser gate mints it; the
+            # HTTP decisions route never passes it): the
+            # exact action approving will run once through
+            # browser_action, so approval from Proof (which
+            # holds no payload) executes the same action as
+            # approval in chat/drawer. The payload must
+            # fingerprint to the card binding; it never
+            # enters the view and is scrubbed at terminal
+            # state. Only fingerprint fields are stored.
+            if scope.strip() != "browser:external" \
+                    or not isinstance(browser_action, dict) \
+                    or not isinstance(
+                        browser_action.get("action"), str):
+                raise SettingsError(
+                    "browser_action payload is malformed")
+            payload = {k: browser_action.get(k)
+                       for k in self._BROWSER_ACTION_FIELDS}
+            if binding is None or not hmac.compare_digest(
+                    str(binding),
+                    self._browser_fingerprint(payload)):
+                raise SettingsError(
+                    "browser_action does not fingerprint to "
+                    "the card binding; refusing a card whose "
+                    "approval would run a different action")
+            record["_browser_action"] = payload
         if file_write is not None:
             # Internal only (chat proposal parser mints it;
             # the HTTP decisions route never passes it):
@@ -2044,8 +2307,13 @@ class MotherShipApp:
             record["outcome_state"] = "not_executed"
         with self._event_lock:
             if len(self._decisions) >= MAX_DECISIONS:
+                # Uncertain proof is never evicted to make
+                # room: it is spent, unproven, and owed a
+                # reconciliation.
                 done = [k for k, v in self._decisions.items()
-                        if v["status"] != "pending"]
+                        if v["status"] != "pending"
+                        and v.get("outcome_state")
+                        != "uncertain"]
                 for key in done[:len(self._decisions)
                                   - MAX_DECISIONS + 1]:
                     del self._decisions[key]
@@ -2054,6 +2322,13 @@ class MotherShipApp:
                     "too many pending approval cards; resolve "
                     "or let one expire first")
             self._decisions[record["id"]] = record
+            try:
+                self._persist_decisions()
+            except AppServerError:
+                # No card without its proof record: a mint
+                # that cannot persist does not exist.
+                del self._decisions[record["id"]]
+                raise
         if record["status"] == "pending":
             self._emit("decision.created",
                        f"Approval requested: {record['action']} "
@@ -2071,6 +2346,7 @@ class MotherShipApp:
         Stored on the existing decision record; returns
         structured feedback plus the new plan version hash.
         The card itself stays pending and single-use."""
+        self._require_decision_store()
         if not self.settings.get(
                 "experimental_plan_annotation"):
             raise SettingsError(
@@ -2149,6 +2425,7 @@ class MotherShipApp:
                     "text": plan["lines"][a["line"] - 1],
                     "comment": a["comment"]}
                     for a in plan["annotations"]]}
+            self._persist_decisions()
         self._emit(
             "decision.annotated",
             f"Plan annotated on card {feedback['decision_id']}"
@@ -2227,6 +2504,10 @@ class MotherShipApp:
                      "proposal diff; a whole-workspace git "
                      "diff stays behind the approval-gated "
                      "terminal"),
+            "decision_store_error":
+                self._decision_store_error,
+            "decision_store_warning":
+                self._decision_store_warning,
             "label": "Review aggregates existing approval "
                      "cards, history and discuss handoffs; "
                      "approve/revise reuse the single-use "
@@ -2239,6 +2520,7 @@ class MotherShipApp:
             raise SettingsError(
                 "decision id and verdict approve/reject/always "
                 "required")
+        self._require_decision_store()
         self._expire_decisions()
         with self._event_lock:
             record = self._decisions.get(decision_id)
@@ -2250,6 +2532,9 @@ class MotherShipApp:
                 # may have crossed its TTL between
                 # _expire_decisions() and acquiring it.
                 record["status"] = "expired"
+                record["outcome_state"] = "not_executed"
+                record.pop("_browser_action", None)
+                self._persist_decisions()
             if record["status"] != "pending":
                 # Single-use: a resolved/expired card can never
                 # be resolved again (409 at the HTTP layer).
@@ -2271,6 +2556,8 @@ class MotherShipApp:
                              "card was minted; approval "
                              "refused, nothing executed",
                     "saved": False}
+                record.pop("_browser_action", None)
+                self._persist_decisions()
                 raise AppServerError(
                     "approval card no longer matches the "
                     "exact call it was minted for; nothing "
@@ -2321,6 +2608,7 @@ class MotherShipApp:
                     == "browser:external" else "succeeded")
             else:
                 record["outcome_state"] = "not_executed"
+                record.pop("_browser_action", None)
             if record["status"] == "approved" \
                     and record.get("plan") is not None \
                     and record["plan"]["annotation_hash"]:
@@ -2329,6 +2617,10 @@ class MotherShipApp:
                 record["approved_plan_version_hash"] = \
                     record["plan"]["version_hash"]
             view = self._decision_view(record)
+            # Spent + evidenced on disk before the effect
+            # runs: a crash inside the effect reloads as
+            # uncertain, never as a replayable pending card.
+            self._persist_decisions()
         self._emit(
             "decision.always" if verdict == "always"
             else f"decision.{view['status']}",
@@ -2359,6 +2651,7 @@ class MotherShipApp:
                         stored["agent_result"] = result
                         stored["outcome_state"] = "uncertain"
                         view = self._decision_view(stored)
+                        self._persist_decisions()
                 self._emit(
                     "decision.uncertain",
                     "Frigate run outcome uncertain; card "
@@ -2379,6 +2672,7 @@ class MotherShipApp:
                         in ("answered", "ok", "done")
                         else "failed")
                     view = self._decision_view(stored)
+                    self._persist_decisions()
             usage = result.get("usage") or {}
             self._emit(
                 f"frigate.{result['status']}",
@@ -2496,6 +2790,87 @@ class MotherShipApp:
                             + " matches approved proposal")
                         self._set_outcome(stored, "succeeded")
                     view = self._decision_view(stored)
+                    self._persist_decisions()
+        if verdict in ("approve", "always") \
+                and view["scope"] == "browser:external":
+            view = self._run_approved_browser_card(
+                decision_id, view)
+        return view
+
+    def _run_approved_browser_card(self, decision_id, view):
+        """Run the exact stored browser action once.
+
+        Approval from any surface (chat, drawer, Proof list,
+        approval panel) executes through the same
+        browser_action owner and fingerprint gate; the card
+        is consumed there exactly once. A card minted
+        without a stored payload cannot auto-run: the reason
+        is recorded on the card instead of a silent no-op,
+        and the raising surface may still retry with
+        approval_id before expiry. Pre-gate refusals (browser
+        OFF, takeover) record the error and keep the outcome
+        "approved" (nothing ran, authorisation still briefly
+        valid); a failure after the gate consumed the card
+        is uncertain, marked by browser_action itself."""
+        with self._event_lock:
+            record = self._decisions.get(decision_id)
+            payload = dict(
+                (record or {}).get("_browser_action") or {})
+        if not payload:
+            with self._event_lock:
+                stored = self._decisions.get(decision_id)
+                if stored is not None:
+                    stored["agent_result"] = {
+                        "error": "approved, but this card "
+                                 "carries no stored browser "
+                                 "action to run; approve it "
+                                 "where it was raised (chat "
+                                 "or drawer) before it "
+                                 "expires, or ask again",
+                        "ran": False}
+                    view = self._decision_view(stored)
+                    self._persist_decisions()
+            return view
+        try:
+            ran = self.browser_action({
+                **payload, "source": "agent",
+                "approval_id": decision_id})
+        except Exception as exc:
+            with self._event_lock:
+                stored = self._decisions.get(decision_id)
+                if stored is not None:
+                    if stored["status"] != "consumed":
+                        stored["agent_result"] = {
+                            "error": "approved, but the "
+                                     "browser action did "
+                                     "not run: "
+                                     + str(exc)[:200],
+                            "ran": False}
+                    view = self._decision_view(stored)
+                    self._persist_decisions()
+            self._emit(
+                "decision.uncertain"
+                if view.get("outcome_state") == "uncertain"
+                else "browser.action",
+                "Approved browser action did not complete: "
+                + str(exc)[:160])
+            return view
+        if ran.get("needs_approval"):
+            with self._event_lock:
+                stored = self._decisions.get(decision_id)
+                if stored is not None:
+                    stored["agent_result"] = {
+                        "error": "approved, but the browser "
+                                 "gate held the action again; "
+                                 "nothing ran",
+                        "ran": False}
+                    view = self._decision_view(stored)
+                    self._persist_decisions()
+            return view
+        with self._event_lock:
+            stored = self._decisions.get(decision_id)
+            if stored is not None:
+                view = self._decision_view(stored)
         return view
 
     def reconcile_decision(self, decision_id, outcome,
@@ -2507,6 +2882,7 @@ class MotherShipApp:
         evidence text that fills every missing requirement
         as human reconciliation evidence. Reconciliation
         never re-executes anything."""
+        self._require_decision_store()
         if outcome not in ("succeeded", "failed") or \
                 not isinstance(evidence, str) or \
                 not evidence.strip() or len(evidence) > 300:
@@ -2535,7 +2911,9 @@ class MotherShipApp:
                 "evidence": evidence.strip(),
                 "ts": int(time.time())}
             self._set_outcome(record, outcome)
+            record.pop("_browser_action", None)
             view = self._decision_view(record)
+            self._persist_decisions()
         self._emit(
             "decision.reconciled",
             f"Uncertain outcome reconciled as {outcome}: "
@@ -2630,40 +3008,140 @@ class MotherShipApp:
         status["provider_status"] = self._browser_provider()
         status["experimental_on"] = bool(self.settings.get(
             "experimental_browser_control"))
+        try:
+            view = self.browser_policy.egress_view()
+            status["egress"] = {
+                "default": view["default"],
+                "rules": len(view["rules"])}
+            status["skills"] = len(
+                self.browser_policy.list_skills()["skills"])
+        except BrowserPolicyError as exc:
+            # Status must stay readable so the human can see
+            # and fix a corrupt policy file.
+            status["egress"] = {"error": str(exc)}
+            status["skills"] = None
         return status
 
+    def _record_manual_egress(self, body, action, url):
+        """Takeover is never blocked by egress policy, but an
+        external manual action is recorded (host/method and
+        the would-be agent decision only, never content).
+        Returns "recorded" / "failed" / None (not external);
+        a failure is surfaced in the response and event log
+        instead of being silent."""
+        try:
+            decision = self.browser_policy.egress_decide(
+                url, action, source="manual")
+        except BrowserPolicyError as exc:
+            self._emit(
+                "browser.egress",
+                f"Manual {action} proceeded (takeover is "
+                f"never blocked) but egress policy is "
+                f"unreadable: {exc}")
+            return "failed"
+        if not decision["external"]:
+            return None
+        try:
+            self.browser_policy.audit_decision(
+                decision, action, "manual",
+                tab_id=body.get("tab_id"))
+        except BrowserPolicyError as exc:
+            self._emit(
+                "browser.egress",
+                f"Manual {action} on "
+                f"{decision['host'] or 'external host'} "
+                f"proceeded (takeover is never blocked) "
+                f"but the egress audit failed: {exc}")
+            return "failed"
+        self._emit(
+            "browser.egress",
+            f"Manual {action} on {decision['host']} "
+            f"({decision['method']}) recorded; agent "
+            f"decision would be {decision['would_be']}; "
+            "takeover not blocked")
+        return "recorded"
+
     def _browser_external_gate(self, body, action):
-        """Approval for one external agent action.
+        """Egress policy (M4), then approval, for one
+        external browser action.
 
         Returns None to proceed, or a needs_approval payload.
-        Manual (takeover) actions are the human's own hand
-        and never ask. Approved cards are binding-checked
-        and consumed exactly once."""
-        if body.get("source") == "manual":
-            return None
+        Manual (takeover) actions are the human's own hand:
+        recorded, never blocked, never ask. Agent actions:
+        deny rule/default refuses (even with a card minted
+        earlier), allow rule skips the card, otherwise the
+        approval card flow below. Every external decision is
+        audited (host/method only) before anything executes;
+        an audit failure fails the agent action closed.
+        Approved cards are binding-checked and consumed
+        exactly once."""
+        source = body.get("source") or "agent"
         if action in ("navigate", "tab_open"):
-            external = is_external_url(body.get("url") or "")
-            target = (body.get("url") or "")[:160]
+            judged_url = body.get("url") or ""
+            target = judged_url[:160]
         elif action in ("click", "type", "fill", "press",
                         "back", "forward", "reload"):
             # Judged on the tab the action will drive,
             # not whichever tab happens to be active.
-            tab_url = self._browser.tab_url(
+            judged_url = self._browser.tab_url(
                 body.get("tab_id")) or ""
-            external = is_external_url(tab_url)
-            target = tab_url
+            target = judged_url
         else:
-            external = False
-            target = ""
-        if not external:
             return None
-        fingerprint = hashlib.sha256(json.dumps(
-            {k: body.get(k) for k in (
-                "action", "url", "selector", "text", "x",
-                "y", "submit", "ref", "key", "tab_id",
-                "activate")},
-            sort_keys=True, default=str).encode()
-        ).hexdigest()
+        if not is_external_url(judged_url):
+            return None
+        if source == "manual":
+            recorded = self._record_manual_egress(
+                body, action, judged_url)
+            if recorded:
+                body["_egress_audit"] = recorded
+            return None
+        try:
+            decision = self.browser_policy.egress_decide(
+                judged_url, action, source="agent")
+            self.browser_policy.audit_decision(
+                decision, action, "agent",
+                tab_id=body.get("tab_id"),
+                skill_id=body.get("_skill_id"))
+        except BrowserPolicyError as exc:
+            # Corrupt policy or unwritable audit: fail closed
+            # for the agent, execute nothing, say why.
+            raise AppServerError(
+                f"[browser.egress_unavailable] {exc}; "
+                "external agent action refused, nothing was "
+                "executed", exc.status,
+                code="browser.egress_unavailable") from None
+        body["_egress_decision"] = {
+            key: decision[key] for key in (
+                "host", "method", "decision", "rule_id")}
+        if decision["decision"] == "deny":
+            self._emit(
+                "browser.egress",
+                f"Egress denied agent {action} "
+                f"({decision['method']}) on "
+                f"{decision['host']}"
+                + (f" by rule {decision['rule_id']}"
+                   if decision["rule_id"]
+                   else " by default deny"))
+            raise AppServerError(
+                "[browser.egress_denied] egress policy "
+                f"denies {decision['method']} on "
+                f"{decision['host']}"
+                + (f" (rule {decision['rule_id']})"
+                   if decision["rule_id"]
+                   else " (default is deny)")
+                + "; change the rule in browser egress "
+                "policy to allow it. Nothing was executed.",
+                403, code="browser.egress_denied")
+        if decision["decision"] == "allow":
+            self._emit(
+                "browser.egress",
+                f"Egress allow rule {decision['rule_id']} "
+                f"skipped approval for agent {action} "
+                f"({decision['method']}) on "
+                f"{decision['host']}")
+            return None
+        fingerprint = self._browser_fingerprint(body)
         approval_id = body.get("approval_id")
         if approval_id:
             self._expire_decisions()
@@ -2676,16 +3154,23 @@ class MotherShipApp:
                         "exact browser action", 403)
                 if record["status"] != "approved" or (
                         int(time.time())
-                        >= record["expires_at"]):
+                        >= record["expires_at"]) or \
+                        record.get("outcome_state") \
+                        == "uncertain":
+                    # Uncertain is spent: no replay until a
+                    # human reconciles it with evidence.
                     raise AppServerError(
                         "approval card is "
-                        f"{record['status']} or expired; "
-                        "ask again", 403)
+                        f"{record['status']} "
+                        f"({record.get('outcome_state')}) "
+                        "or expired; ask again", 403)
                 if not hmac.compare_digest(
                         str(record.get("call_hash") or ""),
                         self._exact_call_hash(record)):
                     record["status"] = "rejected"
                     record["outcome_state"] = "not_executed"
+                    record.pop("_browser_action", None)
+                    self._persist_decisions()
                     raise AppServerError(
                         "approval card no longer matches "
                         "the exact call it was minted for; "
@@ -2695,14 +3180,28 @@ class MotherShipApp:
                     record, "exact_binding_consumed",
                     "bound browser action fingerprint "
                     + fingerprint[:16] + " consumed once")
+                self._add_evidence(
+                    record, "egress_decision",
+                    f"egress {decision['method']} on "
+                    f"{decision['host']}: approval "
+                    "(no allow/deny rule matched)")
                 self._set_outcome(record, "succeeded")
+                # Consumed on disk before the action runs:
+                # a crash in the action reloads uncertain.
+                self._persist_decisions()
+                body["_consumed_card_id"] = approval_id
             return None
         card = self.create_decision(
             f"Browser {action} (external)",
-            f"Agent wants to {action} on {target[:200]}",
+            f"Agent wants to {action} on {target[:160]}. "
+            f"Egress policy: {decision['method']} on "
+            f"{decision['host']} needs approval (no "
+            "allow/deny rule matched).",
             "browser:external", connector="browser",
             policy_action=f"browser_{action}", risk="send",
-            binding=fingerprint)
+            binding=fingerprint,
+            browser_action={k: body.get(k) for k in
+                            self._BROWSER_ACTION_FIELDS})
         if card["status"] == "approved":
             # Remembered always-allow: consume at once.
             with self._event_lock:
@@ -2715,6 +3214,8 @@ class MotherShipApp:
                         record["status"] = "rejected"
                         record["outcome_state"] = \
                             "not_executed"
+                        record.pop("_browser_action", None)
+                        self._persist_decisions()
                         raise AppServerError(
                             "approval card no longer "
                             "matches the exact call it was "
@@ -2726,7 +3227,14 @@ class MotherShipApp:
                         "bound browser action fingerprint "
                         + fingerprint[:16]
                         + " consumed once")
+                    self._add_evidence(
+                        record, "egress_decision",
+                        f"egress {decision['method']} on "
+                        f"{decision['host']}: approval "
+                        "(no allow/deny rule matched)")
                     self._set_outcome(record, "succeeded")
+                    self._persist_decisions()
+                    body["_consumed_card_id"] = card["id"]
             return None
         if card["status"] == "rejected":
             raise AppServerError(
@@ -2737,6 +3245,41 @@ class MotherShipApp:
                 "label": "External browser action held for "
                          "your approval; nothing was "
                          "navigated, clicked or typed."}
+
+    def _record_browser_card_result(self, approval_id,
+                                    action, result=None,
+                                    error=None):
+        """Close the Proof loop for a consumed browser card:
+        the real action result (capped scalars only, never a
+        screenshot payload) or, when the action failed after
+        consumption, an uncertain outcome that cannot replay
+        until reconciled. The stored payload is scrubbed
+        either way."""
+        with self._event_lock:
+            record = self._decisions.get(approval_id)
+            if record is None \
+                    or record["status"] != "consumed":
+                return
+            record.pop("_browser_action", None)
+            if error is not None:
+                record["outcome_state"] = "uncertain"
+                record["agent_result"] = {
+                    "error": "browser action failed after "
+                             "the approval was consumed: "
+                             + str(error)[:200],
+                    "ran": None}
+            else:
+                summary = {"ran": True, "action": action}
+                for key in ("url", "title", "filled",
+                            "clicked", "pressed", "tab_id",
+                            "typed_chars", "bytes"):
+                    value = (result or {}).get(key)
+                    if isinstance(value, str):
+                        summary[key] = value[:200]
+                    elif isinstance(value, (int, float, bool)):
+                        summary[key] = value
+                record["agent_result"] = summary
+            self._persist_decisions()
 
     def browser_action(self, body):
         if not isinstance(body, dict):
@@ -2795,9 +3338,17 @@ class MotherShipApp:
             # read the same schema. No second registry.
             return {"tools": BROWSER_TOOL_SCHEMA,
                     "endpoint": "/api/browser",
+                    "egress_endpoint": "/api/browser/egress",
+                    "skills_endpoint": "/api/browser/skills",
                     "note": "screenshot is deliberately not "
                             "an agent tool; it is never "
-                            "sent to a model implicitly"}
+                            "sent to a model implicitly. "
+                            "External actions pass the egress "
+                            "policy (allow/deny/default "
+                            "approval) before any approval "
+                            "card; skills may only call these "
+                            "tools, step by step through this "
+                            "same endpoint owner."}
         if action in ("snapshot", "find", "wait", "tabs",
                       "console", "network"):
             # Read-only agent loop: same exclusive-owner
@@ -2861,6 +3412,10 @@ class MotherShipApp:
             if browser.mode != "takeover":
                 raise AppServerError(
                     "human input needs takeover first", 409)
+            # M4: recorded against the active tab's host,
+            # never blocked, content never recorded.
+            recorded = self._record_manual_egress(
+                body, action, browser.tab_url(None) or "")
             if action == "human_click":
                 result = browser.human_click(
                     body.get("x_ratio"), body.get("y_ratio"))
@@ -2870,8 +3425,11 @@ class MotherShipApp:
                 result = browser.human_key(body.get("key"))
             self._emit("browser.action",
                        f"Browser {action} by manual")
-            return {"browser": self.browser_status(),
-                    "result": result}
+            response = {"browser": self.browser_status(),
+                        "result": result}
+            if recorded:
+                response["egress_audit"] = recorded
+            return response
         if action not in ("navigate", "click", "type",
                           "fill", "press", "screenshot",
                           "back", "forward", "reload",
@@ -2903,53 +3461,421 @@ class MotherShipApp:
         gate = self._browser_external_gate(body, action)
         if gate is not None:
             return gate
-        if action == "navigate":
-            result = browser.navigate(
-                body.get("url"), source=source,
-                tab_id=tab_id)
-        elif action == "tab_open":
-            result = browser.open_tab(
-                url=body.get("url"), source=source,
-                activate=body.get("activate") is not False)
-        elif action == "tab_close":
-            result = browser.close_tab(
-                tab_id=tab_id, source=source)
-        elif action == "tab_switch":
-            result = browser.switch_tab(
-                tab_id, source=source)
-        elif action in ("back", "forward", "reload"):
-            result = browser.history(
-                action, source=source, tab_id=tab_id)
-        elif action == "click":
-            result = browser.click(
-                selector=body.get("selector"),
-                text=body.get("text"), x=body.get("x"),
-                y=body.get("y"), source=source,
-                ref=body.get("ref"), tab_id=tab_id)
-        elif action == "fill":
-            result = browser.fill_ref(
-                body.get("ref"), body.get("text"),
-                submit=bool(body.get("submit")),
-                source=source, tab_id=tab_id)
-        elif action == "press":
-            result = browser.press(
-                body.get("key"), ref=body.get("ref"),
-                source=source, tab_id=tab_id)
-        elif action == "type":
-            result = browser.type_text(
-                body.get("text"),
-                selector=body.get("selector"),
-                submit=bool(body.get("submit")),
-                source=source, tab_id=tab_id)
-        else:
-            result = browser.screenshot(
-                source=source, tab_id=tab_id)
+        approval_id = body.get("approval_id") or \
+            body.get("_consumed_card_id")
+        try:
+            if action == "navigate":
+                result = browser.navigate(
+                    body.get("url"), source=source,
+                    tab_id=tab_id)
+            elif action == "tab_open":
+                result = browser.open_tab(
+                    url=body.get("url"), source=source,
+                    activate=body.get("activate") is not False)
+            elif action == "tab_close":
+                result = browser.close_tab(
+                    tab_id=tab_id, source=source)
+            elif action == "tab_switch":
+                result = browser.switch_tab(
+                    tab_id, source=source)
+            elif action in ("back", "forward", "reload"):
+                result = browser.history(
+                    action, source=source, tab_id=tab_id)
+            elif action == "click":
+                result = browser.click(
+                    selector=body.get("selector"),
+                    text=body.get("text"), x=body.get("x"),
+                    y=body.get("y"), source=source,
+                    ref=body.get("ref"), tab_id=tab_id)
+            elif action == "fill":
+                result = browser.fill_ref(
+                    body.get("ref"), body.get("text"),
+                    submit=bool(body.get("submit")),
+                    source=source, tab_id=tab_id)
+            elif action == "press":
+                result = browser.press(
+                    body.get("key"), ref=body.get("ref"),
+                    source=source, tab_id=tab_id)
+            elif action == "type":
+                result = browser.type_text(
+                    body.get("text"),
+                    selector=body.get("selector"),
+                    submit=bool(body.get("submit")),
+                    source=source, tab_id=tab_id)
+            else:
+                result = browser.screenshot(
+                    source=source, tab_id=tab_id)
+        except Exception as exc:
+            if approval_id:
+                self._record_browser_card_result(
+                    approval_id, action, error=exc)
+            raise
+        if approval_id:
+            self._record_browser_card_result(
+                approval_id, action, result=result)
         self._emit(
             "browser.action",
             f"Browser {action} by {source}: "
             f"{(result.get('title') or result.get('url') or '')[:80]}")
-        return {"browser": self.browser_status(),
-                "result": result}
+        response = {"browser": self.browser_status(),
+                    "result": result}
+        if body.get("_egress_decision"):
+            response["egress"] = body["_egress_decision"]
+        if body.get("_egress_audit"):
+            response["egress_audit"] = body["_egress_audit"]
+        return response
+
+    # -- browser egress policy (M4) + skills (M5) ----------
+    # Management is token-authenticated like MCP registry and
+    # works while browser control is OFF (configure first);
+    # running a skill still needs the experimental toggle ON
+    # because every step re-enters browser_action.
+    def browser_egress(self):
+        return self.browser_policy.egress_view()
+
+    def browser_egress_add_rule(self, body):
+        rule = self.browser_policy.add_egress_rule(body)
+        self._emit(
+            "browser.egress",
+            f"Egress rule added: {rule['effect']} "
+            f"{'/'.join(rule['methods'])} on {rule['host']}")
+        return rule
+
+    def browser_egress_remove_rule(self, rule_id):
+        result = self.browser_policy.remove_egress_rule(
+            rule_id)
+        self._emit("browser.egress",
+                   f"Egress rule removed: {rule_id}")
+        return result
+
+    def browser_egress_set_default(self, body):
+        result = self.browser_policy.set_egress_default(body)
+        self._emit(
+            "browser.egress",
+            f"Egress default set to {result['default']}")
+        return result
+
+    def browser_skills(self):
+        return self.browser_policy.list_skills()
+
+    def browser_skill_add(self, body):
+        skill = self.browser_policy.add_skill(body)
+        self._emit(
+            "browser.skill",
+            f"Browser skill added (disabled): "
+            f"{skill['name']}")
+        return skill
+
+    def browser_skill_update(self, skill_id, body):
+        skill = self.browser_policy.update_skill(
+            skill_id, body)
+        self._emit(
+            "browser.skill",
+            f"Browser skill updated (disabled, "
+            f"{skill['pin_status']}): {skill['name']}")
+        return skill
+
+    def browser_skill_toggle(self, skill_id, body):
+        skill = self.browser_policy.toggle_skill(
+            skill_id, body, self._mcp_stamp)
+        self._emit(
+            "browser.skill",
+            f"Browser skill {skill['name']} "
+            f"{'enabled' if skill['enabled'] else 'disabled'}")
+        return skill
+
+    def browser_skill_reapprove(self, skill_id):
+        skill = self.browser_policy.reapprove_skill(
+            skill_id, self._mcp_stamp)
+        self._emit(
+            "browser.skill",
+            f"Browser skill descriptor re-approved: "
+            f"{skill['name']} (stays disabled until enabled)")
+        return skill
+
+    def browser_skill_remove(self, skill_id):
+        result = self.browser_policy.remove_skill(skill_id)
+        self._emit("browser.skill",
+                   f"Browser skill removed: {skill_id}")
+        return result
+
+    def _resolve_snapshot_ref(self, arguments):
+        """$snapshot:<element name> -> fresh ref, or raise.
+
+        Snapshots through browser_action (takeover-gated,
+        redacted) and requires exactly one element with that
+        exact (redacted) name; ambiguity or absence fails the
+        step honestly instead of guessing a target."""
+        ref = arguments.get("ref")
+        if not isinstance(ref, str) \
+                or not ref.startswith("$snapshot:"):
+            return arguments
+        name = ref[len("$snapshot:"):].strip()
+        snap = self.browser_action({
+            "action": "snapshot", "source": "agent",
+            "tab_id": arguments.get("tab_id")})
+        elements = (snap.get("result") or {}).get(
+            "elements") or []
+        matches = [e for e in elements
+                   if e.get("name") == name]
+        if len(matches) != 1:
+            raise AppServerError(
+                f"[browser.skill_ref] $snapshot:{name} "
+                f"matched {len(matches)} elements on the "
+                "current page; exactly one is required, "
+                "step not executed", 409,
+                code="browser.skill_ref")
+        resolved = dict(arguments)
+        resolved["ref"] = matches[0]["ref"]
+        return resolved
+
+    def browser_skill_run(self, skill_id, body):
+        """Run an enabled, pinned skill step by step through
+        the existing browser_action owner.
+
+        body {} starts a run; {run_id, approval_id} resumes
+        the step that was held for approval, passing the card
+        to that exact step only. Earlier steps never re-run.
+        Takeover, egress policy and approval apply per step
+        exactly as to direct agent actions."""
+        if not isinstance(body, dict) \
+                or not set(body) <= {"run_id", "approval_id"}:
+            raise AppServerError(
+                "skill run body must be {} or "
+                "{run_id, approval_id}", 400)
+        if not self.settings.get(
+                "experimental_browser_control"):
+            raise AppServerError(
+                "experimental browser control is OFF "
+                "(default); turn it on in Settings after "
+                "reading the warning", 403)
+        run_id = body.get("run_id")
+        approval_id = body.get("approval_id")
+        now = int(time.time())
+        self._skill_runs = {
+            rid: run for rid, run in self._skill_runs.items()
+            if run["expires_at"] > now}
+        if run_id is None:
+            if approval_id is not None:
+                raise AppServerError(
+                    "approval_id needs the run_id it was "
+                    "held for", 400)
+            authorized = self.browser_policy \
+                .authorize_skill_run(skill_id)
+            descriptor = authorized["descriptor"]
+            start_step = 0
+            results = []
+            held_arguments = None
+        else:
+            run = self._skill_runs.get(run_id)
+            if run is None or run["skill_id"] != skill_id:
+                raise AppServerError(
+                    "unknown or expired skill run; start a "
+                    "new run (earlier steps are not replayed "
+                    "automatically)", 409)
+            if not approval_id:
+                raise AppServerError(
+                    "resuming a held skill run needs the "
+                    "approval_id of its card", 400)
+            # Descriptor must still be the pinned, enabled one
+            # the run started with; quota is not re-charged.
+            authorized = self.browser_policy \
+                .authorize_skill_run(skill_id,
+                                     count_quota=False)
+            if authorized["descriptor_hash"] \
+                    != run["descriptor_hash"]:
+                self._skill_runs.pop(run_id, None)
+                raise AppServerError(
+                    "skill descriptor changed since this run "
+                    "was held; run discarded, start a new "
+                    "run after review", 409)
+            descriptor = authorized["descriptor"]
+            start_step = run["next_step"]
+            results = list(run["results"])
+            # The held step re-runs with the exact resolved
+            # arguments its approval card was minted for
+            # (a re-resolved snapshot ref would be a new
+            # generation and rightly fail the binding; if
+            # the page changed meanwhile, stale_ref is the
+            # honest outcome).
+            held_arguments = run.get("held_arguments")
+            self._skill_runs.pop(run_id, None)
+            # Approving a browser card now runs the exact
+            # stored action once server-side (lane B), so a
+            # resumed held step may already have run at
+            # approve time. Never replay it: a consumed +
+            # succeeded card advances past the held step with
+            # its recorded result; consumed + uncertain is
+            # spent and stops the run honestly.
+            with self._event_lock:
+                card = self._decisions.get(approval_id)
+                card_status = (card or {}).get("status")
+                card_outcome = (card or {}).get(
+                    "outcome_state")
+                card_result = dict(
+                    (card or {}).get("agent_result") or {})
+            if card_status == "consumed" \
+                    and card_outcome == "succeeded":
+                held_step = descriptor["steps"][start_step]
+                results.append({
+                    "step": start_step,
+                    "tool": held_step["tool"],
+                    "status": "ok",
+                    "result": card_result,
+                    "note": "ran once when the card was "
+                            "approved; not replayed"})
+                start_step += 1
+                held_arguments = None
+                approval_id = None
+            elif card_status == "consumed":
+                return {"skill_id": skill_id,
+                        "status": "error",
+                        "results": results + [{
+                            "step": start_step,
+                            "tool": descriptor["steps"]
+                                [start_step]["tool"],
+                            "status": "error",
+                            "error": "[browser.skill_held] "
+                                "approval card already "
+                                "consumed with outcome "
+                                f"{card_outcome}; held step "
+                                "is spent and will not "
+                                "replay, reconcile the card "
+                                "in Proof first",
+                            "code": "browser.skill_held"}],
+                        "browser": self.browser_status()}
+        tools = {tool["name"]: tool
+                 for tool in BROWSER_TOOL_SCHEMA}
+        steps = descriptor["steps"]
+        for index in range(start_step, len(steps)):
+            step = steps[index]
+            tool = tools[step["tool"]]
+            arguments = dict(step["arguments"])
+            # Scope: every external host this step touches
+            # must be inside scope.hosts, judged before the
+            # step runs (navigate target, else target tab).
+            if tool["action"] in ("navigate", "tab_open"):
+                judged_url = arguments.get("url") or ""
+            else:
+                judged_url = self._browser.tab_url(
+                    arguments.get("tab_id")) or ""
+            if not self.browser_policy \
+                    .skill_scope_allows_host(
+                        descriptor, judged_url):
+                error = (
+                    "[browser.skill_scope] step "
+                    f"{index} ({step['tool']}) touches an "
+                    "external host outside the skill's "
+                    "scope.hosts; step not executed")
+                self.browser_policy.audit(
+                    "skill_step", skill_id=skill_id,
+                    tool=step["tool"], step=index,
+                    detail="scope_denied")
+                results.append({
+                    "step": index, "tool": step["tool"],
+                    "status": "error", "error": error,
+                    "code": "browser.skill_scope"})
+                self._emit(
+                    "browser.skill",
+                    f"Browser skill {descriptor['name']} "
+                    f"stopped at step {index}: outside "
+                    "host scope")
+                return {"skill_id": skill_id,
+                        "status": "error",
+                        "results": results,
+                        "browser": self.browser_status()}
+            try:
+                if index == start_step \
+                        and held_arguments is not None:
+                    arguments = dict(held_arguments)
+                else:
+                    arguments = self._resolve_snapshot_ref(
+                        arguments)
+                step_body = {
+                    "action": tool["action"],
+                    "source": "agent",
+                    "_skill_id": skill_id,
+                    **arguments}
+                if index == start_step and approval_id:
+                    step_body["approval_id"] = approval_id
+                outcome = self.browser_action(step_body)
+            except (AppServerError, BrowserError,
+                    BrowserPolicyError) as exc:
+                self.browser_policy.audit(
+                    "skill_step", skill_id=skill_id,
+                    tool=step["tool"], step=index,
+                    detail=f"error_{getattr(exc, 'status', 400)}")
+                results.append({
+                    "step": index, "tool": step["tool"],
+                    "status": "error", "error": str(exc),
+                    "code": getattr(exc, "code", None)})
+                self._emit(
+                    "browser.skill",
+                    f"Browser skill {descriptor['name']} "
+                    f"stopped at step {index} "
+                    f"({step['tool']}): {exc}")
+                return {"skill_id": skill_id,
+                        "status": "error",
+                        "results": results,
+                        "browser": self.browser_status()}
+            if outcome.get("needs_approval"):
+                if len(self._skill_runs) >= 20:
+                    self._skill_runs.pop(
+                        next(iter(self._skill_runs)), None)
+                new_run_id = "run_" + secrets.token_hex(8)
+                self._skill_runs[new_run_id] = {
+                    "skill_id": skill_id,
+                    "descriptor_hash":
+                        authorized["descriptor_hash"],
+                    "next_step": index,
+                    "held_arguments": dict(arguments),
+                    "results": results,
+                    "expires_at": now + DECISION_TTL_SECONDS}
+                self.browser_policy.audit(
+                    "skill_step", skill_id=skill_id,
+                    tool=step["tool"], step=index,
+                    detail="needs_approval")
+                self._emit(
+                    "browser.skill",
+                    f"Browser skill {descriptor['name']} "
+                    f"held at step {index} "
+                    f"({step['tool']}) for approval; "
+                    "nothing in that step ran yet")
+                return {"skill_id": skill_id,
+                        "status": "needs_approval",
+                        "needs_approval": True,
+                        "run_id": new_run_id,
+                        "step": index,
+                        "card": outcome["card"],
+                        "results": results,
+                        "browser": self.browser_status(),
+                        "label": "Skill step held for your "
+                                 "approval; approve the card, "
+                                 "then resume this run_id "
+                                 "with its approval_id. "
+                                 "Earlier steps will not "
+                                 "re-run."}
+            result = outcome.get("result") or {}
+            shown = {
+                key: (value[:2000] + "...[truncated]"
+                      if isinstance(value, str)
+                      and len(value) > 2000 else value)
+                for key, value in result.items()}
+            entry = {"step": index, "tool": step["tool"],
+                     "status": "ok", "result": shown}
+            if outcome.get("egress"):
+                entry["egress"] = outcome["egress"]
+            results.append(entry)
+            self.browser_policy.audit(
+                "skill_step", skill_id=skill_id,
+                tool=step["tool"], step=index, detail="ok")
+        self._emit(
+            "browser.skill",
+            f"Browser skill {descriptor['name']} finished "
+            f"{len(steps)} steps")
+        return {"skill_id": skill_id, "status": "ok",
+                "results": results,
+                "browser": self.browser_status()}
 
     # -- keyless voice (experimental) ----------------------
     def _voice_speaker(self, body):
@@ -3516,6 +4442,10 @@ class MotherShipApp:
                 "blackboard": board[:50],
                 "decisions": decisions[:20],
                 "approval_history": approval_history,
+                "decision_store_error":
+                    self._decision_store_error,
+                "decision_store_warning":
+                    self._decision_store_warning,
                 "recent_events": events[-20:]}
 
     # -- workspace editor stage -------------------------------
@@ -3731,6 +4661,55 @@ def make_server(app, port=0):
                 # 10053 on Windows): client is gone, stay quiet.
                 return
 
+        def _browser_policy_route(self, app, path, body):
+            """M4 egress + M5 skill POST routes (token auth
+            already checked by do_POST)."""
+            if path == "/api/browser/egress/rules":
+                return self._send(
+                    201, app.browser_egress_add_rule(body))
+            if path == "/api/browser/egress/default":
+                return self._send(
+                    200, app.browser_egress_set_default(body))
+            parts = path.split("/")
+            # ['', 'api', 'browser', 'egress', 'rules',
+            #  <id>, 'remove']
+            if len(parts) == 7 and parts[3] == "egress" \
+                    and parts[4] == "rules" \
+                    and parts[6] == "remove":
+                return self._send(
+                    200, app.browser_egress_remove_rule(
+                        unquote(parts[5])))
+            if path == "/api/browser/skills":
+                return self._send(
+                    201, app.browser_skill_add(body))
+            # ['', 'api', 'browser', 'skills', <id>, <action>]
+            if len(parts) == 6 and parts[3] == "skills" \
+                    and parts[5] in ("toggle", "reapprove",
+                                     "update", "remove",
+                                     "run"):
+                skill_id = unquote(parts[4])
+                action = parts[5]
+                if action == "toggle":
+                    return self._send(
+                        200, app.browser_skill_toggle(
+                            skill_id, body))
+                if action == "reapprove":
+                    return self._send(
+                        200, app.browser_skill_reapprove(
+                            skill_id))
+                if action == "update":
+                    return self._send(
+                        200, app.browser_skill_update(
+                            skill_id, body))
+                if action == "remove":
+                    return self._send(
+                        200, app.browser_skill_remove(
+                            skill_id))
+                return self._send(
+                    200, app.browser_skill_run(
+                        skill_id, body))
+            return self._send(404, {"error": "unknown api"})
+
         def _send_sse(self, events):
             # Chat streaming: one SSE frame per event, flushed
             # as produced so the UI renders token by token.
@@ -3874,6 +4853,19 @@ def make_server(app, port=0):
                     except McpRegistryError as exc:
                         return self._send(
                             exc.status, {"error": str(exc)})
+                if path in ("/api/browser/egress",
+                            "/api/browser/skills"):
+                    try:
+                        return self._send(
+                            200,
+                            app.browser_egress()
+                            if path.endswith("/egress")
+                            else app.browser_skills())
+                    except BrowserPolicyError as exc:
+                        return self._send(
+                            exc.status,
+                            {"error": str(exc),
+                             "code": exc.code})
                 if path.startswith("/api/ws/"):
                     query = parse_qs(parsed.query)
                     rel = (query.get("path") or [""])[0]
@@ -4100,6 +5092,25 @@ def make_server(app, port=0):
                     except McpRegistryError as exc:
                         return self._send(
                             exc.status, {"error": str(exc)})
+                if path.startswith("/api/browser/egress") \
+                        or path.startswith(
+                            "/api/browser/skills"):
+                    try:
+                        return self._browser_policy_route(
+                            app, path, body)
+                    except BrowserPolicyError as exc:
+                        return self._send(
+                            exc.status,
+                            {"error": str(exc),
+                             "code": exc.code})
+                    except (AppServerError, BrowserError) \
+                            as exc:
+                        payload = {"error": str(exc)}
+                        if getattr(exc, "code", None):
+                            payload["code"] = exc.code
+                        return self._send(
+                            getattr(exc, "status", 400),
+                            payload)
                 if path == "/api/memory":
                     return self._send(200, app.remember_memory(
                         body))

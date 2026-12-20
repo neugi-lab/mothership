@@ -391,8 +391,8 @@ animation:none!important}
 /* Slim transparent MotherShip header wordmark: 521x64 PNG (+781x96 srcset)
    at 212px wide / 26px tall, retina sharp, no header growth. */
 .brand{display:inline-flex;align-items:center;gap:8px;min-width:0}
-.brand img.header-logo{width:min(180px,62vw);height:auto;display:block;flex:0 1 auto}
-@media(max-width:900px){.brand img.header-logo{width:min(196px,58vw)}}
+
+@media(max-width:900px){}
 
 /* Outsider QA 18:28 fixes: mobile header two rows, honest
    per-mode note, MotherShip organism + research, logo
@@ -431,7 +431,7 @@ body.mode-vibe-coder #preview-toggle{display:inline-block}
  .top{gap:4px 6px;padding:6px 8px}
  .brand{flex:0 1 auto}
  .brand span{display:none}
- .brand img.header-logo{width:150px}
+
  .search,#side-toggle,.tagline,#run-label,#data-kind,
  #consensus-label,.payload,.surfaces,#shortcuts-open{display:none!important}
  #palette-open kbd,#settings-open kbd{display:none}
@@ -475,12 +475,12 @@ body.mode-mothership .hdr-panel #run-label,body.mode-mothership .hdr-panel #data
  body.mode-mothership #settings-open{order:10;margin-left:0}
  body.mode-mothership .mode-switch{margin-left:0}
  .brand{top:50%;transform:translate(-50%,-50%)}
- .brand img.header-logo{width:172px}
+
 }
 @media(max-width:900px){
  .top{position:relative}
  .brand{position:absolute;left:50%;top:8px;transform:translateX(-50%);z-index:2;pointer-events:none;flex:none}
- .brand img.header-logo{width:138px}
+
  #palette-open{order:1;min-height:32px;padding:4px 10px}
  #settings-open{order:2;margin-left:auto;min-height:32px;padding:4px 10px}
  .mode-switch button{min-height:32px;padding:5px 9px}
@@ -505,7 +505,7 @@ button:active{transform:scale(.97)}
 @media(max-width:900px){
  .top{flex-wrap:nowrap;min-height:47px;padding:5px 8px;gap:4px}
  .brand{top:50%;transform:translate(-50%,-50%)}
- .brand img.header-logo{width:104px}
+
  #palette-open{order:1}.mode-switch{order:2;flex:0 0 auto}
  #side-toggle{order:3;margin-left:auto}
  #shortcuts-open{order:4}#settings-open{order:5;margin-left:0}
@@ -522,12 +522,12 @@ button:active{transform:scale(.97)}
  .shell{height:calc(100dvh - 80px)}
 }
 @media(max-width:380px){
- .brand img.header-logo{width:92px}
+
  .mode-switch button{width:30px}
  #palette-open,#side-toggle,#shortcuts-open,#settings-open{width:30px}
 }
 @media(max-width:340px){
- .brand img.header-logo{width:84px}
+
  #shortcuts-open,#side-toggle{display:none!important}
 }
 @media(prefers-reduced-motion:reduce){
@@ -547,10 +547,10 @@ body.ms-reduced-motion button:active{transform:none}
  .composer .bar{flex-wrap:wrap}
 }
 @media(max-width:430px){
- .brand img.header-logo{width:76px}
+
  #palette-open{display:none!important}
 }
-@media(max-width:340px){.brand img.header-logo{width:68px}}
+
 @media(min-width:901px) and (max-width:1180px){
  .search{margin:0;width:min(240px,22vw)}
 }
@@ -613,7 +613,7 @@ body.ms-reduced-motion button:active{transform:none}
 </style></head><body>
 <a class="skip" href="#main">Skip to editor</a>
 <a class="skip" href="#claims-heading">Skip to blackboard claims</a>
-<header class="top"><h1 class="brand" style="font-size:15px;margin:0" aria-label="NeuGI MotherShip / workspace"><img class="header-logo" src="assets/mothership-header-64.png" srcset="assets/mothership-header-64.png 521w, assets/mothership-header-96.png 781w" sizes="(max-width:759px) 225px, 260px" alt="MotherShip" width="521" height="64" decoding="async"><span aria-hidden="true">/ workspace</span></h1><span class="pill ms-version">v0.10.7</span>
+<header class="top"><h1 class="brand" style="font-size:15px;margin:0" aria-label="NeuGI MotherShip / workspace"><video class="header-logo header-logo-video" autoplay loop muted playsinline preload="metadata" poster="assets/mothership-header-64.png" width="512" height="64" role="img" aria-label="MotherShip"><source src="assets/mothership-header-dot-pixel.webm" type="video/webm"></video><img class="header-logo header-logo-static" src="assets/mothership-header-64.png" srcset="assets/mothership-header-64.png 521w, assets/mothership-header-96.png 781w" sizes="(max-width:759px) 225px, 260px" alt="MotherShip" width="521" height="64" decoding="async"><span aria-hidden="true">/ workspace</span></h1><span class="pill ms-version">v0.10.8</span>
 <label class="search"><span>Search</span><input id="search" type="search" aria-label="Search files and claims" placeholder="Files, claims, runs"><kbd>Ctrl K</kbd></label>
 <button type="button" class="pill" id="palette-open" aria-label="Commands" data-tip="Command palette. Run workspace actions by name. Shortcut: Ctrl P"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 6l5 6-5 6M12.5 18H19"/></svg>Commands <kbd>Ctrl P</kbd></button><button type="button" class="pill" id="shortcuts-open" aria-label="Shortcuts" data-tip="Keyboard shortcuts for this workspace. Shortcut: ?"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.3A2.6 2.6 0 1 1 12 12.4V14"/><path d="M12 17h.01"/></svg>Shortcuts <kbd>?</kbd></button><button type="button" id="side-toggle" class="pill" aria-expanded="false" aria-controls="side-panel" aria-label="Files and claims" data-tip="Files and claims panel. Shortcut: Ctrl B"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>Files &amp; claims</button>
 <span class="mode-switch" role="group" aria-label="Interface mode"><button type="button" data-mode="developer" aria-pressed="true" aria-label="Cruiser mode" data-tip="Cruiser · Daily driver. Code, files, and terminal, nothing in the way."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5"/></svg>Cruiser</button><button type="button" data-mode="vibe-coder" aria-pressed="false" aria-label="Frigate mode" data-tip="Frigate · Prompt to preview. Describe it, see it, iterate."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9.5l5 2.5-5 2.5z"/></svg>Frigate</button><button type="button" data-mode="mothership" aria-pressed="false" aria-label="MotherShip mode" data-tip="MotherShip · Full organism. Giant-context audit, evidence, and approvals."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l4 8-4-2.4L8 11z"/><path d="M12 8.6V21"/><path d="M4.5 10l3 6-3-1.8L2 16z"/><path d="M19.5 10l3 6-3-1.8L17 16z"/><path d="M4.5 14.2V20M19.5 14.2V20"/></svg>MotherShip</button></span>

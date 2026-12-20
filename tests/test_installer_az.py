@@ -109,7 +109,16 @@ class PosixPathLine(unittest.TestCase):
             home = pathlib.Path(tmp)
             outside = home / "elsewhere"
             outside.write_text("# not an rc file\n")
-            (home / ".bashrc").symlink_to(outside)
+            try:
+                (home / ".bashrc").symlink_to(outside)
+            except OSError as exc:
+                # Windows without symlink privilege
+                # (WinError 1314, reaudit v0.10.7): the
+                # fixture cannot be built here; the
+                # installer behaviour is proven wherever
+                # symlinks can be created.
+                self.skipTest(
+                    f"cannot create symlink here: {exc}")
             files, _created, skipped = \
                 installer.ensure_posix_path(
                     home / ".local" / "bin", home=home)

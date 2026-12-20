@@ -324,14 +324,15 @@ class ChatToolLoopTest(unittest.TestCase):
         card = approval["card"]
         self.assertNotIn("Input.insertText",
                          controller._cdp.methods())
-        # The exact UI retry: approve, then /api/browser
-        # with approval_id + the same arguments.
-        app.resolve_decision(card["id"], "approve")
-        ran = app.browser_action({
-            "action": approval["browser_tool"]["action"],
-            "source": "agent", "approval_id": card["id"],
-            **approval["browser_tool"]["arguments"]})
-        self.assertEqual(ran["result"]["filled"], "e1_1")
+        # Approving runs the exact stored action once
+        # through the same browser_action owner (lane B:
+        # approval from Proof/chat/drawer all execute; no
+        # surface needs to hold the payload any more).
+        view = app.resolve_decision(card["id"], "approve")
+        self.assertEqual(view["status"], "consumed")
+        self.assertEqual(view["outcome_state"], "succeeded")
+        self.assertEqual(
+            view["agent_result"]["filled"], "e1_1")
         # Card is consumed: a second run is refused.
         with self.assertRaises(Exception):
             app.browser_action({
@@ -518,7 +519,11 @@ class ProposalDiffTest(unittest.TestCase):
     def test_ui_renders_diff_and_browser_approval(self):
         # Both approval surfaces show the diff; chat card
         # retries the exact browser action after approval.
-        self.assertIn("d.file_write.diff", APP_JS)
+        # One shared diff renderer for decision card,
+        # Proof review list and approval history (lane B).
+        self.assertIn("diffDetailsHtml(d.file_write)", APP_JS)
+        self.assertIn("diffDetailsHtml(card.file_write)",
+                      APP_JS)
         self.assertIn("fw.diff", APP_JS)
         self.assertIn("proposal-diff", APP_JS)
         self.assertIn("Approve browser action", APP_JS)

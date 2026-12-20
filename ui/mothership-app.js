@@ -117,32 +117,6 @@ document.addEventListener("click",e=>{
 document.addEventListener("keydown",e=>{
   const pop=$("#about-popover");
   if(e.key==="Escape"&&pop&&!pop.hidden)setAbout(false,true);});
-/* Animated header logo (dot-pixel webm): static poster/img is
-   the fallback for reduced motion, load error, blocked
-   autoplay and hidden tabs; CSS in app-shell.css swaps them. */
-(function(){
-  const v=$(".header-logo-video");if(!v)return;
-  const reduced=window.matchMedia(
-    "(prefers-reduced-motion: reduce)");
-  function sync(){
-    if(reduced.matches||document.hidden){v.pause();return;}
-    const played=v.play();
-    if(played&&played.catch)played.catch(()=>{
-      /* Autoplay blocked is not a broken logo: keep the
-         WebM (poster/first frame) visible and retry on
-         the first human gesture instead of swapping to
-         a static img that may itself fail. */
-      const retry=()=>{v.play().catch(()=>{});};
-      document.addEventListener("pointerdown",retry,
-        {once:true});
-      document.addEventListener("keydown",retry,
-        {once:true});});}
-  v.addEventListener("error",()=>{
-    document.body.classList.add("logo-static-only");},true);
-  document.addEventListener("visibilitychange",sync);
-  if(reduced.addEventListener)
-    reduced.addEventListener("change",sync);
-  sync();})();
 document.addEventListener("click", e=>{
   const more=e.target.closest("#nav-more");
   if(more){const open=$("#thumb").classList.toggle("proof-open");
@@ -1554,6 +1528,33 @@ if(nearBottom){list.scrollTop=list.scrollHeight;
 $("#new-events").hidden=true;}
 else $("#new-events").hidden=false;
 patchRollup();}
+/* One diff renderer for every approval surface (decision
+   card, Proof review list, approval history): +/- counts,
+   truncation and BOM flags, escaped unified diff. */
+function diffDetailsHtml(fw){
+if(!fw||typeof fw.diff!=="string")return "";
+return `<details open><summary>Diff: `+
+`${esc(fw.is_new?"new file":"existing file")} `+
+`+${esc(fw.additions)} -${esc(fw.deletions)} lines`+
+(fw.unchanged?" (unchanged)":"")+
+(fw.diff_truncated?", diff truncated for display":"")+
+(fw.existing_bom?", existing file has a BOM the proposal does not":"")+
+`</summary><pre class="diff">${esc(fw.diff||"(no line changes)")}</pre></details>`;}
+/* One Proof summary: exact call, outcome state, evidenced
+   requirements and the hash-chained ledger size. */
+function proofSummaryHtml(d){
+if(!d||!d.call_hash)return "";
+const reqs=Array.isArray(d.requirements)?d.requirements:[];
+const ledger=Array.isArray(d.proof_ledger)?d.proof_ledger:[];
+return `Exact call ${esc(String(d.call_hash).slice(0,12))}`+
+` · outcome <strong>${esc(d.outcome_state||"pending")}</strong>`+
+(reqs.length?` · Proof ${reqs.filter(r=>r.satisfied).length}`+
+`/${reqs.length} requirements evidenced`:"")+
+(ledger.length?` · ledger ${ledger.length} entr`+
+`${ledger.length===1?"y":"ies"} · head `+
+`${esc(String(ledger[ledger.length-1].hash||"").slice(0,12))}`:"")+
+(d.agent_result&&d.agent_result.error
+?` · ${esc(d.agent_result.error)}`:"");}
 function decisionCardHtml(d,mode){
 const left=Math.max(0,(d.expires_at||0)-
 Math.floor(Date.now()/1000));
@@ -1570,20 +1571,8 @@ return `<div class="card" style="margin:12px 0" `+
 ?`<div class="ttl${left<60?" low":""}" aria-hidden="true">`+
 `<i style="--ttl:${Math.max(0,Math.min(1,left/Math.max(1,(d.expires_at||0)-(d.created_at||(d.expires_at||0)-300)))).toFixed(3)}"></i></div>`:"")+
 `<p class="hint">${esc(d.effect||"")}</p>`+
-(d.call_hash?`<p class="hint">Exact call `+
-`${esc(String(d.call_hash).slice(0,12))} · outcome `+
-`<strong>${esc(d.outcome_state||"pending")}</strong>`+
-(Array.isArray(d.requirements)&&d.requirements.length
-?` · Proof ${d.requirements.filter(r=>r.satisfied).length}`+
-`/${d.requirements.length} requirements evidenced`:"")+
-`</p>`:"")+
-(d.file_write&&typeof d.file_write.diff==="string"
-?`<details open><summary>Diff: ${esc(d.file_write.is_new?"new file":"existing file")} `+
-`+${esc(d.file_write.additions)} -${esc(d.file_write.deletions)} lines`+
-(d.file_write.unchanged?" (unchanged)":"")+
-(d.file_write.diff_truncated?", diff truncated for display":"")+
-(d.file_write.existing_bom?", existing file has a BOM the proposal does not":"")+
-`</summary><pre class="diff">${esc(d.file_write.diff||"(no line changes)")}</pre></details>`:"")+
+(d.call_hash?`<p class="hint">${proofSummaryHtml(d)}</p>`:"")+
+diffDetailsHtml(d.file_write)+
 (d.plan&&Array.isArray(d.plan.lines)
 ?`<div class="plan-lines"><p class="hint">Frozen plan `+
 `v${esc(d.plan.version)} · hash `+
@@ -1785,7 +1774,9 @@ document.addEventListener("click",async e=>{
           {id:id,verdict:verdict});
         toast("Approval card "+r.status+
           (verdict==="always"?" and remembered.": " once.")+
-          " No live action ran (live held).");
+          " Outcome: "+(r.outcome_state||r.status)+
+          (r.agent_result&&r.agent_result.error
+            ?". "+r.agent_result.error:"."));
         await refreshApprovals();loadReview().catch(()=>{});
       }catch(err){toast("Card not resolved: "+err.message+
         " (cards work once and expire).");
@@ -2061,6 +2052,9 @@ async function loadApprovalHistory(){
   const data=await api("/api/state",null);
   const rows=Array.isArray(data.approval_history)
     ?data.approval_history:[];
+  if(data.decision_store_error){
+    box.innerHTML=`<p class="hint">${esc(
+      data.decision_store_error)}</p>`;return;}
   if(!rows.length){
     box.innerHTML=`<p class="hint">No approval cards yet. `+
       `Risky actions will ask here first.</p>`;return;}
@@ -2070,15 +2064,8 @@ async function loadApprovalHistory(){
     `${esc(d.scope)}</span><div class="hint">`+
     `${esc(d.detail||"")} · card ${esc(d.id)} · `+
     `${esc(new Date(d.created_at*1000).toLocaleString())}`+
-    (d.call_hash?` · exact call `+
-    `${esc(String(d.call_hash).slice(0,12))}`:"")+
-    ` · outcome <strong>`+
-    `${esc(d.outcome_state||"pending")}</strong>`+
-    (Array.isArray(d.requirements)&&d.requirements.length
-    ?` · Proof `+
-    `${d.requirements.filter(r=>r.satisfied).length}/`+
-    `${d.requirements.length} evidenced`:"")+
-    `</div>`+
+    (d.call_hash?` · ${proofSummaryHtml(d)}`:"")+
+    `</div>`+diffDetailsHtml(d.file_write)+
     (d.outcome_state==="uncertain"
     ?`<div class="hint">Outcome uncertain: this card is `+
     `spent and cannot replay. Reconcile it with evidence `+
@@ -2411,10 +2398,33 @@ function renderChatApprovalCard(card,label,browserTool){
         {id:card.id,verdict});
       const result=r.agent_result||{};
       if(isBrowser&&verdict==="approve"&&
+         (r.status==="consumed"||
+          r.outcome_state==="succeeded"||
+          r.outcome_state==="uncertain")){
+        /* The server already ran the exact action once
+           through the same /api/browser owner and consumed
+           the card; report its recorded outcome, never
+           re-run it from here. */
+        status.textContent=r.outcome_state==="succeeded"
+          ?"Browser action ran: "+browserTool.name+
+            (result.url?" on "+result.url:"")+
+            (result.title?" ("+result.title+")":"")+
+            ". Ask in chat to continue from here."
+          :"Approved, outcome "+r.outcome_state+": "+
+            (result.error||"see Proof");
+        toast(status.textContent);
+        if(typeof refreshApprovals==="function")
+          refreshApprovals().catch(()=>{});
+        if(typeof loadReview==="function")
+          loadReview().catch(()=>{});
+        return;}
+      if(isBrowser&&verdict==="approve"&&
          r.status==="approved"){
-        /* Same /api/browser owner and fingerprint gate as
-           the drawer: the approved card authorises exactly
-           this action once, then it is consumed. */
+        /* Authorised but not run (card carried no stored
+           action, or a pre-gate refusal): same /api/browser
+           owner and fingerprint gate as the drawer, the
+           approved card authorises exactly this action
+           once, then it is consumed. */
         try{
           const ran=await api("/api/browser",
             Object.assign({action:browserTool.action,
@@ -2788,7 +2798,9 @@ async function loadReview(){
   const data=await api("/api/review",null);
   setProofBadge(data.pending_count);
   const items=Array.isArray(data.items)?data.items:[];
-  const head=`<div class="row" style="justify-content:space-between">`+
+  const head=(data.decision_store_error
+   ?`<p class="hint">${esc(data.decision_store_error)}</p>`:"")+
+   `<div class="row" style="justify-content:space-between">`+
    `<strong>Review</strong><span class="hint">`+
    `${esc(data.pending_count||0)} pending · `+
    `${items.length} item(s)`+
@@ -2813,7 +2825,16 @@ async function loadReview(){
         ?item.test_evidence.slice(0,160)
         :JSON.stringify(item.test_evidence).slice(0,160))}`:"")+
      ` · snapshot ${esc(String(item.snapshot_hash||"").slice(0,12))}`+
-     `</div>`+
+     (card.call_hash?`<br>${proofSummaryHtml(card)}`:"")+
+     (card.scope==="browser:external"&&
+      item.status==="pending"
+      ?(card.browser_runnable
+        ?`<br>Approving here runs the exact browser `+
+         `action once.`
+        :`<br>Approving here only authorises; this card `+
+         `carries no stored action, so approve it where `+
+         `it was raised (chat or drawer) to run it.`):"")+
+     `</div>`+diffDetailsHtml(card.file_write)+
      (plan?`<div class="plan-lines">`+plan.lines.map((line,i)=>{
        const note=(plan.annotations||[]).find(a=>a.line===i+1);
        return `<div class="plan-line"><span>${i+1}. `+
@@ -2858,7 +2879,10 @@ document.addEventListener("click",async e=>{
   try{
     const r=await api("/api/decisions/resolve",
       {id:id,verdict:verdict});
-    toast("Approval card "+r.status+" once.");
+    toast("Approval card "+r.status+" once. Outcome: "+
+      (r.outcome_state||r.status)+
+      (r.agent_result&&r.agent_result.error
+        ?". "+r.agent_result.error:"."));
     await refreshApprovals();await loadReview();
   }catch(err){btn.disabled=false;
     toast("Card not resolved: "+err.message);}});
@@ -4305,6 +4329,9 @@ async function speakReplyInner(text){
    or kept in the drawer after sending. */
 let browserState=null,pendingBrowserAction=null;
 let browserHumanBusy=false;
+/* Tab action guard only: the tab list itself always comes
+   from the backend (browserState.tabs). */
+let browserTabBusy=false;
 function browserEl(id){return document.querySelector(id);}
 function placeHumanInputBox(){
   /* Markup lives in app.html (#drawer-human); the drawer
@@ -4402,6 +4429,10 @@ function renderBrowser(){
   dis("#drawer-forward",drive||!(browserState&&
     browserState.can_forward));
   dis("#drawer-reload",drive);
+  /* Tabs are manual driving too: switch/open/close unlock
+     only in takeover, same lock owner and reason as Go. */
+  dis("#drawer-tab-new",drive);
+  renderBrowserTabs(drive,why);
   const addrEl=browserEl("#drawer-address");
   if(addrEl){
     /* Mirror the live URL only over an empty field or our
@@ -4414,6 +4445,12 @@ function renderBrowser(){
         addrEl.value===addrEl.dataset.mirroredUrl)){
       addrEl.value=browserState.url;
       addrEl.dataset.mirroredUrl=browserState.url;}
+    else if(browserState&&
+       browserState.url==="about:blank"&&addrEl.value&&
+       addrEl.value===addrEl.dataset.mirroredUrl){
+      /* Switched/opened onto a blank tab: drop our stale
+         mirror, never a hand-typed unsent address. */
+      addrEl.value="";delete addrEl.dataset.mirroredUrl;}
     /* Who is driving, on the field itself: locked state
        already carries the unlock reason from dis() above. */
     if(!drive)setLabel(addrEl,
@@ -4449,10 +4486,179 @@ function renderBrowser(){
     (browserState.ready==="loading"?" · loading":"")+
     (browserState.provider
       ?" · "+browserState.provider:"");}
+function shortTabUrl(url){
+  const u=String(url||"").trim();
+  if(!u||u==="about:blank")return u;
+  try{const p=new URL(u);
+    return p.host+(p.pathname&&p.pathname!=="/"
+      ?p.pathname:"");}
+  catch(e){return u;}}
+function browserTabStripHtml(tabs,activeId,locked,why){
+  /* Pure render of backend tab state; titles/urls are
+     untrusted page data, escaped like every other label. */
+  const activeIdx=tabs.findIndex(t=>
+    String(t.tab_id||t.tabId||"")===String(activeId||""));
+  return tabs.map((tab,i)=>{
+    const id=String(tab.tab_id||tab.tabId||"");
+    const active=i===activeIdx;
+    const url=shortTabUrl(tab.url);
+    const title=String(tab.title||"").trim()||
+      (url==="about:blank"?"Blank page":url)||
+      "Untitled tab";
+    const label=(active?"Current tab: ":"Tab: ")+title+
+      (url&&url!==title?", "+url:"");
+    const tip=locked?why+" to unlock this control"
+      :(active?"Current tab: "+title
+        :"Switch to "+title)+
+       ". Delete closes this tab.";
+    return '<span class="drawer-tab'+
+      (active?" is-active":"")+'">'+
+      '<button type="button" role="tab"'+
+      ' id="drawer-tab-'+esc(id)+'"'+
+      ' data-tab-id="'+esc(id)+'"'+
+      ' aria-selected="'+active+'"'+
+      ' aria-keyshortcuts="Delete"'+
+      ' tabindex="'+((active||activeIdx<0&&i===0)?0:-1)+'"'+
+      ' aria-disabled="'+locked+'"'+
+      ' aria-label="'+esc(locked?label+": "+why:label)+'"'+
+      ' data-tip="'+esc(tip)+'">'+
+      '<span class="drawer-tab-title">'+esc(title)+
+      '</span>'+
+      (url&&url!==title
+        ?'<span class="drawer-tab-url">'+esc(url)+'</span>'
+        :"")+
+      '</button>'+
+      '<button type="button" class="drawer-tab-close"'+
+      ' data-tab-close="'+esc(id)+'" tabindex="-1"'+
+      ' aria-disabled="'+locked+'"'+
+      ' aria-label="'+esc("Close tab: "+title+
+        (locked?": "+why:""))+'"'+
+      ' data-tip="'+esc(locked
+        ?why+" to unlock this control":"Close tab")+'">'+
+      '<svg viewBox="0 0 24 24" aria-hidden="true">'+
+      '<path d="M6 6l12 12M18 6L6 18"/></svg></button>'+
+      '</span>';}).join("");}
+function renderBrowserTabs(locked,why){
+  const wrap=browserEl("#drawer-tabs"),
+        strip=browserEl("#drawer-tab-strip");
+  if(!wrap||!strip)return;
+  const tabs=(browserState&&browserState.running&&
+    Array.isArray(browserState.tabs))
+    ?browserState.tabs:[];
+  if(!tabs.length){wrap.hidden=true;strip.innerHTML="";
+    delete strip.dataset.tabsSig;return;}
+  wrap.hidden=false;
+  const sig=JSON.stringify([tabs.map(t=>[
+    t.tab_id||t.tabId,t.title,t.url]),
+    browserState.active_tab_id,locked,why]);
+  /* Signature lives on the strip element: it only avoids
+     rebuilding identical DOM on every render. */
+  if(sig===strip.dataset.tabsSig)return;
+  /* Rebuild must not drop keyboard focus mid-strip. */
+  const focused=document.activeElement;
+  const inStrip=focused&&strip.contains(focused);
+  const focusId=inStrip?(focused.dataset.tabId||
+    focused.dataset.tabClose||null):null;
+  const focusClose=!!(inStrip&&focused.dataset.tabClose);
+  strip.dataset.tabsSig=sig;
+  strip.innerHTML=browserTabStripHtml(tabs,
+    browserState.active_tab_id,locked,why);
+  if(focusId){
+    const el=[...strip.querySelectorAll("button")].find(
+      b=>(focusClose?b.dataset.tabClose:b.dataset.tabId)
+        ===focusId);
+    if(el)el.focus({preventScroll:true});}}
 async function refreshBrowser(){
   if(!localConnected){renderBrowser();return;}
   const data=await api("/api/browser",null);
   browserState=data;renderBrowser();}
+async function refreshBrowserTabs(){
+  /* Status first (fresh running/takeover truth), then in
+     takeover the tabs action itself, which also adopts
+     page-opened tabs server-side. Outside takeover the
+     status payload already carries the registry, and a
+     manual tabs call would be refused by design. */
+  if(!localConnected){renderBrowser();return;}
+  await refreshBrowser();
+  if(!(browserState&&browserState.running&&
+       browserState.takeover))return;
+  try{
+    const data=await api("/api/browser",
+      {action:"tabs",source:"manual"},null,90000);
+    if(data.browser)browserState=data.browser;
+    if(data.result&&Array.isArray(data.result.tabs)){
+      browserState.tabs=data.result.tabs;
+      browserState.active_tab_id=
+        data.result.active_tab_id;}
+  }catch(e){/* keep the status tabs already rendered */}
+  renderBrowser();}
+async function browserTabAction(body,okText){
+  /* Same /api/browser owner as every drawer action.
+     Manual tab actions never need an approval card (no
+     external navigation is requested here), so errors,
+     e.g. closing the last tab, surface verbatim. */
+  if(browserTabBusy)return null;
+  if(!localConnected){toast(
+    "Preview: connect the local app; no browser was driven.");
+    return null;}
+  browserTabBusy=true;
+  const prevActive=browserState&&
+    browserState.active_tab_id;
+  try{
+    const data=await api("/api/browser",body,null,90000);
+    if(data.browser)browserState=data.browser;
+    renderBrowser();
+    await refreshBrowserTabs().catch(()=>{});
+    if(okText)toast(okText);
+    return {data:data,prevActive:prevActive};
+  }catch(err){
+    await refreshBrowserTabs().catch(()=>{});
+    toast("Browser: "+err.message);
+    const status=browserEl("#drawer-status");
+    if(status)status.textContent=err.message;
+    return null;
+  }finally{browserTabBusy=false;}}
+function focusActiveBrowserTab(){
+  const strip=browserEl("#drawer-tab-strip");
+  if(!strip||strip.contains(document.activeElement))
+    return;
+  const el=strip.querySelector(
+    '[role="tab"][aria-selected="true"]');
+  if(el)el.focus({preventScroll:true});}
+async function switchBrowserTab(tabId){
+  if(!tabId||(browserState&&
+     browserState.active_tab_id===tabId))return;
+  const strip=browserEl("#drawer-tab-strip");
+  const hadFocus=!!(strip&&
+    strip.contains(document.activeElement));
+  const r=await browserTabAction(
+    {action:"tab_switch",source:"manual",tab_id:tabId},
+    null);
+  if(r){await browserShot();
+    if(hadFocus)focusActiveBrowserTab();}}
+async function closeBrowserTab(tabId){
+  if(!tabId)return;
+  const strip=browserEl("#drawer-tab-strip");
+  const hadFocus=!!(strip&&
+    strip.contains(document.activeElement));
+  const r=await browserTabAction(
+    {action:"tab_close",source:"manual",tab_id:tabId},
+    "Tab closed.");
+  if(r){
+    if(browserState&&
+       browserState.active_tab_id!==r.prevActive)
+      await browserShot();
+    if(hadFocus)focusActiveBrowserTab();}}
+async function openBrowserTab(){
+  const r=await browserTabAction(
+    {action:"tab_open",source:"manual"},
+    "New tab open. Type an address and Go.");
+  if(!r)return;
+  await browserShot();
+  const addr=browserEl("#drawer-address");
+  if(addr){addr.value="";
+    delete addr.dataset.mirroredUrl;
+    addr.focus({preventScroll:true});}}
 async function browserAction(body,okText){
   if(!localConnected){toast(
     "Preview: connect the local app; no browser was driven.");
@@ -4475,15 +4681,28 @@ async function browserAction(body,okText){
         browserEl("#drawer-approve").addEventListener(
           "click",async ()=>{
             try{
-              await api("/api/decisions/resolve",
+              const r=await api("/api/decisions/resolve",
                 {id:data.card.id,verdict:"approve"});
               box.hidden=true;
               refreshApprovals().catch(()=>{});
               loadReview().catch(()=>{});
-              await browserAction(Object.assign({},
-                pendingBrowserAction,
-                {approval_id:data.card.id}),
-                "Approved external action done.");
+              if(r.outcome_state==="approved"){
+                /* Authorised but not run server-side:
+                   run the exact held action once here. */
+                await browserAction(Object.assign({},
+                  pendingBrowserAction,
+                  {approval_id:data.card.id}),
+                  "Approved external action done.");
+              }else{
+                toast(r.outcome_state==="succeeded"
+                  ?"Approved external action done."
+                  :"Approved, outcome "+
+                   r.outcome_state+": "+
+                   ((r.agent_result||{}).error||
+                    "see Proof"));
+                await refreshBrowser().catch(()=>{});
+              }
+              await refreshBrowserTabs().catch(()=>{});
               pendingBrowserAction=null;
             }catch(err){toast("Approval failed: "+
               err.message);}});
@@ -4581,7 +4800,8 @@ function wireBrowserDrawer(){
     const data=await browserAction(
       {action:"start",source:"manual"},
       "Browser live. Take over to drive it yourself.");
-    if(data)await browserShot();});
+    if(data){await refreshBrowserTabs().catch(()=>{});
+      await browserShot();}});
   on("#drawer-takeover",async ()=>{
     const takeover=browserState&&browserState.takeover;
     const data=await browserAction(
@@ -4590,6 +4810,7 @@ function wireBrowserDrawer(){
       takeover?"Agent resumed on the same page."
         :"You are driving. Click the screenshot or type "+
          "below; agent paused, input not logged.");
+    if(data)await refreshBrowserTabs().catch(()=>{});
     if(data&&browserState&&browserState.takeover){
       await browserShot();
       const field=browserEl("#drawer-human-text");
@@ -4616,7 +4837,9 @@ function wireBrowserDrawer(){
       const data=await browserAction(
         {action:"navigate",source:"manual",url:url},
         "Page loaded in the drawer browser.");
-      if(data&&!data.needs_approval)await browserShot();
+      if(data&&!data.needs_approval){
+        await refreshBrowserTabs().catch(()=>{});
+        await browserShot();}
     }finally{if(go)go.disabled=false;renderBrowser();}});
   on("#drawer-shot",browserShot);
   on("#drawer-ask",askAboutPage);
@@ -4626,17 +4849,56 @@ function wireBrowserDrawer(){
         {action:kind,source:"manual"},
         kind==="reload"?"Page reloaded.":
         "Went "+kind+".");
-      if(data&&!data.needs_approval)await browserShot();
+      if(data&&!data.needs_approval){
+        await refreshBrowserTabs().catch(()=>{});
+        await browserShot();}
     });});
   /* Persistent session: reopening the panel re-reads the
      live page and refreshes the screenshot; closing the
      panel never closed the browser. */
   document.addEventListener("ms-browser-open",async ()=>{
     if(!localConnected){renderBrowser();return;}
-    try{await refreshBrowser();
+    try{await refreshBrowserTabs();
       if(browserState&&browserState.running)
         await browserShot();
     }catch(e){renderBrowser();}});
+  /* Tab strip: one delegated listener survives re-renders.
+     Locked tabs explain themselves via data-tip and never
+     act; arrows/Home/End move and (unlocked) activate,
+     Delete closes the focused tab. */
+  on("#drawer-tab-new",openBrowserTab);
+  const tabStrip=browserEl("#drawer-tab-strip");
+  if(tabStrip){
+    tabStrip.addEventListener("click",e=>{
+      const closeBtn=e.target.closest("[data-tab-close]");
+      if(closeBtn){
+        if(closeBtn.getAttribute("aria-disabled")!=="true")
+          closeBrowserTab(closeBtn.dataset.tabClose);
+        return;}
+      const tabBtn=e.target.closest("[data-tab-id]");
+      if(tabBtn&&
+         tabBtn.getAttribute("aria-disabled")!=="true")
+        switchBrowserTab(tabBtn.dataset.tabId);});
+    tabStrip.addEventListener("keydown",e=>{
+      const tabBtn=e.target.closest('[role="tab"]');
+      if(!tabBtn)return;
+      const els=[...tabStrip.querySelectorAll(
+        '[role="tab"]')];
+      const i=els.indexOf(tabBtn);if(i<0)return;
+      if(e.key==="Delete"){e.preventDefault();
+        if(tabBtn.getAttribute("aria-disabled")!=="true")
+          closeBrowserTab(tabBtn.dataset.tabId);
+        return;}
+      if(!["ArrowRight","ArrowLeft","Home","End"]
+          .includes(e.key))return;
+      e.preventDefault();
+      const next=e.key==="Home"?els[0]
+        :e.key==="End"?els[els.length-1]
+        :els[(i+(e.key==="ArrowRight"?1:-1)+
+          els.length)%els.length];
+      next.focus({preventScroll:true});
+      if(next.getAttribute("aria-disabled")!=="true")
+        switchBrowserTab(next.dataset.tabId);});}
   on("#drawer-click",async ()=>{
     const sel=browserEl("#drawer-selector").value.trim();
     if(!sel){toast("Type a selector or visible text.");

@@ -108,7 +108,8 @@ class SigningDocHonestyTest(unittest.TestCase):
         self.assertIn("nothing MotherShip ships today is", doc)
         self.assertIn("code-signed or notarized", doc)
         self.assertIn("proves workflow origin only", doc)
-        self.assertIn("not yet proven by a completed run", doc)
+        self.assertIn("proven by completed desktop runs", doc)
+        self.assertIn("attested desktop bundles do not", doc)
         self.assertNotIn("Sketch, not yet applied", doc)
 
 

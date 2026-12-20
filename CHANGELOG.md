@@ -1,5 +1,87 @@
 # Changelog
 
+## v0.10.8 (reaudit fix + drawer tabs + approval persistence + browser M4/M5)
+
+- Drawer tab strip (lane A): browser drawer shows the
+  backend tab registry (title + host/path, query dropped,
+  untrusted text escaped), click switches, per-tab close,
+  new-tab button, all through the existing /api/browser
+  manual actions; switch/open/close unlock only in human
+  takeover with the same lock owner and reason, last-tab
+  close refusal shown verbatim, keyboard tablist
+  (arrows/Home/End/Delete, roving tabindex), strip refreshes
+  after lifecycle actions. Residual: no live-Chromium
+  visual proof of the strip yet.
+- Decision-card persistence + Proof UI (lane B): cards and
+  the Proof ledger write through to decision-cards.json in
+  the app home via the existing HMAC-sealed JsonStore
+  (atomic, mode 0600, fsync before/after replace); load is
+  fail-closed (tampered store refuses new cards and
+  surfaces the error), pending past TTL expires honestly,
+  crash inside the effect window reloads uncertain/spent
+  with reconcile-only, exact-call hash and Proof chain are
+  re-verified on load and at resolve/consume, replay stays
+  refused after restart. Proof review and approval history
+  render the pinned diff (+/-, truncation), outcome state
+  and ledger summary through one shared renderer.
+  Approving a browser:external card from any surface runs
+  the exact stored payload once through browser_action
+  (payload scrubbed at terminal state); payload-less cards
+  state why they cannot auto-run. Residual: seal is
+  integrity not encryption (same-uid bound), no in-app
+  recovery for a corrupt store, two processes on one home
+  do not live-refresh each other.
+
+- Browser M4 egress policy + M5 skill registry (lane C) in
+  the new single policy owner mothership_app/browser_policy.py
+  (not a second browser, sandbox or MCP registry; skill pins
+  reuse PinStore/descriptor_hash in the shared mcp-pins.json):
+  explicit allow/deny rules per host pattern (exact or
+  *.domain) and method class (GET navigation, INTERACT
+  click/type/fill/press), deny beats allow beats default,
+  default stays approval (pre-M4 behaviour) and may be set
+  to deny, default allow refused. Allow skips the approval
+  card for that host/method, deny refuses even with a card
+  minted earlier, every external decision is audited
+  host/method-only in browser-audit.jsonl and recorded as
+  Proof evidence on consumed cards, human takeover is
+  recorded and never blocked. Skills are born disabled,
+  descriptor-hash pinned (edit auto-disables until
+  reapprove + toggle), scope.tools must equal the tools the
+  steps use, scope.hosts bounds external hosts, only
+  BROWSER_TOOL_SCHEMA tools with literal secret-free
+  arguments, $snapshot:<name> refs resolved fresh; each
+  step re-enters browser_action so takeover/approval/egress
+  apply per step, approval-held runs resume without
+  replaying earlier steps, run quota 10/min/skill. API:
+  /api/browser/egress(+/rules,/default) and
+  /api/browser/skills(+/<id>/toggle|reapprove|update|
+  remove|run). Residual: no drawer UI yet (API + status
+  summary only), page-initiated subresource egress is
+  observed in the network buffer, not intercepted, DNS is
+  not pinned, skill arguments are literal (no inputs/
+  templating), held runs are in-memory.
+
+- Animated logo WebM consistent on all 9 surfaces
+  (app/editor/workspace/proof pages): same video+static
+  markup everywhere, theme.js the single playback owner
+  (reduced-motion, hidden/offscreen pause, codec/error
+  fallback to static, per-theme poster), app-shell.css
+  the single logo CSS owner (exact 224x28 / 192x24 box,
+  no layout shift). Service worker caches monogram and
+  root WebP fallbacks.
+- Browser navigation on slow machines: one budget
+  (default 45s, NEUGI_BROWSER_NAV_TIMEOUT_S clamped
+  5-180s) covers the Page.navigate ack and the commit
+  wait; an ack timeout now falls through to commit
+  evidence instead of failing a navigation that lands,
+  and a navigation that never commits still raises
+  504. Same recovery for back/forward/reload.
+- Installer symlink test skips honestly where the OS
+  refuses symlink creation (Windows WinError 1314)
+  instead of erroring; behaviour proof unchanged
+  where symlinks can be created.
+
 ## v0.10.7 (Predator2 A-Z + Windows reaudit fix)
 
 Label stays PARTIAL until physical reaudit.
