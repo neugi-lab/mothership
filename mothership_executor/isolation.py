@@ -383,7 +383,8 @@ def _sbpl_path(path):
 _SANDBOX_EXEC_RO = ("/usr", "/System", "/bin", "/sbin",
                     "/Library/Frameworks",
                     "/Library/Developer/CommandLineTools",
-                    "/private/var/db/dyld", "/dev")
+                    "/private/var/db", "/private/etc",
+                    "/dev")
 
 
 def build_sandbox_profile(argv, repo, home, tmp,
@@ -430,10 +431,10 @@ def build_sandbox_profile(argv, repo, home, tmp,
         # dyld/libSystem bootstrap: without mach-lookup
         # and metadata reads even /usr/bin/touch aborts
         # under deny-default on current macOS.
-        "(allow mach-lookup)",
-        "(allow mach-register)",
-        "(allow ipc-posix-shm)",
-        "(allow ipc-posix-sem)",
+        "(allow mach*)",
+        "(allow ipc-posix*)",
+        "(allow ipc-sysv*)",
+        "(allow process-info* (target self))",
         "(allow file-read-metadata)",
         # dyld maps the shared cache executable; without
         # this even /usr/bin/touch aborts (SIGABRT).

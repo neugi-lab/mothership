@@ -563,11 +563,23 @@ class WorkspaceTerminal:
             if not 1024 <= port <= 65535:
                 raise WorkspaceError(
                     "dev server port must be 1024-65535")
-            exec_argv = [sys.executable, "-m",
-                         "http.server", str(port),
-                         "--bind", "127.0.0.1"]
-            if directory:
-                exec_argv += ["--directory", directory]
+            # Inline server, not -m http.server: its
+            # server_bind calls socket.getfqdn, whose
+            # reverse-DNS lookup hangs >10 s on macOS
+            # runners before the socket ever listens.
+            code = (
+                "import functools,http.server,sys;"
+                "h=functools.partial("
+                "http.server.SimpleHTTPRequestHandler,"
+                "directory=sys.argv[2]);"
+                "s=http.server.ThreadingHTTPServer("
+                "('127.0.0.1',int(sys.argv[1])),h);"
+                "s.server_name='127.0.0.1';"
+                "print('Serving HTTP on 127.0.0.1 port',"
+                "sys.argv[1],flush=True);"
+                "s.serve_forever()")
+            exec_argv = [sys.executable, "-c", code,
+                         str(port), directory or "."]
             return ("approval",
                     f"starts a dev server on "
                     f"http://127.0.0.1:{port} (loopback "
@@ -985,9 +997,10 @@ class WorkspaceTerminal:
                     f"already {MAX_SERVERS} dev servers "
                     "running; serve stop first")
             port = None
-            if "http.server" in exec_argv:
-                port = int(exec_argv[
-                    exec_argv.index("http.server") + 1])
+            if argv[1:4] in (["python3", "-m", "http.server"],
+                             ["python", "-m", "http.server"]):
+                digits = [x for x in argv[4:] if x.isdigit()]
+                port = int(digits[0]) if digits else 8000
                 if any(r["port"] == port for r in alive):
                     raise WorkspaceError(
                         f"a dev server already uses port "

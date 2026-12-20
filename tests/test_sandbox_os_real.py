@@ -49,7 +49,12 @@ class SandboxExecReal(unittest.TestCase):
                  f"open({str(inside / 'marker.txt')!r},'w')"
                  ".write('in')"],
                 inside)
-            self.assertEqual(ok.returncode, 0, ok.stderr)
+            self.assertEqual(
+            ok.returncode, 0,
+            f"stderr={ok.stderr!r} profile="
+            + isolation.build_sandbox_profile(
+                [python, "-c", "pass"], inside, inside,
+                inside))
             self.assertTrue((inside / "marker.txt").exists())
 
             denied = self._run(
