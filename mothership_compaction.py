@@ -189,10 +189,15 @@ def _sanitize(value):
     and a secret used as a key cannot leak verbatim.
     Returns (clean_value, redaction_count)."""
     if isinstance(value, str):
-        if len(value) > 12000 and "\n" in value:
+        if len(value) > 12000 and "\n" in value \
+                and "```" not in value and "~~~" not in value:
             # Line-wise recipient view for large batches:
             # whole-blob redaction eats benign tails/headers
             # and repeated lines; cache identical lines.
+            # Fenced code (v0.10.5) goes whole-blob instead:
+            # line-wise redaction loses fence context and the
+            # joined chunk pass eats CSS/code lines, while
+            # _v093_wrap is fence-aware.
             cache, out, hits = {}, [], 0
             for line in value.split("\n"):
                 if line not in cache:

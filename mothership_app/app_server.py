@@ -67,7 +67,7 @@ from mothership_workspace import (
     debugger_status)
 from version import __version__
 
-from . import chat_transport
+from . import chat_actions, chat_transport
 from .browser_control import (
     BrowserController, BrowserError, is_external_url,
     validate_navigate_url)
@@ -110,6 +110,10 @@ _EVENT_ROLE = {
     "decision.always": "Reviewer",
     "decision.auto": "Reviewer",
     "workspace.saved": "Executor",
+    "workspace.write_failed": "Critic",
+    "proof.file_write": "Executor",
+    "chat.drone_dispatched": "Executor",
+    "chat.file_proposed": "Reviewer",
     "workspace.terminal": "Executor",
     "workspace.debug": "Executor",
     "workspace.research": "Planner",
@@ -714,6 +718,163 @@ class MotherShipApp:
                 "provenance_enabled": bool(self.settings.get(
                     "experimental_memory_provenance"))}
 
+    # -- chat companion actions (v0.10.5 lane B) -------------
+    def _chat_drone_events(self, task_prompt, persona,
+                           composer, request_id):
+        """Explicit Drone/Gas command in chat -> Fleet.
+
+        The chip and the typed command land here instead of
+        asking the model whether it can spawn background
+        work. Fleet.dispatch is the one Drone owner: task
+        record, background thread, progress in the Fleet
+        card, handoff back into chat. The dispatch itself
+        runs no chat model; the Drone turn is labelled by
+        its own mode (dummy/mock/live/BYOK) in the handoff.
+        """
+        started = time.monotonic()
+        try:
+            result = self.fleet_action({
+                "action": "dispatch", "prompt": task_prompt,
+                "idempotency_key": (
+                    f"chat-{request_id}" if request_id
+                    else None)})
+        except (SettingsError, AppServerError) as exc:
+            text = (f"Drone not launched: {exc}. Nothing "
+                    "ran in the background.")
+            return [
+                {"type": "token", "text": text},
+                self._chat_action_done(
+                    "drone", persona, composer, started,
+                    "Drone dispatch refused; nothing ran")]
+        task = result["task"]
+        self._emit(
+            "chat.drone_dispatched",
+            f"Drone dispatched from chat: {task['id']} "
+            f"({task['status']})")
+        text = (
+            f"Drone launched: task {task['id']} is "
+            f"{task['status']} in the background. Progress "
+            "shows in the Fleet card and the handoff report "
+            "will appear in this chat when it finishes. "
+            "Chat stays free meanwhile.")
+        return [
+            {"type": "action", "action": "drone",
+             "task": task, "label": result.get("label")},
+            {"type": "token", "text": text},
+            self._chat_action_done(
+                "drone", persona, composer, started,
+                "Drone task dispatched to the Fleet "
+                "background runner; handoff returns to chat")]
+
+    @staticmethod
+    def _chat_action_done(mode, persona, composer, started,
+                          label):
+        return {
+            "type": "done", "mode": mode, "model": None,
+            "composer": {
+                "model": composer.get("model")
+                or chat_transport.MODEL,
+                "effort": composer.get("effort") or "default",
+                "max_tokens": chat_transport.EFFORT_MAX_TOKENS.get(
+                    composer.get("effort") or "default",
+                    chat_transport.MAX_OUTPUT_TOKENS),
+                "composer_mode": composer.get(
+                    "composer_mode") or "hybrid",
+                "attachments": [a["name"] for a in
+                                composer.get("attachments")
+                                or []]},
+            "streaming": "action", "usage": {},
+            "recalled": [],
+            "persona_name": str(persona.get("name")
+                                or "NeuGI MotherShip"),
+            "first_token_ms": round(
+                (time.monotonic() - started) * 1000, 3),
+            "elapsed_ms": round(
+                (time.monotonic() - started) * 1000, 3),
+            "answer_chars": 0, "thought_chars": 0,
+            "label": label, "brain_note": None}
+
+    def _file_proposal_events(self, answer):
+        """mothership-file blocks -> approval cards.
+
+        One card per proposal on the existing decision
+        store; approving writes via ws_write (the workspace
+        API owner). Refusals (no workspace, escaping or
+        secret-shaped path/content, oversized) are stated
+        in chat, never silently dropped and never written.
+        """
+        proposals, refused = \
+            chat_actions.parse_file_proposals(answer)
+        events = []
+        for item in refused:
+            events.append({"type": "token", "text": (
+                f"\n\nFile proposal for {item['path']} was "
+                f"not turned into an approval card: "
+                f"{item['reason']}. Nothing was written.")})
+        for proposal in proposals:
+            path = proposal["path"]
+            if self.workspace is None:
+                events.append({"type": "token", "text": (
+                    f"\n\nFile proposal for {path} is ready, "
+                    "but no workspace is open on this server, "
+                    "so no approval card can write it yet. "
+                    "Restart MotherShip with app --workspace "
+                    "<dir>, then ask again. Nothing was "
+                    "written.")})
+                continue
+            # The stream already redacts secret-shaped text
+            # before it reaches here, so a proposal carrying
+            # the redaction marker originally held a secret:
+            # refuse it whole instead of writing a redacted
+            # placeholder the user never approved.
+            if "[redacted]" in proposal["content"].lower() \
+                    or chat_transport.scrub_chunk(
+                        proposal["content"]) \
+                    != proposal["content"]:
+                events.append({"type": "token", "text": (
+                    f"\n\nFile proposal for {path} was "
+                    "refused: the content looks like it "
+                    "contains a secret, and secrets belong in "
+                    "the vault, never in a written file. "
+                    "Nothing was written.")})
+                continue
+            try:
+                rel = self.workspace.validate_path(path)
+            except WorkspaceError as exc:
+                events.append({"type": "token", "text": (
+                    f"\n\nFile proposal for {path} was "
+                    f"refused: {exc}. Nothing was written.")})
+                continue
+            card = self.create_decision(
+                f"Write file {rel}",
+                f"Chat proposed writing {rel} "
+                f"({proposal['bytes']} bytes, sha256 "
+                f"{proposal['sha256'][:12]}...) inside the "
+                "confined workspace",
+                "workspace:file-write",
+                file_write={"path": rel,
+                            "content": proposal["content"],
+                            "sha256": proposal["sha256"],
+                            "bytes": proposal["bytes"]})
+            self._emit(
+                "chat.file_proposed",
+                f"File write proposed from chat: {rel} "
+                f"({proposal['bytes']} bytes, card "
+                f"{card['id']})")
+            events.append({
+                "type": "approval", "card": card,
+                "label": (
+                    f"Approval card for {rel}: approve to "
+                    "write it through the workspace API, "
+                    "reject to write nothing.")})
+            events.append({"type": "token", "text": (
+                f"\n\nApproval card created for {rel} "
+                f"({proposal['bytes']} bytes). Approve it "
+                "in chat or Proof and MotherShip writes the "
+                "file through the workspace API; until then "
+                "nothing is saved.")})
+        return events
+
     def chat_events(self, body, brain_override=None,
                     memory_scope=None):
         """Validate, then yield SSE event dicts for one turn.
@@ -769,6 +930,28 @@ class MotherShipApp:
             body, dict) else None
         if requested not in (None, "auto", "dummy", "live"):
             raise chat_transport.ChatError("generic", persona)
+        # Explicit Drone/Gas command (chip or typed): really
+        # dispatch through Fleet instead of asking the model
+        # to deny its own machinery (v0.10.5 lane B).
+        # Discuss mode keeps its executes-nothing promise;
+        # lane turns (brain_override/memory_scope) never
+        # recursively dispatch.
+        if composer.get("composer_mode") != "discuss" \
+                and brain_override is None \
+                and memory_scope is None:
+            task_prompt = chat_actions.drone_command(
+                user_text, history)
+            if task_prompt is not None:
+                events = self._chat_drone_events(
+                    task_prompt, persona, composer,
+                    request_id)
+                if request_id is not None:
+                    with self._chat_requests_lock:
+                        self._chat_requests[request_id] = {
+                            "state": "done",
+                            "events": events}
+                yield from events
+                return
         # Brain routing (overhaul lane): the saved brain choice
         # is honoured by chat itself, not only the CLI gate.
         # Other API + complete BYOK drives chat; Other API
@@ -837,11 +1020,31 @@ class MotherShipApp:
             catalog=self.catalog, mode=mode,
             composer=composer, byok_config=byok_config,
             brain_note=brain_note,
-            byok_transport=self._byok_transport)
+            byok_transport=self._byok_transport,
+            workspace_open=self.workspace is not None,
+            workspace_root_name=(
+                self.workspace.root.name
+                if self.workspace is not None else None))
         collected = []
         completed = False
+        answer_parts = []
         try:
             for event in events:
+                if event.get("type") == "token":
+                    answer_parts.append(event.get("text") or "")
+                if event.get("type") == "done" \
+                        and composer.get("composer_mode") \
+                        != "discuss":
+                    # File proposals in the answer become
+                    # approval cards before done, so the UI
+                    # renders them under this reply. Discuss
+                    # mode executes/proposes nothing.
+                    for extra in self._file_proposal_events(
+                            "".join(answer_parts)):
+                        if request_id is not None \
+                                and len(collected) < 2000:
+                            collected.append(extra)
+                        yield extra
                 if event.get("type") == "done":
                     self._emit(
                         "chat.answered",
@@ -983,7 +1186,8 @@ class MotherShipApp:
             "label": "Drone one-shot tasks + Wingman "
                      "persistent lanes (zero by default), "
                      "kill switch + global stop; lanes "
-                     "report, they do not edit/run/browse"}
+                     "report; file writes only as approval-card "
+                     "proposals the captain approves"}
         return state
 
     def fleet_action(self, body):
@@ -1094,6 +1298,17 @@ class MotherShipApp:
                       "browser, then the card is "
                       "consumed; it cannot approve a "
                       "different action")
+        elif record["scope"] == "workspace:file-write":
+            proposal = record.get("_file_write") or {}
+            effect = (
+                "approving writes this ONE file ("
+                + str(proposal.get("path") or "proposed path")
+                + ") inside the confined workspace through "
+                "the same workspace API as the editor, then "
+                "the card is consumed and the result is "
+                "recorded in Proof; rejecting writes "
+                "nothing. It cannot approve a different "
+                "file or different content.")
         else:
             effect = ("approval is recorded on this machine "
                       "only; no live action is executed "
@@ -1108,6 +1323,14 @@ class MotherShipApp:
                 "effect": effect}
         if record.get("agent_result") is not None:
             view["agent_result"] = record["agent_result"]
+        if record.get("_file_write") is not None:
+            # Summary only: proposed content stays server-side
+            # on the card record, never in a view payload.
+            proposal = record["_file_write"]
+            view["file_write"] = {
+                "path": proposal.get("path"),
+                "bytes": proposal.get("bytes"),
+                "sha256": proposal.get("sha256")}
         for key in ("connector", "policy_action", "risk",
                     "always_allowable", "always_granted",
                     "auto_approved",
@@ -1277,7 +1500,8 @@ class MotherShipApp:
 
     def create_decision(self, action, detail, scope,
                         connector=None, policy_action=None,
-                        risk=None, binding=None, plan=None):
+                        risk=None, binding=None, plan=None,
+                        file_write=None):
         for label, value, cap in (("action", action, 120),
                                   ("detail", detail, 400),
                                   ("scope", scope, 120)):
@@ -1312,6 +1536,21 @@ class MotherShipApp:
             # authorises the exact action it was minted
             # for, consumed once. Never in the view.
             record["_binding"] = str(binding)
+        if file_write is not None:
+            # Internal only (chat proposal parser mints it;
+            # the HTTP decisions route never passes it):
+            # exact path + content + hash the approval
+            # authorises, consumed once in resolve_decision.
+            # Content never enters the card view.
+            if scope.strip() != "workspace:file-write" \
+                    or not isinstance(file_write, dict) \
+                    or not isinstance(
+                        file_write.get("path"), str) \
+                    or not isinstance(
+                        file_write.get("content"), str):
+                raise SettingsError(
+                    "file_write proposal is malformed")
+            record["_file_write"] = dict(file_write)
         if connector is not None or policy_action is not None \
                 or risk is not None:
             from mothership_trust.approvals import (
@@ -1625,6 +1864,48 @@ class MotherShipApp:
                 f"{result['status']} ({result['mode']})"
                 + (f", {usage.get('total_tokens')} tokens"
                    if usage.get("total_tokens") else ""))
+        if verdict in ("approve", "always") \
+                and view["scope"] == "workspace:file-write":
+            # Card already spent (single-use) before the
+            # write, same rule as Frigate: one approval, one
+            # write attempt, result recorded either way.
+            # ws_write is the workspace API owner the editor
+            # uses; no second writer.
+            with self._event_lock:
+                stored = self._decisions.get(decision_id)
+                proposal = dict(
+                    (stored or {}).get("_file_write") or {})
+            try:
+                if not proposal:
+                    raise WorkspaceError(
+                        "approval card carries no file "
+                        "proposal; nothing was written")
+                result = self.ws_write(
+                    proposal["path"], proposal["content"],
+                    create_parents=True)
+                result = dict(result)
+                result["proof"] = (
+                    "written via workspace API after chat "
+                    "approval card " + decision_id)
+                self._emit(
+                    "proof.file_write",
+                    f"Proof: chat approval wrote "
+                    f"{result['path']} ({result['size']} "
+                    f"bytes, sha256 "
+                    f"{result['sha256'][:12]}..., created "
+                    f"{result['created']})")
+            except WorkspaceError as exc:
+                result = {"error": str(exc), "saved": False,
+                          "path": proposal.get("path")}
+                self._emit(
+                    "workspace.write_failed",
+                    "Chat-approved file write failed: "
+                    + str(exc)[:160])
+            with self._event_lock:
+                stored = self._decisions.get(decision_id)
+                if stored is not None:
+                    stored["agent_result"] = result
+                    view = self._decision_view(stored)
         return view
 
     # -- experimental + providers (honest effective state) -----
@@ -2509,9 +2790,10 @@ class MotherShipApp:
         return self._require_workspace().read_file(relpath)
 
     def ws_write(self, relpath, text, base_sha256=None,
-                 bom=False):
+                 bom=False, create_parents=False):
         result = self._require_workspace().write_file(
-            relpath, text, base_sha256=base_sha256, bom=bom)
+            relpath, text, base_sha256=base_sha256, bom=bom,
+            create_parents=create_parents)
         self._emit("workspace.saved",
                    f"Editor saved {result['path']} "
                    f"({result['size']} bytes)")

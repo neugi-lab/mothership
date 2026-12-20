@@ -112,6 +112,17 @@ class ConfinedWorkspace:
                 "real file inside the workspace", status=403)
         return candidate, "/".join(parts)
 
+    def validate_path(self, relpath):
+        """Confined relative path, or WorkspaceError.
+
+        Public door for callers that must check a proposed
+        path (chat file-write approval cards) before any
+        write is attempted; same resolver as read/write, so
+        a path that validates here is confined there too.
+        """
+        _target, rel = self._resolve(relpath, for_write=True)
+        return rel
+
     # -- tree -------------------------------------------------
     def tree(self, relpath=""):
         if relpath in ("", ".", "/"):
@@ -238,14 +249,15 @@ class ConfinedWorkspace:
                     os.close(dir_fd)
 
     def write_file(self, relpath, text, base_sha256=None,
-                   bom=False):
+                   bom=False, create_parents=False):
         with self._serialized_write(relpath):
             return self._write_file_locked(
                 relpath, text, base_sha256=base_sha256,
-                bom=bom)
+                bom=bom, create_parents=create_parents)
 
     def _write_file_locked(self, relpath, text,
-                           base_sha256=None, bom=False):
+                           base_sha256=None, bom=False,
+                           create_parents=False):
         if not isinstance(text, str):
             raise WorkspaceError("text must be a string")
         if bom and not text.startswith("\ufeff"):
@@ -277,10 +289,24 @@ class ConfinedWorkspace:
                 raise WorkspaceError(
                     "file no longer exists on disk", status=409)
             if not target.parent.is_dir():
-                raise WorkspaceError(
-                    "parent directory does not exist; create "
-                    "folders outside the editor for now",
-                    status=404)
+                if not create_parents:
+                    raise WorkspaceError(
+                        "parent directory does not exist; "
+                        "create folders outside the editor "
+                        "for now",
+                        status=404)
+                # Chat file-write cards choose paths like
+                # portfolio/index.html in a fresh workspace;
+                # parents are created inside the confined
+                # root only, then the path is re-resolved so
+                # a symlink swapped in meanwhile is refused
+                # by the same check as any other write.
+                target.parent.mkdir(parents=True,
+                                    exist_ok=True)
+                target, rel = self._resolve(
+                    relpath, for_write=True)
+                if target.is_dir():
+                    raise WorkspaceError("path is a directory")
             created = True
         fd, tmp = tempfile.mkstemp(
             dir=str(target.parent), prefix=".ms-edit-")

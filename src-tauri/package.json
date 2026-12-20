@@ -1,1 +1,1 @@
-{"description":"Tauri CLI pin for building the NeuGI MotherShip desktop shell (CI only; no JS frontend build, splash/ is static).","devDependencies":{"@tauri-apps/cli":"^2"},"name":"neugi-mothership-desktop","private":true,"scripts":{"tauri":"tauri"},"version":"0.10.4"}
+{"description":"Tauri CLI pin for building the NeuGI MotherShip desktop shell (CI only; no JS frontend build, splash/ is static).","devDependencies":{"@tauri-apps/cli":"^2"},"name":"neugi-mothership-desktop","private":true,"scripts":{"tauri":"tauri"},"version":"0.10.5"}

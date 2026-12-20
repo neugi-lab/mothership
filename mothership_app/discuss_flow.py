@@ -23,7 +23,9 @@ Built only from modules that already exist:
 Honest bounds: the background worker is one capped chat turn in
 build mode on the same transport as chat (dummy labelled
 keyless, mock labelled in tests, live Savant on the user's own
-SubQ key). It produces a report; it does not edit files, run
+SubQ key). It produces a report; it cannot edit files
+directly (a mothership-file proposal becomes an approval
+card for the captain, v0.10.5), run
 shell, or browse. Options parsed from the model's OPTIONS line
 are labelled ``answer``; when the answer carries none (dummy
 mode always), deterministic template options are offered and
@@ -302,7 +304,10 @@ class DiscussFlow:
                 "Produce the deliverable/report itself. State "
                 "plainly what was and was not done; never claim "
                 "files were edited or commands ran unless a "
-                "tool result proves it.")
+                "tool result proves it. If a file should be "
+                "written, emit a mothership-file proposal "
+                "block: it becomes an approval card, not a "
+                "write.")
             result = self._run_turn(prompt, "build")
             answer = result["answer"].strip()
             if not answer:

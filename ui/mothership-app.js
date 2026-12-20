@@ -552,6 +552,7 @@ const I18N={
   help:{language:"Bahasa balasan dan menu aplikasi (preview)."},
   chips:{fillLabel:"Isi composer: ",
    fillTip:"Isi composer, belum terkirim",
+   droneTip:"Jalankan sekarang sebagai tugas Drone background; laporan balik ke chat ini",
    browserAsk:"Jelaskan halaman browser ini.",
    browserTail:"Apa isi pentingnya, risikonya, dan langkah berikutnya?",
    starter:[
@@ -577,7 +578,7 @@ const I18N={
     {label:"Buat rencana langkahnya",
      fill:"Buat rencana langkahnya dari jawaban terakhir, "+
       "urut dan bisa dieksekusi."},
-    {label:"Jalankan sebagai Drone",
+    {label:"Jalankan sebagai Drone",action:"drone",
      fill:"Jalankan sebagai Drone: kerjakan jawaban terakhir "+
       "di background dan laporkan hasilnya ke chat ini."}]}},
  English:{
@@ -591,6 +592,7 @@ const I18N={
   settingsTitle:"Settings",labels:{},help:{},
   chips:{fillLabel:"Fill composer: ",
    fillTip:"Fills the composer, not sent yet",
+   droneTip:"Runs now as a background Drone task; the report returns to this chat",
    browserAsk:"Explain this browser page.",
    browserTail:"What matters on it, what are the risks, "+
     "and what is the next step?",
@@ -615,7 +617,7 @@ const I18N={
     {label:"Turn it into a plan",
      fill:"Turn your last answer into an ordered, "+
       "executable step plan."},
-    {label:"Run it as a Drone",
+    {label:"Run it as a Drone",action:"drone",
      fill:"Run it as a Drone: work on your last answer in "+
       "the background and report back to this chat."}]}}};
 function applyLanguage(){
@@ -2310,6 +2312,55 @@ function fmtElapsed(ms){
   if(s<60)return (s<10?s.toFixed(1):String(Math.round(s)))+"s";
   return Math.floor(s/60)+"m "+
     String(Math.round(s%60)).padStart(2,"0")+"s";}
+/* Chat file-write approval card (v0.10.5 lane B): the
+   server turned a mothership-file proposal into a card on
+   the existing decision store. Approve/reject here reuse
+   the single-use /api/decisions/resolve endpoint; the
+   write itself is the workspace API owner server-side and
+   the result is recorded in Proof. DOM + textContent only. */
+function renderChatApprovalCard(card,label){
+  const log=$("#chat-log");if(!log||!card)return;
+  const box=mdEl("div","msg");
+  const title=mdEl("strong","",card.action||"Approval card");
+  const detail=mdEl("div","hint",
+    (card.detail||"")+" "+(card.effect||label||""));
+  const status=mdEl("div","proof",
+    "Approval card "+card.id+" · "+card.status+
+    " · single-use");
+  const row=mdEl("div","row");
+  const approve=mdEl("button","primary","Approve write");
+  approve.type="button";
+  const reject=mdEl("button","","Reject");
+  reject.type="button";
+  async function resolve(verdict){
+    approve.disabled=true;reject.disabled=true;
+    try{
+      const r=await api("/api/decisions/resolve",
+        {id:card.id,verdict});
+      const result=r.agent_result||{};
+      status.textContent=result.saved
+        ?"Written: "+result.path+" ("+result.size+
+          " bytes, sha256 "+
+          String(result.sha256||"").slice(0,12)+
+          "...) · recorded in Proof"
+        :result.error
+          ?"Not written: "+result.error
+          :"Approval card "+r.status+"; nothing written";
+      toast(status.textContent);
+      if(typeof refreshApprovals==="function")
+        refreshApprovals().catch(()=>{});
+      if(typeof loadReview==="function")
+        loadReview().catch(()=>{});
+    }catch(err){
+      approve.disabled=false;reject.disabled=false;
+      toast("Card not resolved: "+err.message);}}
+  approve.addEventListener("click",()=>resolve("approve"));
+  reject.addEventListener("click",()=>resolve("reject"));
+  row.appendChild(approve);row.appendChild(reject);
+  box.appendChild(title);box.appendChild(detail);
+  box.appendChild(row);box.appendChild(status);
+  log.appendChild(box);
+  window.scrollTo(0,document.body.scrollHeight);}
 async function streamChat(text,sentAttachments,mode){
   const log=$("#chat-log");
   const bubble=mdEl("div","msg msg-assistant streaming");
@@ -2481,7 +2532,10 @@ async function streamChat(text,sentAttachments,mode){
           const badge=$("#chat-mode-badge");
           if(badge)badge.textContent=
             event.mode==="live"?"Chat live: Savant on your key"
+            :event.mode==="drone"?"Drone running in background"
             :"Chat wired: dummy until SubQ key connected";}
+        else if(event.type==="approval"){
+          renderChatApprovalCard(event.card,event.label);}
         else if(event.type==="error"){
           errorShown=true;
           body.replaceChildren();
@@ -2713,6 +2767,39 @@ function fillComposer(text){
   box.focus({preventScroll:true});
   try{box.setSelectionRange(box.value.length,
     box.value.length);}catch(e){}}
+/* Drone chip is a real action, not composer filler
+   (v0.10.5 lane B): it dispatches one background Drone
+   task through the existing Fleet API on the last answer,
+   progress renders in the Fleet card and the handoff
+   report is appended to this chat by renderFleet. The
+   typed command in chat dispatches server-side too. */
+async function runDroneFromChat(){
+  if(!localConnected){toast(
+    "Preview: connect the local app to launch a Drone; "+
+    "nothing ran.");return;}
+  const last=[...chatHistory].reverse()
+    .find(t=>t.role==="assistant"&&t.content.trim());
+  if(!last){toast(
+    "Nothing to hand to a Drone yet: ask something first, "+
+    "then run the answer as a Drone.");return;}
+  const prompt=("Work on this in the background and report "+
+    "back concretely:\n"+last.content).slice(0,3900);
+  const data=await fleetAction({action:"dispatch",prompt,
+    idempotency_key:"chat-chip-"+Date.now()+"-"+
+      Math.random().toString(36).slice(2,10)});
+  if(!data||!data.task)return;
+  const log=$("#chat-log");
+  log.insertAdjacentHTML("beforeend",
+    `<div class="msg"><span></span><div class="proof"></div></div>`);
+  const bubble=log.lastElementChild;
+  bubble.querySelector("span").textContent=
+    "Drone launched: task "+data.task.id+" is "+
+    data.task.status+" in the background. Progress shows "+
+    "in the Fleet card; the handoff report will appear "+
+    "in this chat.";
+  bubble.querySelector(".proof").textContent=
+    "Drone background task · "+data.task.id;
+  window.scrollTo(0,document.body.scrollHeight);}
 function renderChips(chips,mode){
   const host=$("#chat-chips");if(!host)return;
   host.dataset.chipsMode=mode||"";
@@ -2721,9 +2808,13 @@ function renderChips(chips,mode){
     const btn=document.createElement("button");
     btn.type="button";btn.className="chat-chip";
     btn.textContent=chip.label;
-    setLabel(btn,chipText().fillLabel+chip.label,
-      chipText().fillTip);
-    btn.addEventListener("click",()=>fillComposer(chip.fill));
+    if(chip.action==="drone"){
+      setLabel(btn,chip.label,chipText().droneTip);
+      btn.addEventListener("click",()=>runDroneFromChat());
+    }else{
+      setLabel(btn,chipText().fillLabel+chip.label,
+        chipText().fillTip);
+      btn.addEventListener("click",()=>fillComposer(chip.fill));}
     host.appendChild(btn);}}
 function clearChips(){renderChips([]);}
 function renderStarterChips(){

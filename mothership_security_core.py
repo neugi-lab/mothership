@@ -555,6 +555,8 @@ _GUARD_VALUE = {
     "healthy", "unhealthy", "available", "unavailable",
     "locked", "unlocked", "approved", "rejected", "pending",
     "sehat", "tersedia", "terverifikasi", "publik",
+    "usage", "budget", "quota", "pricing", "large",
+    "small", "fast", "slow",
 }
 _META_QUALIFIER = {
     "policy", "length", "format", "aturan", "ketentuan",
@@ -568,6 +570,12 @@ _META_QUALIFIER = {
     "version", "versi", "type", "status", "strength",
     "complexity", "history", "interval", "schedule",
     "frequency", "provider", "ingredient", "ingredients",
+    # v0.10.5: metering vocabulary after a label is a
+    # qualifier, not a value (token usage / token budget
+    # were redacted in live thoughts).
+    "usage", "budget", "quota", "pricing", "cost", "limit",
+    "limits", "window", "context", "model", "models",
+    "rate", "total", "price", "harga", "biaya", "kuota",
 }
 # Encoding descriptors are qualifiers, never the value:
 # an encoded-prose credential sentence binds the value,
@@ -4768,7 +4776,7 @@ def _v090__shield_spans(text):
 _v090_META={"tidak","hanya","sebaiknya","wajib","harus","jangan","yang","boleh","untuk","oleh","dan","itu","makin","umum","penting","berkala","diganti","disimpan","dirotasi","dibagikan","dipakai","ulang","kuat","baik","panjang","unik","konsep","dasar","keamanan","tanggung","jawab","pengguna","petugas","berwenang","admin","satpam","gedung","jam","policy","length","event","santa","login","uses","passkey","phone","formulir","keberhasilan","komunikasi","terbuka","contoh","dokumentasi","sudah","disunting","saja","nilai","passwordless","pintu","gudang","laluan","catatan","sama","dengan","nama","akses","merupakan","adalah","ialah","yaitu","merupakan"}
 # note adalah/ialah handled separately; remove from meta _v090_shield trigger
 _v090_META_DISCUSS=_v090_META-{"adalah","ialah","merupakan","catatan","akses","nama","sama","dengan"} | {"pembahasan","diskusi","umum","nomor","tanpa","contoh","format","disamarkan","jadwal","rotasi","dibahas","tim","platform","manager","opens","nine","morning","antrian","silakan","menunggu","listrik","dibeli","warung","sebelah","jumlah","tercatat","laporan","bulanan","unit","memakai","dua","faktor","sejak","lama","sekali","rapat","mingguan","besok","pagi","dokumen","anggaran","pengguna","santa","event","policy","length","formulir","keberhasilan","komunikasi","terbuka","tanggung","jawab","konsep","dasar","keamanan","sebaiknya","panjang","unik","wajib","diganti","berkala","admin","hanya","petugas","berwenang","tidak","boleh","sama","dengan","nama","pengguna","harus","dirotasi","jangan","dibagikan","baik","dipakai","ulang","passwordless","passkey","phone","login","uses","pintu","gudang","disimpan","satpam","kuat","penting","makin","umum","sudah","disunting","saja","nilai","jam","gedung","sesi","sebelumnya","ringkasan","disebut","kartu","dan","untuk","oleh","yang","itu","ini","dalam","pada","dari","ke","di","adalah","merupakan","ialah","yaitu","menjadi","berupa","sebagai","tentang","terkait","mengenai","perihal","topik","materi","bab","halaman","presentasi","seminar","daftar","isi","ingredient","patience","cooking","slow","recipe","rendang","warisan","keluarga","good","management","best","practices","guide","gitar","disetem","konser","dimulai","economy","discussion","tokenizer","benchmark","results","limit","flow","diagram","export","path","usr","bin","harga","unit","kebijakan","minimal","karakter","ganti","tiap","hari","thread","credentials","protected","must","are","that","oublié","cliquez","ici","pour","réinitialiser","is","the","to","at","per","sebelum","sesudah","antara","hingga","sampai","agar","supaya","karena","namun","tetapi","juga","sudah","belum","akan","bisa","dapat","perlu","penting"}
-_v090_META_DISCUSS |= {"lupa","minta","reset","documented","stored","here","prompts","interactively","rotation","every","days","rotate","required","count","batch","autentikasi","atm","kali","salah","kosong","singkatan","personal","identification","number","exploded","upstream","morse","pramuka","dapur","nenek","kesabaran","konsistensi","garden","judul","buku","kolaborasi","dipelajari","dihitung","total","entri","aman","terdiri","digit","bahasa","inggris"}
+_v090_META_DISCUSS |= {"lupa","minta","reset","documented","stored","here","prompts","interactively","rotation","every","days","rotate","required","count","batch","autentikasi","atm","kali","salah","kosong","singkatan","personal","identification","number","exploded","upstream","morse","pramuka","dapur","nenek","kesabaran","konsistensi","garden","judul","buku","kolaborasi","dipelajari","dihitung","total","entri","aman","terdiri","digit","bahasa","inggris","budget","usage","quota","pricing","cost","window","context","card","style","display","flex","font","border","radius","transition","background","padding","margin","savant","subq","snap","model","large"}
 _v090_LABEL_RE=re.compile(r"(?i)(?:\b(?:password|passwd|passphrase|pass[-_ ]?word|kata\s+sandi|kata\s+laluan|kata\s+akses|kata\s+masuk|kode\s+verifikasi|api[ _-]?key|secret|token|pin|otp|cvv|sandi|kunci|rahasia|credential|kredensial|auth|bearer|pwd|kode\s+(?:masuk|rahasia|sandi|akses)|frasa\s+(?:kunci|akses|sandi|rahasia|masuk)|kunci\s+(?:masuk|akses|api|sandi)|sandi\s+kode|pass(?=\s+punya)|heslo|mot\s+de\s+passe|contraseña|access_token|s3cret|t0ken|hasło|pass\u200cword|toke\u200cn|api_\u200ckey)\b|пароль|รหัสผ่าน|パスワード|비밀번호|mật\s+khẩu)")
 def _v090__prose_shield_spans(text):
     spans=[]
@@ -5114,7 +5122,10 @@ _V091_CODE_WORDS = frozenset(
     "values key keys token tokens password auth login logout "
     "file files path paths read write open close load save "
     "check valid count total index type types status "
-    "script assembly java web".split())
+    "script assembly java web test case assert true false "
+    "equal palindrome display flex font size border radius "
+    "transition background color padding margin card style "
+    "subq savant snap budget usage".split())
 
 
 def _v091_strip(text):
@@ -5544,7 +5555,20 @@ _V092_CHUNK_BENIGN = frozenset(
      "kunci", "frasa", "password", "token", "secret",
      "rahasia", "credential", "kredensial", "bearer",
      "auth", "order", "num", "gudang", "warung", "kantor", "dapur", "teks",
-     "polos", "biasa", "catatan", "rutin"})
+     "polos", "biasa", "catatan", "rutin",
+     # v0.10.5: CSS/code/model vocabulary is not a chunk run
+     "card", "style", "styles", "from", "display", "flex",
+     "font", "size", "border", "radius", "transition",
+     "background", "color", "padding", "margin", "width",
+     "height", "align", "items", "justify", "content",
+     "center", "hover", "transform", "shadow", "grid",
+     "block", "inline", "position", "relative", "absolute",
+     "opacity", "cursor", "overflow", "hidden", "visible",
+     "subq", "savant", "snap", "neugi", "smar", "budget",
+     "usage", "large", "here", "there", "this", "that",
+     "with", "without", "into", "over", "under", "about",
+     "testcase", "asserttrue", "assertfalse", "racecar",
+     "palindrome", "unittest"})
 
 
 def _v091_chunk_tokens_ok(toks):
@@ -5601,6 +5625,16 @@ def _v091_chunk_tokens_ok(toks):
         # v093 chunk pass already folds them, v091 did not.
         folded = re.sub(r"ng|ny|kh|sy", "n", low)
         cluster = bool(re.search(r"[^aeiou0-9]{3,}", folded))
+        # Pronounceable lowercase words are vocabulary, not
+        # split chunks (v0.10.5, mirrors the v093 chunk
+        # fix): card/style/from/budget/usage were randomish
+        # via a 1-vowel ratio or a y-cluster, so any three
+        # similar-length prose words redacted as a chunk run.
+        if t.isalpha() and t.islower():
+            runs = re.findall(r"[^aeiouy]+", folded)
+            if ratio >= 0.2 and (not runs
+                                 or max(len(r) for r in runs) <= 3):
+                return False
         return (any(c.isdigit() for c in t) or cluster or
                 ratio <= 0.25 or ratio >= 0.65 or
                 style(t) in ("mixed", "block"))
@@ -5918,7 +5952,32 @@ _V093_DICT = frozenset(
     "session cookie path secure samesite lax set header headers "
     "span div table html body head script style form input button theme dark light uuid now today "
     "http https detail approval alasan persetujuan penghapusan permanen konfirmasi eksplisit minta perlu jadi berisiko kehilangan "
-    "scheduled active verified revoked pending disabled enabled locked unlocked valid invalid healthy unhealthy available unavailable correct incorrect safe unsafe public private approved rejected kedaluwarsa terverifikasi ditutup dibuka publik internal integrasi layanan aplikasi terjadwal berlaku aktif nonaktif aman sehat tersedia terkunci terbuka tertutup diganti berubah infrastruktur observatorium antrean disetujui keputusan batasan depends after none compliance current staging produksi lingkungan berikutnya minggu depan kemarin besok lusa pengguna mingguan tanggung jawab explained entropy quarterly handling upstream exploded phrase seed rotate next week month year tomorrow yesterday".split())
+    "scheduled active verified revoked pending disabled enabled locked unlocked valid invalid healthy unhealthy available unavailable correct incorrect safe unsafe public private approved rejected kedaluwarsa terverifikasi ditutup dibuka publik internal integrasi layanan aplikasi terjadwal berlaku aktif nonaktif aman sehat tersedia terkunci terbuka tertutup diganti berubah infrastruktur observatorium antrean disetujui keputusan batasan depends after none compliance current staging produksi lingkungan berikutnya minggu depan kemarin besok lusa pengguna mingguan tanggung jawab explained entropy quarterly handling upstream exploded phrase seed rotate next week month year tomorrow yesterday "
+    # v0.10.5 live-chat vocabulary: CSS/code identifiers and
+    # model/product names are ordinary words, not split
+    # secret chunks (display/flex/font/border/radius/
+    # transition, TestCase/assertTrue/racecar, SubQ/Savant
+    # were eaten by the chunk pass in prose and thoughts).
+    "display flex font size border radius transition background "
+    "color padding margin width height align items justify "
+    "content center hover transform translate shadow box grid "
+    "block inline position relative absolute fixed opacity "
+    "cursor pointer overflow hidden visible weight family line "
+    "letter spacing text decoration list none auto solid ease "
+    "duration animation keyframes media screen max min column "
+    "row gap wrap nowrap shrink grow basis order float clear "
+    "visibility css html card clean style styles layout "
+    "responsive mobile desktop button container wrapper header "
+    "footer sidebar navbar menu image images video audio "
+    "unittest testcase asserttrue assertfalse assertequal "
+    "assertin assertnot palindrome racecar cleaned isalnum "
+    "lower upper strip split join append extend import class "
+    "return print range len str int float bool list dict tuple "
+    "function variable const async await promise callback "
+    "subq savant snap neugi smar mothership model models "
+    "provider brain reflex budget usage large small fast slow "
+    "context window prompt answer question thought thoughts "
+    "stream streaming chunk chunks token tokens".split())
 _V093_LABEL_WORDS = frozenset(
     "password passwd secret token sandi kunci rahasia credential "
     "kredensial bearer auth pin otp pwd passphrase frasa kode "
@@ -6426,6 +6485,45 @@ def _v093_shield(text):
             r"\d+\b"):
         for m in re.finditer(_pat, text):
             spans.append((m.start(), m.end()))
+    # Model/product names (v0.10.5 live chat): SubQ, Savant,
+    # NeuGI and MotherShip are public names the entropy/
+    # chunk/label passes ate in ordinary prose and thoughts
+    # ("card style from SubQ Savant" lost SubQ once a
+    # neighbouring [REDACTED] triggered propagation). Shield
+    # the exact capitalised names, never joined to other
+    # token characters (Savant123456 stays redactable) and
+    # never in a secret label's value position (password:
+    # Savant stays redacted, same rule as MotherShip).
+    for m in re.finditer(
+            r"(?<![A-Za-z0-9_])(?:SubQ(?:[ \t]+Savant)?"
+            r"(?:[ \t]*\+[ \t]*Snap)?|Savant"
+            r"(?:[ \t]*\+[ \t]*Snap)?|Snap[ \t]+reflex"
+            r"|NeuGI|MotherShip|SMAR)"
+            r"(?![A-Za-z0-9_])", text):
+        before = text[max(0, m.start() - 48):m.start()]
+        label = None
+        for lm in _V091_LABEL_RE.finditer(before):
+            label = lm
+        if label is not None:
+            between = before[label.end():]
+            if len(between) <= 24 and re.fullmatch(
+                    r"[\s:=\->]*((?:saya|adalah|ialah|is|was|"
+                    r"nya|the|a|an|untuk|for)[\s:=\->]*){0,3}",
+                    between, re.I):
+                continue
+        spans.append((m.start(), m.end()))
+    # Metering compound nouns (v0.10.5): token usage /
+    # token budget / context window are topics, not label
+    # + value; the structural parser ate the second word
+    # at end of line. Shield the compound only, and never
+    # when a value anchor follows it.
+    for m in re.finditer(
+            r"(?i)\b(?:token|context|rate|api|model)"
+            r"[ \t]+(?:usage|budget|limit|limits|count|"
+            r"quota|pricing|cost|window|rate)\b", text):
+        if re.match(r"[ \t]*[:=]", text[m.end():m.end() + 8]):
+            continue
+        spans.append((m.start(), m.end()))
     return _v091_shield_spans(text, spans, width=4)
 
 
@@ -7484,9 +7582,9 @@ def _v093_wrap_piece(text, base_fn):
     return _v091_restore(out, shielded, width=4)
 
 
-def _v093_wrap(text, base_fn):
-    if not isinstance(text, str) or not text:
-        return base_fn(text)
+def _v093_wrap_prose(text, base_fn):
+    if not text:
+        return text
     text = _v095_reserve_pass(text)
     if len(text) > 12000:
         # Large single blob: shield-placeholder density
@@ -7498,6 +7596,234 @@ def _v093_wrap(text, base_fn):
         return _v095_reserve_pass(_v093_chunk_pass(
             base_fn(_v093_chunk_pass(text))))
     return _v095_reserve_pass(_v093_wrap_piece(text, base_fn))
+
+
+# --- v0.10.5 fenced-code redaction -------------------------
+# Live chat (v0.10.3/v0.10.4) destroyed generated code: the
+# chunk-carrier pass reads a CSS declaration list as split
+# secret chunks (colon/semicolon/hyphen separators, digit
+# values like 16px and hex colours make >=half the run
+# "strong", so the whole run redacts), and propagation then
+# eats neighbouring prose/model names. Auditor direction,
+# adopted here: inside a fenced code block only specific
+# secret patterns run (provider key shapes, labelled
+# assignments, Authorization/Bearer, PEM blocks, URL
+# userinfo, JWT, Luhn cards, seed phrases, labelled
+# PIN/OTP, reserve label shapes, and a bare high-entropy
+# key-shaped token). The heuristic chunk/entropy/label-
+# window/propagation passes run on prose only, unchanged.
+# A secret label anchor in the prose line right before the
+# fence ("password is" + fence) still gets the full prose
+# pipeline for that block, so the fence cannot launder a
+# labelled value. Residual, stated: an unlabelled secret
+# split into chunks inside a fence, or a bare lowercase
+# hex secret with no label, is not caught here; labelled
+# and provider-shaped secrets in code still die.
+
+def _v105_fence_segments(text):
+    """Split into [(is_code, segment)] on markdown fences.
+
+    A fence is a line of <=3 leading spaces then >=3
+    backticks/tildes; the closing fence uses the same
+    character, at least the opening length, and no info
+    string. An unclosed fence (streaming window) makes the
+    rest code. Fence lines ride inside the code segment.
+    """
+    segments = []
+    seg_start = 0
+    in_code = False
+    fence_char = ""
+    fence_len = 0
+    for m in re.finditer(
+            r"(?m)^[ \t]{0,3}(`{3,}|~{3,})([^\n]*)$", text):
+        fence, info = m.group(1), m.group(2)
+        if not in_code:
+            if fence[0] == "`" and "`" in info:
+                continue
+            if m.start() > seg_start:
+                segments.append(
+                    (False, text[seg_start:m.start()]))
+            seg_start = m.start()
+            in_code = True
+            fence_char = fence[0]
+            fence_len = len(fence)
+        else:
+            if fence[0] != fence_char \
+                    or len(fence) < fence_len \
+                    or info.strip():
+                continue
+            end = m.end()
+            if end < len(text) and text[end] == "\n":
+                end += 1
+            segments.append((True, text[seg_start:end]))
+            seg_start = end
+            in_code = False
+    if seg_start < len(text):
+        segments.append((in_code, text[seg_start:]))
+    elif not segments:
+        segments.append((False, text))
+    return segments
+
+
+_V105_LABEL_ANCHOR_RE = re.compile(
+    r"(?i)\b(?:password|passwd|passphrase|secret|token|"
+    r"api[_-]?key|credential|kredensial|sandi|kunci|"
+    r"rahasia|pin|otp|auth|bearer|kata[ \t]+sandi)\b"
+    r"(?:[ \t]+(?:saya|kami|adalah|ialah|yaitu|is|was|"
+    r"nya|the|a|an|untuk|for|berikut|ini))*"
+    r"[ \t]*[:=]?[ \t]*$")
+
+
+def _v105_label_anchor(prose):
+    """True when the last prose line ends in a secret label
+    anchor, so the following fence is its value."""
+    if not prose:
+        return False
+    lines = [ln for ln in prose.split("\n") if ln.strip()]
+    if not lines:
+        return False
+    return bool(_V105_LABEL_ANCHOR_RE.search(
+        lines[-1].strip()))
+
+
+_V105_ASSIGN_RE = re.compile(
+    r"(?im)^([ \t]*(?:const|let|var|export|final|static|"
+    r"public|private)?[ \t]*[\"']?"
+    r"(?:[A-Za-z_][A-Za-z0-9_.-]*?)?"
+    r"(?:token|secret|password|passwd|credential|"
+    r"api[_-]?key|private[_-]?key|auth|sandi|kunci|"
+    r"rahasia|key)[A-Za-z0-9_.-]*[\"']?[ \t]*[:=][ \t]*)"
+    r"([^\n;]+)")
+_V105_PLACEHOLDER_RHS_RE = re.compile(
+    r"(?i)^[\"']?(?:\$\{|{{|<|your[-_ ]|xxx+|example|"
+    r"changeme|placeholder|redacted|dummy|sample|"
+    r"test[-_ ]?key|todo|insert[-_ ]|enter[-_ ]|\*\*\*|"
+    r"none\b|null\b|true\b|false\b|undefined\b)")
+
+
+def _v105_is_placeholder_value(val):
+    """Placeholder word, but a long digit-bearing value is
+    a real-looking secret even when it starts with dummy/
+    example (client_secret: dummy...123456 must die)."""
+    bare = val.strip().strip("\"'").rstrip(",;")
+    if not _V105_PLACEHOLDER_RHS_RE.match(bare):
+        return False
+    if len(bare) >= 12 and any(c.isdigit() for c in bare):
+        return False
+    return True
+
+
+def _v105_rhs_is_expression(rhs):
+    """Assignment RHS that is code, not a literal secret:
+    env/config lookup, function call, dotted path, or a
+    placeholder. A quoted literal riding inside the
+    expression that itself looks like a secret value
+    (long, no space, alpha+digit) vetoes the shield."""
+    rhs = rhs.strip().rstrip(",")
+    if not rhs:
+        return True
+    if _v105_is_placeholder_value(rhs):
+        return True
+    if rhs[0] in "\"'":
+        return False  # quoted literal: patterns judge it
+    if not re.match(r"[A-Za-z_$]", rhs):
+        return False
+    head = rhs.split()[0] if rhs.split() else rhs
+    if not any(c in head for c in "([."):
+        return False  # bare token value: patterns judge it
+    for quoted in re.findall(r"[\"']([^\"']*)[\"']", rhs):
+        if len(quoted) >= 8 and " " not in quoted and (
+                (any(c.isalpha() for c in quoted)
+                 and any(c.isdigit() for c in quoted))
+                or len(quoted) >= 16):
+            if re.fullmatch(r"[A-Z0-9_.\-]+", quoted):
+                continue  # env var NAME, not a value
+            return False
+    return True
+
+
+def _v105_code_specific(text):
+    """Specific secret patterns only, for fenced code."""
+    # Shield expression assignments first (api_key =
+    # os.environ["SUBQ_API_KEY"], token = fetch_token()):
+    # the assignment pattern would eat the expression as
+    # if it were a literal value.
+    spans = []
+    for m in _V105_ASSIGN_RE.finditer(text):
+        if _v105_rhs_is_expression(m.group(2)):
+            spans.append((m.start(), m.end()))
+    shielded = []
+    if spans:
+        text, shielded = _v091_shield_spans(
+            text, spans, width=4)
+    out = text
+    for pattern, replacement in _SECRET_PATTERNS:
+        out = pattern.sub(replacement, out)
+    out, _hits = _redact_cards_and_basic(out)
+    out = _v095_reserve_pass(out)
+    # Generic key-named assignment with a shaped quoted
+    # literal (key = "aB3d..."): the base patterns need a
+    # secret morpheme in the name; in code a bare `key`
+    # holding a shaped literal is still a key.
+    def _key_repl(m):
+        val = m.group(3)
+        if _v105_is_placeholder_value(val):
+            return m.group(0)
+        shaped = (any(c.isalpha() for c in val)
+                  and any(c.isdigit() for c in val)) \
+            or len(val) >= 20
+        if not shaped:
+            return m.group(0)
+        return m.group(1) + m.group(2) + "[REDACTED]" \
+            + m.group(2)
+    out = re.sub(
+        r"(?i)\b(key[ \t]*[:=][ \t]*)([\"'])"
+        r"([^\"'\n]{8,})\2", _key_repl, out)
+    # Bare high-entropy key-shaped token (no label): long,
+    # mixed case, several digits, low vowel ratio. Code
+    # identifiers (camelCase words, UUIDs, git hashes) do
+    # not meet all four; base64-ish keys do.
+    def _bare_repl(m):
+        tok = m.group(0)
+        if not (any(c.isupper() for c in tok)
+                and any(c.islower() for c in tok)):
+            return tok
+        digits = sum(c.isdigit() for c in tok)
+        vowels = sum(c in "aeiouAEIOU" for c in tok)
+        if digits >= 3 and vowels / len(tok) <= 0.3:
+            return "[REDACTED]"
+        return tok
+    out = re.sub(
+        r"(?<![A-Za-z0-9_])[A-Za-z0-9+/=_-]{24,}"
+        r"(?![A-Za-z0-9_])", _bare_repl, out)
+    if shielded:
+        out = _v091_restore(out, shielded, width=4)
+    return out
+
+
+def _v093_wrap(text, base_fn):
+    if not isinstance(text, str) or not text:
+        return base_fn(text)
+    if "```" not in text and "~~~" not in text:
+        return _v093_wrap_prose(text, base_fn)
+    segments = _v105_fence_segments(text)
+    if len(segments) == 1 and not segments[0][0]:
+        return _v093_wrap_prose(text, base_fn)
+    out = []
+    prev_prose = ""
+    for is_code, seg in segments:
+        if not seg:
+            continue
+        if is_code:
+            if _v105_label_anchor(prev_prose):
+                out.append(_v093_wrap_prose(seg, base_fn))
+            else:
+                out.append(_v105_code_specific(seg))
+            prev_prose = ""
+        else:
+            out.append(_v093_wrap_prose(seg, base_fn))
+            prev_prose = seg
+    return "".join(out)
 
 def _ansi_terminal_pass(text):
     # ANSI-split labelled value, terminal chunk bare

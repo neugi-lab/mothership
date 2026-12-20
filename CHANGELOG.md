@@ -1,5 +1,45 @@
 # Changelog
 
+## v0.10.5
+
+Label stays PARTIAL. Fix-all on the live dev-user findings
+from v0.10.3/v0.10.4: chat redaction destroyed generated
+code and model names, and the companion chat was never
+wired to the Drone/Fleet or workspace file-write machinery
+that already existed, so it truthfully denied capabilities
+the product has. Residual: live-model behaviour recheck
+after release, Drone is one capped turn producing a report
+(no shell/browse inside a Drone), whole-file proposals
+(no diff yet), approval cards in-memory, unlabelled
+chunked secrets inside fenced code (auditor tradeoff so
+code stays copy-pasteable), physical Windows/Mac reaudit,
+mic and speaker ear gate, Gatekeeper, SmartScreen and
+code signing, AppContainer, sandbox-exec, browser
+address-bar editing during takeover, scan speed on the
+Windows audit machine.
+
+- Redaction is fence-aware at one choke point: inside
+  fenced code only specific secret patterns die (provider
+  keys, Bearer, PEM, JWT, labelled password assignment,
+  Luhn cards, seed phrases, high-entropy tokens), while
+  CSS, Python identifiers and model names (SubQ Savant)
+  stay exact. A secret label right before a fence still
+  redacts the block, streaming holdback tracks fence
+  state, and real secrets in code and prose still die.
+  17 new tests.
+- Drone and coding chat wiring is real: the system prompt
+  states the actual capabilities, the Drone chip and typed
+  Drone/Gas commands dispatch through the existing Fleet
+  with progress card and handoff back to chat, and file
+  proposals become approval cards; approving writes
+  through the same confined workspace API as the editor
+  and lands in Proof/review. Reject, escaping paths,
+  secret-shaped content and no-workspace write nothing.
+  MotherShip chooses the confined relative path itself.
+  12 new tests.
+- The sample proof line in chat is hidden once connected
+  (data-still-demo), matching the demo badge.
+
 ## v0.10.4
 
 Label stays PARTIAL. Fix-all on the v0.10.3 reaudit

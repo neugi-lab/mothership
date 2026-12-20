@@ -373,7 +373,11 @@ class Fleet:
             "report the result concretely. State plainly what "
             "was and was not done; never claim files were "
             "edited, commands ran, or pages browsed unless a "
-            f"tool result proves it.\nTask: {task['prompt']}")
+            "tool result proves it. If the task needs a "
+            "file written, emit a mothership-file proposal "
+            "block (see system prompt): it becomes an "
+            "approval card for the captain, it is not "
+            f"written yet.\nTask: {task['prompt']}")
         try:
             result = self._run_turn(
                 prompt, task["provider_pin"],
@@ -491,4 +495,7 @@ class Fleet:
                      "pinned, kill switch per lane plus "
                      "global stop. Lanes produce reports; "
                      "they cannot approve their own risky "
-                     "actions or edit files/run shell."}
+                     "actions or edit files/run shell "
+                     "directly; a lane may propose a file "
+                     "write as an approval card for the "
+                     "captain."}
