@@ -1,4 +1,4 @@
-"""Telegram bot channel: the one wired chat channel.
+"""Telegram bot channel: the polling chat channel.
 
 Born DISABLED. Nothing polls until a human has done all of:
 ticked Telegram in Settings ``channels_enabled``, named at
@@ -7,7 +7,9 @@ and supplied a bot token from the vault (``telegram``
 connector enabled with send scope, key
 ``telegram_bot_token``) or the
 ``MOTHERSHIP_TELEGRAM_BOT_TOKEN`` environment variable.
-WhatsApp and Slack have no transport and stay refused.
+Slack and WhatsApp are the signed-webhook channels in
+``webhook_channels.py``, under the same born-disabled
+contract.
 
 This module is only the channel adapter. It owns no chat
 brain: an allowlisted text message is handed to the injected

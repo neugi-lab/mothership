@@ -25,10 +25,14 @@ inbound half: an HTTP server that
   message text back.
 
 Honest label: a real receiver proven against loopback socket
-tests. No live Telegram/WhatsApp/Slack channel is connected by
-this release; pointing a real provider webhook at it (through
-the operator's TLS proxy, with real secrets in the mode-0600
-file) is an operator act.
+tests. This receiver itself connects no live channel;
+pointing a real provider webhook at it (through the
+operator's TLS proxy, with real secrets in the mode-0600
+file) is an operator act. The app's Slack/WhatsApp chat
+channels (mothership_app.webhook_channels, born disabled)
+reuse this module's normalization and ignore shapes behind
+the app server's own signature-verified webhook paths, so
+there is one provider-shape mechanism, not two.
 """
 import ipaddress
 import json
@@ -378,6 +382,14 @@ def _callback_reject_reason(channel, payload):
                 or len(_whatsapp_messages(payload)) > 1):
             return "whatsapp callback must arrive alone"
     return None
+
+
+# Public names for the app chat channels
+# (mothership_app.webhook_channels): same normalization and
+# ignore shapes, one mechanism.
+normalize_update = _normalize
+whatsapp_messages = _whatsapp_messages
+ignore_reason = _ignore_reason
 
 
 class WebhookReceiver:

@@ -73,6 +73,8 @@ from mothership_trust.approvals import (
     unknown_verb_position)
 from mothership_trust.authority import is_human
 
+from .gateway import verify_signature as _verify_signature
+
 
 class SettingsError(ValueError):
     """A settings/vault/connector operation was refused."""
@@ -251,31 +253,42 @@ SETTINGS_SCHEMA = {
                                      "Slack"],
                          "default": [],
                          "help": "Where you can talk to "
-                                 "MotherShip. Telegram is "
-                                 "real and starts OFF; "
-                                 "WhatsApp and Slack are not "
-                                 "built yet.",
-                         "wired": "Telegram wired, born OFF: "
-                                  "ticking Telegram starts "
-                                  "long-polling (getUpdates) "
-                                  "only while a bot token is "
-                                  "in the vault (telegram "
-                                  "connector, send scope) or "
-                                  "the "
+                                 "MotherShip. All three are "
+                                 "real and start OFF; each "
+                                 "also needs its allowlist "
+                                 "and secrets below before "
+                                 "anything connects.",
+                         "wired": "all three wired, born OFF: "
+                                  "Telegram long-polls "
+                                  "(getUpdates) only while a "
+                                  "bot token is in the vault "
+                                  "(telegram connector, send "
+                                  "scope) or the "
                                   "MOTHERSHIP_TELEGRAM_BOT_TOKEN "
-                                  "environment variable, and "
+                                  "environment variable and "
                                   "the Telegram chat allowlist "
-                                  "below names at least one "
-                                  "chat id; messages from any "
-                                  "other chat id are refused "
-                                  "with no reply, replies are "
-                                  "text only, and risky "
-                                  "actions still need an "
-                                  "approval card in this app. "
-                                  "WhatsApp and Slack are not "
-                                  "built yet: saving them is "
-                                  "refused instead of "
-                                  "pretending"},
+                                  "names a chat id. Slack and "
+                                  "WhatsApp are webhook "
+                                  "channels: signed webhooks "
+                                  "are accepted only while "
+                                  "ticked here, the allowlist "
+                                  "names a peer, and the "
+                                  "signing secret plus token "
+                                  "are in the vault (slack / "
+                                  "whatsapp connector, send "
+                                  "scope) or the environment; "
+                                  "your own public HTTPS "
+                                  "tunnel or reverse proxy "
+                                  "must point at the webhook "
+                                  "path in docs/CHANNELS.md "
+                                  "(the app binds loopback "
+                                  "only). Messages from "
+                                  "anyone not allowlisted are "
+                                  "refused with no reply, "
+                                  "replies are text only, and "
+                                  "risky actions still need "
+                                  "an approval card in this "
+                                  "app"},
     "telegram_chat_allowlist": {
         "label": "Telegram chat allowlist", "kind": "text",
         "default": "",
@@ -288,6 +301,48 @@ SETTINGS_SCHEMA = {
                  "this list, with no reply; the bot token "
                  "itself never goes here (vault or "
                  "environment only)"},
+    "slack_allowlist": {
+        "label": "Slack allowlist", "kind": "text",
+        "default": "",
+        "help": "Slack user ids allowed to talk to "
+                "MotherShip, comma separated (for example "
+                "U0123ABC456). Channel ids (C..., D...) in "
+                "the same list only narrow where those "
+                "users may talk; a channel id alone lets "
+                "nobody in. Empty means nobody.",
+        "wired": "wired: the Slack channel refuses every "
+                 "signed event whose user id is not in "
+                 "this list (and, when channel ids are "
+                 "listed, whose channel is not one of "
+                 "them), with no reply; the bot token and "
+                 "signing secret never go here (vault or "
+                 "environment only)"},
+    "whatsapp_allowlist": {
+        "label": "WhatsApp allowlist", "kind": "text",
+        "default": "",
+        "help": "WhatsApp numbers allowed to talk to "
+                "MotherShip, comma separated, with country "
+                "code (for example +6281234567890). Empty "
+                "means nobody: WhatsApp stays off even "
+                "when ticked above.",
+        "wired": "wired: the WhatsApp channel refuses "
+                 "every signed message whose sender number "
+                 "is not in this list, with no reply; the "
+                 "access token, app secret and verify "
+                 "token never go here (vault or "
+                 "environment only)"},
+    "whatsapp_phone_number_id": {
+        "label": "WhatsApp phone number id", "kind": "text",
+        "default": "",
+        "help": "The numeric phone number id from your "
+                "Meta WhatsApp app (not the phone number "
+                "itself). Replies are sent from it. Empty "
+                "means WhatsApp cannot answer.",
+        "wired": "wired: WhatsApp replies post to "
+                 "graph.facebook.com under this id; it is "
+                 "an identifier, not a secret, and the "
+                 "access token itself stays in the vault "
+                 "or environment"},
     "web_search": {"label": "Web search", "kind": "toggle",
                    "default": True,
                    "help": "Built-in keyless web search and "
@@ -373,12 +428,21 @@ SETTINGS_SCHEMA = {
     "experimental_computer_use": {
         "label": "Experimental: computer use", "kind": "toggle",
         "default": False,
-        "help": "Let the agent see the screen and act with "
-                "mouse/keyboard. Warning: experimental, not "
-                "for production; risky actions still ask.",
-        "wired": "opt-in recorded; no computer-use provider "
-                 "is bundled, so effective state stays OFF "
-                 "with the reason shown in Settings"},
+        "help": "Let the agent act with mouse/keyboard on "
+                "the desktop outside the browser. Warning: "
+                "experimental, not for production; every "
+                "action needs its own exact-call approval "
+                "and the kill switch stops it immediately. "
+                "Browser actions stay in browser control; "
+                "screen capture is not included.",
+        "wired": "wired behind exact-call approval: a real "
+                 "desktop backend is detected on this "
+                 "machine (xdotool on Linux/X11, ydotool "
+                 "subset on Linux/Wayland, cliclick on "
+                 "macOS; no Windows desktop backend in "
+                 "this build) or effective state stays OFF "
+                 "with the reason shown; PARTIAL, unproven "
+                 "on a physical desktop"},
     "experimental_voice_control": {
         "label": "Experimental: voice control", "kind": "toggle",
         "default": False,
@@ -556,27 +620,14 @@ class SettingsStore:
             SETTINGS_SCHEMA[key]["default"]
         return copy.deepcopy(value)
 
-    # Channels with no transport yet: saving them is refused
-    # with a plain reason instead of storing a preference
-    # that does nothing. Telegram has a real transport
-    # (mothership_app.telegram_channel) and saves normally;
-    # clearing back to the default always stays allowed.
-    _UNBUILT_CHANNELS = ("WhatsApp", "Slack")
-
     def set(self, key, value, provenance=None):
         raw_value = copy.deepcopy(value)
         if key not in SETTINGS_SCHEMA:
             raise SettingsError(f"unknown setting {key!r}")
-        if key == "channels_enabled" and isinstance(value, list):
-            unbuilt = [c for c in value
-                       if c in self._UNBUILT_CHANNELS]
-            if unbuilt:
-                raise SettingsError(
-                    " and ".join(unbuilt) + " chat is not "
-                    "built yet: no transport exists, so "
-                    "nothing was saved and nothing is "
-                    "connected (Telegram is the one wired "
-                    "channel)")
+        # All three chat channels are wired and born OFF
+        # (Telegram polling, Slack/WhatsApp signed webhooks);
+        # ticking one saves the preference, and the channel
+        # stays idle until its allowlist and secrets exist.
         spec = SETTINGS_SCHEMA[key]
         if spec["kind"] == "choice" and value not in spec["choices"]:
             raise SettingsError(
@@ -616,6 +667,44 @@ class SettingsStore:
                         "chat ids only, comma separated, "
                         "at most 20 (empty means nobody)")
                 value = ",".join(dict.fromkeys(ids))
+            if key == "slack_allowlist":
+                ids = [part.strip().upper() for part in
+                       value.split(",") if part.strip()]
+                if len(ids) > 20 or any(
+                        not re.fullmatch(
+                            r"[UWCDG][A-Z0-9]{2,20}", i)
+                        for i in ids):
+                    raise SettingsError(
+                        "Slack allowlist: Slack user ids "
+                        "(U...) and optional channel ids "
+                        "(C..., D...), comma separated, "
+                        "at most 20 (empty means nobody)")
+                value = ",".join(dict.fromkeys(ids))
+            if key == "whatsapp_allowlist":
+                numbers = []
+                for part in value.split(","):
+                    digits = re.sub(r"[\s\-()]", "",
+                                    part.strip())
+                    if digits.startswith("+"):
+                        digits = digits[1:]
+                    if digits:
+                        numbers.append(digits)
+                if len(numbers) > 20 or any(
+                        not re.fullmatch(r"[0-9]{7,15}", n)
+                        for n in numbers):
+                    raise SettingsError(
+                        "WhatsApp allowlist: phone numbers "
+                        "with country code, comma "
+                        "separated, at most 20 (empty "
+                        "means nobody)")
+                value = ",".join(dict.fromkeys(numbers))
+            if key == "whatsapp_phone_number_id" and value:
+                if not re.fullmatch(r"[0-9]{5,20}", value):
+                    raise SettingsError(
+                        "WhatsApp phone number id: digits "
+                        "only, from your Meta WhatsApp app "
+                        "(empty means WhatsApp cannot "
+                        "answer)")
             if key == "local_model_base_url" and value:
                 validate_loopback_url(value)
             if key == "local_model_model" and value and any(
@@ -848,7 +937,9 @@ def _fold_confusables(text):
 # internally: mothership_http_transport resolves once,
 # validates every answer, and connects to a validated
 # address (its own bounded seam, same pattern). Browser
-# page-egress remains resolve-and-block, not a pin.
+# page-egress is resolve-and-block in deny_list mode and
+# DNS-pinned via the loopback CONNECT proxy in pinned mode
+# (mothership_http_transport.ConnectProxy).
 _DNS_SLOTS = threading.BoundedSemaphore(16)
 
 
@@ -2144,6 +2235,74 @@ BUILTIN_CONNECTORS = {
                   "allowlist means nobody can talk to it",
                   "Replies are text only; risky actions "
                   "still need an approval card in this app"]},
+    # Slack + WhatsApp webhook channels: same born-OFF
+    # contract as Telegram. Send scope only, deliberately:
+    # the bot/access token can send messages, so inbound
+    # signature verification rides the same grant the human
+    # ticked, never a read-only default. The signing secret
+    # (and WhatsApp verify token) are extra vault keys on
+    # the same connector; they are only ever checked inside
+    # the vault boundary (channel_signature_ok /
+    # channel_verify_token_ok return bools) and never leave.
+    "slack": {
+        "label": "Slack bot (your bot token)",
+        "scopes": ["send"],
+        "auth": "api_key", "vault_key": "slack_bot_token",
+        "signing_vault_key": "slack_signing_secret",
+        "hosts": ["slack.com"],
+        "setup": ["Create a Slack app, install it to your "
+                  "workspace, and paste its bot token once; "
+                  "it goes into the vault and is never "
+                  "displayed (or set "
+                  "MOTHERSHIP_SLACK_BOT_TOKEN in the "
+                  "environment instead)",
+                  "Paste the app signing secret as the "
+                  "extra vault key on this card (or set "
+                  "MOTHERSHIP_SLACK_SIGNING_SECRET); "
+                  "unsigned events are refused",
+                  "Tick the send scope and tap Enable",
+                  "In Settings, tick Slack under Chat "
+                  "channels and put your Slack user id in "
+                  "the Slack allowlist; empty allowlist "
+                  "means nobody can talk to it",
+                  "Point the Slack Events API request URL "
+                  "at your public HTTPS tunnel or reverse "
+                  "proxy for /api/channels/slack/events on "
+                  "this machine (docs/CHANNELS.md); replies "
+                  "are text only and risky actions still "
+                  "need an approval card in this app"]},
+    "whatsapp": {
+        "label": "WhatsApp Cloud API (your access token)",
+        "scopes": ["send"],
+        "auth": "api_key",
+        "vault_key": "whatsapp_access_token",
+        "signing_vault_key": "whatsapp_app_secret",
+        "verify_vault_key": "whatsapp_verify_token",
+        "hosts": ["graph.facebook.com"],
+        "setup": ["In your Meta WhatsApp app, create a "
+                  "system-user access token and paste it "
+                  "once; it goes into the vault and is "
+                  "never displayed (or set "
+                  "MOTHERSHIP_WHATSAPP_ACCESS_TOKEN in the "
+                  "environment instead)",
+                  "Paste the app secret and a verify token "
+                  "you invent as the extra vault keys on "
+                  "this card (or set "
+                  "MOTHERSHIP_WHATSAPP_APP_SECRET and "
+                  "MOTHERSHIP_WHATSAPP_VERIFY_TOKEN); "
+                  "unsigned messages are refused",
+                  "Tick the send scope and tap Enable",
+                  "In Settings, tick WhatsApp under Chat "
+                  "channels, put your number in the "
+                  "WhatsApp allowlist and the phone number "
+                  "id in its setting; empty allowlist "
+                  "means nobody can talk to it",
+                  "Point the Meta webhook callback URL at "
+                  "your public HTTPS tunnel or reverse "
+                  "proxy for /api/channels/whatsapp/webhook "
+                  "on this machine (docs/CHANNELS.md); "
+                  "replies are text only and risky actions "
+                  "still need an approval card in this app"]},
     # Local model optional key: most local servers need no
     # key at all, and chat drives keyless without this
     # connector. It exists only so a server that does want a
@@ -2207,6 +2366,8 @@ _BUILTIN_OPERATIONS = {
     "byok": [{"name": "byok_chat", "scope": "spending"}],
     "telegram": [{"name": "telegram_poll", "scope": "send"},
                  {"name": "telegram_reply", "scope": "send"}],
+    "slack": [{"name": "slack_reply", "scope": "send"}],
+    "whatsapp": [{"name": "whatsapp_reply", "scope": "send"}],
     "local_model": [{"name": "read_local_chat", "scope": "read"},
                     {"name": "read_local_models",
                      "scope": "read"}],
@@ -2956,6 +3117,19 @@ class ConnectorCatalog:
                 "key_stored": bool(
                     spec["vault_key"] and self.vault
                     and spec["vault_key"] in self.vault.names()),
+                # Extra channel secrets (Slack signing
+                # secret, WhatsApp app secret + verify
+                # token): stored-or-not only, never values.
+                "signing_key_stored": bool(
+                    spec.get("signing_vault_key")
+                    and self.vault
+                    and spec["signing_vault_key"]
+                    in self.vault.names()),
+                "verify_key_stored": bool(
+                    spec.get("verify_vault_key")
+                    and self.vault
+                    and spec["verify_vault_key"]
+                    in self.vault.names()),
                 "enabled": self._enabled(name),
                 # Honest wiring labels (v0.5.9 lane C): a card is
                 # not a live connection. Built-ins with placeholder
@@ -2968,6 +3142,8 @@ class ConnectorCatalog:
                 "executor": "keyless-web-research"
                 if name == "websearch" else
                 "telegram-channel" if name == "telegram" else
+                "slack-channel" if name == "slack" else
+                "whatsapp-channel" if name == "whatsapp" else
                 "local-model-loopback"
                 if name == "local_model" else
                 ("connector-runtime"
@@ -2991,6 +3167,26 @@ class ConnectorCatalog:
                 "send scope (or the token is in the "
                 "environment); text replies only"
                 if name == "telegram" else
+                "born OFF: signed Slack webhooks are "
+                "accepted only while Slack is ticked in "
+                "Chat channels, the Slack allowlist names "
+                "a user id, and this connector is enabled "
+                "with send scope and both vault keys "
+                "stored (or the secrets are in the "
+                "environment); your own HTTPS tunnel or "
+                "proxy must reach the webhook path; text "
+                "replies only"
+                if name == "slack" else
+                "born OFF: signed WhatsApp webhooks are "
+                "accepted only while WhatsApp is ticked "
+                "in Chat channels, the WhatsApp allowlist "
+                "names a number, the phone number id is "
+                "set, and this connector is enabled with "
+                "send scope and all vault keys stored (or "
+                "the secrets are in the environment); "
+                "your own HTTPS tunnel or proxy must "
+                "reach the webhook path; text replies only"
+                if name == "whatsapp" else
                 "optional key only: chat drives a local "
                 "model on this machine keyless by default; "
                 "a vault key, when stored and this "
@@ -3387,6 +3583,68 @@ class ConnectorCatalog:
         return self.use_secret(
             connector, host, purpose, perform,
             scope=scope, operation=operation)
+
+    # -- channel webhook secrets (inbound, no egress) -----------------
+    def _channel_secret(self, connector, spec_field):
+        """Decrypted extra channel secret, or None.
+
+        Gate mirrors the Telegram token path: the connector
+        must be enabled with the send scope the human
+        granted. The value is used only inside this module
+        by the two checks below and never returned to a
+        caller; every decision is audited without it.
+        """
+        spec = BUILTIN_CONNECTORS.get(connector) \
+            if isinstance(connector, str) else None
+        vault_key = (spec or {}).get(spec_field)
+        granted = self._granted(connector) \
+            if spec else None
+        ok = bool(vault_key and granted
+                  and "send" in granted[0]
+                  and self.vault is not None)
+        plain = None
+        if ok:
+            item = self.vault._item(vault_key)
+            if item is None:
+                ok = False
+            else:
+                try:
+                    plain = self.vault._decrypt(
+                        vault_key, item)
+                except SettingsError:
+                    ok = False
+        self.audit.append("channel_secret_check", {
+            "connector": connector
+            if isinstance(connector, str) else "?",
+            "field": spec_field,
+            "decision": "allow" if ok else "deny"})
+        return plain if ok else None
+
+    def channel_signature_ok(self, connector, headers, body):
+        """Verify a Slack/WhatsApp webhook signature.
+
+        The signing secret stays inside the vault boundary:
+        callers learn only True/False. Fails closed on any
+        missing piece (connector off, send scope not
+        granted, no signing secret stored, bad signature).
+        """
+        secret = self._channel_secret(
+            connector, "signing_vault_key")
+        if not secret:
+            return False
+        return _verify_signature(
+            connector, secret, headers, body)
+
+    def channel_verify_token_ok(self, connector, given):
+        """WhatsApp hub verify-token check, bool only."""
+        secret = self._channel_secret(
+            connector, "verify_vault_key")
+        if not secret or not isinstance(given, str) \
+                or not given:
+            return False
+        return hmac.compare_digest(
+            given.encode("utf-8", "surrogatepass"),
+            secret.encode("utf-8", "surrogatepass"))
 
     # -- custom connector builder -------------------------------------
     def _check_override(self, title, allow_insecure, provenance):

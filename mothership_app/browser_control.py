@@ -56,8 +56,19 @@ runner that re-enters browser_action per step, live in
 app_server. This controller remains the only CDP driver.
 
 Page-egress interception (M4, opt-in born OFF): when the
-policy mode is deny_list, each tab enables the CDP Fetch
-domain and page-initiated requests pause here. The event
+policy mode is deny_list or pinned, each tab enables the
+CDP Fetch domain and page-initiated requests pause here.
+In pinned mode the launched Chromium is additionally
+pointed at a loopback CONNECT proxy (the transport owner's
+ConnectProxy) that resolves each destination once, refuses
+any private/metadata answer before connecting, and relays
+to a validated address with TLS end-to-end; QUIC and
+non-proxied WebRTC UDP are disabled at launch so they
+cannot bypass the TCP proxy, and loopback is forced
+through it (and refused there). Pinned is launch-only:
+attach mode and toggling into pinned on a browser launched
+without the proxy are refused fail-closed, and a proxy
+that cannot start refuses the launch. The event
 recorder runs on the CDP reader thread and must never call
 CDP back (the response is read by that same thread, so a
 synchronous continueRequest would deadlock); it only
@@ -66,8 +77,11 @@ that ask the injected policy decider and then continue or
 fail the request. Workers never take the controller action
 lock: a navigation holds it while its subresources pause.
 Measured limits: WebSocket and service-worker egress do
-not pause on the page target; Fetch.disable and CDP
-disconnect release paused requests (fail-open).
+not pause on the page target (in pinned mode they still
+traverse the proxy and are pinned); Fetch.disable and CDP
+disconnect release paused requests (fail-open), while a
+dead proxy fails page loads closed with no direct
+fallback.
 """
 import base64
 import contextlib
@@ -91,10 +105,31 @@ import urllib.request
 from urllib.parse import urlparse
 
 from mothership_http_transport import (
-    open_credential, read_capped)
+    ConnectProxy, open_credential, read_capped)
 
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 VIEWPORT = (1280, 800)
+# Page-egress modes that enable Fetch interception; "pinned"
+# adds the CONNECT-proxy DNS pin at launch (browser_policy
+# owns the policy, this controller owns the launch flags).
+PAGE_EGRESS_ENFORCING_MODES = ("deny_list", "pinned")
+
+
+def pinned_proxy_args(port):
+    """Chromium flags pinning page egress to the loopback
+    CONNECT proxy. No direct fallback exists in this shape:
+    if the proxy dies, page loads fail closed.
+    <-loopback> removes Chromium's implicit loopback proxy
+    bypass (loopback destinations are refused at the proxy);
+    --disable-quic closes HTTP/3 UDP, which would bypass a
+    TCP proxy; the WebRTC policy disables non-proxied UDP."""
+    return [
+        f"--proxy-server=http://127.0.0.1:{port}",
+        "--proxy-bypass-list=<-loopback>",
+        "--disable-quic",
+        "--force-webrtc-ip-handling-policy="
+        "disable_non_proxied_udp",
+    ]
 
 
 def _timeout_env_s(name):
@@ -107,15 +142,22 @@ def _timeout_env_s(name):
 
 
 def nav_timeout_s():
-    """Total navigation budget (ack + commit evidence).
+    """Navigation budget (ack + commit evidence).
 
     Slow machines (Windows reaudit v0.10.7) can take >20s
     for Chrome to even ack Page.navigate; that is slow,
-    not dead. One budget covers ack and commit wait, and
-    an ack timeout falls through to commit evidence
-    instead of failing a navigation that may still land.
-    NEUGI_BROWSER_NAV_TIMEOUT_S overrides, clamped so a
-    typo cannot hang the drawer forever or starve it.
+    not dead. An ack timeout falls through to commit
+    evidence instead of failing a navigation that may
+    still land, and earns the commit wait a FRESH full
+    budget: reaudit v0.10.14 burned ~22s on the ack, left
+    23s of the shared 45s for commit, and a live slow
+    navigation died at "did not commit within 23s". The
+    ack timeout itself is the evidence the machine is
+    slow; starving the commit wait with what is left
+    punishes exactly that machine. A prompt ack keeps
+    the shared-budget discipline. The env override is
+    clamped so a typo cannot hang the drawer forever
+    or starve it.
     """
     return _timeout_env_s("NEUGI_BROWSER_NAV_TIMEOUT_S")
 
@@ -136,6 +178,30 @@ def launch_timeout_s():
     like the navigation budget.
     """
     return _timeout_env_s("NEUGI_BROWSER_LAUNCH_TIMEOUT_S")
+
+
+def _commit_timeout_s(budget, started, ack_timed_out):
+    """Commit-wait budget after the navigate ack leg.
+
+    Prompt ack: whatever of the shared budget remains
+    (floor 1s so evidence still gets a look). Ack
+    timeout: a fresh full budget (see nav_timeout_s).
+    """
+    if ack_timed_out:
+        return budget
+    return max(1.0, budget - (time.monotonic() - started))
+
+
+def _poll_evaluate_timeout_s(failure_streak):
+    """Adaptive Runtime.evaluate timeout while polling.
+
+    A fixed 2.5s poll evaluate on a very slow machine can
+    time out every time, so commit evidence never arrives
+    even though the page loaded. Back off 2.5 -> 5 -> 10s
+    per consecutive failure; a success resets the streak
+    at the call site. Bounded, never the old 20s hang.
+    """
+    return min(10.0, 2.5 * (2 ** min(failure_streak, 2)))
 # Keys a human may send as keys (not text): name ->
 # (CDP key, code, windowsVirtualKeyCode). Printable text
 # goes through human_type / Input.insertText instead, so
@@ -1049,6 +1115,10 @@ class BrowserController:
         # policy owner); this controller only drives CDP.
         self._page_egress_mode = "off"
         self._page_egress_decider = None
+        # Live only while a browser launched in pinned mode
+        # lives; toggling out of pinned keeps it pinning
+        # until close (status reports it, never silent).
+        self._connect_proxy = None
         self._fetch_queue = queue.Queue(maxsize=4096)
         self._fetch_workers_started = False
         self._fetch_counter_lock = threading.Lock()
@@ -1436,8 +1506,25 @@ class BrowserController:
         """Apply policy mode to the controller and every
         live tab. Returns per-tab interception state so a
         tab that refused Fetch.enable is visible, never a
-        silent claim of enforcement."""
+        silent claim of enforcement. Toggling into "pinned"
+        while a browser launched without the CONNECT proxy
+        is running is refused before anything changes (the
+        proxy can only be injected at launch; claiming the
+        pin without it would be a silent bypass), so the
+        caller can roll the persisted mode back."""
         with self._lock:
+            if mode == "pinned" and self.running and not (
+                    self._connect_proxy is not None
+                    and self._connect_proxy.running):
+                raise BrowserError(
+                    "page egress pinned mode needs the "
+                    "CONNECT proxy injected at browser "
+                    "launch, but this browser is already "
+                    "running without it; close and restart "
+                    "the browser to pin page egress (mode "
+                    "unchanged, nothing ran unpinned)",
+                    409,
+                    code="browser.page_egress_unavailable")
             self._page_egress_mode = mode
             self._page_egress_decider = decider
             tabs = []
@@ -1446,7 +1533,8 @@ class BrowserController:
                 if tab.cdp is not None \
                         and tab.cdp._dead is None:
                     try:
-                        if mode == "deny_list":
+                        if mode in \
+                                PAGE_EGRESS_ENFORCING_MODES:
                             self._enable_fetch(tab, timeout=5)
                         elif tab.fetch_enabled:
                             tab.cdp.call("Fetch.disable",
@@ -1454,13 +1542,23 @@ class BrowserController:
                             tab.fetch_enabled = False
                     except BrowserError as exc:
                         error = str(exc)[:200]
-                        if mode != "deny_list":
+                        if mode not in \
+                                PAGE_EGRESS_ENFORCING_MODES:
                             tab.fetch_enabled = False
                 tabs.append({
                     "tab_id": tab.tab_id,
                     "fetch_enabled": tab.fetch_enabled,
                     "error": error})
-            return {"mode": mode, "tabs": tabs}
+            return {"mode": mode, "tabs": tabs,
+                    "pinned_proxy": self._pinned_proxy_status()}
+
+    def _pinned_proxy_status(self):
+        proxy = self._connect_proxy
+        if proxy is None:
+            return {"required": self._page_egress_mode
+                    == "pinned", "running": False}
+        return {"required": self._page_egress_mode
+                == "pinned", **proxy.status()}
 
     def _enable_fetch(self, tab, timeout=10):
         tab.cdp.call("Fetch.enable", {
@@ -1480,6 +1578,7 @@ class BrowserController:
                 1 for t in tabs if t.fetch_enabled),
             "total_tabs": len(tabs),
             "queued": self._fetch_queue.qsize(),
+            "pinned_proxy": self._pinned_proxy_status(),
             **counters}
 
     def _sync_launched_tabs(self):
@@ -1824,6 +1923,20 @@ class BrowserController:
             url = (os.environ.get("NEUGI_BROWSER_CDP_URL")
                    or "").strip()
             try:
+                if url and self._page_egress_mode == "pinned":
+                    # A browser MotherShip did not launch
+                    # cannot be re-pointed at the CONNECT
+                    # proxy; running it would claim a pin
+                    # that is not there. Fail closed.
+                    raise BrowserError(
+                        "page egress pinned mode cannot "
+                        "attach to NEUGI_BROWSER_CDP_URL: "
+                        "the CONNECT proxy can only be "
+                        "injected when MotherShip launches "
+                        "Chromium; unset the CDP URL or set "
+                        "page egress to deny_list/off",
+                        409,
+                        code="browser.page_egress_unavailable")
                 if url:
                     self._attach(url)
                 else:
@@ -1867,7 +1980,8 @@ class BrowserController:
             # adds browser-level entries.
             tab.console_enabled = True
         if tab is not None \
-                and self._page_egress_mode == "deny_list":
+                and self._page_egress_mode in \
+                PAGE_EGRESS_ENFORCING_MODES:
             # Enable interception before any navigation on
             # this tab, so the first document and its
             # subresources pause. Strict callers (start,
@@ -1944,6 +2058,28 @@ class BrowserController:
                 "NEUGI_BROWSER_CDP_URL (loopback)", 503)
         profile = self.home / "browser-profile"
         profile.mkdir(parents=True, exist_ok=True)
+        # Pinned mode: the CONNECT proxy must be live before
+        # Chromium spawns, and a proxy that cannot start
+        # refuses the launch outright (never spawn unpinned
+        # and call it pinned). It lives across launch
+        # attempts and dies with the browser in
+        # _close_locked.
+        proxy_args = []
+        if self._page_egress_mode == "pinned":
+            proxy = ConnectProxy()
+            try:
+                proxy_port = proxy.start()
+            except OSError as exc:
+                raise BrowserError(
+                    "page egress pinned mode: loopback "
+                    "CONNECT proxy could not start "
+                    f"({type(exc).__name__}); browser not "
+                    "launched rather than run unpinned",
+                    502,
+                    code="browser.page_egress_unavailable"
+                ) from None
+            self._connect_proxy = proxy
+            proxy_args = pinned_proxy_args(proxy_port)
         # Explicit free port + poll /json/version. The old
         # --remote-debugging-port=0 + DevToolsActivePort file
         # read never completed on the reaudit Windows machine
@@ -1983,7 +2119,7 @@ class BrowserController:
                 "--disable-gpu",
                 "--disable-dev-shm-usage", "--mute-audio",
                 f"--window-size={VIEWPORT[0]},{VIEWPORT[1]}",
-            ]
+            ] + proxy_args
             if not sandbox:
                 args.append("--no-sandbox")
             if "headless" not in pathlib.Path(binary).name:
@@ -2040,7 +2176,13 @@ class BrowserController:
                     + (f"; browser log tail: {tail}" if tail
                        else ""), 504)
             self._launched = True  # so close kills the proc
-            self._close_locked(kill=True)
+            # The pinned proxy survives into a retry attempt
+            # (same port in the next spawn's flags) and dies
+            # with a final failure.
+            self._close_locked(
+                kill=True,
+                keep_proxy=exited is not None
+                and time.monotonic() < deadline)
             # Retry only an exited process with budget left.
             # A live process that used the whole budget is
             # slow, not a port race: relaunching cold would
@@ -2083,13 +2225,19 @@ class BrowserController:
             version.get("Browser") or
             pathlib.Path(binary).name)[:120]
 
-    def _close_locked(self, kill=False):
+    def _close_locked(self, kill=False, keep_proxy=False):
         for tab in list(self._tabs.values()):
             if tab.cdp is not None:
                 tab.cdp.close()
                 tab.cdp = None
         self._tabs = {}
         self._active_tab_id = None
+        if kill and not keep_proxy \
+                and self._connect_proxy is not None:
+            # Proxy dies with the browser it pins; a later
+            # launch in pinned mode starts a fresh one.
+            self._connect_proxy.stop()
+            self._connect_proxy = None
         if kill and self._launched and self._proc is not None:
             if self._proc.poll() is None:
                 self._proc.terminate()
@@ -2413,13 +2561,19 @@ class BrowserController:
     def _wait_ready(self, timeout=15.0):
         deadline = time.monotonic() + timeout
         state = {}
+        failures = 0
         while time.monotonic() < deadline:
             try:
-                # Short evaluate timeout: mid-navigation the
-                # execution context is destroyed and a 20s
-                # evaluate is exactly what hung Go.
-                state = self._refresh_state(timeout=2.5)
+                # Short evaluate timeout first: mid-
+                # navigation the execution context is
+                # destroyed and a 20s evaluate is exactly
+                # what hung Go. Repeated failures back off
+                # adaptively (slow machine, not dead page).
+                state = self._refresh_state(
+                    timeout=_poll_evaluate_timeout_s(failures))
+                failures = 0
             except BrowserError:
+                failures += 1
                 time.sleep(0.15)
                 continue
             if state.get("ready") in ("interactive",
@@ -2456,6 +2610,7 @@ class BrowserController:
         deadline = time.monotonic() + timeout
         state = {}
         recovered = False
+        failures = 0
         try:
             while time.monotonic() < deadline:
                 if not self.running:
@@ -2470,11 +2625,17 @@ class BrowserController:
                 fired = bool(loaded) and self._cdp.event_fired(
                     loaded)
                 try:
-                    state = self._refresh_state(timeout=2.5)
+                    state = self._refresh_state(
+                        timeout=_poll_evaluate_timeout_s(
+                            failures))
+                    failures = 0
                 except BrowserError:
                     # Execution context destroyed by the
                     # commit, or the socket just died; the
-                    # loop head distinguishes the two.
+                    # loop head distinguishes the two. The
+                    # evaluate timeout backs off adaptively
+                    # so a slow renderer can still answer.
+                    failures += 1
                     time.sleep(0.15)
                     continue
                 url = state.get("url")
@@ -2510,13 +2671,20 @@ class BrowserController:
             "may still be loading in the drawer", 504)
 
     def _settle_after_input(self, loaded, before_url,
-                            timeout=5.0):
+                            timeout=None):
         """After a click/key that may navigate: give the
         navigation a short grace period to start, then
         await its commit. Without this, readyState of the
         old page ("complete") ended the wait before the
         new page even committed and the next screenshot
-        showed the page the user just left."""
+        showed the page the user just left.
+
+        The commit wait uses the navigation budget, not a
+        hardcoded 5s: a click navigation on the slow
+        reaudit machine needs the same headroom as Go.
+        A click that does not navigate still returns after
+        the short grace period, so this costs nothing in
+        the common case."""
         grace_deadline = time.monotonic() + 0.4
         state = {}
         while time.monotonic() < grace_deadline:
@@ -2536,7 +2704,9 @@ class BrowserController:
                 self._cdp.discard_event(loaded)
             return state
         return self._await_navigation(
-            loaded, before_url, None, timeout=timeout)
+            loaded, before_url, None,
+            timeout=nav_timeout_s() if timeout is None
+            else timeout)
 
     def _navigate(self, url, source="agent"):
         url = validate_navigate_url(url)
@@ -2549,6 +2719,7 @@ class BrowserController:
                 "Page.loadEventFired")
             budget = nav_timeout_s()
             result = {}
+            ack_timed_out = False
             try:
                 result = self._cdp.call(
                     "Page.navigate", {"url": url},
@@ -2559,7 +2730,9 @@ class BrowserController:
                     raise
                 # Ack timed out on a slow machine: the
                 # navigation may still commit. Evidence
-                # decides below, not the ack clock.
+                # decides below, not the ack clock, and
+                # the commit wait earns a fresh budget.
+                ack_timed_out = True
             except Exception:
                 self._cdp.discard_event(loaded)
                 raise
@@ -2568,10 +2741,10 @@ class BrowserController:
                 raise BrowserError(
                     f"navigation failed: {result['errorText']}",
                     502)
-            remaining = budget - (time.monotonic() - started)
             state = self._await_navigation(
                 loaded, before_url, url,
-                timeout=max(1.0, remaining))
+                timeout=_commit_timeout_s(
+                    budget, started, ack_timed_out))
             self._snapshot = None
             self._sync_history()
             self._note(source, "navigate", url[:160])
@@ -2611,6 +2784,7 @@ class BrowserController:
             loaded = self._cdp.expect_event(
                 "Page.loadEventFired")
             budget = nav_timeout_s()
+            ack_timed_out = False
             try:
                 if direction == "reload":
                     self._cdp.call(
@@ -2625,14 +2799,16 @@ class BrowserController:
                 if exc.status != 504:
                     self._cdp.discard_event(loaded)
                     raise
-                # Same slow-ack recovery as _navigate.
+                # Same slow-ack recovery as _navigate,
+                # fresh commit budget included.
+                ack_timed_out = True
             except Exception:
                 self._cdp.discard_event(loaded)
                 raise
-            remaining = budget - (time.monotonic() - started)
             state = self._await_navigation(
                 loaded, before_url, target_url,
-                timeout=max(1.0, remaining))
+                timeout=_commit_timeout_s(
+                    budget, started, ack_timed_out))
             self._snapshot = None
             self._sync_history()
             self._note(source, direction,

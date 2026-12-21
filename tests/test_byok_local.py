@@ -11,6 +11,7 @@ no spend.
 """
 import json
 import pathlib
+import shutil
 import sys
 import tempfile
 import threading
@@ -316,7 +317,11 @@ class ChatPath(unittest.TestCase):
 
 class AppRouting(unittest.TestCase):
     def _app(self, server):
-        app = MotherShipApp(tempfile.mkdtemp())
+        home = tempfile.mkdtemp()
+        self.addCleanup(
+            shutil.rmtree, home, ignore_errors=True)
+        app = MotherShipApp(home)
+        self.addCleanup(app.close)
         app.set_setting("local_model_base_url",
                         server.base_url)
         app.set_setting("local_model_model", "fixture-model")
@@ -324,7 +329,11 @@ class AppRouting(unittest.TestCase):
         return app
 
     def test_public_url_refused_at_save(self):
-        app = MotherShipApp(tempfile.mkdtemp())
+        home = tempfile.mkdtemp()
+        self.addCleanup(
+            shutil.rmtree, home, ignore_errors=True)
+        app = MotherShipApp(home)
+        self.addCleanup(app.close)
         with self.assertRaises(SettingsError):
             app.set_setting("local_model_base_url",
                             "https://api.openai.com/v1")

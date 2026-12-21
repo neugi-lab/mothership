@@ -211,14 +211,16 @@ class AttachmentRaceAndMic(unittest.TestCase):
         block = self.js.split("function setVoiceBtn(")[1] \
             .split("function insertTranscript")[0]
         self.assertIn('setAttribute("aria-pressed"', block)
-        self.assertIn('setLabel(b,on?"Stop voice note"', block)
-        self.assertIn('"Voice note (tap to talk)"', block)
+        self.assertIn('setLabel(b,uiText(on?"stopVoiceNote"',
+                      block)
+        self.assertIn('"voiceNote"', block)
         self.assertRegex(
             self.html,
             r'id="voice-btn"[^>]*aria-pressed="false"')
         # Pill stays, proof line stays one short line.
         self.assertIn('id="voice-pill"', self.html)
-        self.assertIn('proof.textContent=event.label+', self.js)
+        self.assertIn('proof.textContent=uiText("doneProof",'
+                      '{label:event.label,', self.js)
         self.assertIn('proof.setAttribute("aria-label",full)',
                       self.js)
 
@@ -247,18 +249,23 @@ class DynamicLabelsNoNativeTitle(unittest.TestCase):
                 'setLabel(t,collapsed?d.expandSidebar'
                 ':d.collapseSidebar',
                        'setLabel(btn,chipText().fillLabel',
-                       'setLabel(b,on?"Stop voice note"',
+                       'setLabel(b,uiText(on?"stopVoiceNote"',
                        'setLabel(send,uiText("send")',
                        'setLabel(stop,uiText("stop")'):
             self.assertIn(needle, self.js)
 
     def test_disabled_explanations(self):
-        # Channel + settings + drawer: aria-disabled + data-tip.
-        self.assertIn('aria-disabled="true"\n   aria-label=',
-                      self.js)
+        # Settings + drawer: aria-disabled + data-tip.
+        # Channel buttons are all wired now (born OFF), so
+        # their tip names the missing setup instead of a
+        # disabled explanation (dictionary-owned, EN+ID).
         self.assertIn(
-            'data-tip="Not wired yet: no ${esc(name)} transport exists"',
-            self.js)
+            'enableChannelTip:"Enable {name} (allowlist + '
+            'secrets still required)"', self.js)
+        self.assertIn('uiText(on?"disableChannelTip"'
+                      ':"enableChannelTip",{name:name})',
+                      self.js)
+        self.assertNotIn("transport exists", self.js)
         # Settings disabled tip is i18n-dict driven with the
         # English fallback inline (one dict owner).
         self.assertIn(
@@ -266,7 +273,9 @@ class DynamicLabelsNoNativeTitle(unittest.TestCase):
             self.js)
         self.assertIn(
             'notWired:"Not wired yet, cannot be saved"', self.js)
-        self.assertIn('why+" to unlock this control"', self.js)
+        self.assertIn('uiText("unlockTip"', self.js)
+        self.assertIn(
+            'unlockTip:"{why} to unlock this control"', self.js)
         self.assertIn(
             'el.getAttribute("aria-disabled")==="true"', self.js)
 

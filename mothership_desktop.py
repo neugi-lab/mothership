@@ -30,7 +30,7 @@ Usage:
 
 Security posture is inherited, not weakened: the server still binds
 loopback only, every API call still needs the per-run token. The launcher
-passes a single-use connect code (30 s on this auto-open
+passes a single-use connect code (20 s on this auto-open
 path; printed manual links keep 120 s) once in the URL fragment
 (#connect=...), which browsers never send to the server or write to
 server logs; the UI exchanges it for the token over loopback, moves the
@@ -55,7 +55,7 @@ from mothership_http_transport import open_credential
 try:
     from version import __version__
 except ImportError:  # pragma: no cover - packaged tree has it
-    __version__ = "0.10.14"
+    __version__ = "0.10.15"
 
 APP_NAME = "NeuGI MotherShip"
 WINDOW_SIZE = "1440,920"
@@ -172,7 +172,9 @@ def launch(home=None, workspace=None, port=0, seconds=None,
     stops after that long (testing); otherwise it serves until
     Ctrl-C, like ``neugi-mothership app``.
     """
-    from mothership_app.app_server import MotherShipApp, make_server
+    from mothership_app.app_server import (
+        CONNECT_CODE_AUTO_TTL_SECONDS, MotherShipApp,
+        make_server)
 
     home = pathlib.Path(home).expanduser() if home else default_home()
     started = time.monotonic()
@@ -180,7 +182,6 @@ def launch(home=None, workspace=None, port=0, seconds=None,
     server = make_server(app, port=port)
     bound = server.server_address[1]
     url = f"http://127.0.0.1:{bound}/app.html"
-    open_url = f"{url}#connect={app.mint_connect_code(ttl=30)}"
     thread = threading.Thread(target=server.serve_forever,
                               kwargs={"poll_interval": 0.1},
                               daemon=True)
@@ -190,6 +191,14 @@ def launch(home=None, workspace=None, port=0, seconds=None,
         ready_s = time.monotonic() - started
         browser, kind = find_browser(system=system)
         profile = home / "desktop-profile"
+        # Mint at handoff, not at startup: the code does
+        # not exist (so cannot be read from argv or raced)
+        # while the server starts and a browser is found,
+        # and none of that time eats the 20 s window the
+        # browser cold start actually needs.
+        open_url = (
+            f"{url}#connect="
+            f"{app.mint_connect_code(ttl=CONNECT_CODE_AUTO_TTL_SECONDS, purpose='app')}")
         if browser:
             command = window_command(browser, open_url, profile)
             if opener is not None:

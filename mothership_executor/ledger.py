@@ -35,6 +35,7 @@ import re
 import sqlite3
 import tempfile
 import threading
+import weakref
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -117,6 +118,23 @@ class OutcomeLedger:
         self._db = sqlite3.connect(str(path), check_same_thread=False,
                                    isolation_level=None, timeout=30.0)
         self._db.row_factory = sqlite3.Row
+        self._closed = False
+        # WinError 32 hygiene (reaudit v0.10.14): an open
+        # sqlite handle blocks deleting/moving the file on
+        # Windows. Explicit close() is the contract; this
+        # finalizer is the safety net for owners dropped
+        # without close (failed __init__, leaked test app,
+        # interpreter exit), closing before a surrounding
+        # TemporaryDirectory finalizer registered earlier.
+        self._finalizer = weakref.finalize(
+            self, self._db.close)
+        try:
+            self._init_schema(path)
+        except BaseException:
+            self.close()
+            raise
+
+    def _init_schema(self, path):
         self._db.execute("PRAGMA busy_timeout=30000")
         self._db.execute("PRAGMA journal_mode=WAL")
         self._db.execute("PRAGMA synchronous=FULL")
@@ -329,7 +347,12 @@ class OutcomeLedger:
         return "\n".join(lines) + ("\n" if lines else "")
 
     def close(self) -> None:
+        """Idempotent; safe to call from any teardown."""
         with self._lock:
+            if self._closed:
+                return
+            self._closed = True
+            self._finalizer.detach()
             self._db.close()
 
     def __enter__(self):

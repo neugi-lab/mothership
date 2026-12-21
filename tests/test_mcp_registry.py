@@ -14,7 +14,8 @@ import threading
 import unittest
 import urllib.error
 import urllib.request
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import (
+    BaseHTTPRequestHandler, ThreadingHTTPServer)
 from unittest import mock
 
 from mothership_app import mcp_registry
@@ -381,7 +382,11 @@ class RegistryTest(unittest.TestCase):
                 self.end_headers()
                 self.wfile.write(raw)
 
-        httpd = HTTPServer(("127.0.0.1", 0), Handler)
+        # Threaded: one aborted/stalled connection must
+        # not head-of-line block the real request.
+        httpd = ThreadingHTTPServer(
+            ("127.0.0.1", 0), Handler)
+        httpd.daemon_threads = True
         thread = threading.Thread(
             target=httpd.serve_forever, daemon=True)
         thread.start()
@@ -504,6 +509,10 @@ class RegistryTest(unittest.TestCase):
                 server["id"],
                 {"tool": "nope", "enabled": True})
         self.assertEqual(ctx.exception.status, 404)
+        # The refusal names the recorded server status, so a
+        # failed probe is never masked as "test it first"
+        # (reaudit v0.10.14 unknown tool 'echo').
+        self.assertIn("server status:", str(ctx.exception))
         with self.assertRaises(McpRegistryError):
             self.registry.set_tool_scope(
                 server["id"], {"tool": "write_file"})
@@ -614,10 +623,7 @@ class HttpApiTest(unittest.TestCase):
     def tearDown(self):
         self.server.shutdown()
         self.server.server_close()
-        try:
-            self.app.chat_memory.close()
-        except Exception:
-            pass
+        self.app.close()
         self.tmp.cleanup()
 
     def call(self, method, path, body=None, token=True,

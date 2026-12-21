@@ -12,6 +12,7 @@ service-worker do not, disable/disconnect release).
 """
 import json
 import pathlib
+import shutil
 import sys
 import tempfile
 import threading
@@ -298,7 +299,10 @@ class FetchPlumbing(unittest.TestCase):
 class PageModeRoute(unittest.TestCase):
     def test_page_mode_route_and_status(self):
         tmp = tempfile.mkdtemp(prefix="ms-m4-route-")
+        self.addCleanup(
+            shutil.rmtree, tmp, ignore_errors=True)
         app = MotherShipApp(pathlib.Path(tmp) / "home")
+        self.addCleanup(app.close)
         server = make_server(app, port=0)
         port = server.server_address[1]
         thread = threading.Thread(

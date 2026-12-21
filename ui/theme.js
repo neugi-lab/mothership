@@ -1583,6 +1583,148 @@ document.addEventListener("keydown", function (e) {
   }
 });
 
+/* Frame language applier (Lane B i18n, 21 Dec 2026).
+   The ONE dictionary owner is I18N.frame in
+   mothership-app.js; this file only transports/applies it:
+   parent shell sends it via ms-language detail +
+   postMessage, standalone frame pages read localStorage.
+   Exact-match on normalized static chrome text; recorded/
+   sample content is absent from the dict and untouched.
+   English restores the captured originals. No second dict. */
+(function () {
+  var dict = {};
+  var origText = new WeakMap();
+  var origAttr = new WeakMap();
+  var ATTRS = ["aria-label", "title", "placeholder",
+    "data-tip"];
+  function norm(x) {
+    return String(x).replace(/\s+/g, " ").trim();
+  }
+  function skipNode(node) {
+    var el = node.parentElement;
+    while (el) {
+      var tag = el.tagName;
+      if (tag === "SCRIPT" || tag === "STYLE"
+          || tag === "CODE" || tag === "PRE"
+          || tag === "TEXTAREA") return true;
+      el = el.parentElement;
+    }
+    return false;
+  }
+  function applyText(node) {
+    if (skipNode(node)) return;
+    var raw = node.nodeValue;
+    var key = norm(raw);
+    if (!key) return;
+    if (Object.prototype.hasOwnProperty.call(dict, key)) {
+      if (!origText.has(node)) origText.set(node, raw);
+      var lead = raw.match(/^\s*/)[0];
+      var tail = raw.match(/\s*$/)[0];
+      node.nodeValue = lead + dict[key] + tail;
+    } else if (origText.has(node)) {
+      node.nodeValue = origText.get(node);
+      origText.delete(node);
+    }
+  }
+  function applyAttrs(el) {
+    ATTRS.forEach(function (a) {
+      if (!el.hasAttribute || !el.hasAttribute(a)) return;
+      var raw = el.getAttribute(a);
+      var key = norm(raw);
+      var store = origAttr.get(el) || {};
+      if (Object.prototype.hasOwnProperty.call(dict, key)) {
+        if (!(a in store)) store[a] = raw;
+        el.setAttribute(a, dict[key]);
+      } else if (a in store) {
+        el.setAttribute(a, store[a]);
+        delete store[a];
+      }
+      origAttr.set(el, store);
+    });
+  }
+  var applying = false;
+  function apply(root) {
+    if (applying || !document.body) return;
+    applying = true;
+    try {
+      var scope = root || document.body;
+      if (scope.nodeType === 3) { applyText(scope); return; }
+      if (scope.nodeType !== 1) return;
+      applyAttrs(scope);
+      var walker = document.createTreeWalker(scope,
+        NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+      var n;
+      while ((n = walker.nextNode())) {
+        if (n.nodeType === 3) applyText(n);
+        else applyAttrs(n);
+      }
+    } finally { applying = false; }
+  }
+  function setLanguage(lang, frame) {
+    dict = frame || {};
+    if (document.documentElement)
+      document.documentElement.lang =
+        lang === "Bahasa Indonesia" ? "id" : "en";
+    apply(document.body);
+  }
+  document.addEventListener("ms-language", function (e) {
+    var d = e.detail || {};
+    if (d.frame) setLanguage(d.lang, d.frame);
+  });
+  window.addEventListener("message", function (e) {
+    var d = e.data || {};
+    if (d.type === "ms-frame-language")
+      setLanguage(d.lang, d.frame);
+  });
+  window.addEventListener("storage", function (e) {
+    if (e.key === "ms-frame" || e.key === "ms-language")
+      boot();
+  });
+  function boot() {
+    try {
+      var lang = localStorage.getItem("ms-language");
+      var frame = JSON.parse(
+        localStorage.getItem("ms-frame") || "{}");
+      if (lang && lang !== "English")
+        setLanguage(lang, frame);
+      else if (lang) setLanguage(lang, {});
+    } catch (err) {}
+  }
+  if (document.readyState === "loading")
+    document.addEventListener("DOMContentLoaded", boot);
+  else boot();
+  /* Dynamic frame renders: translate added chrome that
+     matches the dict; recorded content never matches. */
+  var pending = [];
+  var scheduled = false;
+  function flush() {
+    scheduled = false;
+    var nodes = pending; pending = [];
+    nodes.forEach(function (n) {
+      if (n.isConnected) apply(n);
+    });
+  }
+  function observe() {
+    if (!document.body) return;
+    new MutationObserver(function (muts) {
+      if (applying) return;
+      muts.forEach(function (m) {
+        m.addedNodes.forEach(function (n) {
+          pending.push(n);
+        });
+      });
+      if (pending.length && !scheduled) {
+        scheduled = true;
+        setTimeout(flush, 60);
+      }
+    }).observe(document.body,
+      {childList: true, subtree: true});
+  }
+  if (document.readyState === "loading")
+    document.addEventListener("DOMContentLoaded", observe);
+  else observe();
+})();
+
 /* Service worker registration: ONE owner (20 Dec 2026 logo
    audit). This was copy-pasted inline into 7 pages plus
    mothership-app.js, and editor.html never registered at

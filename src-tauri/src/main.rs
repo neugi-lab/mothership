@@ -5,9 +5,9 @@
 // (`neugi-mothership app --port 0`, loopback-only, token-gated),
 // reads the ephemeral URL from that child's stdout, polls until
 // the server answers, then navigates the webview to 127.0.0.1.
-// The URL fragment carries a single-use connect code (30 s:
+// The URL fragment carries a single-use connect code (20 s:
 // this shell navigates immediately, so it spawns the server
-// with --connect-ttl 30; manual links keep 120 s);
+// with --connect-ttl 20; manual links keep 120 s);
 // the page exchanges it for the per-run token over loopback,
 // so the token itself never reaches this shell, a command
 // line, or disk. No Tauri IPC commands are exposed to the page. The child is killed when the window
@@ -108,7 +108,7 @@ fn launch_candidates() -> Vec<LaunchSpec> {
 fn spawn_server(spec: &LaunchSpec) -> std::io::Result<Child> {
     let mut cmd = Command::new(&spec.program);
     cmd.args(&spec.prefix_args)
-        .args(["app", "--port", "0", "--connect-ttl", "30"])
+        .args(["app", "--port", "0", "--connect-ttl", "20"])
         // Explicit UTF-8 for the Python child: locale
         // encoding (cp1252 on Windows) must not decide how
         // the server reads/writes its stdio or files.

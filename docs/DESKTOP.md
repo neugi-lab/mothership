@@ -30,7 +30,7 @@ No Chromium-family browser found: it falls back to your default
 browser and says so. The per-run token itself is never
 printed to the terminal and never enters the browser command
 line. The launcher hands the UI a single-use connect code in
-the URL fragment (`#connect=...`, 30 s on this auto-open
+the URL fragment (`#connect=...`, 20 s on this auto-open
 desktop path, 120 s on printed manual links); the UI exchanges
 it for the token over loopback, keeps the token in tab
 sessionStorage only, and scrubs the fragment immediately. The
@@ -78,7 +78,7 @@ Yes: after `curl ... | sh` (Linux/macOS) or `irm ... | iex`
 (Windows), the desktop shell opens by itself once the install
 and the offline smoke test pass, detached, so the installer
 returns and the app keeps serving. The window connects by
-itself through the single-use connect code (30 s); the token
+itself through the single-use connect code (20 s); the token
 is not printed in that terminal (its own console window on
 Windows).
 
@@ -102,7 +102,8 @@ CI/non-terminal guards), or force off with `--no-open`.
 Architecture, plainly: the native binary is only a window. On
 launch it spawns the installed app server
 (`neugi-mothership app --port 0`), reads the ephemeral loopback
-URL with its single-use connect code (120 s) from the child's
+URL with its single-use connect code (20 s, spawned with
+`--connect-ttl 20`) from the child's
 stdout pipe, polls until the server answers, navigates the
 webview to `127.0.0.1` with that code in the URL fragment, and
 the page exchanges it for the per-run token over loopback

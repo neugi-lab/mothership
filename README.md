@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/neugi-lab/mothership/releases/tag/v0.10.14"><img alt="Release v0.10.14" src="https://img.shields.io/badge/release-v0.10.14-orange"></a>
+  <a href="https://github.com/neugi-lab/mothership/releases/tag/v0.10.15"><img alt="Release v0.10.15" src="https://img.shields.io/badge/release-v0.10.15-orange"></a>
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-blue"></a>
   <img alt="Linux, macOS, Windows" src="https://img.shields.io/badge/platform-Linux%20%7C%20macOS%20%7C%20Windows-lightgrey">
   <img alt="Python 3.10+" src="https://img.shields.io/badge/python-3.10%2B-yellow">
@@ -55,7 +55,7 @@ Before you run it:
   for a loopback Ollama / LM Studio style endpoint (born
   disabled, loopback-only).
 
-No administrator rights. The installer downloads the pinned v0.10.14
+No administrator rights. The installer downloads the pinned v0.10.15
 release archive, verifies its SHA-256 checksum, installs per-user,
 runs a health check, finishes with an offline smoke test, installs a
 desktop shortcut with the MotherShip icon (applications menu on Linux,
@@ -68,7 +68,7 @@ Re-running is safe: installs are idempotent, your data folder is
 never touched, and uninstall keeps your data unless you purge it.
 
 Prefer to inspect first? Download the archive and its `.sha256`
-sidecar from the [v0.10.14 release](https://github.com/neugi-lab/mothership/releases/tag/v0.10.14)
+sidecar from the [v0.10.15 release](https://github.com/neugi-lab/mothership/releases/tag/v0.10.15)
 and run the bundled installer yourself. Full details in
 [docs/INSTALL.md](docs/INSTALL.md).
 
@@ -283,15 +283,23 @@ drawer, so the main view stays clean on desktop and mobile alike.
   audit tail, and the Python HTTP leg pins DNS: resolve once per
   hop, refuse private or metadata answers, connect to the
   validated IP with the real hostname for SNI, certificate, and
-  Host. Browser traffic is resolve-and-block today, not a
-  CONNECT proxy; that limit is stated, not hidden.
-- **Channels, honestly labelled:** Telegram is a real channel,
-  born disabled, with a mandatory chat allowlist and inbound
+  Host. Browser page-egress has three modes: off, deny-list
+  resolve-and-block, and pinned (opt-in, born off): a loopback
+  CONNECT proxy resolves each host once, refuses private or
+  metadata answers before connecting, and relays raw bytes so
+  TLS SNI, certificate, and Host keep naming the real host.
+  A dead proxy fails closed, never falls back to direct.
+- **Channels, honestly labelled:** Telegram, Slack, and
+  WhatsApp are wired born disabled with mandatory allowlists,
+  signature-verified webhooks (Slack/WhatsApp), and inbound
   treated as untrusted; file proposals still need an approval
-  card. WhatsApp and Slack are shown disabled, not faked.
+  card. Live provider accounts are not yet proven; the
+  fixtures are.
 - **Bahasa Indonesia / English:** switch language in Settings with
-  no reload. Static UI coverage is 93% (426/458 strings) today;
-  the rest is stated plainly instead of pretending to be 100%.
+  no reload. Static UI coverage is 100% of eligible strings
+  (444/461; the rest are proper nouns and examples), toasts
+  and iframe chrome included; server-sent labels and model
+  replies stay as they are, stated plainly.
   Settings copy is plain language first, technical term second.
 - Voice in and out (experimental, off by default): SWARAI Duplex
   Nano System, tap-to-talk half-duplex today with local
@@ -314,6 +322,10 @@ drawer, so the main view stays clean on desktop and mobile alike.
 - Wingman lanes pin the main brain, the one shared BYOK brain, or
   BYOK local (loopback-only local model, born disabled, anti-SSRF
   validation); keys in a local vault
+- **Experimental desktop control** (off by default, warning in
+  Settings): exact-call approval per action, a latched kill
+  switch that burns pending cards, Proof receipts; no screen
+  perception, and the Windows desktop backend is not built yet
 - Secret redaction on everything that leaves the machine
 - Doctor, clean install, rollback checkpoint, and uninstall that
   keeps your data
@@ -342,9 +354,9 @@ reasoning in a single pass. Detail: docs/SNAP.md.
 
 The full source is in this repository: the harness, Snap reflex
 layer, Wingman and Drone lanes, UI, installer, and examples.
-The same source ships in the v0.10.14 release archive
-(`mothership-v0.10.14.tar.xz` for Linux/macOS,
-`mothership-v0.10.14-windows.zip` for Windows), version-pinned;
+The same source ships in the v0.10.15 release archive
+(`mothership-v0.10.15.tar.xz` for Linux/macOS,
+`mothership-v0.10.15-windows.zip` for Windows), version-pinned;
 the archive is verified against its release `.sha256` sidecar
 (same origin: proves an intact download, not the publisher)
 and every installed file against SHA256SUMS. Pin
@@ -357,7 +369,7 @@ proof. Unsigned: see docs/SIGNING.md.
 | --- | --- |
 | `harness.py`, `agent_loop.py`, `neugi_cli.py` | Core harness, agent loop, CLI |
 | `mothership_security_core.py` | Canonical secret-redaction engine (one copy, imported by every lane) |
-| `tests/` | 1,016 tests: approval and confinement, MCP tools/call, DNS pin, multi-project, i18n, redaction, package check, vault, CLI |
+| `tests/` | 1,108 tests: approval and confinement, MCP tools/call, DNS pin + CONNECT proxy, multi-project, i18n, channels, computer_use, redaction, package check, vault, CLI |
 | `mothership_snap/` | Snap reflex layer: routing, redaction, approval |
 | `mothership_trust/` | Authority, approvals, firewall, citations, ledger |
 | `mothership_app/` | App server, chat transport, Wingman lanes, voice |

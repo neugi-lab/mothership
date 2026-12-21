@@ -29,11 +29,11 @@
 # a rollback checkpoint. Your data folder is never touched.
 # Uninstall later from the installed copy (the installer
 # prints the exact path; on Linux it is under
-# ~/.local/share/neugi-mothership/app/0.10.14/, on macOS
+# ~/.local/share/neugi-mothership/app/0.10.15/, on macOS
 # under ~/Library/Application Support/NeuGI MotherShip/
-# app/0.10.14/; data kept unless --purge-data).
+# app/0.10.15/; data kept unless --purge-data).
 #
-# Overrides: NEUGI_VERSION (default v0.10.14), NEUGI_REPO
+# Overrides: NEUGI_VERSION (default v0.10.15), NEUGI_REPO
 # (default neugi-lab/mothership), NEUGI_BASE_URL (release
 # download base, for mirrors), NEUGI_EXPECTED_SHA256,
 # NEUGI_SKIP_SMOKE=1, NEUGI_NO_OPEN=1, NEUGI_NO_SHORTCUT=1.
@@ -45,7 +45,7 @@ set -eu
 PYTHONUTF8=1
 export PYTHONUTF8
 
-VERSION="${NEUGI_VERSION:-v0.10.14}"
+VERSION="${NEUGI_VERSION:-v0.10.15}"
 REPO="${NEUGI_REPO:-neugi-lab/mothership}"
 BASE="${NEUGI_BASE_URL:-https://github.com/$REPO/releases/download/$VERSION}"
 ARCHIVE="mothership-$VERSION.tar.xz"

@@ -33,11 +33,11 @@ hardcoded here, and no paid service is contacted by default.
 import json
 import os
 import pathlib
-import socket
+import queue
+import threading
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 from unittest import mock
 
@@ -49,6 +49,8 @@ from mothership_app.app_server import (  # noqa: E402
 from mothership_app.mcp_registry import (  # noqa: E402
     McpRegistryError)
 from mothership_trust.authority import mint_human_stamp  # noqa: E402
+from mothership_mcp.client import (  # noqa: E402
+    HttpTransport, McpError)
 
 FIXTURE = ROOT / "examples" / "mcp_fixture_server.py"
 # Built by concatenation; a fixture value, not a real secret.
@@ -60,12 +62,6 @@ SERVER_ENV = "MCP_FIXTURE_TOKEN"
 def stamp(scope, payload, target):
     return mint_human_stamp(scope, target=target,
                             payload=payload)
-
-
-def free_port():
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        return sock.getsockname()[1]
 
 
 class ExternalFixtureBase(unittest.TestCase):
@@ -84,6 +80,12 @@ class ExternalFixtureBase(unittest.TestCase):
                 self.proc.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 self.proc.kill()
+                # Reap after kill too: a still-dying fixture
+                # holds its port/log into the next test and
+                # blocks tmp cleanup on Windows.
+                self.proc.wait(timeout=5)
+            if self.proc.stdout is not None:
+                self.proc.stdout.close()
         self.app.close()
         self.tmp.cleanup()
 
@@ -135,26 +137,46 @@ class ExternalStdioFixture(ExternalFixtureBase):
 
 class ExternalHttpFixture(ExternalFixtureBase):
     def start_fixture(self):
-        port = free_port()
+        # Port 0 + the fixture's own READY line: no
+        # free-port race (another process taking the port
+        # between probe and bind, resetting connections)
+        # and no throwaway probe connection for the
+        # single accept loop to abort on (reaudit
+        # v0.10.14 ConnectionAbortedError flake).
         env = dict(os.environ)
         env[SERVER_ENV] = TOKEN
-        self.proc = subprocess.Popen(
-            [sys.executable, str(FIXTURE), "--http", str(port),
-             "--token-env", SERVER_ENV,
-             "--log", str(self.log)],
-            env=env, stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL)
-        deadline = time.monotonic() + 10
-        while time.monotonic() < deadline:
+        err_path = self.home / "fixture-stderr.log"
+        with open(err_path, "wb") as err:
+            self.proc = subprocess.Popen(
+                [sys.executable, str(FIXTURE), "--http", "0",
+                 "--token-env", SERVER_ENV,
+                 "--log", str(self.log)],
+                env=env, stdout=subprocess.PIPE, stderr=err)
+        lines = queue.Queue()
+
+        def _read_ready():
             try:
-                with socket.create_connection(
-                        ("127.0.0.1", port), timeout=1):
-                    return f"http://127.0.0.1:{port}/mcp"
-            except OSError:
-                if self.proc.poll() is not None:
-                    self.fail("fixture HTTP server exited")
-                time.sleep(0.05)
-        self.fail("fixture HTTP server did not start")
+                lines.put(self.proc.stdout.readline())
+            except Exception:
+                lines.put("")
+
+        threading.Thread(
+            target=_read_ready, daemon=True).start()
+        try:
+            line = lines.get(timeout=20)
+        except queue.Empty:
+            line = ""
+        if isinstance(line, bytes):
+            line = line.decode("ascii", errors="replace")
+        parts = line.split()
+        if len(parts) != 2 or parts[0] != "READY" \
+                or not parts[1].isdigit():
+            detail = err_path.read_text(
+                encoding="utf-8", errors="replace")[-500:]
+            self.fail(
+                "fixture HTTP server did not start: "
+                f"ready={line!r} stderr={detail!r}")
+        return f"http://127.0.0.1:{parts[1]}/mcp"
 
     def add_http(self, url):
         return self.registry.add_server({
@@ -296,6 +318,72 @@ class LiveProviderOptIn(ExternalFixtureBase):
         self.assertEqual(view["outcome_state"], "succeeded",
                          view.get("agent_result"))
         self.assertFalse(view["agent_result"]["trusted"])
+
+
+class ConnectRetryUnits(unittest.TestCase):
+    """Pre-send connect abort retries; refused does not.
+
+    Reaudit v0.10.14: wrong-bearer test died with
+    ConnectionAbortedError before any request byte was
+    sent. Retrying that connect cannot replay a call.
+    """
+
+    def _transport_with_fake_socket(self, failures):
+        import socket as socket_module
+        attempts = []
+
+        class FakeSocket:
+            def settimeout(self, value):
+                pass
+
+            def connect(self, sockaddr):
+                attempts.append(sockaddr)
+                if failures:
+                    raise failures.pop(0)
+
+            def close(self):
+                pass
+
+        transport = HttpTransport("http://127.0.0.1:9/mcp")
+        patcher = mock.patch.object(
+            socket_module, "socket",
+            lambda family, kind: FakeSocket())
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return transport, attempts
+
+    def test_aborted_connect_retries_then_succeeds(self):
+        transport, attempts = \
+            self._transport_with_fake_socket([
+                ConnectionAbortedError(10053, "aborted"),
+                ConnectionResetError(10054, "reset")])
+        sock = transport._connect_pinned(
+            [(2, ("127.0.0.1", 9))], lambda: 5.0)
+        self.assertIsNotNone(sock)
+        self.assertEqual(len(attempts), 3)
+
+    def test_refused_connect_fails_at_once(self):
+        transport, attempts = \
+            self._transport_with_fake_socket([
+                ConnectionRefusedError(111, "refused")])
+        with self.assertRaises(McpError) as ctx:
+            transport._connect_pinned(
+                [(2, ("127.0.0.1", 9))], lambda: 5.0)
+        self.assertIn("ConnectionRefusedError",
+                      str(ctx.exception))
+        self.assertEqual(len(attempts), 1)
+
+    def test_aborted_connect_gives_up_bounded(self):
+        transport, attempts = \
+            self._transport_with_fake_socket([
+                ConnectionAbortedError(10053, "aborted")
+                for _ in range(10)])
+        with self.assertRaises(McpError) as ctx:
+            transport._connect_pinned(
+                [(2, ("127.0.0.1", 9))], lambda: 5.0)
+        self.assertIn("ConnectionAbortedError",
+                      str(ctx.exception))
+        self.assertEqual(len(attempts), 3)
 
 
 if __name__ == "__main__":

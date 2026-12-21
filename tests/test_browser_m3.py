@@ -11,6 +11,7 @@ through the existing BrowserController.
 """
 import json
 import pathlib
+import shutil
 import sys
 import tempfile
 import threading
@@ -549,7 +550,10 @@ class SchemaAndEndpoint(unittest.TestCase):
     def test_endpoint_routing_and_per_tab_gate(self):
         from mothership_app.app_server import MotherShipApp
         tmp = tempfile.mkdtemp(prefix="ms-m3-app-")
+        self.addCleanup(
+            shutil.rmtree, tmp, ignore_errors=True)
         app = MotherShipApp(pathlib.Path(tmp) / "home")
+        self.addCleanup(app.close)
         app.set_setting("experimental_browser_control", True)
         c, first, transport = make_controller()
         app._browser = c

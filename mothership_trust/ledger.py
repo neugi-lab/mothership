@@ -526,6 +526,12 @@ class OutcomeLedger:
                 or min_failures < 2:
             raise LedgerError("min_failures must be an int >= 2")
         db = self._views()
+        try:
+            return self._repeat_mistakes(db, min_failures)
+        finally:
+            db.close()
+
+    def _repeat_mistakes(self, db, min_failures):
         rows = db.execute("""
             SELECT action, error, action_sig, error_sig,
                    COUNT(*) AS failures,
@@ -561,6 +567,12 @@ class OutcomeLedger:
 
     def report(self):
         db = self._views()
+        try:
+            return self._report(db)
+        finally:
+            db.close()
+
+    def _report(self, db):
         totals = {r["outcome"]: r["n"] for r in db.execute(
             "SELECT outcome, COUNT(*) AS n FROM steps GROUP BY outcome")}
         traj = {r["outcome"]: r["n"] for r in db.execute(

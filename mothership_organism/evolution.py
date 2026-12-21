@@ -77,6 +77,42 @@ def _is_symlink_component(path, base=None):
     return path.is_symlink()
 
 
+def _restore_symlink(dest, link_target):
+    """Recreate a checkpointed symlink at ``dest``.
+
+    Windows without symlink privilege (WinError 1314,
+    reaudit v0.10.14) cannot create links at all. The old
+    rollback deleted the live target first and only then
+    discovered that, leaving neither old nor restored
+    state. Build the link under a temp name beside the
+    destination FIRST: if creation is refused, raise a
+    clear error with the live target untouched; only a
+    proven link replaces it. Never fall back to copying
+    the target's content: a link and a copy are different
+    state, and the target may live outside the workdir.
+    """
+    dest = pathlib.Path(dest)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_name(
+        dest.name + ".mothership-link-tmp")
+    if tmp.is_symlink() or tmp.exists():
+        tmp.unlink()
+    try:
+        tmp.symlink_to(link_target)
+    except OSError as exc:
+        raise ValueError(
+            f"rollback cannot recreate symlink {dest} -> "
+            f"{link_target}: {exc} (on Windows this needs "
+            "symlink privilege / Developer Mode); the live "
+            "target was left untouched") from None
+    if dest.is_symlink() or dest.exists():
+        if dest.is_dir() and not dest.is_symlink():
+            shutil.rmtree(dest)
+        else:
+            dest.unlink()
+    os.replace(tmp, dest)
+
+
 _SECRET_FILE = re.compile(
     r"(?i)(\.hmac\.key$|\.key$|\.pem$|(^|[._-])secret([._-]|$)"
     r"|(^|/)\.env($|[._-])|credential"
@@ -593,13 +629,7 @@ class EvolutionGate:
                         f"rollback refused: symlink component in "
                         f"parent of {target}")
             if entry["kind"] == "symlink":
-                if target.is_symlink() or target.exists():
-                    if target.is_dir() and not target.is_symlink():
-                        shutil.rmtree(target)
-                    else:
-                        target.unlink()
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.symlink_to(entry["link_target"])
+                _restore_symlink(target, entry["link_target"])
             elif entry["kind"] == "dir":
                 if target.is_symlink():
                     target.unlink()
@@ -632,11 +662,7 @@ class EvolutionGate:
                             f"in {dest.parent}")
                     shutil.copy2(slot / rel, dest)
                 for rel, link in entry["symlinks"].items():
-                    dest = target / rel
-                    if dest.is_symlink() or dest.exists():
-                        dest.unlink()
-                    dest.parent.mkdir(parents=True, exist_ok=True)
-                    dest.symlink_to(link)
+                    _restore_symlink(target / rel, link)
             elif entry["kind"] == "file":
                 if entry.get("excluded"):
                     continue  # secret file: preserve live copy

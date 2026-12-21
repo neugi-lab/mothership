@@ -43,18 +43,12 @@ class LaneBBase(unittest.TestCase):
             str(self.home), workspace_root=str(self.ws))
 
     def restart(self):
-        try:
-            self.app.chat_memory.close()
-        except Exception:
-            pass
+        self.app.close()
         self.app = self._new_app()
         return self.app
 
     def tearDown(self):
-        try:
-            self.app.chat_memory.close()
-        except Exception:
-            pass
+        self.app.close()
         self.tmp.cleanup()
 
     def proposal_card(self, path="notes/hello.txt",
@@ -407,8 +401,16 @@ class ProofRenderNodeTest(unittest.TestCase):
             scope="browser:external", file_write=None,
             browser_runnable=True)
         spec = {"card": card, "browser_card": browser_card}
+        i18n = slice_fn(
+            APP_JS, "const I18N={",
+            "/* One lookup for dynamic strings")
+        ui_text = slice_fn(
+            APP_JS, "function uiText(",
+            "/* Re-render connected/demo")
         harness = (
-            esc + helpers + card_fn
+            i18n
+            + 'const state={settings:{language:"English"}};\n'
+            + ui_text + esc + helpers + card_fn
             + "let localConnected=true;\n"
             + "function setProofBadge(n){}\n"
             + "let proofBadgeSeq=0;\n"
@@ -457,7 +459,7 @@ class ProofRenderNodeTest(unittest.TestCase):
         # Outcome + proof requirements + ledger, both in
         # the decision card and the Proof review list.
         self.assertGreaterEqual(
-            html.count("outcome <strong>pending</strong>"), 2)
+            html.count("outcome pending"), 2)
         self.assertIn("Proof 1/2 requirements evidenced",
                       html)
         self.assertIn("ledger 1 entry", html)

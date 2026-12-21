@@ -21,6 +21,8 @@ const state = {settings:{language:"English",
   experimental_plan_annotation:false,
   proactive_daemon:true,byok_base_url:"",byok_model:"",
   telegram_chat_allowlist:"",
+  slack_allowlist:"", whatsapp_allowlist:"",
+  whatsapp_phone_number_id:"",
   local_model_enabled:false,
   local_model_base_url:"http://127.0.0.1:11434/v1",
   local_model_model:""},
@@ -355,10 +357,41 @@ const CONNECTORS=[
   setup:["Create a bot with @BotFather and paste its token once; it goes into the locked key store (vault) and is never shown again",
    "Tick the send permission and tap Enable (a bot token can send, so there is no read-only grant)",
    "Then tick Telegram under Chat channels and put your numeric chat id in the Telegram chat allowlist; empty allowlist means nobody can talk to it"],
-  help:"The one wired chat channel, starts OFF. Long-polling "+
+  help:"Polling chat channel, starts OFF. Long-polling "+
    "runs only while Telegram is ticked, the allowlist names "+
    "your chat id, and this connector is enabled. Replies are "+
    "text only; risky actions still need an approval card."},
+ {name:"slack",label:"Slack bot (your bot token)",
+  needsKey:true,vaultKey:"slack_bot_token",scopes:["send"],
+  hosts:["slack.com"],
+  extraKeys:[{vaultKey:"slack_signing_secret",
+   label:"Slack signing secret"}],
+  setup:["Create a Slack app, install it to your workspace, and paste its bot token once; it goes into the locked key store (vault) and is never shown again",
+   "Paste the app signing secret in the extra field on this card; unsigned events are refused",
+   "Tick the send permission and tap Enable (a bot token can send, so there is no read-only grant)",
+   "Then tick Slack under Chat channels, put your Slack user id in the Slack allowlist, and point the Slack Events API request URL at your HTTPS tunnel or proxy for /api/channels/slack/events (docs/CHANNELS.md)"],
+  help:"Webhook chat channel, starts OFF. Signed Slack "+
+   "events are accepted only while Slack is ticked, the "+
+   "allowlist names your user id, and this connector is "+
+   "enabled with both secrets stored. Replies are text "+
+   "only; risky actions still need an approval card."},
+ {name:"whatsapp",label:"WhatsApp Cloud API (your access token)",
+  needsKey:true,vaultKey:"whatsapp_access_token",
+  scopes:["send"],hosts:["graph.facebook.com"],
+  extraKeys:[{vaultKey:"whatsapp_app_secret",
+   label:"WhatsApp app secret"},
+   {vaultKey:"whatsapp_verify_token",
+    label:"WhatsApp verify token (you invent it)"}],
+  setup:["In your Meta WhatsApp app, create a system-user access token and paste it once; it goes into the locked key store (vault) and is never shown again",
+   "Paste the app secret and a verify token you invent in the extra fields on this card; unsigned messages are refused",
+   "Tick the send permission and tap Enable (an access token can send, so there is no read-only grant)",
+   "Then tick WhatsApp under Chat channels, put your number in the WhatsApp allowlist and the phone number id in its setting, and point the Meta webhook callback URL at your HTTPS tunnel or proxy for /api/channels/whatsapp/webhook (docs/CHANNELS.md)"],
+  help:"Webhook chat channel, starts OFF. Signed WhatsApp "+
+   "messages are accepted only while WhatsApp is ticked, "+
+   "the allowlist names your number, the phone number id "+
+   "is set, and this connector is enabled with all secrets "+
+   "stored. Replies are text only; risky actions still "+
+   "need an approval card."},
  {name:"local_model",
   label:"Local model on this machine (optional key)",
   needsKey:false,vaultKey:"local_model_api_key",
@@ -388,11 +421,15 @@ const CONNECTORS=[
 /* Consent facts shown before Enable (v0.7.0 lane B P1-2):
    scopes offered, provider hosts, setup steps. Enable grants
    read-only by default; send/write are separate opt-ins. */
+function connText(c,field){
+  const dict=I18N[state.settings.language]||I18N.English;
+  const loc=dict.connectors&&dict.connectors[c.name];
+  return (loc&&loc[field])||c[field];}
 function consentHtml(c,srv){
   const scopes=(srv&&srv.scopes)||c.scopes||[];
   const hosts=(srv&&srv.hosts)||c.hosts||[];
-  const setup=(srv&&srv.setup)||c.setup||[];
-  let h=`<p class="hint">Scopes offered: ${esc(scopes.join(", ")||"none")}`;
+  const setup=(srv&&srv.setup)||connText(c,"setup")||[];
+  let h=`<p class="hint">${esc(uiText("scopesOffered",{scopes:scopes.join(", ")||uiText("noneWord")}))}`;
   /* Granted scopes (v0.7.1 lane B P1-2): what consent was
      actually recorded, from the server payload, never
      inferred from the offered list. Absent field = honest
@@ -401,19 +438,15 @@ function consentHtml(c,srv){
     if(Array.isArray(srv.granted_scopes)){
       const notGranted=scopes.filter(
         x=>!srv.granted_scopes.includes(x));
-      h+=`<br>Permissions you granted (granted scopes): ${esc(srv.granted_scopes.join(", ")||"none")}`+
-       (notGranted.length?`<br>Not granted: ${esc(notGranted.join(", "))}`:"");
-    }else h+=`<br>Permissions you granted: the app did not `+
-     `report them (no server payload field); check with the `+
-     `settings list on this machine`;
-  }else if(srv)h+=`<br>Permissions you granted: none (not turned on)`;
-  else h+=`<br>Permissions you granted: none (preview, nothing turned on)`;
+      h+=`<br>${esc(uiText("grantedScopes",{scopes:srv.granted_scopes.join(", ")||uiText("noneWord")}))}`+
+       (notGranted.length?`<br>${esc(uiText("notGrantedScopes",{scopes:notGranted.join(", ")}))}`:"");
+    }else h+=`<br>${esc(uiText("grantedUnknown"))}`;
+  }else if(srv)h+=`<br>${esc(uiText("grantedNoneOff"))}`;
+  else h+=`<br>${esc(uiText("grantedNonePreview"))}`;
   h+=
-   `<br>Websites it would contact (provider hosts): ${esc(hosts.length?hosts.join(", "):"none (stays on this computer only)")}`;
-  if(setup.length)h+=`<br>How to set up: ${esc(setup.join("; "))}`;
-  if(c.name==="files")h+=`<br>Folder: no folder chosen yet; `+
-   `enabling only records your permission (consent), and no `+
-   `folder is picked, read, or written.`;
+   `<br>${esc(uiText("providerHosts",{hosts:hosts.length?hosts.join(", "):uiText("hostsNoneLocal")}))}`;
+  if(setup.length)h+=`<br>${esc(uiText("howToSetUp",{setup:setup.join("; ")}))}`;
+  if(c.name==="files")h+=`<br>${esc(uiText("folderNoneYet"))}`;
   return h+"</p>";}
 function scopeOptIns(c,srv){
   const scopes=(srv&&srv.scopes)||c.scopes||[];
@@ -421,43 +454,59 @@ function scopeOptIns(c,srv){
   if(!extra.length)return "";
   return extra.map(x=>`<label class="hint" style="display:block">`+
    `<input type="checkbox" data-scope-for="${esc(c.name)}" `+
-   `value="${esc(x)}"> Also allow "${esc(x)}" (extra `+
-   `permission, off by default; Enable alone allows reading `+
-   `only)</label>`
+   `value="${esc(x)}"> ${esc(uiText("alsoAllowScope",{scope:x}))}</label>`
   ).join("");}
 function channelCard(name){
-  /* Telegram is the one wired channel (born OFF, allowlist
-     + vault/env token required); WhatsApp and Slack have no
-     transport, backend refuses saves, disabled in both
-     states and labelled as such. */
-  if(name!=="Telegram")
-    return `<article class="conn-row"><div class="conn-main"><h3>${esc(name)}
-   <span class="badge">not built yet</span></h3>
-   <p class="hint">Not built yet: MotherShip cannot send or
-   receive ${esc(name)} messages yet (no transport), so this
-   cannot be saved or connected here.</p></div>
-   <div class="conn-side"><button type="button" data-channel="${esc(name)}"
-   aria-disabled="true"
-   aria-label="${esc(name)} channel not available yet"
-   data-tip="Not wired yet: no ${esc(name)} transport exists">
-   Not available yet</button></div></article>`;
-  const on=!!state.channels.Telegram;
+  /* All three channels are wired and born OFF: Telegram
+     polls (allowlist + bot token), Slack/WhatsApp accept
+     signed webhooks (allowlist + secrets + the operator's
+     HTTPS tunnel or proxy). The server label names the
+     exact missing piece; preview copy never claims a
+     connection. */
+  const on=!!state.channels[name];
+  const key=name.toLowerCase();
   const st=localConnected&&channelStatus
-    ?channelStatus.telegram:null;
+    ?channelStatus[key]:null;
   const status=st&&typeof st.label==="string"?st.label
-    :(on?"Enabled in this page; connect the local app for "+
-      "the real polling status."
-      :"OFF (starts disabled): enable, add your chat id to "+
-      "the allowlist, and store the bot token to poll.");
-  return `<article class="conn-row"><div class="conn-main"><h3>Telegram
-   <span class="badge ${on?"on":""}">${on?"enabled":"off"}</span>
-   ${st&&st.running?`<span class="badge on">polling</span>`:""}</h3>
-   <p class="hint">${esc(status)} Text replies only; risky
-   actions still need an approval card in this app.</p></div>
-   <div class="conn-side"><button type="button" data-channel="Telegram"
-   aria-label="${on?"Disable":"Enable"} Telegram channel"
-   data-tip="${on?"Stop Telegram polling":"Enable Telegram (allowlist + bot token still required)"}">
-   ${on?"Disable":"Enable"}</button></div></article>`;
+    :(on?uiText("channelEnabledPage"):uiText("channelOffStatus"));
+  return `<article class="conn-row"><div class="conn-main"><h3>${esc(name)}
+   <span class="badge ${on?"on":""}">${esc(uiText(on?"enabledBadge":"offBadge"))}</span>
+   ${st&&st.running?`<span class="badge on">${esc(uiText("pollingBadge"))}</span>`:""}
+   ${st&&st.ready&&!st.running?`<span class="badge on">${esc(uiText("webhookReadyBadge"))}</span>`:""}</h3>
+   <p class="hint">${esc(status)} ${esc(uiText("channelTextOnly"))}</p></div>
+   <div class="conn-side"><button type="button" data-channel="${esc(name)}"
+   aria-label="${esc(uiText(on?"disableChannelAria":"enableChannelAria",{name:name}))}"
+   data-tip="${esc(uiText(on?"disableChannelTip":"enableChannelTip",{name:name}))}">
+   ${esc(uiText(on?"disableWord":"enableWord"))}</button></div></article>`;
+}
+function extraKeyLabel(k){
+  if(k.vaultKey==="slack_signing_secret")
+    return uiText("extraKeyLabel_slack_signing_secret");
+  if(k.vaultKey==="whatsapp_app_secret")
+    return uiText("extraKeyLabel_whatsapp_app_secret");
+  if(k.vaultKey==="whatsapp_verify_token")
+    return uiText("extraKeyLabel_whatsapp_verify_token");
+  return k.label;}
+function extraKeysHtml(c){
+  /* Extra channel secrets (Slack signing secret, WhatsApp
+     app secret + verify token): same locked store, never
+     shown, saved/removed independently of Enable so they
+     can rotate while the channel runs. */
+  if(!c.extraKeys||!c.extraKeys.length)return "";
+  return c.extraKeys.map(k=>{
+    const stored=vaultKeys.includes(k.vaultKey);
+    const label=extraKeyLabel(k);
+    return `<label class="hint" style="display:block">${esc(label)}
+     ${esc(uiText(stored?"extraKeySaved":"extraKeyNotSaved"))}
+     <input type="password" autocomplete="new-password"
+     data-extra-key-for="${esc(k.vaultKey)}"
+     placeholder="${esc(uiText(stored?"extraKeyReplacePlaceholder":"extraKeyPastePlaceholder"))}"
+     aria-label="${esc(label)}"></label>
+     <button type="button" data-extra-key-save="${esc(k.vaultKey)}"
+     aria-label="${esc(uiText("extraKeySaveAria",{label:label}))}">${esc(uiText("extraKeySaveWord",{label:label}))}</button>
+     ${stored?`<button type="button" data-extra-key-remove="${esc(k.vaultKey)}"
+     aria-label="${esc(uiText("extraKeyRemoveAria",{label:label}))}">${esc(uiText("extraKeyRemoveWord"))}</button>`:""}`;
+  }).join("");
 }
 function connectorCard(c){
   if(localConnected){
@@ -467,64 +516,50 @@ function connectorCard(c){
       (c.vaultKey&&vaultKeys.includes(c.vaultKey));
     const seam=!!(c.placeholder||srv.placeholder);
     const wiring=seam
-      ? "Not connected yet: this is an empty placeholder slot "+
-        "(seam), so there is nothing to turn on here and no "+
-        "key is asked for or stored."
+      ? uiText("seamWiring")
       : (typeof srv.wiring==="string"&&srv.wiring
         ? srv.wiring+"."
-        : "Turning it on records your permission (consent) "+
-          "on this computer.");
-    return `<article class="conn-row"><div class="conn-main"><h3>${esc(c.label)}
-     <span class="badge ${on?"on":""}">${seam?"not connected yet":on?"enabled":"off"}</span>
-     ${srv.custom?`<span class="badge">custom</span>`:""}
-     ${srv.needs_retest?`<span class="badge">needs retest</span>`:""}
-     ${c.needsKey?`<span class="badge ${keyStored?"on":""}">${keyStored?"key saved in locked store":"no key"}</span>`:""}</h3>
-     <p class="hint">${esc(c.help)} ${esc(wiring)}${srv.needs_retest&&srv.reason?" "+esc(srv.reason):""}</p>
+        : uiText("consentWiring"));
+    return `<article class="conn-row"><div class="conn-main"><h3>${esc(connText(c,"label"))}
+     <span class="badge ${on?"on":""}">${esc(uiText(seam?"notConnectedYetBadge":on?"enabledBadge":"offBadge"))}</span>
+     ${srv.custom?`<span class="badge">${esc(uiText("customBadge"))}</span>`:""}
+     ${srv.needs_retest?`<span class="badge">${esc(uiText("needsRetestBadge"))}</span>`:""}
+     ${c.needsKey?`<span class="badge ${keyStored?"on":""}">${esc(uiText(keyStored?"keySavedBadge":"noKeyBadge"))}</span>`:""}</h3>
+     <p class="hint">${esc(connText(c,"help"))} ${esc(wiring)}${srv.needs_retest&&srv.reason?" "+esc(srv.reason):""}</p>
      ${consentHtml(c,srv)}
      ${on||srv.custom||seam?"":scopeOptIns(c,srv)}</div><div class="conn-side">
-     ${seam&&!on?`<p class="hint">Not available yet: no `+
-        `provider is connected, so there is no Enable `+
-        `and no key to paste.</p>`
+     ${seam&&!on?`<p class="hint">${esc(uiText("seamNoEnable"))}</p>`
        :c.needsKey&&!on?`<input type="password" autocomplete="new-password"
        data-key-for="${esc(c.name)}"
-       placeholder="${keyStored?"Key already saved, paste to replace it":"Paste API key; it is stored locked away (encrypted vault)"}"
-       aria-label="${esc(c.label)} API key">`:""}
+       placeholder="${esc(uiText(keyStored?"keyReplacePlaceholder":"keyPastePlaceholder"))}"
+       aria-label="${esc(uiText("apiKeyAria",{label:connText(c,"label")}))}">`:""}
      ${seam&&!on?""
        :srv.custom&&!on&&!srv.needs_retest
-       ?`<p class="hint">Custom connectors activate only `+
-        `through the library-API quarantine test + your `+
-        `approval (no CLI builder); there is no one-tap `+
-        `enable here.</p>`
-       :`<button data-connector="${esc(c.name)}" aria-label="${on||srv.needs_retest?"Turn off ":"Enable "}${esc(c.label)}">
-     ${on||srv.needs_retest?"Turn off":"Enable"}</button>`}
+       ?`<p class="hint">${esc(uiText("customActivateNote"))}</p>`
+       :`<button data-connector="${esc(c.name)}" aria-label="${esc(uiText(on||srv.needs_retest?"turnOffAria":"enableAria",{label:connText(c,"label")}))}">
+     ${esc(uiText(on||srv.needs_retest?"turnOffWord":"enableWord"))}</button>`}
      ${c.vaultKey&&keyStored?`<button data-vault-revoke="${esc(c.name)}">
-     Remove key</button>`:""}</div></article>`;
+     ${esc(uiText("removeKey"))}</button>`:""}
+     ${extraKeysHtml(c)}</div></article>`;
   }
   const on=state.connectors[c.name];
   if(c.placeholder){
-    return `<article class="conn-row"><div class="conn-main"><h3>${esc(c.label)}
-     <span class="badge">not connected yet</span></h3>
-     <p class="hint">${esc(c.help)} Preview: nothing is turned
-     on or stored, and no key is asked for while this is only
-     a placeholder.</p>
+    return `<article class="conn-row"><div class="conn-main"><h3>${esc(connText(c,"label"))}
+     <span class="badge">${esc(uiText("notConnectedYetBadge"))}</span></h3>
+     <p class="hint">${esc(connText(c,"help"))} ${esc(uiText("previewPlaceholderNote"))}</p>
      ${consentHtml(c,null)}</div><div class="conn-side">
-     <p class="hint">Not available yet: no provider is
-     connected, so there is no Enable and no key to paste.</p>
+     <p class="hint">${esc(uiText("seamNoEnable"))}</p>
      </div></article>`;}
-  return `<article class="conn-row"><div class="conn-main"><h3>${esc(c.label)}
-   <span class="badge ${on?"on":""}">${on?"preview on":"off"}</span></h3>
-   <p class="hint">${esc(c.help)} Preview: nothing is turned on
-   or stored. Open MotherShip on this computer
-   (<code>neugi-mothership app</code>) to save keys in the
-   locked key store (vault) and record your permission
-   (consent).</p>
+  return `<article class="conn-row"><div class="conn-main"><h3>${esc(connText(c,"label"))}
+   <span class="badge ${on?"on":""}">${esc(uiText(on?"previewOnBadge":"offBadge"))}</span></h3>
+   <p class="hint">${esc(connText(c,"help"))} ${esc(uiText("previewConsentNote",{command:"neugi-mothership app"}))}${c.extraKeys?esc(uiText("previewExtraKeysNote",{fields:c.extraKeys.map(k=>extraKeyLabel(k)).join(", ")})):""}</p>
    ${consentHtml(c,null)}</div><div class="conn-side">
    ${c.needsKey&&!on?`<input type="password" autocomplete="new-password"
      data-key-for="${esc(c.name)}"
-     placeholder="Paste API key (preview: not stored)"
-     aria-label="${esc(c.label)} API key">`:""}
-   <button data-connector="${esc(c.name)}" aria-label="${on?"Turn off ":"Enable "}${esc(c.label)} (preview)">
-   ${on?"Turn off (preview)":"Enable (preview)"}</button></div></article>`;
+     placeholder="${esc(uiText("keyPastePreviewPlaceholder"))}"
+     aria-label="${esc(uiText("apiKeyAria",{label:connText(c,"label")}))}">`:""}
+   <button data-connector="${esc(c.name)}" aria-label="${esc(uiText(on?"turnOffPreview":"enablePreview"))} ${esc(connText(c,"label"))}">
+   ${esc(uiText(on?"turnOffPreview":"enablePreview"))}</button></div></article>`;
 }
 function captureFocus(){
   // Rebuilding cards via innerHTML drops the focused control to
@@ -571,9 +606,7 @@ function renderCards(clearKeyFor){
         needsKey:false,vaultKey:null,
         scopes:srv.scopes||[],hosts:srv.hosts||[],
         setup:srv.setup||[],
-        help:"Custom connector from this machine's server "+
-         "payload (quarantine-tested scopes; revoke here, "+
-         "activate via the CLI)."});}).join(""):"";
+        help:uiText("customConnectorHelp")});}).join(""):"";
   $("#connector-cards").innerHTML=
     CONNECTORS.map(connectorCard).join("")+customCards;
   $("#wizard-connectors").innerHTML=CONNECTORS
@@ -584,9 +617,7 @@ function renderCards(clearKeyFor){
 }
 document.addEventListener("click", async e=>{
   const ch=e.target.closest("[data-channel]");
-  if(ch){if(ch.getAttribute("aria-disabled")==="true"){
-      toast(uiText("channelNotBuilt"));return;}
-    const n=ch.dataset.channel;
+  if(ch){const n=ch.dataset.channel;
     if(settingsSaveInFlight.has("channels_enabled")){
       toast(uiText("stillSaving"));return;}
     settingsSaveInFlight.add("channels_enabled");
@@ -613,6 +644,39 @@ document.addEventListener("click", async e=>{
         state:uiText(state.channels[n]?"connectedWord"
           :"disconnectedWord")}));}
     return;}
+  const eks=e.target.closest("[data-extra-key-save]");
+  if(eks&&localConnected){
+    const name=eks.dataset.extraKeySave;
+    const field=eks.closest(".card")
+      .querySelector("input[data-extra-key-for='"+
+        CSS.escape(name)+"']");
+    const typed=field?field.value.trim():"";
+    if(field)field.value="";
+    if(!typed){toast(uiText("pasteKeyFirst"));return;}
+    eks.disabled=true;
+    try{
+      const r=await api("/api/vault/put",
+        {name:name,secret:typed});
+      if(!r||r.stored!==true)
+        throw new Error("the app did not confirm the key was stored");
+      await refreshConnectedState();
+      toast(uiText("extraKeySaved"));
+    }catch(err){toast(uiText("notChanged",{error:err.message}));
+      renderCards();}
+    return;}
+  const ekr=e.target.closest("[data-extra-key-remove]");
+  if(ekr&&localConnected){
+    const name=ekr.dataset.extraKeyRemove;
+    ekr.disabled=true;
+    try{
+      const r=await api("/api/vault/revoke",{name:name});
+      if(!r||r.revoked!==true)
+        throw new Error("the app did not confirm the key was removed");
+      await refreshConnectedState();
+      toast(uiText("extraKeyRemoved"));
+    }catch(err){toast(uiText("keyNotRemoved",{error:err.message}));
+      renderCards();}
+    return;}
   const vr=e.target.closest("[data-vault-revoke]");
   if(vr&&localConnected){
     const spec=CONNECTORS.find(c=>c.name===vr.dataset.vaultRevoke);
@@ -621,7 +685,7 @@ document.addEventListener("click", async e=>{
     try{
       const r=await api("/api/vault/revoke",{name:spec.vaultKey});
       if(!r||r.revoked!==true)
-        throw new Error("the app did not confirm the key was removed");
+        throw new Error(uiText("errKeyRemovedUnconfirmed"));
       await refreshConnectedState();
       toast(uiText("keyRemoved",{label:spec.label}));
     }catch(err){toast(uiText("keyNotRemoved",{error:err.message}));
@@ -646,7 +710,7 @@ document.addEventListener("click", async e=>{
           const r=await api("/api/connectors",
             {name:n,action:"revoke"});
           if(!r||r.enabled!==false)
-            throw new Error("the app did not confirm turn-off");
+            throw new Error(uiText("errTurnOffUnconfirmed"));
           await refreshConnectedState();
           toast(uiText("connectorOff",{label:spec.label}));
         }else{
@@ -654,7 +718,7 @@ document.addEventListener("click", async e=>{
             const put=await api("/api/vault/put",
               {name:spec.vaultKey,secret:typed});
             if(!put||put.stored!==true)
-              throw new Error("the app did not confirm the key was stored");
+              throw new Error(uiText("errKeyStoredUnconfirmed"));
           }else if(spec.needsKey&&!srv.key_stored&&
               !vaultKeys.includes(spec.vaultKey)){
             toast(uiText("pasteKeyFirst"));
@@ -675,18 +739,16 @@ document.addEventListener("click", async e=>{
           const r=await api("/api/connectors",
             {name:n,action:"enable",scopes:granted});
           if(!r||r.enabled!==true)
-            throw new Error("server did not confirm enable");
+            throw new Error(uiText("errEnableUnconfirmed"));
           await refreshConnectedState();
-          toast(spec.label+" enabled on this machine"+
-            (spec.needsKey?"; key is saved in the locked store":"")+
-            ". Permissions granted (scopes): "+
-            (Array.isArray(r.scopes)?r.scopes.join(", ")
-             :granted.join(", "))+
+          toast(uiText("connectorEnabledToast",{label:spec.label})+
+            (spec.needsKey?uiText("keySavedSuffix"):"")+
+            uiText("scopesGrantedSuffix",{scopes:
+              Array.isArray(r.scopes)?r.scopes.join(", ")
+              :granted.join(", ")})+
             (n==="subq"
-             ? ". Frigate agent runs now execute one capped "+
-               "Savant call per approval on your key."
-             : ". No live provider is called yet; this only "+
-               "records your permission on this computer (live held)."));}
+             ? uiText("frigateRunsSuffix")
+             : uiText("liveHeldSuffix")));}
       }catch(err){toast(uiText("notChanged",{error:err.message}));
         renderCards();}
       return;}
@@ -784,6 +846,8 @@ const I18N={
    2:"Persetujuan konektor, cakupan dan host",
    3:"Cakupan diberikan, tinjau dan selesai"},
   settingsTitle:"Pengaturan",
+  frame:{"Open a file from the explorer to start editing. Esc or Shift+Tab leaves the editor.":"Buka berkas dari penjelajah untuk mulai menyunting. Esc atau Shift+Tab meninggalkan editor.","Code editor. Tab indents; Escape or Shift+Tab leaves the editor.":"Editor kode. Tab memberi indentasi; Escape atau Shift+Tab meninggalkan editor.","Describe the change. Frigate keeps the preview beside this prompt.":"Jelaskan perubahannya. Frigate menjaga pratinjau di samping prompt ini.","Iterate: local preview. Agent run: approval card":"Ulangi: pratinjau lokal. Run agen: kartu persetujuan","Ask MotherShip to plan, review, or change code. Claims need evidence.":"Minta MotherShip merencanakan, meninjau, atau mengubah kode. Klaim butuh bukti.","Prompt":"Prompt","Skip to main content":"Lewati ke konten utama","Skip to editor":"Lewati ke editor","Workspace IDE":"IDE Workspace","Loopback only; token is the human-act evidence":"Loopback saja; token adalah bukti tindakan manusia","Not connected":"Tidak tersambung","Workspace mode":"Mode workspace","Cruiser mode, code":"Mode Cruiser, kode","Cruiser · Daily driver. Code, files, and terminal, nothing in the way.":"Cruiser · Kendaraan harian. Kode, berkas, dan terminal, tanpa penghalang.","Code":"Kode","Frigate mode, vibe":"Mode Frigate, vibe","Frigate · Prompt to preview. Describe it, see it, iterate.":"Frigate · Prompt ke pratinjau. Jelaskan, lihat, ulangi.","Vibe":"Vibe","MotherShip mode, orchestrate":"Mode MotherShip, orkestrasi","MotherShip · Full organism. Giant-context audit, evidence, and approvals.":"MotherShip · Organisme penuh. Audit konteks raksasa, bukti, dan persetujuan.","Orchestrate":"Orkestrasi","Files confined to this root; secrets refused":"Berkas terbatas di root ini; rahasia ditolak","no workspace open":"tidak ada workspace terbuka","Go to another MotherShip section":"Ke bagian MotherShip lain","Sections":"Bagian","MotherShip surfaces":"Permukaan MotherShip","Overview":"Ringkasan","App":"Aplikasi","Feed":"Umpan","Recorded workspace":"Workspace terekam","Evidence inspector":"Inspektur bukti","Memory":"Memori","Meter":"Meteran","Measured leaps":"Lompatan terukur","Palette":"Palet","Command palette: open files and run editor commands. Ctrl+P":"Palet perintah: buka berkas dan jalankan perintah editor. Ctrl+P","Paste the local token printed when the app started.":"Tempel token lokal yang dicetak saat aplikasi mulai.","Connect":"Sambungkan","Panels":"Panel","Toggle explorer":"Alihkan penjelajah","Explorer: confined workspace files. Ctrl+B":"Penjelajah: berkas workspace terbatas. Ctrl+B","Toggle inspector":"Alihkan inspektur","Inspector: outline, problems, debugger. Ctrl+Shift+B":"Inspektur: kerangka, masalah, debugger. Ctrl+Shift+B","Toggle terminal":"Alihkan terminal","Terminal: allowlisted commands, approval for code runs. Ctrl+J":"Terminal: perintah allowlist, persetujuan untuk run kode. Ctrl+J","Keyboard shortcuts":"Pintasan keyboard","Keyboard shortcuts. Press ?":"Pintasan keyboard. Tekan ?","Explorer":"Penjelajah","Reload file tree":"Muat ulang pohon berkas","Reload the file tree from disk.":"Muat ulang pohon berkas dari disk.","Search files (Ctrl+Shift+F)":"Cari berkas (Ctrl+Shift+F)","Search files":"Cari berkas","Filter the confined tree. Enter opens the first match.":"Saring pohon terbatas. Enter membuka kecocokan pertama.","Workspace files":"Berkas workspace","Tasks":"Tugas","today, saved on this device":"hari ini, tersimpan di perangkat ini","Add a task, then Enter (Ctrl+T)":"Tambah tugas, lalu Enter (Ctrl+T)","Add a task":"Tambah tugas","Connect with the local token to open the confined workspace. Add or switch projects in the header project switcher, or start with":"Sambungkan dengan token lokal untuk membuka workspace terbatas. Tambah atau ganti proyek di pengalih proyek header, atau mulai dengan","Resize explorer":"Ubah ukuran penjelajah","Drag to resize. Arrow keys work too.":"Seret untuk mengubah ukuran. Tombol panah juga bisa.","Focus task":"Tugas fokus","One task, clean editor.":"Satu tugas, editor bersih.","Mark the current task done and move to the next.":"Tandai tugas saat ini selesai dan lanjut ke berikutnya.","Done":"Selesai","Open files":"Berkas terbuka","MotherShip panel summary":"Ringkasan panel MotherShip","MotherShip panel is closed.":"Panel MotherShip tertutup.","Organism, approvals, evidence and ledger live in the right panel.":"Organisme, persetujuan, bukti dan ledger ada di panel kanan.","Open panel":"Buka panel","Dismiss":"Abaikan","Resize terminal":"Ubah ukuran terminal","Drag to resize the terminal. Arrow keys work too.":"Seret untuk mengubah ukuran terminal. Tombol panah juga bisa.","Terminal":"Terminal","Read-only commands direct; python3 needs approval":"Perintah hanya-baca langsung; python3 butuh persetujuan","allowlist + approval, no shell":"allowlist + persetujuan, tanpa shell","Clear terminal":"Bersihkan terminal","Clear terminal output.":"Bersihkan keluaran terminal.","Terminal command. Use Arrow Up and Arrow Down for command history.":"Perintah terminal. Pakai Panah Atas dan Bawah untuk riwayat perintah.","Resize inspector":"Ubah ukuran inspektur","Inspector":"Inspektur","Outline":"Kerangka","Open a Python file.":"Buka berkas Python.","Problems":"Masalah","diagnostics":"diagnostik","No diagnostics yet.":"Belum ada diagnostik.","stage, commit, push":"stage, commit, push","Files to stage, e.g. src/app.py README.md":"Berkas untuk di-stage, mis. src/app.py README.md","Files to stage":"Berkas untuk di-stage","Explicit paths only; git add . is refused so secrets are never staged by accident":"Hanya jalur eksplisit; git add . ditolak agar rahasia tidak pernah ter-stage tanpa sengaja","Commit message":"Pesan commit","Commits exactly what is staged; identity from your git config":"Meng-commit persis yang ter-stage; identitas dari konfigurasi git-mu","git status, read-only, runs at once":"git status, hanya-baca, berjalan seketika","Status":"Status","Stage the named files. Needs approval.":"Stage berkas yang disebut. Butuh persetujuan.","Stage files":"Stage berkas","Commit staged files with this message. Needs approval.":"Commit berkas ter-stage dengan pesan ini. Butuh persetujuan.","Commit":"Commit","git push to origin over the network with your credentials. Needs approval.":"git push ke origin lewat jaringan dengan kredensialmu. Butuh persetujuan.","Push":"Push","Every write asks first with a single-use approval card showing the exact command. No force push, no branch delete here.":"Setiap penulisan bertanya dulu dengan kartu persetujuan sekali pakai yang menunjukkan perintah persisnya. Tidak ada force push, tidak ada hapus branch di sini.","Build a project":"Bangun proyek","full-stack, from zero":"full-stack, dari nol","1. Ask in chat for the files; each file arrives as an approval card with a diff. Approve to write it.":"1. Minta berkasnya di obrolan; tiap berkas tiba sebagai kartu persetujuan dengan diff. Setujui untuk menulisnya.","2. Test in the terminal:":"2. Tes di terminal:","or":"atau","(approval).":"(persetujuan).","3. Need a package?":"3. Butuh paket?","lands in":"masuk ke","fills":"mengisi","(approval, network).":"(persetujuan, jaringan).","4. Run it:":"4. Jalankan:",", then open the loopback address it prints.":", lalu buka alamat loopback yang dicetaknya.","lists servers,":"mendaftar server,","ends them.":"mengakhirinya.","5. Ship it: stage, commit, push from the Git panel above. Each step asks first; nothing runs behind your back.":"5. Kirim: stage, commit, push dari panel Git di atas. Tiap langkah bertanya dulu; tidak ada yang berjalan di belakangmu.","Debugger":"Debugger","DAP stepping":"Langkah DAP","Interactive":"Interaktif","minimal DAP stepping controls in this panel: launch, continue, next, step in, step out, pause, disconnect. Approval-gated":"kontrol langkah DAP minimal di panel ini: luncurkan, lanjutkan, berikutnya, masuk, keluar, jeda, putuskan. Berpagar persetujuan","Available":"Tersedia","stack and locals at each stop, plus breakpoint snapshot below":"stack dan lokal di tiap pemberhentian, plus cuplikan breakpoint di bawah","Click a line number (or Ctrl+Alt+B at the cursor line) to set a breakpoint, then launch. With no breakpoint, launch stops on entry so stepping works right away.":"Klik nomor baris (atau Ctrl+Alt+B di baris kursor) untuk memasang breakpoint, lalu luncurkan. Tanpa breakpoint, peluncuran berhenti saat masuk agar langkah langsung bekerja.","Debugger controls":"Kontrol debugger","Launch the open Python file under the DAP debugger. Needs approval.":"Luncurkan berkas Python terbuka di bawah debugger DAP. Butuh persetujuan.","Launch":"Luncurkan","Continue: run until the next breakpoint or exit (DAP continue)":"Lanjutkan: berjalan sampai breakpoint berikutnya atau keluar (DAP continue)","Continue":"Lanjutkan","Next: step over the current line (DAP next)":"Berikutnya: lewati baris saat ini (DAP next)","Next":"Berikutnya","Step in: enter the call on the current line (DAP stepIn)":"Masuk: masuki panggilan di baris saat ini (DAP stepIn)","Step in":"Masuk","Step out: run until the current function returns (DAP stepOut)":"Keluar: berjalan sampai fungsi saat ini kembali (DAP stepOut)","Step out":"Keluar","Pause the running debuggee (DAP pause)":"Jeda debuggee yang berjalan (DAP pause)","Pause":"Jeda","Disconnect and end the debug session (DAP disconnect)":"Putuskan dan akhiri sesi debug (DAP disconnect)","Stop":"Berhenti","Debugger backend status not loaded yet; connect to ask the server.":"Status backend debugger belum termuat; sambungkan untuk bertanya ke server.","Ask the server for debugger backend status (GET /api/ws/debug/status).":"Tanya server status backend debugger (GET /api/ws/debug/status).","Refresh debugger status":"Segarkan status debugger","Debugger idle. Launch needs approval.":"Debugger diam. Peluncuran butuh persetujuan.","Call stack":"Stack panggilan","Local variables":"Variabel lokal","Run the open Python file once, capturing locals at your breakpoints. Needs approval.":"Jalankan berkas Python terbuka sekali, menangkap lokal di breakpoint-mu. Butuh persetujuan.","Run breakpoint snapshot":"Jalankan cuplikan breakpoint","Sources":"Sumber","keyless, cited, untrusted":"tanpa kunci, berkutipan, tidak tepercaya","Ask a research question, then Enter":"Tanyakan pertanyaan riset, lalu Enter","Research question":"Pertanyaan riset","Explicit query only; results are untrusted, cited":"Hanya kueri eksplisit; hasil tidak tepercaya, berkutipan","Search public keyless APIs. Provider failures are shown, never hidden.":"Cari API publik tanpa kunci. Kegagalan penyedia ditampilkan, tidak pernah disembunyikan.","Search sources":"Cari sumber","No search yet. Sources land here with citations you can copy.":"Belum ada pencarian. Sumber mendarat di sini dengan kutipan yang bisa kamu salin.","Frigate prompt":"Prompt Frigate","iterate with preview":"ulangi dengan pratinjau","Record this prompt as an iteration and refresh the live preview from the editor buffer.":"Catat prompt ini sebagai iterasi dan segarkan pratinjau live dari buffer editor.","Iterate":"Ulangi","Copy prompt plus open-file context for an agent run elsewhere.":"Salin prompt plus konteks berkas terbuka untuk run agen di tempat lain.","Copy with context":"Salin dengan konteks","Request agent run via approval card":"Minta run agen lewat kartu persetujuan","Request agent run":"Minta run agen","Quick preview iteration: Iterate refreshes the sandboxed preview from your buffer and writes nothing. Verified changes use Request agent run and its approval card; review the result before saving.":"Iterasi pratinjau cepat: Ulangi menyegarkan pratinjau tersandbox dari buffer-mu dan tidak menulis apa pun. Perubahan terverifikasi memakai Minta run agen dan kartu persetujuannya; tinjau hasilnya sebelum menyimpan.","Agent runs: approving the single-use card runs one capped Savant call on your own SubQ key from the vault (BYOK, Settings: SubQ Savant + Snap, spending scope). Without a connected key no model is called and the setup steps are shown. If the answer proposes a file, it becomes a second approval card with a diff; approving that card writes it, rejecting writes nothing. The preview below is live from your buffer, sandboxed: scripts, forms and network are blocked.":"Run agen: menyetujui kartu sekali pakai menjalankan satu panggilan Savant berbatas dengan kunci SubQ-mu sendiri dari vault (BYOK, Pengaturan: SubQ Savant + Snap, scope belanja). Tanpa kunci tersambung tidak ada model yang dipanggil dan langkah penyiapan ditampilkan. Bila jawaban mengusulkan berkas, itu menjadi kartu persetujuan kedua dengan diff; menyetujui kartu itu menulisnya, menolak tidak menulis apa pun. Pratinjau di bawah live dari buffer-mu, tersandbox: skrip, formulir dan jaringan terblokir.","Preview":"Pratinjau","open file buffer":"buffer berkas terbuka","Live sandboxed preview of the open file buffer":"Pratinjau tersandbox live dari buffer berkas terbuka","Preview idle.":"Pratinjau diam.","Iterations":"Iterasi","saved on this device":"tersimpan di perangkat ini","No iterations yet.":"Belum ada iterasi.","Organism":"Organisme","agents, live state":"agen, keadaan live","Reload organism state":"Muat ulang keadaan organisme","Connect to load agent state.":"Sambungkan untuk memuat keadaan agen.","Approvals":"Persetujuan","single-use cards":"kartu sekali pakai","No pending approvals.":"Tidak ada persetujuan menunggu.","Evidence":"Bukti","blackboard":"papan tulis","Nothing recorded yet.":"Belum ada yang tercatat.","Ledger":"Ledger","recent real events":"peristiwa asli terkini","No events yet.":"Belum ada peristiwa.","Proof boundary":"Batas bukti","Every save, terminal run, and snapshot is recorded as a real event on the blackboard. Approved code runs fenced by bubblewrap isolation when the host proves it (uid nobody, workspace-only); otherwise the result is labelled policy-only, the same-uid residual.":"Setiap simpan, run terminal, dan cuplikan dicatat sebagai peristiwa asli di papan tulis. Kode yang disetujui berjalan berpagar isolasi bubblewrap saat host membuktikannya (uid nobody, hanya workspace); jika tidak, hasil berlabel hanya-kebijakan, residual uid-sama.","Editor ready. Press ? for shortcuts.":"Editor siap. Tekan ? untuk pintasan.","Save the open file. Refused if it changed on disk since opening.":"Simpan berkas terbuka. Ditolak bila berubah di disk sejak dibuka.","Save":"Simpan","Completion from the Python LSP: keywords, builtins, file symbols.":"Pelengkapan dari LSP Python: kata kunci, builtin, simbol berkas.","Complete":"Lengkapi","Jump to definition (Alt+click too)":"Lompat ke definisi (Alt+klik juga)","Define":"Definisi","NeuGI MotherShip, Your Feed":"NeuGI MotherShip, Umpanmu","Your Feed":"Umpanmu","Demo surface":"Permukaan demo","Demo surface.":"Permukaan demo.","Sample content until this page is served by the local app with a connected token (connect in":"Konten contoh sampai halaman ini dilayani aplikasi lokal dengan token tersambung (sambungkan di","first): then Feed and Ideas below are your real FeedStore/IdeaStore data from this machine. Decide/spaces/voice/ wallet tabs stay labelled demo; no payment can happen here.":"dulu): lalu Umpan dan Ide di bawah adalah data FeedStore/IdeaStore aslimu dari mesin ini. Tab Putuskan/ruang/suara/dompet tetap berlabel demo; tidak ada pembayaran yang bisa terjadi di sini.","Feed surfaces":"Permukaan umpan","Ideas":"Ide","Decide":"Putuskan","Spaces, voice, devices, wallet":"Ruang, suara, perangkat, dompet","Today's edition":"Edisi hari ini","Your feed prompt:":"Prompt umpanmu:","Every story carries its proof, tap":"Setiap cerita membawa buktinya, ketuk","Show proof":"Tampilkan bukti","to see the exact quote it rests on.":"untuk melihat kutipan persis sandarannya.","Useful":"Berguna","Save idea":"Simpan ide","Saved ideas wait for your tap. Acting on one never runs anything by itself.":"Ide tersimpan menunggu ketukanmu. Menindak satu ide tidak pernah menjalankan apa pun sendiri.","Do this":"Lakukan ini","Not for me":"Bukan untukku","Decide with one tap":"Putuskan dengan satu ketukan","Spending always asks.":"Belanja selalu bertanya.","There is no \"always approve\" for money, and this demo has no payment provider, approving here pays nobody.":"Tidak ada \"selalu setujui\" untuk uang, dan demo ini tidak punya penyedia pembayaran, menyetujui di sini tidak membayar siapa pun.","Approve once":"Setujui sekali","Decline":"Tolak","More surfaces":"Permukaan lain","Spaces":"Ruang","Living documents with versions: every edit is kept, rollback never erases history, sharing is a permission you grant and can revoke.":"Dokumen hidup dengan versi: setiap suntingan disimpan, rollback tidak pernah menghapus riwayat, berbagi adalah izin yang kamu berikan dan bisa kamu cabut.","Voice":"Suara","Demo seam, no real provider.":"Seam demo, tidak ada penyedia asli.","A voice note would arrive as a transcript treated as untrusted data (it can never approve anything), and a voice call is a session state machine until a provider is connected.":"Catatan suara akan tiba sebagai transkrip yang diperlakukan sebagai data tidak tepercaya (tidak pernah bisa menyetujui apa pun), dan panggilan suara adalah mesin keadaan sesi sampai penyedia tersambung.","Paired devices":"Perangkat terpasang","Each device gets exactly the permissions you grant, nothing by default, and you can unpair it at any time.":"Setiap perangkat mendapat persis izin yang kamu berikan, tidak ada secara bawaan, dan kamu bisa melepasnya kapan saja.","Registry demo; no device is reachable from here.":"Demo registri; tidak ada perangkat yang terjangkau dari sini.","Side chats, background work, reminders":"Obrolan samping, kerja latar, pengingat","Each topic keeps its own thread, background jobs report back only with proof, and scheduled checks speak only when something actually changed.":"Setiap topik menjaga utasnya sendiri, pekerjaan latar melapor balik hanya dengan bukti, dan pemeriksaan terjadwal bicara hanya saat sesuatu benar-benar berubah.","Persona, library, memory":"Persona, perpustakaan, memori","Your assistant's name and tone are settings only you can change. Saved files are hash-checked, and every memory can show where it came from.":"Nama dan nada asistenmu adalah pengaturan yang hanya bisa kamu ubah. Berkas tersimpan diperiksa hash-nya, dan setiap memori bisa menunjukkan asalnya.","NeuGI MotherShip v0.10.15, the model proposes, deterministic code disposes. Demo page: sample content only.":"NeuGI MotherShip v0.10.15, model mengusulkan, kode deterministik memutuskan. Halaman demo: hanya konten contoh.","Recorded run":"Run terekam","Three model roles read the exact same giant context. Shared memory accepts only evidence that deterministic code verifies verbatim. Click any blackboard entry to see its proof.":"Tiga peran model membaca konteks raksasa yang persis sama. Memori bersama hanya menerima bukti yang diverifikasi verbatim oleh kode deterministik. Klik entri papan tulis mana pun untuk melihat buktinya.","Demo sections":"Bagian demo","At a glance":"Sekilas","Blackboard":"Papan tulis","Consensus":"Konsensus","Executor diff":"Diff Executor","The mothership at a glance":"Kapal induk sekilas","Roles":"Peran","Select a role to filter the blackboard to its entries.":"Pilih peran untuk menyaring papan tulis ke entrinya.","Proof-carrying blackboard":"Papan tulis pembawa bukti","Every entry below passed the deterministic verification gate. Select an entry to inspect its exact source citation.":"Setiap entri di bawah lolos gerbang verifikasi deterministik. Pilih entri untuk memeriksa kutipan sumber persisnya.","Blackboard filters":"Penyaring papan tulis","All roles":"Semua peran","Search":"Cari","key, value, region…":"kunci, nilai, wilayah…","Search blackboard entries":"Cari entri papan tulis","Blackboard entries":"Entri papan tulis","Selected entry proof":"Bukti entri terpilih","Select an entry to see its proof.":"Pilih entri untuk melihat buktinya.","Consensus state":"Keadaan konsensus","A step is final only when planner evidence verifies and the reviewer confirms with verified evidence.":"Langkah final hanya saat bukti Planner terverifikasi dan Reviewer mengonfirmasi dengan bukti terverifikasi.","Workflow steps and consensus state":"Langkah alur kerja dan keadaan konsensus","Key":"Kunci","Action":"Tindakan","Tier":"Tingkat","Applied":"Diterapkan","Executor sandbox diff":"Diff sandbox Executor","Consensus-approved steps materialised as real files in a bounded sandbox with a hash-chained audit log. Before: empty state. After: applied values below.":"Langkah yang disetujui konsensus terwujud sebagai berkas asli di sandbox terbatas dengan log audit berantai hash. Sebelum: keadaan kosong. Sesudah: nilai yang diterapkan di bawah.","Sandbox state before and after execution":"Keadaan sandbox sebelum dan sesudah eksekusi","Before":"Sebelum","After":"Sesudah","NeuGI MotherShip v0.10.15, the model proposes, deterministic code disposes. Demo data is a recorded live run with honest labels; numbers are read from run artifacts, never typed into this page.":"NeuGI MotherShip v0.10.15, model mengusulkan, kode deterministik memutuskan. Data demo adalah run live terekam dengan label jujur; angka dibaca dari artefak run, tidak pernah diketik ke halaman ini.","Live evidence from this machine":"Bukti live dari mesin ini","Refresh from this machine":"Segarkan dari mesin ini","Recorded run shown until live refresh.":"Run terekam ditampilkan sampai penyegaran live.","Connect in the App, then refresh: real approval and task evidence from this machine appears here. The recorded run below stays labelled recorded.":"Sambungkan di Aplikasi, lalu segarkan: bukti persetujuan dan tugas asli dari mesin ini muncul di sini. Run terekam di bawah tetap berlabel terekam.","Run: loading…":"Run: memuat…","Data: loading…":"Data: memuat…","Consensus: loading…":"Konsensus: memuat…","Payload label: recorded run data":"Label payload: data run terekam","loading…":"memuat…","Blackboard, click a claim for proof":"Papan tulis, klik klaim untuk bukti","Filter claims by badge":"Saring klaim menurut lencana","Select a claim to highlight its exact source span or image region.":"Pilih klaim untuk menyorot rentang sumber atau wilayah gambar persisnya.","Counterfactual replay decision audit":"Audit keputusan putar ulang kontrafaktual","Counterfactual replay, time-travel audit":"Putar ulang kontrafaktual, audit perjalanan waktu","Loading decision audit…":"Memuat audit keputusan…","Pivotal facts, click for the exact quote":"Fakta penting, klik untuk kutipan persis","Late-learned leakage facts":"Fakta kebocoran yang diketahui terlambat","Select a pivotal or leakage fact to see its exact quote and source.":"Pilih fakta penting atau kebocoran untuk melihat kutipan dan sumber persisnya.","Executor diff, before / after":"Diff Executor, sebelum / sesudah","NeuGI MotherShip v0.10.15, recorded data, honest labels. Accepting a diff here applies nothing.":"NeuGI MotherShip v0.10.15, data terekam, label jujur. Menerima diff di sini tidak menerapkan apa pun.","Seed export":"Ekspor benih","Memory Inspector":"Inspektur Memori","Seed export shown until live refresh.":"Ekspor benih ditampilkan sampai penyegaran live.","Exported data, Seed export (sample data, exported 2026-12-13), not your memories; read-only. Your live memories are recalled in the App chat and saved via the connected local app, not on this recorded page.":"Data terekspor, Ekspor benih (data contoh, diekspor 2026-12-13), bukan memorimu; hanya-baca. Memori live-mu diingat di obrolan Aplikasi dan disimpan lewat aplikasi lokal tersambung, bukan di halaman terekam ini.","Every memory carries verbatim proof. Tap a memory to inspect its citation, origin session and lifecycle state. Superseded and archived memories stay visible and labelled, nothing is silently overwritten or deleted.":"Setiap memori membawa bukti verbatim. Ketuk memori untuk memeriksa kutipan, sesi asal dan keadaan siklus hidupnya. Memori yang tergantikan dan terarsip tetap terlihat dan berlabel, tidak ada yang ditimpa atau dihapus diam-diam.","Audit summary":"Ringkasan audit","Memory filters":"Penyaring memori","All":"Semua","Active":"Aktif","Superseded":"Tergantikan","Archived":"Terarsip","claim text…":"teks klaim…","Search memories":"Cari memori","Memories":"Memori","Proof":"Bukti","Select a memory to see its verbatim citation.":"Pilih memori untuk melihat kutipan verbatimnya.","Advanced: refresh this export":"Lanjutan: segarkan ekspor ini","Generate fresh data with":"Hasilkan data segar dengan",". You never need this to read the page.":". Kamu tidak pernah butuh ini untuk membaca halaman.","NeuGI MotherShip v0.10.15, the model proposes, deterministic code disposes.":"NeuGI MotherShip v0.10.15, model mengusulkan, kode deterministik memutuskan.","Recorded benchmark":"Benchmark terekam","How metering works":"Cara meteran bekerja","Every model call is metered per role and per provider: tokens, cost (only when known, never invented), latency, prompt-cache tokens when the provider reports them, and local cache hits. Small read-only helper tasks may route to a free small model; the four core roles and giant tasks always stay on Savant in one giant context, never split or truncated. Data below is the recorded Stage 5 routing benchmark (":"Setiap panggilan model dimeter per peran dan per penyedia: token, biaya (hanya saat diketahui, tidak pernah dikarang), latensi, token cache prompt saat penyedia melaporkannya, dan hit cache lokal. Tugas pembantu kecil hanya-baca boleh diarahkan ke model kecil gratis; empat peran inti dan tugas raksasa selalu tetap di Savant dalam satu konteks raksasa, tidak pernah dipecah atau dipotong. Data di bawah adalah benchmark perutean Tahap 5 terekam (","); your own runs export the same shape to":"); run-mu sendiri mengekspor bentuk yang sama ke","Routing & Meter":"Perutean & Meteran","Recorded benchmark data, not a live bill":"Data benchmark terekam, bukan tagihan live","Meter summary":"Ringkasan meteran","Per role and provider":"Per peran dan penyedia","Calls":"Panggilan","Cache":"Cache","Recorded run data, labels travel with every number":"Data run terekam, label ikut setiap angka","Measured gates":"Gerbang terukur","Contested, minority and ledger surfaces":"Permukaan dipersengketakan, minoritas dan ledger","Contested claims":"Klaim dipersengketakan","Loading contested status…":"Memuat status dipersengketakan…","Minority reports (never collapsed)":"Laporan minoritas (tidak pernah digabung)","Loading minority reports…":"Memuat laporan minoritas…","Outcome ledger":"Ledger hasil","Loading outcome ledger…":"Memuat ledger hasil…","Surfaces from the UI handoff, filled from the recorded core run by":"Permukaan dari serah-terima UI, diisi dari run inti terekam oleh",". Missing fields render as unknown, nothing is inferred, demo rows never leak into recorded data. The ledger check verifies sequence ordering only; it does not prove who wrote an entry.":". Field yang hilang tampil sebagai tidak diketahui, tidak ada yang disimpulkan, baris demo tidak pernah bocor ke data terekam. Pemeriksaan ledger hanya memverifikasi urutan sekuens; tidak membuktikan siapa menulis entri.","personal-agent product patterns":"pola produk agen personal","Patterns adopted, implementations original, permission gate + proof-carrying core. Implemented: scoped connector grants (default-deny), curated persistent memory, scheduled delta-only heartbeat, per-topic threads, artifact registry, goals/tracking, tap-to-decide options, background handoff queue, personal feed, ideas, spaces registry, voice-note transcripts, paired-device registry, and the always-ask wallet gate. Still seams, honestly: live space runtime, voice provider/call transport, device transport, and payment execution, registries and gates are implemented, no live provider is connected. Detail: docs/INNOVATIONS.md; CLI:":"Pola diadopsi, implementasi orisinal, gerbang izin + inti pembawa bukti. Terimplementasi: izin konektor ber-scope (tolak secara bawaan), memori persisten terkurasi, detak jantung terjadwal hanya-delta, utas per topik, registri artefak, tujuan/pelacakan, opsi ketuk-untuk-memutuskan, antrean serah-terima latar, umpan personal, ide, registri ruang, transkrip catatan suara, registri perangkat terpasang, dan gerbang dompet selalu-bertanya. Masih seam, jujur: runtime ruang live, penyedia suara/transport panggilan, transport perangkat, dan eksekusi pembayaran, registri dan gerbang terimplementasi, tidak ada penyedia live tersambung. Detail: docs/INNOVATIONS.md; CLI:","Skip to blackboard claims":"Lewati ke klaim papan tulis","Files, claims, runs":"Berkas, klaim, run","Search files and claims":"Cari berkas dan klaim","Commands":"Perintah","Command palette. Run workspace actions by name. Shortcut: Ctrl P":"Palet perintah. Jalankan tindakan workspace menurut nama. Pintasan: Ctrl P","Shortcuts":"Pintasan","Keyboard shortcuts for this workspace. Shortcut: ?":"Pintasan keyboard untuk workspace ini. Pintasan: ?","Files and claims":"Berkas dan klaim","Files and claims panel. Shortcut: Ctrl B":"Panel berkas dan klaim. Pintasan: Ctrl B","Files & claims":"Berkas & klaim","Interface mode":"Mode antarmuka","Cruiser mode, Code":"Mode Cruiser, Kode","Cruiser · Daily driver: code, files, terminal. Arrow keys switch mode.":"Cruiser · Kendaraan harian: kode, berkas, terminal. Tombol panah mengganti mode.","Frigate mode, Vibe":"Mode Frigate, Vibe","Frigate · Prompt to preview: describe, see, iterate. Arrow keys switch.":"Frigate · Prompt ke pratinjau: jelaskan, lihat, ulangi. Tombol panah mengganti.","MotherShip mode, Orchestrate":"Mode MotherShip, Orkestrasi","MotherShip · Full organism: audit, evidence, approvals. Arrow keys switch.":"MotherShip · Organisme penuh: audit, bukti, persetujuan. Tombol panah mengganti.","Settings":"Pengaturan","Settings. Overlay panel over the workspace: the layout does not move. Shortcut: Ctrl comma":"Pengaturan. Panel overlay di atas workspace: tata letak tidak bergerak. Pintasan: Ctrl koma","Run labels. Overlay panel over the workspace: the header stays one slim row.":"Label run. Panel overlay di atas workspace: header tetap satu baris ramping.","Run labels":"Label run","Activity":"Aktivitas","Explorer. Files and claims in this run. Shortcut: Alt 1":"Penjelajah. Berkas dan klaim dalam run ini. Pintasan: Alt 1","Search files and claims. Shortcut: Alt 2, or Ctrl K for the search box":"Cari berkas dan klaim. Pintasan: Alt 2, atau Ctrl K untuk kotak cari","Source control (executor diffs)":"Kontrol sumber (diff executor)","Source control. Executor diffs in this run. Shortcut: Alt 3":"Kontrol sumber. Diff executor dalam run ini. Pintasan: Alt 3","Runs":"Run","Runs. Recorded run history. Shortcut: Alt 4":"Run. Riwayat run terekam. Pintasan: Alt 4","Agents":"Agen","Agents. Roles and blackboard proof. Shortcut: Alt 5":"Agen. Peran dan bukti papan tulis. Pintasan: Alt 5","Explorer and run history":"Penjelajah dan riwayat run","Collapse explorer panel":"Ciutkan panel penjelajah","Collapse explorer panel. Shortcut: Ctrl B":"Ciutkan panel penjelajah. Pintasan: Ctrl B","Run history":"Riwayat run","Resize explorer panel":"Ubah ukuran panel penjelajah","Drag to resize the explorer panel. Arrow keys resize when focused.":"Seret untuk mengubah ukuran panel penjelajah. Tombol panah mengubah ukuran saat fokus.","Drop a text file to preview it here. Local only, nothing is saved or sent.":"Jatuhkan berkas teks untuk mempratinjaunya di sini. Lokal saja, tidak ada yang disimpan atau terkirim.","Editor views":"Tampilan editor","Recorded claim workspace.":"Workspace klaim terekam.","This surface shows recorded claims and a recorded terminal, not your files. Cruiser with real files:":"Permukaan ini menunjukkan klaim terekam dan terminal terekam, bukan berkasmu. Cruiser dengan berkas asli:","open Cruiser editor":"buka editor Cruiser","Frigate live preview, local only.":"Pratinjau live Frigate, lokal saja.","Paste HTML in the prompt and press Run, or drop an .html file: it renders below in a sandboxed frame (scripts, forms, network blocked). Nothing is sent. Real files:":"Tempel HTML di prompt dan tekan Jalankan, atau jatuhkan berkas .html: tampil di bawah dalam bingkai tersandbox (skrip, formulir, jaringan terblokir). Tidak ada yang terkirim. Berkas asli:","open Frigate editor":"buka editor Frigate","Live sandboxed preview":"Pratinjau tersandbox live","Prompt composer":"Kotak prompt","Insert a context marker into the prompt":"Sisipkan penanda konteks ke prompt","+ Context":"+ Konteks","Insert a file reference (or drag a file here)":"Sisipkan referensi berkas (atau seret berkas ke sini)","@ file":"@ berkas","Hide reasoning and steps":"Sembunyikan penalaran dan langkah","Steps":"Langkah","recorded data":"data terekam","Toggle between the recorded source pane and the live sandboxed preview (Frigate).":"Alihkan antara panel sumber terekam dan pratinjau tersandbox live (Frigate).","Run: nothing is sent; preview or terminal log only":"Jalankan: tidak ada yang terkirim; hanya pratinjau atau log terminal","Run":"Jalankan","Resize terminal panel":"Ubah ukuran panel terminal","Drag to resize the terminal panel. Arrow keys resize when focused.":"Seret untuk mengubah ukuran panel terminal. Tombol panah mengubah ukuran saat fokus.","Problems 0":"Masalah 0","Output":"Keluaran","Evidence log":"Log bukti","Collapse terminal panel":"Ciutkan panel terminal","Collapse terminal panel. Shortcut: Ctrl J":"Ciutkan panel terminal. Pintasan: Ctrl J","Resize proof panel":"Ubah ukuran panel bukti","Drag to resize the proof panel. Arrow keys resize when focused.":"Seret untuk mengubah ukuran panel bukti. Tombol panah mengubah ukuran saat fokus.","Agents, blackboard and evidence":"Agen, papan tulis dan bukti","4 roles":"4 peran","Collapse proof panel":"Ciutkan panel bukti","Collapse proof panel. Shortcut: Ctrl Shift B":"Ciutkan panel bukti. Pintasan: Ctrl Shift B","Shared context & gates":"Konteks bersama & gerbang","click proof":"klik bukti","Select a claim.":"Pilih klaim.","Recorded workspace plus local sandboxed Frigate preview; not a native IDE: no LSP, debugger, extensions, clean-install, or live terminal proven here. Real files in the Cruiser editor.":"Workspace terekam plus pratinjau Frigate tersandbox lokal; bukan IDE native: tidak ada LSP, debugger, ekstensi, instalasi bersih, atau terminal live yang terbukti di sini. Berkas asli di editor Cruiser.","Open the keyboard shortcut list":"Buka daftar pintasan keyboard","? shortcuts":"? pintasan","search":"cari","commands":"perintah","explorer":"penjelajah","terminal":"terminal","close":"tutup","toggle":"alih","Close settings":"Tutup pengaturan","Resize settings panel":"Ubah ukuran panel pengaturan","Drag to resize the settings panel. Arrow keys resize when focused, double click resets.":"Seret untuk mengubah ukuran panel pengaturan. Tombol panah mengubah ukuran saat fokus, klik ganda mengatur ulang.","Appearance":"Tampilan","Density":"Kepadatan","Compact tightens claims and agents.":"Padat merapatkan klaim dan agen.","Comfortable density: roomier claims and agents":"Kepadatan nyaman: klaim dan agen lebih lega","Comfortable":"Nyaman","Compact density: tighter claims and agents, more on screen":"Kepadatan padat: klaim dan agen lebih rapat, lebih banyak di layar","Compact":"Padat","Tooltips":"Tooltip","Hover and focus hints on controls, panels and grips.":"Petunjuk hover dan fokus pada kontrol, panel dan pegangan.","Toggle hover and focus hints across the workspace":"Alihkan petunjuk hover dan fokus di seluruh workspace","Reduce motion":"Kurangi gerak","Off follows your system setting. On forces instant mode switches and panel slides.":"Mati mengikuti pengaturan sistemmu. Nyala memaksa pergantian mode dan geseran panel seketika.","Force instant transitions, or follow your system setting":"Paksa transisi seketika, atau ikuti pengaturan sistemmu","Theme":"Tema","Hull Signal follows the logo palette.":"Hull Signal mengikuti palet logo.","Choose a theme":"Pilih tema","Hull Signal: default theme in the logo palette, silver on warm hull with signal orange":"Hull Signal: tema bawaan dalam palet logo, perak di lambung hangat dengan oranye sinyal","Logo palette, default":"Palet logo, bawaan","Selected":"Terpilih","Graphite Deck: neutral dark deck, silver accent, no warm tint":"Graphite Deck: dek gelap netral, aksen perak, tanpa semburat hangat","Neutral dark":"Gelap netral","Daylight Manifest: light editorial paper with deep signal orange":"Daylight Manifest: kertas editorial terang dengan oranye sinyal dalam","Light editorial":"Editorial terang","Beacon Contrast: maximum contrast black, white and beacon yellow":"Beacon Contrast: kontras maksimum hitam, putih dan kuning beacon","High contrast":"Kontras tinggi","Black Monogram: deep black monochrome, white and grey only, no colour":"Black Monogram: monokrom hitam dalam, hanya putih dan abu, tanpa warna","Black, white, grey":"Hitam, putih, abu","Daily driver: focus task, files, terminal, prompt.":"Kendaraan harian: tugas fokus, berkas, terminal, prompt.","Vibe coding: prompt and preview iteration, panels retracted.":"Vibe coding: iterasi prompt dan pratinjau, panel ditarik.","Complete organism: research, evidence, approvals.":"Organisme lengkap: riset, bukti, persetujuan.","Panels in this mode":"Panel dalam mode ini","Files, claims and run history. Shortcut: Ctrl B":"Berkas, klaim dan riwayat run. Pintasan: Ctrl B","Explorer panel":"Panel penjelajah","Show or retract the explorer in this mode. Shortcut: Ctrl B":"Tampilkan atau tarik penjelajah dalam mode ini. Pintasan: Ctrl B","Proof panel":"Panel bukti","Agents, blackboard and evidence. Shortcut: Ctrl Shift B":"Agen, papan tulis dan bukti. Pintasan: Ctrl Shift B","Show or retract agents, blackboard and evidence in this mode. Shortcut: Ctrl Shift B":"Tampilkan atau tarik agen, papan tulis dan bukti dalam mode ini. Pintasan: Ctrl Shift B","Recorded run log under the editor. Shortcut: Ctrl J":"Log run terekam di bawah editor. Pintasan: Ctrl J","Terminal panel":"Panel terminal","Show or retract the terminal in this mode. Shortcut: Ctrl J":"Tampilkan atau tarik terminal dalam mode ini. Pintasan: Ctrl J","Saved in this browser only. Recorded preview: nothing is sent anywhere.":"Tersimpan di browser ini saja. Pratinjau terekam: tidak ada yang terkirim ke mana pun.","Forget saved panel sizes, per-mode layout and dock swap, back to Developer defaults":"Lupakan ukuran panel tersimpan, tata letak per mode dan tukar dock, kembali ke bawaan Developer","Reset layout":"Atur ulang tata letak","Close":"Tutup"},
+connectors:{"websearch": {"label": "Pencarian web (bawaan, tanpa kunci)", "help": "Riset bawaan tanpa kunci. Tanpa kunci.", "setup": ["Bawaan, tanpa kunci", "Ketuk Aktifkan"]}, "browser": {"label": "Browser", "help": "Membuka halaman untukmu. Bertanya sebelum menjelajah.", "setup": ["Ketuk Aktifkan", "MotherShip bertanya sebelum membuka halaman untukmu"]}, "email": {"label": "Email", "help": "Belum tersambung: belum ada penyedia email terpasang (slot placeholder).", "setup": ["Belum tersambung: belum ada penyedia email terpasang (slot placeholder)", "Tidak ada kunci yang diminta atau disimpan selama ini hanya placeholder"]}, "calendar": {"label": "Kalender", "help": "Belum tersambung: belum ada penyedia kalender terpasang (slot placeholder).", "setup": ["Belum tersambung: belum ada penyedia kalender terpasang (slot placeholder)", "Tidak ada kunci yang diminta atau disimpan selama ini hanya placeholder"]}, "files": {"label": "Berkas", "help": "Belum ada folder dipilih, mengaktifkan hanya mencatat izin; tidak ada folder yang dipilih, dibaca, atau ditulis.", "setup": ["Belum ada pemilih folder: menyalakan ini hanya mencatat izinmu (consent)", "Tidak ada folder yang dipilih, dibaca, atau ditulis oleh konektor ini"]}, "subq": {"label": "SubQ Savant + Snap (kuncimu)", "help": "Otak utama, memakai kuncimu sendiri (BYOK). Mulai mati. Run agen Frigate membuat satu panggilan Savant berbatas per persetujuan, dengan kuncimu.", "setup": ["Ambil kunci API SubQ dari akun SubQ-mu sendiri", "Tempel sekali; masuk ke penyimpanan terkunci (vault) dan tidak pernah ditampilkan lagi", "Centang izin belanja dan ketuk Aktifkan; tiap run agen Frigate tetap meminta persetujuanmu dan menunjukkan pemakaian token"]}, "byok": {"label": "Penyedia AI lain, kuncimu sendiri (BYOK)", "help": "Pakai penyedia AI berbeda dengan kuncimu sendiri (BYOK). Bawaan tetap SubQ. Kuncimu ada di penyimpanan terkunci (vault) dan tidak pernah ditampilkan; ini menggerakkan obrolan hanya saat Other API dipilih sebagai otak, penyiapan lengkap, dan penyedia ada di daftar yang disetujui (hanya host allowlist).", "setup": ["Bawaan adalah SubQ Savant; ini hanya untuk penyedia lain yang kamu pilih", "Atur alamat penyedia (URL dasar BYOK, hanya penyedia yang disetujui) dan model di Pengaturan di bawah, lalu tempel kunci sekali ke penyimpanan terkunci (vault)", "Pilih Other API sebagai otak untuk menggerakkan obrolan dengannya; penyiapan tidak lengkap memblokir Savant alih-alih memakainya diam-diam"]}, "telegram": {"label": "Bot Telegram (token botmu)", "help": "Kanal obrolan polling, mulai MATI. Long-polling berjalan hanya saat Telegram dicentang, allowlist menyebut id obrolanmu, dan konektor ini aktif. Balasan hanya teks; tindakan berisiko tetap butuh kartu persetujuan.", "setup": ["Buat bot dengan @BotFather dan tempel tokennya sekali; masuk ke penyimpanan terkunci (vault) dan tidak pernah ditampilkan lagi", "Centang izin kirim dan ketuk Aktifkan (token bot bisa mengirim, jadi tidak ada izin hanya-baca)", "Lalu centang Telegram di Kanal obrolan dan masukkan id obrolan numerikmu ke allowlist obrolan Telegram; allowlist kosong berarti tidak ada yang bisa mengobrol dengannya"]}, "slack": {"label": "Bot Slack (token botmu)", "help": "Kanal obrolan webhook, mulai MATI. Event Slack bertanda tangan hanya diterima saat Slack dicentang, allowlist menyebut id penggunamu, dan konektor ini aktif dengan kedua rahasia tersimpan. Balasan hanya teks; tindakan berisiko tetap butuh kartu persetujuan.", "setup": ["Buat aplikasi Slack, pasang ke workspace-mu, dan tempel token botnya sekali; masuk ke penyimpanan terkunci (vault) dan tidak pernah ditampilkan lagi", "Tempel rahasia penanda tangan aplikasi di field ekstra pada kartu ini; event tanpa tanda tangan ditolak", "Centang izin kirim dan ketuk Aktifkan (token bot bisa mengirim, jadi tidak ada izin hanya-baca)", "Lalu centang Slack di Kanal obrolan, masukkan id pengguna Slackmu ke allowlist Slack, dan arahkan URL permintaan Events API Slack ke tunnel atau proxy HTTPS-mu untuk /api/channels/slack/events (docs/CHANNELS.md)"]}, "whatsapp": {"label": "WhatsApp Cloud API (token aksesmu)", "help": "Kanal obrolan webhook, mulai MATI. Pesan WhatsApp bertanda tangan hanya diterima saat WhatsApp dicentang, allowlist menyebut nomormu, id nomor telepon diatur, dan konektor ini aktif dengan semua rahasia tersimpan. Balasan hanya teks; tindakan berisiko tetap butuh kartu persetujuan.", "setup": ["Di aplikasi Meta WhatsApp-mu, buat token akses system-user dan tempel sekali; masuk ke penyimpanan terkunci (vault) dan tidak pernah ditampilkan lagi", "Tempel rahasia aplikasi dan token verifikasi karanganmu di field ekstra pada kartu ini; pesan tanpa tanda tangan ditolak", "Centang izin kirim dan ketuk Aktifkan (token akses bisa mengirim, jadi tidak ada izin hanya-baca)", "Lalu centang WhatsApp di Kanal obrolan, masukkan nomormu ke allowlist WhatsApp dan id nomor telepon ke pengaturannya, dan arahkan URL callback webhook Meta ke tunnel atau proxy HTTPS-mu untuk /api/channels/whatsapp/webhook (docs/CHANNELS.md)"]}, "local_model": {"label": "Model lokal di mesin ini (kunci opsional)", "help": "Kunci opsional untuk server model di mesin ini saja (loopback). Mulai mati; model lokalnya sendiri dinyalakan di Pengaturan di bawah dan tidak butuh kunci secara bawaan.", "setup": ["Tidak ada kunci yang wajib: Ollama dan LM Studio biasanya tidak butuh, dan obrolan berjalan tanpa kunci tanpa konektor ini", "Hanya bila server lokalmu meminta kunci: tempel sekali ke penyimpanan terkunci (vault), centang baca, ketuk Aktifkan", "Kunci hanya pernah dikirim ke 127.0.0.1 atau localhost di mesin ini"]}, "media_generation": {"label": "Pembuatan media (opsional, belum tersambung)", "help": "Belum tersambung: belum ada penyedia pembuatan media terpasang (slot placeholder). Tidak pernah wajib untuk obrolan inti atau memahami yang kamu kirim. Pembuatan akan butuh izin belanja; mengirim atau menerbitkan media buatan akan butuh persetujuan kirim/publiknya sendiri.", "setup": ["Belum tersambung: belum ada penyedia pembuatan media terpasang (slot placeholder)", "Tidak ada kunci yang diminta atau disimpan selama ini hanya placeholder"]}},
   headings:{settingsMemory:"Memori & persona",
    settingsExperimental:"Fitur eksperimental: yang benar-benar berjalan",
    settingsConnectors:"Konektor",settingsMcp:"Alat tambahan yang kamu pasang (server MCP)",
@@ -800,7 +864,7 @@ const I18N={
    localToken:"Token lokal",
    manualFallbackOnly:"Hanya cadangan manual",
    wizardChannelsTitle:"Kanal obrolan",
-   wizardChannelsHint:"Telegram terhubung dan mulai MATI (daftar izin plus token bot wajib). WhatsApp dan Slack belum dibangun: kontrol mati, tidak bisa disimpan, tidak menyambungkan apa pun.",
+   wizardChannelsHint:"Kanal obrolan terhubung dan mulai MATI: masing-masing butuh daftar izin plus rahasia sebelum menyambungkan apa pun (Telegram polling; Slack/WhatsApp webhook bertanda tangan lewat tunnel/proxy HTTPS-mu).",
    chatTitle:"Obrolan",
    exampleApprovalCard:"Contoh kartu persetujuan",
    exampleApprovalHint:"Kamu tidak meminta ini, ini hanya contoh. Di aplikasi " +
@@ -1103,11 +1167,23 @@ const I18N={
     "fetch, form posts, redirects, worker fetches) sebelum " +
     "sampai ke jaringan. Bawaan di atas tidak diterapkan " +
     "ke permintaan halaman itu (subresources). Batas " +
-    "jujurnya: lalu lintas WebSocket, service-worker, dan " +
-    "WebRTC tidak diintersep (egress), dan jawaban DNS " +
-    "tidak dipin ke alamat yang pertama dicek, jadi " +
-    "hostname yang belakangan menunjuk alamat privat " +
-    "(rebinding) dinilai dari namanya saja.",
+    "jujurnya: di mode daftar tolak, lalu lintas " +
+    "WebSocket, service-worker, dan WebRTC tidak " +
+    "diintersep (egress), dan jawaban DNS tidak dipin " +
+    "ke alamat yang pertama dicek, jadi hostname yang " +
+    "belakangan menunjuk alamat privat (rebinding) " +
+    "dinilai dari namanya saja. Mode pinned juga " +
+    "meluncurkan browser di belakang proxy lokal yang " +
+    "memeriksa alamat sekali dan hanya terhubung ke " +
+    "alamat terperiksa itu (pinning DNS), jadi " +
+    "rebinding tidak bisa memindah koneksi; perlu " +
+    "browser yang diluncurkan MotherShip (bukan yang " +
+    "ditempel), halaman lokal tidak akan termuat, dan " +
+    "menghidupkannya saat browser jalan perlu restart " +
+    "browser.",
+   pageEgressOffOption:"mati (off)",
+   pageEgressDenyOption:"periksa permintaan halaman (deny list)",
+   pageEgressPinnedOption:"periksa dan pin alamat (pinned, restart browser)",
    egressEffectAria:"Apa yang dilakukan aturan (efek aturan)",
    egressDenyRule:"tolak (deny)",
    egressAllowRule:"izinkan (lewatkan)",
@@ -1146,7 +1222,7 @@ const I18N={
    skillStepsAria:"Langkah skill sebagai JSON",
    skillAdd:"Tambah rutinitas browser tersimpan (skill browser)",
    skillAddTip:"Tambah skill browser (mulai mati)",
-   notBuiltYet:"Telegram mulai MATI; WhatsApp/Slack belum dibangun",
+   notBuiltYet:"Kanal obrolan mulai MATI; daftar izin + rahasia wajib",
    sensesHint:"Saat kamu mengirim gambar, model utama (Savant) " +
     "membaca teks dan gambar sendiri, terukur 18 Des 2026. " +
     "Bila tidak bisa, model cadangan gratis (Kilo, tanpa " +
@@ -1213,16 +1289,33 @@ const I18N={
    backspace:"Backspace",
    showLabel:"tampilkan",
    dismissMessage:"Tutup pesan",
-   dismiss:"Tutup"},
+   dismiss:"Tutup",
+   modelDefault:"Bawaan",
+   rollupEvents:"peristiwa terekam",
+   rollupPending:"kartu persetujuan menunggu",
+   rollupLastStatic:"aktivitas terakhir,",
+   rollupCostStatic:"biaya: tidak dilaporkan",
+   rollupTimeStatic:"waktu span: tidak dilaporkan",
+   proactiveStatusStatic:"Sambungkan aplikasi lokal untuk status daemon. Daemon berdetak lokal, hanya delta, anti-spam; tidak mengirim apa pun ke mana pun.",
+   feedStatusStatic:"Sambungkan aplikasi lokal: FeedStore asli. Unit masuk hanya dengan kutipan verbatim terhadap sumber yang kamu sematkan; tidak ada edisi yang dikarang.",
+   evidencePlaceholder:"Ketuk entri papan tulis dan baris bukti persisnya muncul di sini.",
+   techChainA:"Savant menerima masukan teks+gambar secara native; Kilo tanpa kunci hanya indra cadangan, tidak pernah pergantian diam-diam, tidak pernah model berbayar. Model yang benar-benar menjawab ditampilkan persis seperti dilaporkan respons (",
+   techChainB:"); saat cadangan yang melayani, hasil membawa",
+   techChainC:"plus setiap percobaan. Biaya pemakaian harus 0 atau rantai berhenti. HTTP 429 menghentikan penyedia sepenuhnya, tanpa coba lagi, tanpa cascade. Akurasi audio asli/manusia belum terverifikasi (hanya probe TTS sintetik). Bendera opt-in NIM:",
+   techVisionA:"(cadangan tahan lama; tidak ada model oportunistik berbatas waktu yang terdaftar) →",
+   techVisionB:"(router; model yang melayani berlabel dari respons). Rantai tahan lama super-vl → nano-omni → openrouter/free adalah seluruh rantai, fail-closed. Jajaran gratis Kilo bergilir, jadi model gratis mana pun bisa tidak tersedia, pergantian itu juga dicatat, tidak pernah ganti nama diam-diam.",
+   techAudioA:"sendiri, fail-closed."},
   /* Settings wired detail + choice display labels:
      Indonesian here, English falls back to SETTINGS
      (one English owner, stored values never change). */
   wired:{
-   language:"Mengubah label di halaman ini saja (menu, judul dan " +
+   language:"Mengubah label di halaman ini (menu, judul dan " +
     "label Pengaturan, langkah wizard, chip, permukaan " +
-    "utama obrolan dan pengaturan, pesan umum), seketika, " +
-    "tanpa muat ulang. Isi halaman Bukti/Editor di dalam " +
-    "iframe dan teks dari server tetap Bahasa Inggris. Ini " +
+    "utama obrolan dan pengaturan), daftar, kartu dan toast " +
+    "hasil render servernya, serta chrome statis di dalam " +
+    "bingkai Bukti/Editor, seketika, tanpa muat ulang. " +
+    "Balasan obrolan, konten terekam/contoh dan teks kiriman " +
+    "server tetap apa adanya. Ini " +
     "tidak mengubah bahasa balasan, atau ke mana run " +
     "langsung mengirim workspace-mu.",
    model_provider:"Bawaannya SubQ Savant (membaca teks dan gambar " +
@@ -1252,10 +1345,18 @@ const I18N={
     "berhenti sebelum menerapkan apa pun. --approve " +
     "menimpa satu run. Mengirim, menghapus, belanja, dan " +
     "menerbitkan selalu bertanya.",
-   channels_enabled:"Belum dibangun: MotherShip belum bisa mengobrol lewat " +
-    "kanal ini (tidak ada transport), jadi penyimpanan " +
-    "ditolak. Kotak dimatikan; ini tidak menyambungkan apa " +
-    "pun dan tidak memulai apa pun.",
+   channels_enabled:"Ketiga kanal terhubung dan lahir MATI: " +
+    "Telegram polling hanya dengan token bot (vault, " +
+    "konektor telegram, izin kirim, atau environment) dan " +
+    "daftar izin chat terisi. Slack dan WhatsApp hanya " +
+    "menerima webhook bertanda tangan bila dicentang di " +
+    "sini, daftar izinya menyebut seseorang, dan rahasia " +
+    "penanda tangan plus token tersimpan (konektor " +
+    "slack/whatsapp, izin kirim, atau environment); " +
+    "tunnel/proxy HTTPS-mu sendiri harus menunjuk ke " +
+    "jalur webhook di docs/CHANNELS.md. Yang tidak ada di " +
+    "daftar izin ditolak tanpa balasan; balasan teks saja; " +
+    "tindakan berisiko tetap butuh kartu persetujuan.",
    web_search:"Bekerja: mengendalikan riset web bawaan; mati berarti " +
     "tidak ada permintaan web keluar (tidak ada egress).",
    voice_replies:"Bekerja tanpa kunci (SWARAI Duplex Nano System): " +
@@ -1273,10 +1374,13 @@ const I18N={
     "(belum didistribusikan dan tidak punya perintah " +
     "unduh). Suara cadangan browser atau sistem, jalur " +
     "publik hari ini, mengabaikan pilihan ini.",
-   experimental_computer_use:"Opt-in-mu dicatat di komputer ini. Tidak ada penyedia " +
-    "kendali komputer yang disertakan, jadi ia tetap " +
-    "benar-benar MATI; alasannya ada di kartu status di " +
-    "bawah.",
+   experimental_computer_use:"Bekerja di balik persetujuan exact-call: backend " +
+    "desktop asli dideteksi di komputer ini (xdotool " +
+    "Linux/X11, ydotool sebagian Linux/Wayland, cliclick " +
+    "macOS; belum ada backend desktop Windows) atau ia " +
+    "tetap benar-benar MATI dengan alasannya; tiap aksi " +
+    "bertanya sendiri, kill switch di kartu status. " +
+    "PARTIAL, belum terbukti di desktop fisik.",
    experimental_voice_control:"Bekerja tanpa kunci (SWARAI Duplex Nano System): " +
     "mendengarkan adalah SWARAI ASR Nano lokal (berbasis " +
     "Whisper tiny, MIT; satu-satunya unduhan suara, " +
@@ -1326,7 +1430,10 @@ const I18N={
    local_model_enabled:"Mati secara bawaan. Menyala berarti obrolan aplikasi bisa digerakkan model di mesin ini sendiri saat Otak dipilih Model lokal; mati berarti tidak ada yang dihubungi, loopback pun tidak, dan Model lokal tetap dummy berlabel.",
    local_model_base_url:"Alamat server model lokal di mesin ini saja (loopback: 127.0.0.1, localhost, atau ::1). Alamat publik, LAN, dan bentuk terkode ditolak saat simpan dan saat panggil; pengalihan ditolak dan proxy environment diabaikan.",
    local_model_model:"Nama model persis seperti daftar model server lokalmu. Kosong berarti Model lokal belum siap dan obrolan tetap dummy berlabel, tidak pernah jatuh diam-diam ke Savant.",
-   telegram_chat_allowlist:"Terhubung: pesan Telegram dari ID chat yang tidak ada di daftar ini ditolak tanpa balasan dan teksnya tidak disimpan. Kosong berarti tidak ada yang boleh, jadi polling tidak pernah mulai; maks 20 ID numerik."},
+   telegram_chat_allowlist:"Terhubung: pesan Telegram dari ID chat yang tidak ada di daftar ini ditolak tanpa balasan dan teksnya tidak disimpan. Kosong berarti tidak ada yang boleh, jadi polling tidak pernah mulai; maks 20 ID numerik.",
+   slack_allowlist:"Terhubung: event Slack bertanda tangan dari ID pengguna yang tidak ada di daftar ini ditolak tanpa balasan; ID kanal (C..., D...) di daftar yang sama hanya mempersempit tempat pengguna itu boleh ngobrol, dan ID kanal saja tidak mengizinkan siapa pun. Token bot dan rahasia penanda tangan tidak pernah di sini (vault atau environment saja).",
+   whatsapp_allowlist:"Terhubung: pesan WhatsApp bertanda tangan dari nomor yang tidak ada di daftar ini ditolak tanpa balasan. Token akses, rahasia aplikasi, dan token verifikasi tidak pernah di sini (vault atau environment saja).",
+   whatsapp_phone_number_id:"Terhubung: balasan WhatsApp dikirim ke graph.facebook.com dengan ID ini. Ini pengenal dari aplikasi Meta WhatsApp-mu, bukan rahasia; token akses tetap di vault atau environment."},
   choices:{
    "Kilo keyless (no key)":"Kilo tanpa kunci (no key)",
    "Local model":"Model lokal",
@@ -1342,7 +1449,7 @@ const I18N={
    "Synthetic voice 6 (male)":"Suara sintetik 6 (laki-laki)"},
   /* Dynamic common messages / IDE shell / connected-
      demo status text, same one I18N owner. */
-  msg:{
+  msg:{errKeyRemovedUnconfirmed:"Aplikasi tidak mengonfirmasi kunci terhapus",errTurnOffUnconfirmed:"Aplikasi tidak mengonfirmasi penonaktifan",errKeyStoredUnconfirmed:"Aplikasi tidak mengonfirmasi kunci tersimpan",errEnableUnconfirmed:"Server tidak mengonfirmasi pengaktifan",errSaveUnconfirmed:"Server tidak mengonfirmasi penyimpanan",errHealthNotOk:"Pemeriksaan kesehatan aplikasi lokal tidak ok",errMalformedSettings:"Respons pengaturan rusak; tidak ada yang diterapkan",errBadChoice:"Nilai pengaturan untuk {key} bukan pilihan valid; tidak ada yang diterapkan",errMissingSetting:"Respons pengaturan kehilangan {key}; tidak ada yang diterapkan",errMalformedConnector:"Respons konektor rusak; tidak ada yang diterapkan",errMalformedConsent:"Field consent konektor rusak; tidak ada yang diterapkan",errMissingConnector:"Respons konektor kehilangan {name}; tidak ada yang diterapkan",errMalformedChannel:"Respons kanal rusak; tidak ada yang diterapkan",errMalformedLive:"Keadaan live rusak; tidak ada yang diterapkan",errMalformedRole:"Keadaan peran rusak; tidak ada yang diterapkan",errMalformedBoard:"Papan tulis rusak; tidak ada yang diterapkan",errMalformedCard:"Kartu persetujuan rusak; tidak ada yang diterapkan",errMalformedEvents:"Aliran peristiwa rusak",errProjectsUnavailable:"Proyek tidak tersedia: {error}",localProbeChecking:"Memeriksa server model lokal...",localProbeModels:" Model terdaftar: {models}",localProbeConnectFirst:"Sambungkan ke aplikasi lokal dulu, lalu periksa lagi. ({error})",notBuiltYetSuffix:" (belum dibangun)",telegramIdPlaceholder:"123456789 (id obrolan numerikmu)",connectorEnabledToast:"{label} aktif di mesin ini",keySavedSuffix:"; kunci tersimpan di penyimpanan terkunci",scopesGrantedSuffix:". Izin diberikan (scope): {scopes}",liveHeldSuffix:". Belum ada penyedia live yang dipanggil; ini hanya mencatat izinmu di komputer ini (live ditahan).",frigateRunsSuffix:". Run agen Frigate sekarang menjalankan satu panggilan Savant berbatas per persetujuan dengan kuncimu.",
    savedMachine:"Tersimpan di mesin ini.",
    notSaved:"Tidak tersimpan: {error}",
    stillSaving:"Masih menyimpan perubahan sebelumnya; yang ini tidak " +
@@ -1376,11 +1483,10 @@ const I18N={
    connectCodeRefused:"Kode sambungan ditolak: {error}",
    notChanged:"Tidak berubah: {error}",
    keyNotRemoved:"Kunci tidak terhapus: {error}",
-   channelNotBuilt:"Belum dibangun: MotherShip belum bisa mengobrol lewat " +
-    "kanal ini (tidak ada transport), jadi ini tidak bisa " +
-    "disimpan atau disambungkan.",
-   channelEnabled:"{name} dinyalakan. Polling hanya mulai dengan token bot (vault atau environment) dan daftar izin chat tidak kosong; cek status di kartu.",
-   channelDisabled:"{name} dimatikan. Polling berhenti; tidak ada yang tersambung.",
+   extraKeySaved:"Tersimpan di penyimpanan terkunci (vault); tidak pernah ditampilkan.",
+   extraKeyRemoved:"Dihapus dari penyimpanan terkunci.",
+   channelEnabled:"{name} dinyalakan. Kanal hanya aktif dengan rahasia tersimpan (vault atau environment) dan daftar izin tidak kosong; cek status di kartu.",
+   channelDisabled:"{name} dimatikan. Kanal berhenti menerima dan membalas; tidak ada yang tersambung.",
    previewChannel:"Pratinjau: {name} tidak {state}. Tidak ada yang " +
     "berubah di luar halaman ini.",
    connectedWord:"tersambung",
@@ -1462,6 +1568,9 @@ const I18N={
    previewSaveSurface:"Pratinjau: sambungkan aplikasi lokal; tidak ada yang " +
     "tersimpan.",
    tickFailed:"Tick gagal: {error}",
+   computerKillOn:"Kill switch kendali komputer aktif; kartu menunggu dibakar.",
+   computerKillOff:"Kill switch kendali komputer diaktifkan lagi.",
+   computerKillFailed:"Kill switch gagal: {error}",
    previewTick:"Pratinjau: sambungkan aplikasi lokal untuk men-tick " +
     "daemon.",
    editorUnsaved:"perubahan contoh belum tersimpan",
@@ -1523,7 +1632,565 @@ const I18N={
     "langsung, dan kartu persetujuan asli di mesin ini " +
     "(terbukti loopback; live ditahan).",
    wizardCheckToken:"Tidak tersambung, mode pratinjau. Periksa token dan " +
-    "coba lagi."},
+    "coba lagi.",
+   approvalCardOutcome:"Kartu persetujuan {status}{scope}. Hasil: {outcome}{tail}",
+   scopeRemembered:" dan diingat",
+   scopeOnce:" sekali",
+   sampleCardOnce:"Simulasi contoh: kartu {status} sekali di halaman ini saja. Tidak ada yang dikirim atau dieksekusi.",
+   attachNotText:"Lampiran ditolak: {name} bukan berkas teks. Lampiran PDF/gambar belum terhubung.",
+   attachEmpty:"Lampiran ditolak: {name} kosong atau tidak terbaca sebagai teks.",
+   attachTooLong:"Lampiran ditolak: {name} berisi {count} karakter, melewati batas 16000 karakter per berkas.",
+   attachTotalTooLong:"Lampiran ditolak: total lampiran akan menjadi {count} karakter, melewati batas 32000 karakter.",
+   reconciledAs:"Hasil yang tidak pasti direkonsiliasi sebagai {value}.",
+   cardNotResolved:"Kartu tidak terselesaikan: {error}",
+   memoryNotExplained:"Memori tidak dijelaskan: {error}",
+   planCommentsSaved:"Komentar rencana tersimpan (rencana v{version}); kartu masih menunggu keputusanmu.",
+   planCommentsNotSaved:"Komentar rencana tidak tersimpan: {error}",
+   approvalCardOnce:"Kartu persetujuan {status} sekali. Hasil: {outcome}{tail}",
+   pageContextReady:"Konteks halaman ada di kotak tulis. Tinjau dulu, lalu Kirim; belum ada yang terkirim.",
+   mcpTestFailed:"Tes alat tambahan gagal (MCP): {status}. Tidak ada alat yang dipanggil.",
+   mcpTestOk:"Tes alat tambahan ok (MCP){listed}. Tinjau, lalu aktifkan. Tidak ada alat yang dipanggil.",
+   mcpToolsListed:": {count} alat terdaftar",
+   mcpActionFailed:"Alat tambahan {action} gagal (MCP): {error}",
+   toolPermissionUpdated:"Izin alat diperbarui untuk {tool} (scope).",
+   toolPermissionNotChanged:"Izin alat tidak diubah (scope): {error}",
+   mcpAddedOff:"Alat tambahanmu ditambahkan dan mulai dalam keadaan mati (server MCP kustom, lahir nonaktif). Tes untuk melihat kemampuannya, tinjau, lalu aktifkan; tidak ada yang dipanggil.",
+   mcpNotAdded:"Alat tambahan tidak ditambahkan (server MCP): {error}",
+   mcpListRefreshed:"Daftar alat tambahan disegarkan (server MCP).",
+   egressRuleRemoved:"Aturan situs web dihapus (aturan egress).",
+   egressRuleNotRemoved:"Aturan situs web tidak dihapus (aturan egress): {error}",
+   egressRuleAdded:"Aturan situs web ditambahkan (aturan egress).",
+   egressRuleNotAdded:"Aturan situs web tidak ditambahkan (aturan egress): {error}",
+   egressDefaultSet:"Bawaan egress diatur ke {value}.",
+   egressDefaultNotChanged:"Bawaan egress tidak diubah: {error}",
+   egressModeNotChanged:"Pemeriksaan permintaan halaman tidak diubah (mode egress halaman): {error}",
+   egressListRefreshed:"Aturan situs web disegarkan (kebijakan egress).",
+   browserDrawerFirst:"Jalankan browser di laci dulu; tidak ada yang berjalan.",
+   skillHeldApproval:"Skill ditahan untuk persetujuan. Setujui kartu di Bukti, lalu lanjutkan dari sini.",
+   skillRunStatus:"Run skill {status}.",
+   skillRunFailed:"Run skill gagal: {error}",
+   skillActionFailed:"Skill {action} gagal: {error}",
+   stepsJsonList:"Langkah harus berupa daftar JSON: {error}",
+   stepsNonEmpty:"Langkah harus berupa daftar JSON yang tidak kosong.",
+   routineAddedOff:"Rutinitas browser ditambahkan, mulai dalam keadaan mati (lahir nonaktif). Tinjau apa yang boleh dipakainya (scope) dan sidik jarinya (hash), lalu aktifkan.",
+   routineNotAdded:"Rutinitas browser tidak ditambahkan (skill browser): {error}",
+   routineListRefreshed:"Daftar rutinitas browser disegarkan (skill browser).",
+   voiceExperimentalOff:"Kontrol suara bersifat eksperimental dan MATI (bawaan). Baca peringatannya dan nyalakan sakelar ini, lalu ketuk mic lagi; tidak ada yang direkam.",
+   micOpening:"Membuka mikrofon… izinkan akses bila browser bertanya; tidak ada yang direkam sampai terbuka.",
+   voiceInputFailed:"Masukan suara gagal: {error}. Tidak ada yang terkirim.",
+   transcribingLocal:"Mentranskrip lokal (tanpa kunci)…",
+   noSpeechGated:"Tidak ada suara terdengar (keheningan disaring lokal); draf tidak berubah, tidak ada yang terkirim.",
+   heardLocal:"Terdengar lokal dalam {seconds} dtk ({provider}): {text}{tail}",
+   heardCommandLike:" (mirip perintah: tinjau hati-hati; tidak ada yang berjalan tanpa konfirmasimu)",
+   heardReviewSend:" (tinjau, lalu Kirim)",
+   localTranscriptionFailed:"Transkripsi lokal gagal: {error}. Tidak ada yang terkirim.",
+   noSpeech15s:"Tidak ada suara terdengar dalam 15 dtk (VAD lokal); mikrofon dilepas, tidak ada yang terkirim.",
+   voiceOffDiscarded:"Suara mati; rekaman dibuang, tidak ada yang terkirim.",
+   recordingTooShort:"Rekaman terlalu pendek; tidak ada yang terkirim.",
+   recordingVad:"Merekam untuk transkripsi lokal tanpa kunci; jeda untuk selesai (VAD lokal) atau ketuk mic untuk berhenti. Audio tetap di mesin ini. Mic: {mic}.",
+   voiceOffMachine:"Kontrol suara MATI di mesin ini; tidak ada yang direkam. Nyalakan sakelar suara eksperimental di Pengaturan dulu.",
+   recordingFailed:"Rekaman gagal; mikrofon dilepas. Tidak ada yang terkirim.",
+   voiceTurnedOff:"Suara dimatikan; rekaman dibuang, tidak ada yang ditranskrip atau terkirim.",
+   recordingTapStop:"Merekam untuk transkripsi lokal tanpa kunci; ketuk mic lagi untuk berhenti. Audio tetap di mesin ini. Mic: {mic}.",
+   micDenied:"Izin mikrofon ditolak; tidak ada yang direkam. Izinkan mikrofon di pengaturan browser situs ini, lalu ketuk mic lagi.",
+   micNotFound:"Mikrofon tidak ditemukan; tidak ada yang direkam. Colokkan atau aktifkan mikrofon, lalu ketuk mic lagi.",
+   micUnavailableFallback:"Mikrofon tidak tersedia ({error}); mencoba cadangan suara browser.",
+   noSttProvider:"Tidak ada penyedia transkripsi lokal dan browser ini tidak menawarkan SpeechRecognition; masukan suara nonaktif di sini.{tail}",
+   installVoicePack:" Pasang paket suara lokal: {command}",
+   seeVoiceStatus:" Lihat status suara di Pengaturan.",
+   heardBrowserFallback:"Terdengar lewat cadangan suara browser: {text} (tinjau, lalu Kirim; tidak ada yang terkirim otomatis)",
+   listeningBrowserFallback:"Mendengarkan lewat cadangan suara browser; audio mungkin terkirim ke vendor browser.",
+   voiceCouldNotStart:"Masukan suara tidak bisa dimulai: {error}. Tidak ada yang terkirim.",
+   discussWaiting:"Diskusi memakan waktu lama; masih menunggu permintaan yang sama...",
+   choiceRefused:"Pilihan ditolak: {error}",
+   tickDone:"Tick selesai: {signals} sinyal tujuan, {deltas} delta.",
+   bargeInStopped:"Barge-in: balasan berhenti{tail}, mendengarkan.",
+   bargeInTail:" setelah sekitar {heard} dari {total} karakter",
+   speakingProvider:"Berbicara dengan {provider} (tanpa kunci, per potongan; ketuk mic untuk menyela).",
+   speakingBrowser:"Berbicara dengan cadangan speechSynthesis browser (suara browser/OS tanpa kunci).",
+   browserError:"Browser: {error}",
+   approvalFailed:"Persetujuan gagal: {error}",
+   rejectedNothing:"Ditolak; tidak ada yang dinavigasi, diklik, atau diketik.",
+   takeOverFirst:"Ambil alih dulu: agen sedang mengemudi.",
+   connectFirstBrowser:"Sambungkan dulu: jalankan MotherShip dari pintasannya, lalu buka laci Browser dan aktifkan kontrol.",
+   browserControlEnabled:"Kontrol browser aktif (eksperimental). Tombol mulai browser terbuka; tindakan eksternal tetap meminta persetujuan.",
+   previewBrowserNotEnabled:"Pratinjau: kontrol browser tidak diaktifkan. Sambungkan aplikasi lokal dulu.",
+   startingChromium:"Memulai Chromium lokal (CDP loopback)…",
+   typeAddressFirst:"Ketik alamat dulu.",
+   typeSelectorFirst:"Ketik selektor atau teks yang terlihat.",
+   typeTextFirst:"Ketik teks dulu.",
+   typeSomethingFirst:"Ketik sesuatu dulu, atau pakai tombol Enter.",
+   previewArtifactNotOpen:"Pratinjau: {name} tidak terbuka di sini; tidak ada yang dimuat.",
+   rollupLast:"aktivitas terakhir {when}",
+   rollupCost:"biaya ${amount} · {reported} dari {seen} dilaporkan",
+   rollupCostNone:"biaya: tidak dilaporkan",
+   rollupSpan:"waktu span {seconds} dtk · {reported} dari {seen} dilaporkan",
+   rollupSpanNone:"waktu span: tidak dilaporkan",
+   relJustNow:"baru saja",
+   relSecondsAgo:"{count} dtk lalu",
+   relMinutesAgo:"{count} mnt lalu",
+   roleSample:"contoh",
+   roleNoActivity:"belum ada aktivitas terekam",
+   roleEvents:"{count} peristiwa terekam · terakhir {when}",
+   roleLastActivity:"Aktivitas terekam terakhir: {summary}",
+   roleSampleData:"Data contoh, sambungkan untuk aktivitas peran asli.",
+   evidenceSource:"{evidence}\n, sumber: {source}{tail}",
+   evidenceLiveTail:" (terbukti loopback; live ditahan)",
+   evidenceSampleTail:" (contoh, bukan live)",
+   unknownSource:"tidak diketahui",
+   proactiveStatusLive:"Daemon {running}, pengaturan {enabled}, tick {ticks}, sinyal terakhir {signals}{lastTick}. {label}{error}",
+   daemonRunning:"berjalan",
+   daemonNotRunning:"tidak berjalan",
+   settingOn:"nyala",
+   settingOff:"mati",
+   proactiveLastTick:", tick terakhir {time}",
+   lastErrorTail:" Kesalahan terakhir: {error}",
+   feedPromptLive:"Prompt: {prompt} · topik {topics}",
+   feedPromptNone:"Prompt umpan belum diatur.",
+   feedStatusLive:"{prompt} Edisi jatuh tempo: {due} ({reason}). Unit butuh kutipan verbatim; tidak ada yang dikarang.",
+   yesWord:"ya",
+   noWord:"tidak",
+   noneWord:"tidak ada",
+   scopesOffered:"Scope yang ditawarkan: {scopes}",
+   grantedScopes:"Izin yang kamu berikan (scope terberi): {scopes}",
+   notGrantedScopes:"Tidak diberikan: {scopes}",
+   grantedUnknown:"Izin yang kamu berikan: aplikasi tidak melaporkannya (tidak ada field payload server); periksa daftar pengaturan di mesin ini",
+   grantedNoneOff:"Izin yang kamu berikan: tidak ada (tidak dinyalakan)",
+   grantedNonePreview:"Izin yang kamu berikan: tidak ada (pratinjau, tidak ada yang dinyalakan)",
+   providerHosts:"Situs web yang akan dihubunginya (host penyedia): {hosts}",
+   hostsNoneLocal:"tidak ada (tetap di komputer ini saja)",
+   howToSetUp:"Cara menyiapkan: {setup}",
+   folderNoneYet:"Folder: belum ada folder dipilih; mengaktifkan hanya mencatat izinmu (consent), dan tidak ada folder yang dipilih, dibaca, atau ditulis.",
+   alsoAllowScope:"Izinkan juga \"{scope}\" (izin ekstra, mati secara bawaan; Aktifkan saja hanya mengizinkan membaca)",
+   channelEnabledPage:"Aktif di halaman ini; sambungkan aplikasi lokal untuk status kanal asli.",
+   channelOffStatus:"MATI (mulai nonaktif): aktifkan, tambahkan dirimu ke allowlist, dan simpan rahasia kanal dulu.",
+   enabledBadge:"aktif",
+   offBadge:"mati",
+   pollingBadge:"polling",
+   channelTextOnly:"Balasan teks saja; tindakan berisiko tetap butuh kartu persetujuan di aplikasi ini.",
+   webhookReadyBadge:"webhook siap",
+   disableChannelAria:"Nonaktifkan kanal {name}",
+   enableChannelAria:"Aktifkan kanal {name}",
+   disableChannelTip:"Nonaktifkan kanal {name}",
+   enableChannelTip:"Aktifkan {name} (allowlist + rahasia tetap wajib)",
+   extraKeySaved:"(tersimpan di penyimpanan terkunci)",
+   extraKeyNotSaved:"(belum tersimpan)",
+   extraKeyReplacePlaceholder:"Tempel untuk menggantinya",
+   extraKeyPastePlaceholder:"Tempel; disimpan terkunci (vault terenkripsi)",
+   extraKeySaveWord:"Simpan {label}",
+   extraKeySaveAria:"Simpan {label} di penyimpanan terkunci",
+   extraKeyRemoveWord:"Hapus",
+   extraKeyRemoveAria:"Hapus {label} dari penyimpanan terkunci",
+   extraKeyLabel_slack_signing_secret:"Rahasia penanda tangan Slack",
+   extraKeyLabel_whatsapp_app_secret:"Rahasia aplikasi WhatsApp",
+   extraKeyLabel_whatsapp_verify_token:"Token verifikasi WhatsApp (kamu yang mengarangnya)",
+   previewExtraKeysNote:" Field rahasia ekstranya ({fields}) juga muncul di sana; tidak ada yang diminta atau disimpan dalam pratinjau.",
+   slackIdPlaceholder:"U0123ABC456 (id pengguna Slackmu)",
+   whatsappNumberPlaceholder:"+6281234567890 (nomormu)",
+   whatsappPhoneIdPlaceholder:"123456789012345 (dari aplikasi Meta)",
+   disableWord:"Nonaktifkan",
+   enableWord:"Aktifkan",
+   seamWiring:"Belum tersambung: ini slot placeholder kosong (seam), jadi tidak ada yang bisa dinyalakan di sini dan tidak ada kunci yang diminta atau disimpan.",
+   consentWiring:"Menyalakannya mencatat izinmu (consent) di komputer ini.",
+   notConnectedYetBadge:"belum tersambung",
+   customBadge:"kustom",
+   needsRetestBadge:"perlu tes ulang",
+   keySavedBadge:"kunci tersimpan di penyimpanan terkunci",
+   noKeyBadge:"tidak ada kunci",
+   seamNoEnable:"Belum tersedia: tidak ada penyedia tersambung, jadi tidak ada tombol Aktifkan dan tidak ada kunci untuk ditempel.",
+   keyReplacePlaceholder:"Kunci sudah tersimpan, tempel untuk menggantinya",
+   keyPastePlaceholder:"Tempel kunci API; disimpan terkunci (vault terenkripsi)",
+   apiKeyAria:"Kunci API {label}",
+   customActivateNote:"Konektor kustom hanya aktif lewat tes karantina library-API + persetujuanmu (tanpa builder CLI); tidak ada aktivasi sekali ketuk di sini.",
+   turnOffWord:"Matikan",
+   turnOffAria:"Matikan {label}",
+   enableAria:"Aktifkan {label}",
+   removeKey:"Hapus kunci",
+   previewPlaceholderNote:"Pratinjau: tidak ada yang dinyalakan atau disimpan, dan tidak ada kunci yang diminta selama ini hanya placeholder.",
+   previewOnBadge:"pratinjau nyala",
+   previewConsentNote:"Pratinjau: tidak ada yang dinyalakan atau disimpan. Buka MotherShip di komputer ini ({command}) untuk menyimpan kunci di penyimpanan terkunci (vault) dan mencatat izinmu (consent).",
+   keyPastePreviewPlaceholder:"Tempel kunci API (pratinjau: tidak disimpan)",
+   turnOffPreview:"Matikan (pratinjau)",
+   enablePreview:"Aktifkan (pratinjau)",
+   customConnectorHelp:"Konektor kustom dari payload server mesin ini (scope teruji karantina; cabut di sini, aktifkan lewat CLI).",
+   rolePlannerDesc:"Memecah tujuan jadi langkah",
+   roleReviewerDesc:"Memeriksa setiap klaim terhadap bukti",
+   roleCriticDesc:"Membantah dari sisi lain",
+   roleExecutorDesc:"Menerapkan diff yang disetujui saja",
+   wizardGrantedPreview:"Pratinjau: scope terberi, tidak ada. Tidak ada yang diaktifkan, disimpan, atau diberikan dalam mode pratinjau.",
+   notReportedPayload:"tidak dilaporkan payload server",
+   enabledWord:"Aktif",
+   offWord:"Mati",
+   grantedRow:"Scope terberi: {granted} · Host penyedia: {hosts}",
+   hostsNoneLocalOnly:"tidak ada (lokal saja)",
+   grantedBadge:"terberi",
+   notGrantedBadge:"tidak terberi",
+   noConnectorsReported:"Tidak ada konektor yang dilaporkan server.",
+   seeProof:"Lihat bukti",
+   blackboardEmpty:"Belum ada entri papan tulis. Aktifkan konektor atau simpan pengaturan dan entri muncul di sini dengan bukti verbatimnya.",
+   recordedAction:"Tindakan terekam",
+   evKind:"jenis: {kind}",
+   evAttribution:"atribusi: {role}",
+   evSeq:"seq #{seq}",
+   evTool:"alat: {name}",
+   evScope:" · scope {scope}",
+   evCost:"biaya: ${amount}",
+   evSpan:"waktu span: {seconds} dtk",
+   evProof:"bukti: {key} (Lihat bukti)",
+   eventsEmpty:"Belum ada peristiwa server. Simpan pengaturan, aktifkan konektor, atau minta kartu persetujuan dan peristiwa aslinya muncul di sini berurutan.",
+   recordedAttribution:" · atribusi terekam",
+   gapLabel:"jeda {gap}",
+   gapAria:"{seconds} dtk setelah peristiwa sebelumnya (jeda, bukan waktu kerja)",
+   gapTip:"jeda {seconds} dtk, bukan waktu kerja",
+   activeJustRecorded:"aktif, baru terekam",
+   newRecordedEvents:"{count} peristiwa terekam baru",
+   diffSummary:"Diff: {kind} +{additions} -{deletions} baris{unchanged}{truncated}{bom}",
+   newFile:"berkas baru",
+   existingFile:"berkas yang ada",
+   diffUnchanged:" (tidak berubah)",
+   diffTruncated:", diff dipotong untuk tampilan",
+   diffBom:", berkas yang ada punya BOM yang tidak dimiliki usulan",
+   noLineChanges:"(tidak ada perubahan baris)",
+   mcpCallSummary:"Alat MCP {tool} di {server} (risiko {risk}), argumen sha256 {args}..., deskriptor sha256 {desc}...",
+   proofSummary:"Panggilan persis {hash} · hasil {outcome}{proof}{ledger}{error}",
+   proofRequirements:" · Bukti {done}/{total} syarat terbukti",
+   proofLedger:" · ledger {count} entri · kepala {head}",
+   pendingWord:"menunggu",
+   singleUseBadge:"sekali pakai",
+   sampleSimulationBadge:"simulasi contoh",
+   detailLabel2:"Detail: {detail}",
+   scopeBadge:"scope: {scope}",
+   statusLabel:"Status: {status}",
+   expiresIn:"kedaluwarsa dalam {time}",
+   frozenPlan:"Rencana beku v{version} · hash {hash}{annotations}",
+   planAnnotations:" · anotasi {hash}",
+   commentPlanLine:"Komentar baris rencana {line}",
+   commentThisLine:"Komentari baris ini",
+   savePlanComments:"Simpan komentar rencana",
+   savePlanCommentsTip:"Simpan komentar rencana per baris (kartu tetap menunggu)",
+   approveOnce:"Setujui sekali",
+   alwaysAllow:"Selalu izinkan",
+   rejectWord:"Tolak",
+   noPendingCards:"Tidak ada kartu persetujuan yang menunggu.",
+   cardsOnceExpire:" (kartu bekerja sekali dan kedaluwarsa)",
+   sampleEffect:"Simulasi contoh: menyetujui tidak mencatat apa pun di luar halaman ini; tidak ada tindakan live di sini.",
+   simRunning:"Simulasi lokal berjalan (contoh saja, bukan run asli, tanpa server atau model).",
+   simulatingSample:"mensimulasi (contoh)",
+   laneHybrid:"HIBRIDA",
+   lanePlan:"RENCANA",
+   laneBuild:"BANGUN",
+   laneDiscuss:"DISKUSI",
+   attachmentBadge:"{name} ({count} karakter)",
+   removeAttachmentAria:"Hapus {name}",
+   removeAttachmentTip:"Hapus lampiran",
+   removeWord:"Hapus",
+   attachmentsReady:"{count} lampiran teks siap; dikirim sebagai data berpagar bersama pesan berikutnya.",
+   previewReply:"Dicatat. Sambungkan aplikasi lokal untuk mengobrol sungguhan.",
+   previewReplyProof:"Balasan pratinjau, lokal saja, tidak ada yang terkirim.",
+   ruleRow:"aturan {id}{expiry}",
+   ruleExpires:" · kedaluwarsa {when}",
+   ruleNoExpiry:" · tanpa kedaluwarsa",
+   revokeWord:"Cabut",
+   historyCard:"{detail} · kartu {id} · {when}",
+   outcomeUncertain:"Hasil tidak pasti: kartu ini sudah terpakai dan tidak bisa diputar ulang. Rekonsiliasi dengan bukti apa yang benar-benar terjadi.",
+   reconcileSucceeded:"Rekonsiliasi: berhasil",
+   reconcileFailed:"Rekonsiliasi: gagal",
+   evidencePrompt:"Bukti apa yang benar-benar terjadi (wajib):",
+   copiedWord:"Tersalin",
+   copyFailed:"Salin gagal",
+   fileProposalLabel:"Usulan berkas: {path} (belum tersimpan)",
+   copyWord:"Salin",
+   copyProposalTip:"Salin isi berkas usulan",
+   copyCodeTip:"Salin kode",
+   approvalCardTitle:"Kartu persetujuan",
+   chatCardStatus:"Kartu persetujuan {id} · {status} · sekali pakai{project}",
+   chatCardProject:" · proyek {name}",
+   approveBrowserAction:"Setujui tindakan browser",
+   approveOnceWrite:"Setujui sekali dan tulis",
+   approveOnceRun:"Setujui sekali dan jalankan",
+   browserRan:"Tindakan browser berjalan: {name}{url}{title}. Minta di obrolan untuk melanjutkan dari sini.",
+   browserRanUrl:" di {url}",
+   approvedOutcome:"Disetujui, hasil {outcome}: {error}",
+   seeProofShort:"lihat Bukti",
+   stillHeldApproval:"Masih ditahan untuk persetujuan; tidak ada yang berjalan.",
+   approvedBrowserFailed:"Disetujui, tetapi tindakan browser gagal: {error}",
+   writtenProof:"Tertulis: {path} ({size} byte, sha256 {hash}...) · tercatat di Bukti",
+   notWritten:"Tidak tertulis: {error}",
+   cardNothingWritten:"Kartu persetujuan {status}; tidak ada yang tertulis",
+   diffSummaryChat:"Diff: {kind} +{additions} -{deletions} baris{unchanged}{truncated}{bom}",
+   diffTruncatedChat:" (diff dipotong untuk tampilan; persetujuan tetap menulis persis isi usulan)",
+   diffBomChat:" (berkas yang ada punya BOM yang tidak dimiliki usulan)",
+   writeFileTitle:"Tulis berkas {path}",
+   proposedPath:"jalur usulan",
+   noCardCreated:"Kartu persetujuan tidak bisa dibuat.",
+   nothingWrittenTail:" Tidak ada yang tertulis.",
+   unavailableWord:"Tidak tersedia",
+   noCardUnavailable:"Tidak ada kartu persetujuan · tindakan tidak tersedia · tidak ada yang tertulis",
+   thoughtsLabel:"Pikiran",
+   thinkingEllipsis:"Berpikir…",
+   copyWholeAnswer:"Salin seluruh jawaban",
+   thoughtFor:"Berpikir selama {elapsed}",
+   streamingElapsed:"Mengalir… {elapsed}",
+   thinkingElapsed:"Berpikir… {elapsed}",
+   chatFailedHttp:"Obrolan gagal (HTTP {status}). Coba lagi.",
+   emptyReplyRetry:"Balasan kosong dari model; mencoba lagi sekali otomatis dengan anggaran keluaran lebih besar (maks {max} token)…",
+   doneProofFull:"{label} · mengingat {count} memori · token pertama {ms} ms · {persona} · model {model} · usaha {effort} (maks {max} token) · mode {mode}{attached}",
+   doneAttached:" · terlampir {names}",
+   doneProof:"{label} · mengingat {count} · token pertama {ms} ms{retry}{truncated}{reasoning}",
+   emptyRetried:" · balasan kosong dicoba lagi sekali otomatis",
+   replyTruncated:" · balasan dipotong di batas keluaran",
+   reasoningInstead:" · tidak ada jawaban akhir; penalaran ditampilkan sebagai gantinya",
+   browserToolStatus:"Alat browser {tool}: {status}{error}",
+   stoppedParen:"(berhenti)",
+   stoppedByYou:"Dihentikan olehmu.",
+   stoppedAria:"Dihentikan olehmu. Balasan sebagian di atas adalah semua yang tiba. Panggilan live yang sudah mulai mungkin tetap selesai dengan kuncimu.",
+   chatFailedRetry:"Obrolan gagal. Periksa aplikasi lokal berjalan, lalu coba lagi.",
+   nothingCharged:"Tidak ada yang ditagih.",
+   provenanceLine:"Asal-usul: sumber {source} · v{version}{relation}",
+   whyRemembered:"Mengapa ini diingat",
+   whyRememberedTip:"Mengapa ini diingat (sumber, versi, keberlakuan)",
+   whyWord:"Mengapa",
+   provenanceRecorded:"Tercatat dari {source}, versi {version}, berlaku dari {from}{until}{relation}. Rantai: {chain}",
+   provenanceUntil:" sampai {when}",
+   provenanceNone:"Tidak ada asal-usul tercatat untuk memori ini (disimpan saat fitur eksperimental mati).",
+   writePlanCommentFirst:"Tulis komentar di setidaknya satu baris rencana dulu.",
+   reviewTitle:"Tinjauan",
+   reviewHead:"{pending} menunggu · {items} item{diff}",
+   reviewDiff:" · diff: {reason}",
+   refreshReview:"Segarkan tinjauan",
+   reviewCmd:" · cmd: {commands}",
+   reviewEvidence:" · bukti: {evidence}",
+   reviewSnapshot:" · cuplikan {hash}",
+   approveRunsBrowser:"Menyetujui di sini menjalankan tindakan browser persisnya sekali.",
+   approveAuthorisesOnly:"Menyetujui di sini hanya memberi izin; kartu ini tidak membawa tindakan tersimpan, jadi setujui di tempat kartu dibuat (obrolan atau laci) untuk menjalankannya.",
+   approveOnceTip:"Setujui sekali (kartu sekali pakai)",
+   revisePlan:"Revisi rencana",
+   revisePlanTip:"Revisi: simpan komentar per baris, kartu tetap menunggu",
+   sendBack:"Kirim balik",
+   sendBackTip:"Kirim balik (tolak kartu ini)",
+   reviewEmpty:"Belum ada yang ditinjau. Kartu persetujuan dan serah-terima latar akan muncul di sini.",
+   simFinished:"Simulasi lokal selesai (contoh saja). Run: diam, tidak ada run asli yang terjadi.",
+   askPagePreview:"Pratinjau: sambungkan aplikasi lokal dan buka halaman di laci browser dulu; tidak ada yang terkirim.",
+   askPageNoPage:"Belum ada halaman terbuka di laci browser. Jalankan browser, buka halaman, lalu tanyakan tentangnya.",
+   browserPageContext:"[Halaman browser]\nJudul: {title}\nURL: {url}\nTangkapan layar: {shot}\n[/Halaman browser]",
+   untitledWord:"(tanpa judul)",
+   shotCaptured:"tertangkap di laci (tidak terlampir)",
+   shotNotCaptured:"belum tertangkap",
+   mcpEmpty:"Belum ada alat tambahan yang dilaporkan aplikasi di komputer ini (tidak ada server MCP). Tambahkan milikmu di bawah.",
+   unnamedWord:"tanpa nama",
+   builtinBadge:"Bawaan · hanya-baca",
+   customWord:"Kustom",
+   toolsNotListed:"alat belum terdaftar",
+   toolCount:"{count} alat",
+   noHash:"tanpa-hash",
+   scopeOnMeta:"scope nyala",
+   scopeOffMeta:"scope mati",
+   descriptorChangedTip:"Deskriptor berubah sejak pin-nya. Tinjau hash-nya, lalu setujui ulang; panggilan dan pengaktifan tetap terblokir sampai saat itu.",
+   scopeOn:"Scope nyala",
+   scopeOff:"Scope mati",
+   disableScopeAria:"Nonaktifkan scope untuk {tool}",
+   enableScopeAria:"Aktifkan scope untuk {tool}",
+   toolWord:"alat",
+   pinFirstTip:"Pin deskriptornya dulu (aktifkan atau setujui ulang)",
+   leastPrivilegeTip:"Scope hak-terkecil untuk satu alat ini",
+   testServerAria:"Tes {name}",
+   testServerTip:"Tes: daftar alat saja, tidak pernah tools/call",
+   disableServerAria:"Nonaktifkan {name}",
+   enableServerAria:"Aktifkan {name}",
+   disableServerTip:"Nonaktifkan server ini",
+   enableServerTip:"Aktifkan server ini",
+   reapproveDescriptorsAria:"Setujui ulang deskriptor yang berubah untuk {name}",
+   reapproveDescriptorsTip:"Setujui ulang: pin hash deskriptor yang ditinjau; server tetap nonaktif sampai kamu mengaktifkannya",
+   removeServerAria:"Hapus {name}",
+   removeServerTip:"Hapus server kustom ini",
+   previewOpenFirst:"Pratinjau: buka MotherShip di komputer ini dulu; tidak ada yang berjalan.",
+   previewAddMcp:"Pratinjau: buka MotherShip di komputer ini untuk menambah alat tambahanmu sendiri (server MCP kustom); tidak ada yang disimpan.",
+   nameTargetRequired:"Nama dan {target} keduanya wajib.",
+   urlWord:"URL",
+   commandWord:"perintah",
+   bearerHttpOnly:"Nama variabel token (bearer_env) hanya untuk server http; kosongkan atau pilih http. Tidak ada yang disimpan.",
+   previewListMcp:"Pratinjau: buka MotherShip di komputer ini untuk mendaftar alat tambahan (server MCP).",
+   mcpListNotLoaded:"Daftar alat tambahan tidak termuat (server MCP): {error}",
+   egressOnStatus:"Pemeriksaan permintaan halaman NYALA (intersepsi egress halaman): {intercepted}/{total} tab diperiksa (terintersepsi), {paused} dijeda, {continued} dilanjutkan, {blocked} terblokir sesi ini.",
+   egressOffStatus:"Pemeriksaan permintaan halaman MATI (intersepsi egress halaman): permintaan yang dibuat halaman sendiri diawasi di daftar jaringan (buffer), tidak diblokir.",
+   egressEmpty:"Belum ada aturan situs web (aturan egress). Tindakan agen mengikuti bawaan di atas; tambah aturan tolak untuk menolak situs web langsung, atau aturan izinkan untuk melewati kartu persetujuannya.",
+   removeEgressAria:"Hapus aturan situs web untuk {host} (aturan egress)",
+   removeEgressTip:"Hapus aturan situs web ini (aturan egress)",
+   egressNoDecisions:"Belum ada keputusan egress tercatat.",
+   previewAddEgress:"Pratinjau: buka MotherShip di komputer ini untuk menambah aturan situs web (aturan egress); tidak ada yang disimpan.",
+   hostMethodRequired:"Situs web (host) dan setidaknya satu jenis tindakan (metode) wajib.",
+   egressCheckingOn:"Pemeriksaan permintaan halaman NYALA (intersepsi egress halaman: aturan tolak plus penjaga alamat privat). Beberapa jenis lalu lintas tidak diperiksa (egress WebSocket dan service-worker tidak diintersepsi).{failed}",
+   egressTabsRefused:" {count} tab menolak pemeriksaan; lihat status.",
+   egressCheckingOff:"Pemeriksaan permintaan halaman MATI (intersepsi egress halaman).",
+   egressPinnedStatus:"Pemeriksaan permintaan halaman dan penambatan alamat NYALA (egress halaman terpin): {intercepted}/{total} tab diperiksa (terintersepsi), {blocked} terblokir sesi ini; proxy pin lokal {proxy}.",
+   egressProxyLive:"hidup ({tunnels} terowongan, {refused} tujuan ditolak)",
+   egressProxyStarts:"mulai pada peluncuran browser berikutnya (browser terpasang ditolak)",
+   egressProxyKeepsPinning:" Proxy pin dari peluncuran tetap menambat sampai browser ditutup.",
+   egressPinnedOn:"Pemeriksaan permintaan halaman dan penambatan alamat NYALA (egress halaman terpin: aturan tolak, penjaga alamat privat, DNS terpin lewat proxy lokal saat browser diluncurkan; halaman lokal tidak akan termuat).{failed}",
+   computerKillTip:"Hentikan tindakan desktop sekarang dan bakar kartu tertunda",
+   computerKillWord:"Saklar pemutus: hentikan kendali komputer",
+   computerRearmTip:"Aktifkan lagi sesudah pemutusan; kartu terbakar tetap terbakar",
+   computerRearmWord:"Aktifkan lagi",
+   previewListEgress:"Pratinjau: buka MotherShip di komputer ini untuk mendaftar aturan situs web (aturan egress).",
+   egressNotLoaded:"Aturan situs web tidak termuat (kebijakan egress): {error}",
+   skillsEmpty:"Belum ada rutinitas browser tersimpan (skill browser). Tambah satu di bawah; mulai dalam keadaan mati (lahir nonaktif) sampai kamu meninjau dan mengaktifkannya.",
+   disabledBadge:"Nonaktif",
+   skillMeta:"{steps} langkah · alat: {tools} · host: {hosts} · sha256:{hash}",
+   runSkillAria:"Jalankan skill {name}",
+   runSkillTip:"Jalankan skill ini langkah demi langkah lewat gerbang persetujuan dan egress yang sama",
+   enableSkillFirstTip:"Aktifkan skill sebelum menjalankannya",
+   disableSkillTip:"Nonaktifkan skill ini",
+   enableSkillTip:"Aktifkan: pin hash deskriptor yang ditinjau",
+   reapproveSkillAria:"Setujui ulang deskriptor yang berubah untuk {name}",
+   reapproveSkillTip:"Setujui ulang: pin deskriptor yang ditinjau; skill tetap nonaktif sampai kamu mengaktifkannya",
+   removeSkillAria:"Hapus skill {name}",
+   removeSkillTip:"Hapus skill browser ini",
+   skillBrowserNotStarted:"Browser belum dijalankan: buka laci browser, jalankan browser, lalu jalankan skill. Tidak ada yang berjalan.",
+   runningSkill:"Menjalankan skill…",
+   skillStepResult:"langkah {step}: {status}{error}",
+   skillHeldStatus:"Ditahan untuk persetujuan di langkah {step}. Setujui kartu di Bukti, lalu tekan Jalankan lagi untuk melanjutkan; langkah sebelumnya tidak akan diulang. {summary}",
+   skillRunSummary:"Run {status}{summary}",
+   skillRunFailedStatus:"Run gagal: {error}",
+   skillRemoved:"Skill browser dihapus.",
+   skillReapproved:"Deskriptor disetujui ulang dan ter-pin; skill tetap nonaktif sampai kamu mengaktifkannya.",
+   skillToggled:"Skill browser {state}.",
+   previewAddSkill:"Pratinjau: buka MotherShip di komputer ini untuk menambah rutinitas browser (skill browser); tidak ada yang disimpan.",
+   previewListSkills:"Pratinjau: buka MotherShip di komputer ini untuk mendaftar rutinitas browser (skill browser).",
+   skillsNotLoaded:"Rutinitas browser tidak termuat (skill browser): {error}",
+   aecUnknown:"pemrosesan gema mic tidak diketahui",
+   aecStatus:"pembatalan gema {echo}, penekanan bising {noise}, gain otomatis {gain}{fallback}",
+   aecFallback:" (browser menolak batasan AEC, cadangan audio polos)",
+   onWord:"nyala",
+   stopVoiceNote:"Hentikan catatan suara",
+   voiceNote:"Catatan suara",
+   voiceNoteTip:"Catatan suara (ketuk untuk bicara)",
+   discussOptionMeta:"opsi {kind} · sumber {source}{preference}{consumed}",
+   preferenceRecorded:" · preferensi tercatat",
+   gassedTail:" · digas",
+   preferThis:"Pilih ini",
+   runBackgroundGas:"Jalankan di latar (Gas)",
+   discussHint:"Pilih ini hanya mencatat pilihanmu. Jalankan di latar (Gas) memulai opsi itu; aturan persetujuan tetap sama.",
+   backgroundTask:"Latar: {label}",
+   taskMeta:"status {status} · tahap {stage} · kemajuan {progress}%{handoff}",
+   handoffTail:" · serah-terima {id}",
+   handoffReport:"Laporan serah-terima ({mode}{model})",
+   failedLabel:"Gagal: {error}",
+   handoffChat:"Serah-terima: {label}\n{answer}",
+   handoffProof:"Laporan serah-terima latar ({mode}) · opsi tindak lanjut ada di kartu Diskusi",
+   discussChatPrefix:"Diskusi: {text}",
+   discussAnswerProof:"{label} Mode {mode}, sumber opsi {source}.",
+   fleetByok:" BYOK: {label}",
+   fleetLocal:" Lokal: {label}",
+   fleetGlobalStop:" BERHENTI GLOBAL NYALA.",
+   wingmanMeta:"status {status} · pin {pin} · memori {memory} · serah-terima {count}",
+   handoffMode:"Serah-terima ({mode}{model})",
+   dispatchTaskAbove:"Kirim tugas di atas",
+   killSwitch:"Sakelar bunuh",
+   noWingmen:"Tidak ada Wingman. Kapten terbang sendiri sampai kamu membuat satu.",
+   fleetTaskMeta:"status {status} · tahap {stage} · kemajuan {progress}% · pin {pin}",
+   droneHandoff:"Serah-terima Drone: {prompt}\n{answer}",
+   wingmanHandoff:"Serah-terima Wingman: {prompt}\n{answer}",
+   fleetHandoffProof:"Laporan serah-terima armada ({mode})",
+   diffTooLarge:"(terlalu besar untuk diff di pratinjau ini: {before} x {after} baris)",
+   discardEdits:"Buang suntingan contoh yang belum tersimpan di {name}?",
+   terminalSampleStatus:"Terminal contoh · NeuGI MotherShip · tidak ada yang berjalan di sini",
+   terminalConnected:"Tersambung (terbukti loopback; live ditahan) · run {status} · seq peristiwa {seq} · kartu persetujuan menunggu {cards} · entri papan tulis {entries}",
+   terminalStatusFailed:"Status gagal: {error}",
+   terminalHelp:"Perintah: help · status · roles · clear",
+   terminalUnknown:"Perintah tidak dikenal. Coba: help",
+   sampleTripReport:"Laporan perjalanan",
+   sampleTripDesc:"HTML · artefak contoh",
+   sampleBudget:"Lembar anggaran",
+   sampleBudgetDesc:"Spreadsheet · artefak contoh",
+   sampleProofBundle:"Bundel bukti",
+   sampleProofDesc:"Pratinjau saja · tidak ada sertifikat di halaman ini",
+   openWord:"Buka",
+   artifactMeta:"{path} sha256 {hash}… · {size} byte · {verified}",
+   verifiedWord:"terverifikasi",
+   notVerified:"TIDAK terverifikasi: {reason}",
+   changedWord:"berubah",
+   verifyWord:"Verifikasi",
+   artifactsEmpty:"Belum ada artefak terdaftar. Daftarkan berkas di bawah; hash-nya ter-pin, isi tidak pernah diunggah.",
+   goalDue:" · jatuh tempo {when}",
+   goalProgress:"{count} catatan kemajuan dengan bukti",
+   cancelWord:"Batal",
+   goalsEmpty:"Belum ada tujuan. Buat satu dengan bukti di bawah; penyelesaian juga akan butuh bukti.",
+   signalsLabel:"Sinyal: {signals}",
+   ideaSource:"{summary} · sumber {source}",
+   actWord:"Tindak",
+   dismissWord:"Abaikan",
+   ideasEmpty:"Belum ada ide tersimpan.",
+   feedUnitMeta:"topik {topics} · kutipan: “{quote}” ({source})",
+   archiveWord:"Arsipkan",
+   feedEmpty:"Belum ada unit umpan diterbitkan.",
+   effectiveOn:"efektif NYALA",
+   effectiveOff:"efektif MATI",
+   experimentalMeta:"opt-in {optin} (bawaan MATI) · penyedia {provider}{reason}",
+   voiceSettingStatus:"Pengaturan balasan suara: {voice}; speechSynthesis browser: {synth}; SpeechRecognition: {recog}.",
+   availableWord:"tersedia",
+   notOfferedBrowser:"tidak ditawarkan browser ini",
+   voicePackStatus:"Paket suara SWARAI ASR Nano: {ready} · model {model} · whisper-cli {cli}{next} · pembicara {speaker}.",
+   readyWord:"siap",
+   notReadyWord:"belum siap",
+   modelVerified:"ada, SHA256 terverifikasi",
+   modelNotVerified:"ada, TIDAK terverifikasi terhadap pin",
+   missingWord:"hilang",
+   cliExecutable:"ada, bisa dieksekusi",
+   cliNotExecutable:"ada, tidak bisa dieksekusi",
+   nextSteps:" · berikutnya: {steps}",
+   artifactPinned:"Artefak ter-pin hash di registri.",
+   goalCreated:"Tujuan dibuat dengan bukti ter-pin.",
+   ideaSaved:"Ide tersimpan. Tidak ada yang dieksekusi.",
+   feedPromptSaved:"Prompt umpan tersimpan.",
+   feedPublished:"Unit umpan diterbitkan dengan kutipan.",
+   artifactReverified:"Artefak terverifikasi ulang.",
+   ideaActed:"Ide ditandai ditindak; langkah berikutnya tercatat, tidak ada yang berjalan.",
+   ideaDismissed:"Ide diabaikan.",
+   goalCancelled:"Tujuan dibatalkan.",
+   goalCancelReason:"dibatalkan dari UI aplikasi",
+   feedArchived:"Unit umpan diarsipkan.",
+   connectAppFirst:"Sambungkan aplikasi lokal dulu",
+   enableBrowserControl:"Aktifkan kontrol browser (eksperimental)",
+   browserControlOnSettings:"Kontrol browser NYALA: buka Pengaturan",
+   connectThenEnable:"Sambungkan dulu, lalu aktifkan di sini",
+   experimentalAskApproval:"Eksperimental; tindakan eksternal meminta persetujuan",
+   alreadyEnabledSettings:"Sudah aktif; sakelar di Pengaturan",
+   badgePreviewConnect:"Pratinjau: sambungkan aplikasi lokal",
+   badgeBornOff:"Eksperimental, lahir MATI",
+   badgeOnNotStarted:"Eksperimental NYALA, browser belum dijalankan",
+   badgeTakenOver:"Kamu mengambil alih, agen dijeda",
+   badgeAgentDriving:"Agen mengemudi, tindakan eksternal meminta persetujuan",
+   drawerNotePreview:"Langkah 1: sambungkan aplikasi lokal (token di wizard atau Pengaturan). Langkah 2: aktifkan kontrol browser di sini. Langkah 3: Jalankan browser, ambil alih, lalu Go. Kontrol di bawah terbuka dalam urutan itu.",
+   drawerNoteOff:"Tersambung. Kontrol browser eksperimental dan MATI: pakai tombol Aktifkan di atas (sakelar sama seperti Pengaturan, tersimpan di mesin ini). Start, Go, Click dan Type terbuka setelah diaktifkan; tindakan eksternal tetap meminta persetujuanmu dulu.",
+   drawerNoteNotRunning:"Kontrol browser NYALA. Jalankan browser, lalu ambil alih untuk mengemudikannya sendiri; Go, Click dan Type terbuka setelah ambil alih.",
+   drawerNoteAgent:"Browser berjalan dan agen boleh mengemudikannya. Ambil alih untuk mengklik tangkapan layar dan mengetik ke halaman sendiri.",
+   drawerNoteDriving:"Kamu mengemudikan halaman ini. Klik tangkapan layar untuk mengklik halaman; ketik di bawah untuk mengetik ke kolom fokus. Masukanmu tidak dicatat. Agen dijeda sampai kamu melanjutkan, lalu meneruskan di halaman yang sama ini.",
+   enableAboveFirst:"Aktifkan kontrol browser di atas dulu",
+   startBrowserFirst:"Jalankan browser dulu",
+   takeOverFirstShort:"Ambil alih dulu",
+   unlockTip:"{why} untuk membuka kontrol ini",
+   lockedAria:"{label}: {why}",
+   addressDrivingAria:"Alamat browser: kamu mengemudi, ketik URL dan tekan Enter atau Go",
+   addressDrivingTip:"Kamu mengemudi: ketik URL, Enter atau Go menavigasi; agen tetap dijeda (tindakannya ditolak) sampai kamu melanjutkan",
+   resumeAgent:"Lanjutkan agen",
+   takeOverWord:"Ambil alih",
+   screenshotAria:"Tangkapan layar browser: klik untuk mengklik halaman",
+   screenshotTip:"Klik untuk mengklik halaman",
+   loadingTail:" · memuat",
+   blankPage:"Halaman kosong",
+   untitledTab:"Tab tanpa judul",
+   currentTab:"Tab saat ini: {title}",
+   tabLabel:"Tab: {title}",
+   switchToTab:"Beralih ke {title}",
+   deleteClosesTab:". Delete menutup tab ini.",
+   closeTab:"Tutup tab: {title}",
+   closeTabShort:"Tutup tab",
+   previewNoBrowser:"Pratinjau: sambungkan aplikasi lokal; tidak ada browser yang dikemudikan.",
+   tabClosed:"Tab ditutup.",
+   newTabOpen:"Tab baru terbuka. Ketik alamat dan Go.",
+   approvalNeeded:"Persetujuan dibutuhkan.",
+   approvedActionDone:"Tindakan eksternal yang disetujui selesai.",
+   controlLocked:"Kontrol ini terkunci saat ini."},
   ide:{
    files:{title:"Berkas: workspace asli",
     hint:"Berkas asli ada di IDE Workspace di bawah, di dalam " +
@@ -1550,8 +2217,8 @@ const I18N={
    wizConnect:"Sambungkan",
    demoBadgeConnected:"Tersambung lokal, hanya loopback. Pengaturan, vault, " +
     "dan persetujuan asli di mesin ini.",
-   demoDetailConnected:"Asli di sini: pengaturan, vault, persetujuan konektor, keadaan langsung dan peristiwa, bukti papan tulis, dan kartu persetujuan sekali pakai (terbukti loopback, live ditahan). Obrolan, kontrol composer, persona, dan aturan selalu-izinkan juga terhubung. Berkas, editor, dan terminal asli ada di IDE Workspace (editor.html), terhubung dari tab Berkas, Editor, dan Terminal; workspace terekam hanya data terekam. Kanal Telegram terhubung, mulai MATI; WhatsApp/Slack belum dibangun. Laci browser dan suara tanpa kunci eksperimental, lahir MATI, terhubung saat kamu menyalakannya.",
-   settingsModeConnected:"Tersambung: pengaturan tersimpan di komputer ini. Kanal Telegram mulai MATI dan butuh daftar izin + token bot; WhatsApp/Slack belum dibangun. Kunci masuk penyimpanan kunci terkunci (vault terenkripsi) dan tidak pernah ditampilkan. Persetujuan bekerja di CLI fix; Otak adalah saklar keamanan; pembuatan media hanya saklar keamanan.",
+   demoDetailConnected:"Asli di sini: pengaturan, vault, persetujuan konektor, keadaan langsung dan peristiwa, bukti papan tulis, dan kartu persetujuan sekali pakai (terbukti loopback, live ditahan). Obrolan, kontrol composer, persona, dan aturan selalu-izinkan juga terhubung. Berkas, editor, dan terminal asli ada di IDE Workspace (editor.html), terhubung dari tab Berkas, Editor, dan Terminal; workspace terekam hanya data terekam. Kanal obrolan terhubung, semua mulai MATI (Telegram polling; Slack/WhatsApp webhook bertanda tangan, daftar izin + rahasia wajib). Laci browser dan suara tanpa kunci eksperimental, lahir MATI, terhubung saat kamu menyalakannya.",
+   settingsModeConnected:"Tersambung: pengaturan tersimpan di komputer ini. Kanal obrolan mulai MATI dan masing-masing butuh daftar izin + rahasia. Kunci masuk penyimpanan kunci terkunci (vault terenkripsi) dan tidak pernah ditampilkan. Persetujuan bekerja di CLI fix; Otak adalah saklar keamanan; pembuatan media hanya saklar keamanan.",
    connectorsHintConnected:"Tersambung: Enable menyimpan kunci di penyimpanan " +
     "kunci terkunci di komputer ini (vault terenkripsi, " +
     "tidak pernah ditampilkan, bisa dihapus kapan pun) dan " +
@@ -1559,7 +2226,7 @@ const I18N={
     "Konektor yang penyedianya belum tersambung adalah " +
     "slot placeholder (seam): tidak ada Enable, dan tidak " +
     "ada kunci diminta atau disimpan.",
-   channelsHintConnected:"Telegram terhubung dan mulai MATI: nyalakan, simpan token bot (konektor telegram), dan masukkan ID chat numerikmu ke daftar izin. WhatsApp dan Slack belum dibangun dan tidak bisa disimpan.",
+   channelsHintConnected:"Ketiga kanal terhubung dan mulai MATI. Telegram polling dengan token bot + daftar izin chat; Slack dan WhatsApp hanya menerima webhook bertanda tangan bila daftar izin + rahasianya tersimpan dan tunnel/proxy HTTPS-mu menunjuk ke jalur webhook (docs/CHANNELS.md).",
    rawHintConnected:"Ini hanya mencerminkan keadaan halaman; pengaturan " +
     "tersimpanmu ada di komputer ini, bukan di teks ini. " +
     "Kamu tidak pernah perlu mengubah ini.",
@@ -1575,7 +2242,7 @@ const I18N={
     "vault terenkripsi, dan mencatat persetujuan; konektor " +
     "host-placeholder hanya seam, tanpa Enable dan tanpa " +
     "kunci disimpan.",
-   wiz3Connected:"Tersambung: cakupan yang diberikan di bawah berasal dari payload server. Telegram mulai MATI dan butuh daftar izin + token bot; WhatsApp/Slack belum dibangun.",
+   wiz3Connected:"Tersambung: cakupan yang diberikan di bawah berasal dari payload server. Kanal obrolan mulai MATI dan masing-masing butuh daftar izin + rahasia.",
    chatHintConnected:"Transport obrolan terhubung: refleks Snap, persona, " +
     "dan ingatan memori berjalan di mesin ini; Savant " +
     "menjawab dengan kunci SubQ-mu sendiri saat " +
@@ -1584,7 +2251,7 @@ const I18N={
    chatBadgeDummy:"Obrolan terhubung: dummy sampai kunci SubQ tersambung",
    chatBadgeLive:"Obrolan langsung: Savant dengan kuncimu",
    chatBadgeDrone:"Drone berjalan di latar",
-   connectStateConnected:"Tersambung ke NeuGI MotherShip v{version} di komputer ini. Pengaturan tersimpan di sini; kunci di penyimpanan terkunci (vault): {keys}. Keadaan langsung, peristiwa, papan tulis, dan kartu persetujuan diperbarui dari aplikasi di komputer ini; obrolan bekerja (berlabel dummy sampai kunci SubQ-mu tersambung); berkas, editor, dan terminal asli ada di IDE Workspace (editor.html); kanal Telegram mulai MATI, WhatsApp/Slack belum dibangun; browser dan suara tanpa kunci eksperimental dan mulai MATI.",
+   connectStateConnected:"Tersambung ke NeuGI MotherShip v{version} di komputer ini. Pengaturan tersimpan di sini; kunci di penyimpanan terkunci (vault): {keys}. Keadaan langsung, peristiwa, papan tulis, dan kartu persetujuan diperbarui dari aplikasi di komputer ini; obrolan bekerja (berlabel dummy sampai kunci SubQ-mu tersambung); berkas, editor, dan terminal asli ada di IDE Workspace (editor.html); kanal obrolan mulai MATI (daftar izin + rahasia masing-masing); browser dan suara tanpa kunci eksperimental dan mulai MATI.",
    keysNone:"tidak ada",
    wizDemo:"Tidak tersambung, mode pratinjau.",
    demoBadgeDemo:"Pratinjau: tidak tersambung, tidak ada di sini yang " +
@@ -1592,11 +2259,11 @@ const I18N={
    demoDetailFile:"Dibuka sebagai berkas, halaman ini pratinjau " +
     "berlabel.",
    demoDetailServer:"Belum tersambung ke server lokal.",
-   demoDetailDemo:"Jalankan MotherShip dari shortcut-nya atau jalankan neugi-mothership desktop; ia menyambung otomatis. Tempel token manual di Pengaturan hanya cadangan. Tersambung, pengaturan, vault, persetujuan konektor, keadaan langsung dan peristiwa, bukti papan tulis, dan kartu persetujuan sekali pakai asli di mesin ini (hanya loopback). Obrolan terhubung setelah tersambung (berlabel dummy sampai kunci SubQ-mu tersambung); berkas, editor, dan terminal asli ada di IDE Workspace (editor.html); artefak adalah registry asli setelah tersambung; kanal Telegram mulai MATI, WhatsApp/Slack belum dibangun.",
-   settingsModeDemo:"Pengaturan pratinjau: perubahan tidak tersimpan dan kunci tidak disimpan. Jalankan MotherShip dari shortcut-nya, atau jalankan neugi-mothership desktop, untuk menyambung otomatis. Kanal Telegram mulai MATI setelah tersambung; WhatsApp/Slack belum dibangun.",
+   demoDetailDemo:"Jalankan MotherShip dari shortcut-nya atau jalankan neugi-mothership desktop; ia menyambung otomatis. Tempel token manual di Pengaturan hanya cadangan. Tersambung, pengaturan, vault, persetujuan konektor, keadaan langsung dan peristiwa, bukti papan tulis, dan kartu persetujuan sekali pakai asli di mesin ini (hanya loopback). Obrolan terhubung setelah tersambung (berlabel dummy sampai kunci SubQ-mu tersambung); berkas, editor, dan terminal asli ada di IDE Workspace (editor.html); artefak adalah registry asli setelah tersambung; kanal obrolan mulai MATI (daftar izin + rahasia masing-masing).",
+   settingsModeDemo:"Pengaturan pratinjau: perubahan tidak tersimpan dan kunci tidak disimpan. Jalankan MotherShip dari shortcut-nya, atau jalankan neugi-mothership desktop, untuk menyambung otomatis. Kanal obrolan mulai MATI setelah tersambung (daftar izin + rahasia masing-masing).",
    connectorsHintDemo:"Konektor pratinjau: tidak ada yang dinyalakan dan " +
     "tidak ada kunci disimpan.",
-   channelsHintDemo:"Pratinjau: Telegram terhubung di aplikasi tersambung dan mulai MATI (daftar izin + token bot wajib). WhatsApp dan Slack belum dibangun.",
+   channelsHintDemo:"Pratinjau: kanal obrolan terhubung di aplikasi tersambung dan mulai MATI (daftar izin + rahasia wajib untuk masing-masing).",
    rawHintDemo:"Hanya pratinjau; ini bukan konfigurasi tersimpanmu. " +
     "Kamu tidak pernah perlu mengubah ini.",
    wiz1Demo:"Wizard ini pratinjau: dibuka sebagai berkas ia tidak " +
@@ -1607,7 +2274,7 @@ const I18N={
     "ditinjau; tidak ada yang diaktifkan dan kunci yang " +
     "diketik di sini tidak disimpan di mana pun di mode " +
     "pratinjau.",
-   wiz3Demo:"Pratinjau: cakupan yang diberikan, tidak ada. Telegram mulai MATI setelah tersambung; WhatsApp/Slack belum dibangun; tidak ada kanal langsung yang disambungkan halaman ini.",
+   wiz3Demo:"Pratinjau: cakupan yang diberikan, tidak ada. Kanal obrolan mulai MATI setelah tersambung; tidak ada kanal langsung yang disambungkan halaman ini.",
    chatHintDemo:"Pratinjau: balasan di sini pratinjau lokal dan tidak " +
     "ada yang terkirim. Sambungkan aplikasi lokal dan " +
     "obrolan ini mengalir asli: berlabel dummy sampai " +
@@ -1643,6 +2310,9 @@ const I18N={
    local_model_model:"Nama model lokal",
    approval_mode:"Persetujuan",channels_enabled:"Kanal obrolan",
    telegram_chat_allowlist:"Daftar izin chat Telegram",
+   slack_allowlist:"Daftar izin Slack",
+   whatsapp_allowlist:"Daftar izin WhatsApp",
+   whatsapp_phone_number_id:"ID nomor telepon WhatsApp",
    web_search:"Pencarian web",voice_replies:"Balasan suara",
    voice_speaker:"Suara pembicara",
    experimental_computer_use:"Eksperimental: kendali komputer",
@@ -1653,7 +2323,7 @@ const I18N={
    experimental_plan_annotation:"Eksperimental: anotasi rencana",
    proactive_daemon:"Pembantu latar (daemon proaktif)",
    media_generation:"Pembuatan media (opsional, belum terhubung)"},
-  badges:{language:"Label halaman saja",
+  badges:{language:"Label, daftar, bingkai",
    model_provider:"Terhubung sebagai gerbang keamanan",
    byok_base_url:"Menggerakkan obrolan via Other API",
    byok_model:"Menggerakkan obrolan via Other API",
@@ -1661,8 +2331,11 @@ const I18N={
    local_model_base_url:"Menggerakkan obrolan via Local model",
    local_model_model:"Menggerakkan obrolan via Local model",
    approval_mode:"Terhubung di CLI fix",
-   channels_enabled:"Telegram terhubung, mulai MATI; WhatsApp/Slack belum dibangun",
+   channels_enabled:"Semua terhubung, mulai MATI; daftar izin + rahasia masing-masing",
    telegram_chat_allowlist:"Wajib: kosong berarti tidak ada yang boleh",
+   slack_allowlist:"Wajib: kosong berarti tidak ada yang boleh",
+   whatsapp_allowlist:"Wajib: kosong berarti tidak ada yang boleh",
+   whatsapp_phone_number_id:"Wajib untuk balasan WhatsApp",
    web_search:"Terhubung, tanpa kunci",
    voice_replies:"Suara lokal tanpa kunci, gerbang eksperimental",
    voice_speaker:"Suara sintetik SWARAI Nano 1-6",
@@ -1674,10 +2347,10 @@ const I18N={
    experimental_plan_annotation:"Eksperimental, default MATI, peringatan",
    proactive_daemon:"Terhubung, loop tick lokal",
    media_generation:"Gerbang saja, pembuatan belum terhubung"},
-  help:{language:"Bahasa menu dan label halaman ini; langsung "+
-    "berubah tanpa muat ulang. Detail teknis di bawah tiap "+
-    "pengaturan ikut berubah; isi iframe Bukti/Editor dan "+
-    "teks server tetap Bahasa Inggris.",
+  help:{language:"Bahasa label, daftar, kartu, toast dan "+
+    "chrome bingkai aplikasi; langsung berubah tanpa muat "+
+    "ulang. Balasan obrolan dan konten terekam tetap apa "+
+    "adanya.",
    model_provider:"Tempat proses berpikir terjadi.",
    byok_base_url:"URL dasar https penyedia Anda sendiri. "+
     "Kunci masuk vault konektor BYOK, tidak pernah di sini.",
@@ -1693,17 +2366,26 @@ const I18N={
     "vault sebagai local_model_api_key.",
    approval_mode:"Mengirim, menghapus, belanja, menerbitkan "+
     "selalu bertanya.",
-   channels_enabled:"Ngobrol dengan MotherShip lewat Telegram. "+
-    "WhatsApp dan Slack belum dibangun.",
+   channels_enabled:"Ngobrol dengan MotherShip lewat Telegram, "+
+    "WhatsApp, atau Slack. Semua mulai MATI.",
    telegram_chat_allowlist:"ID chat Telegram numerik yang boleh "+
     "ngobrol dengan MotherShip, pisah koma. Kosong berarti "+
     "tidak ada yang boleh.",
+   slack_allowlist:"ID pengguna Slack yang boleh ngobrol "+
+    "dengan MotherShip, pisah koma (misalnya U0123ABC456). "+
+    "Kosong berarti tidak ada yang boleh.",
+   whatsapp_allowlist:"Nomor WhatsApp dengan kode negara yang "+
+    "boleh ngobrol dengan MotherShip, pisah koma. Kosong "+
+    "berarti tidak ada yang boleh.",
+   whatsapp_phone_number_id:"ID nomor telepon numerik dari "+
+    "aplikasi Meta WhatsApp-mu (bukan nomor teleponnya).",
    web_search:"Riset bawaan tanpa kunci. Tanpa kunci, tanpa biaya.",
    voice_replies:"Bacakan balasan obrolan dengan suara.",
    voice_speaker:"Suara sintetik mana yang membacakan balasan suara.",
-   experimental_computer_use:"Peringatan: agen bisa salah baca "+
-    "layar atau bertindak pada elemen yang salah. Tindakan "+
-    "berisiko tetap bertanya.",
+   experimental_computer_use:"Peringatan: agen bisa bertindak pada elemen yang "+
+    "salah di desktop di luar browser. Tiap aksi butuh "+
+    "persetujuan exact-call sendiri; kill switch " +
+    "menghentikannya seketika.",
    experimental_voice_control:"Peringatan: eksperimental, "+
     "default MATI; fallback pengenalan suara browser bisa "+
     "mengirim audio ke vendor browser di sebagian browser.",
@@ -1828,6 +2510,7 @@ const I18N={
    2:"Connector consent: scopes and hosts",
    3:"Granted scopes: review and finish"},
   settingsTitle:"Settings",
+  frame:{},connectors:{},
   headings:{settingsMemory:"Memory & persona",
    settingsExperimental:"Experimental features: what is actually running",
    settingsConnectors:"Connectors",settingsMcp:"Extra tools you plug in (MCP servers)",
@@ -1844,7 +2527,7 @@ const I18N={
    localToken:"Local token",
    manualFallbackOnly:"Manual fallback only",
    wizardChannelsTitle:"Chat channels",
-   wizardChannelsHint:"Telegram is wired and starts OFF (allowlist plus bot token required). WhatsApp and Slack are not built yet: controls disabled, cannot be saved, connects nothing.",
+   wizardChannelsHint:"Chat channels are wired and start OFF: each needs its allowlist plus secrets before anything connects (Telegram polling; Slack/WhatsApp signed webhooks via your HTTPS tunnel or proxy).",
    chatTitle:"Chat",
    exampleApprovalCard:"Example approval card",
    exampleApprovalHint:"You did not ask for this, it is only an example. In " +
@@ -2129,12 +2812,23 @@ const I18N={
     "worker calls: subresources, fetch, form posts, " +
     "redirects, worker fetches) before they reach the " +
     "network. The default above is not applied to those " +
-    "page requests (subresources). Honest limits: " +
-    "WebSocket, service-worker and WebRTC traffic is not " +
-    "intercepted (egress), and DNS answers are not pinned " +
-    "to the address first checked, so a hostname that " +
-    "later points to a private address (rebinding) is " +
-    "judged by its name only.",
+    "page requests (subresources). Honest limits: in " +
+    "deny-list mode WebSocket, service-worker and WebRTC " +
+    "traffic is not intercepted (egress), and DNS " +
+    "answers are not pinned to the address first " +
+    "checked, so a hostname that later points to a " +
+    "private address (rebinding) is judged by its name " +
+    "only. Pinned mode additionally launches the " +
+    "browser behind a local proxy that checks the " +
+    "address once and connects only to that checked " +
+    "address (DNS pinning), so rebinding cannot move " +
+    "the connection; it needs a browser MotherShip " +
+    "launches (not an attached one), local pages will " +
+    "not load, and switching it on while the browser " +
+    "runs needs a browser restart.",
+   pageEgressOffOption:"off",
+   pageEgressDenyOption:"check page requests (deny list)",
+   pageEgressPinnedOption:"check and pin addresses (pinned, restart browser)",
    egressEffectAria:"What the rule does (rule effect)",
    egressDenyRule:"deny (refuse)",
    egressAllowRule:"allow (let through)",
@@ -2169,7 +2863,7 @@ const I18N={
    skillStepsAria:"Skill steps as JSON",
    skillAdd:"Add saved browser routine (browser skill)",
    skillAddTip:"Add browser skill (starts switched off)",
-   notBuiltYet:"Telegram starts OFF; WhatsApp/Slack not built",
+   notBuiltYet:"Chat channels start OFF; allowlist + secrets required",
    sensesHint:"When you send an image, the main model (Savant) reads " +
     "text and images itself, measured 18 Dec 2026. If it " +
     "cannot, a free backup model (Kilo, no key needed) may " +
@@ -2231,7 +2925,22 @@ const I18N={
    backspace:"Backspace",
    showLabel:"show",
    dismissMessage:"Dismiss message",
-   dismiss:"Dismiss"},
+   dismiss:"Dismiss",
+   modelDefault:"Default",
+   rollupEvents:"recorded events",
+   rollupPending:"approval cards pending",
+   rollupLastStatic:"last activity,",
+   rollupCostStatic:"cost: not reported",
+   rollupTimeStatic:"span time: not reported",
+   proactiveStatusStatic:"Connect the local app for daemon status. The daemon ticks locally, delta-only, anti-spam; it sends nothing anywhere.",
+   feedStatusStatic:"Connect the local app: real FeedStore. Units enter only with verbatim citations against a source you pin; no edition is fabricated.",
+   evidencePlaceholder:"Tap a blackboard entry and its exact evidence line appears here.",
+   techChainA:"Savant takes text+image input natively; Kilo keyless is only a fallback sense, never a silent switch, never a paid model. The model that actually answered is shown exactly as the response reported it (",
+   techChainB:"); when a fallback served, the result carries",
+   techChainC:"plus every attempt. Usage cost must be 0 or the chain aborts. HTTP 429 hard-stops the provider, no retry, no cascade. Real/human audio accuracy is unverified (synthetic TTS probe only). NIM opt-in flag:",
+   techVisionA:"(durable fallback; no time-limited opportunistic model is registered) →",
+   techVisionB:"(router; served model labelled from the response). The durable chain super-vl → nano-omni → openrouter/free is the whole chain, fail-closed. Kilo free lineups rotate, so any free model may become unavailable, that switch is recorded too, never a silent rename.",
+   techAudioA:"alone, fail-closed."},
   /* Settings wired detail + choice display labels:
      Indonesian here, English falls back to SETTINGS
      (one English owner, stored values never change). */
@@ -2239,7 +2948,7 @@ const I18N={
   choices:{},
   /* Dynamic common messages / IDE shell / connected-
      demo status text, same one I18N owner. */
-  msg:{
+  msg:{errKeyRemovedUnconfirmed:"the app did not confirm the key was removed",errTurnOffUnconfirmed:"the app did not confirm turn-off",errKeyStoredUnconfirmed:"the app did not confirm the key was stored",errEnableUnconfirmed:"server did not confirm enable",errSaveUnconfirmed:"server did not confirm the save",errHealthNotOk:"local app health check is not ok",errMalformedSettings:"malformed settings response; nothing applied",errBadChoice:"settings value for {key} is not a valid choice; nothing applied",errMissingSetting:"settings response is missing {key}; nothing applied",errMalformedConnector:"malformed connector response; nothing applied",errMalformedConsent:"malformed connector consent fields; nothing applied",errMissingConnector:"connector response is missing {name}; nothing applied",errMalformedChannel:"malformed channel response; nothing applied",errMalformedLive:"malformed live state; nothing applied",errMalformedRole:"malformed role state; nothing applied",errMalformedBoard:"malformed blackboard; nothing applied",errMalformedCard:"malformed approval card; nothing applied",errMalformedEvents:"malformed event stream",errProjectsUnavailable:"Projects unavailable: {error}",localProbeChecking:"Checking the local model server...",localProbeModels:" Models listed: {models}",localProbeConnectFirst:"Connect to the local app first, then check again. ({error})",notBuiltYetSuffix:" (not built yet)",telegramIdPlaceholder:"123456789 (your numeric chat id)",connectorEnabledToast:"{label} enabled on this machine",keySavedSuffix:"; key is saved in the locked store",scopesGrantedSuffix:". Permissions granted (scopes): {scopes}",liveHeldSuffix:". No live provider is called yet; this only records your permission on this computer (live held).",frigateRunsSuffix:". Frigate agent runs now execute one capped Savant call per approval on your key.",
    savedMachine:"Saved on this machine.",
    notSaved:"Not saved: {error}",
    stillSaving:"Still saving the previous change; this one was not " +
@@ -2272,11 +2981,10 @@ const I18N={
    connectCodeRefused:"Connect code refused: {error}",
    notChanged:"Not changed: {error}",
    keyNotRemoved:"Key not removed: {error}",
-   channelNotBuilt:"Not built yet: MotherShip cannot chat through this " +
-    "channel yet (no transport), so this cannot be saved " +
-    "or connected.",
-   channelEnabled:"{name} enabled. Polling starts only with a bot token (vault or environment) and a non-empty chat allowlist; check the status on the card.",
-   channelDisabled:"{name} disabled. Polling stops; nothing is connected.",
+   extraKeySaved:"Saved in the locked store (vault); never shown.",
+   extraKeyRemoved:"Removed from the locked store.",
+   channelEnabled:"{name} enabled. The channel only goes live with its secrets stored (vault or environment) and a non-empty allowlist; check the status on the card.",
+   channelDisabled:"{name} disabled. The channel stops accepting and replying; nothing is connected.",
    previewChannel:"Preview: {name} was not {state}. Nothing changed " +
     "outside this page.",
    connectedWord:"connected",
@@ -2350,6 +3058,9 @@ const I18N={
    previewLoadSurfaces:"Preview: connect the local app to load real surfaces.",
    previewSaveSurface:"Preview: connect the local app; nothing was saved.",
    tickFailed:"Tick failed: {error}",
+   computerKillOn:"Computer-use kill switch engaged; pending cards burned.",
+   computerKillOff:"Computer-use kill switch re-armed.",
+   computerKillFailed:"Kill switch failed: {error}",
    previewTick:"Preview: connect the local app to tick the daemon.",
    editorUnsaved:"unsaved sample changes",
    editorNoChanges:"No changes to propose.",
@@ -2407,7 +3118,565 @@ const I18N={
     "approval cards are real on this machine " +
     "(loopback-proven; live held).",
    wizardCheckToken:"Not connected, preview mode. Check the token and " +
-    "retry."},
+    "retry.",
+   approvalCardOutcome:"Approval card {status}{scope}. Outcome: {outcome}{tail}",
+   scopeRemembered:" and remembered",
+   scopeOnce:" once",
+   sampleCardOnce:"Sample simulation: card {status} once on this page only. Nothing was sent or executed.",
+   attachNotText:"Attach refused: {name} is not a text file. PDF/image attach is not wired yet.",
+   attachEmpty:"Attach refused: {name} is empty or unreadable as text.",
+   attachTooLong:"Attach refused: {name} is {count} chars, over the 16000 char per-file cap.",
+   attachTotalTooLong:"Attach refused: attachments would total {count} chars, over the 32000 char cap.",
+   reconciledAs:"Uncertain outcome reconciled as {value}.",
+   cardNotResolved:"Card not resolved: {error}",
+   memoryNotExplained:"Memory not explained: {error}",
+   planCommentsSaved:"Plan comments saved (plan v{version}); the card is still pending your verdict.",
+   planCommentsNotSaved:"Plan comments not saved: {error}",
+   approvalCardOnce:"Approval card {status} once. Outcome: {outcome}{tail}",
+   pageContextReady:"Page context is in the composer. Review it, then Send; nothing was sent yet.",
+   mcpTestFailed:"Extra tool test failed (MCP): {status}. No tool was called.",
+   mcpTestOk:"Extra tool test ok (MCP){listed}. Review, then enable. No tool was called.",
+   mcpToolsListed:": {count} tool(s) listed",
+   mcpActionFailed:"Extra tool {action} failed (MCP): {error}",
+   toolPermissionUpdated:"Tool permission updated for {tool} (scope).",
+   toolPermissionNotChanged:"Tool permission not changed (scope): {error}",
+   mcpAddedOff:"Your extra tool was added and starts switched off (custom MCP server, born disabled). Test it to list what it can do, review, then enable; nothing was called.",
+   mcpNotAdded:"Extra tool not added (MCP server): {error}",
+   mcpListRefreshed:"Extra tools list refreshed (MCP servers).",
+   egressRuleRemoved:"Website rule removed (egress rule).",
+   egressRuleNotRemoved:"Website rule not removed (egress rule): {error}",
+   egressRuleAdded:"Website rule added (egress rule).",
+   egressRuleNotAdded:"Website rule not added (egress rule): {error}",
+   egressDefaultSet:"Egress default set to {value}.",
+   egressDefaultNotChanged:"Egress default not changed: {error}",
+   egressModeNotChanged:"Page-request checking not changed (page egress mode): {error}",
+   egressListRefreshed:"Website rules refreshed (egress policy).",
+   browserDrawerFirst:"Start the browser in the drawer first; nothing ran.",
+   skillHeldApproval:"Skill held for approval. Approve the card in Proof, then resume from here.",
+   skillRunStatus:"Skill run {status}.",
+   skillRunFailed:"Skill run failed: {error}",
+   skillActionFailed:"Skill {action} failed: {error}",
+   stepsJsonList:"Steps must be a JSON list: {error}",
+   stepsNonEmpty:"Steps must be a non-empty JSON list.",
+   routineAddedOff:"Browser routine added, starts switched off (born disabled). Review what it may use (scope) and its fingerprint (hash), then enable it.",
+   routineNotAdded:"Browser routine not added (browser skill): {error}",
+   routineListRefreshed:"Browser routine list refreshed (browser skills).",
+   voiceExperimentalOff:"Voice control is experimental and OFF (default). Read the warning and flip this toggle, then tap the mic again; nothing was recorded.",
+   micOpening:"Opening microphone… allow access if the browser asks; nothing is recorded until it opens.",
+   voiceInputFailed:"Voice input failed: {error}. Nothing was sent.",
+   transcribingLocal:"Transcribing locally (keyless)…",
+   noSpeechGated:"No speech heard (silence gated locally); draft unchanged, nothing sent.",
+   heardLocal:"Heard locally in {seconds}s ({provider}): {text}{tail}",
+   heardCommandLike:" (command-like: review carefully; nothing runs without your confirmation)",
+   heardReviewSend:" (review, then Send)",
+   localTranscriptionFailed:"Local transcription failed: {error}. Nothing was sent.",
+   noSpeech15s:"No speech heard in 15s (local VAD); microphone released, nothing sent.",
+   voiceOffDiscarded:"Voice off; recording discarded, nothing sent.",
+   recordingTooShort:"Recording too short; nothing sent.",
+   recordingVad:"Recording for local keyless transcription; pause to finish (local VAD) or tap the mic to stop. Audio stays on this machine. Mic: {mic}.",
+   voiceOffMachine:"Voice control is OFF on this machine; nothing was recorded. Flip the experimental voice toggle in Settings first.",
+   recordingFailed:"Recording failed; microphone released. Nothing was sent.",
+   voiceTurnedOff:"Voice turned off; recording discarded, nothing was transcribed or sent.",
+   recordingTapStop:"Recording for local keyless transcription; tap the mic again to stop. Audio stays on this machine. Mic: {mic}.",
+   micDenied:"Microphone permission denied; nothing was recorded. Allow the microphone in this site's browser settings, then tap the mic again.",
+   micNotFound:"No microphone found; nothing was recorded. Plug in or enable a microphone, then tap the mic again.",
+   micUnavailableFallback:"Microphone unavailable ({error}); trying browser speech fallback.",
+   noSttProvider:"No local transcription provider and this browser offers no SpeechRecognition; voice input disabled here.{tail}",
+   installVoicePack:" Install the local voice pack: {command}",
+   seeVoiceStatus:" See Settings voice status.",
+   heardBrowserFallback:"Heard via browser speech fallback: {text} (review, then Send; nothing auto-sent)",
+   listeningBrowserFallback:"Listening via browser speech fallback; it may send audio to the browser vendor.",
+   voiceCouldNotStart:"Voice input could not start: {error}. Nothing was sent.",
+   discussWaiting:"Discuss is taking long; still waiting on the same request...",
+   choiceRefused:"Choice refused: {error}",
+   tickDone:"Tick done: {signals} goal signal(s), {deltas} delta(s).",
+   bargeInStopped:"Barge-in: reply stopped{tail}, listening.",
+   bargeInTail:" after about {heard} of {total} chars",
+   speakingProvider:"Speaking with {provider} (keyless, chunked; tap mic to barge in).",
+   speakingBrowser:"Speaking with browser speechSynthesis fallback (keyless browser/OS voice).",
+   browserError:"Browser: {error}",
+   approvalFailed:"Approval failed: {error}",
+   rejectedNothing:"Rejected; nothing was navigated, clicked or typed.",
+   takeOverFirst:"Take over first: the agent is driving.",
+   connectFirstBrowser:"Connect first: launch MotherShip from its shortcut, then open the Browser drawer and enable control.",
+   browserControlEnabled:"Browser control enabled (experimental). Start browser is unlocked; external actions still ask approval.",
+   previewBrowserNotEnabled:"Preview: browser control was not enabled. Connect the local app first.",
+   startingChromium:"Starting local Chromium (loopback CDP)…",
+   typeAddressFirst:"Type an address first.",
+   typeSelectorFirst:"Type a selector or visible text.",
+   typeTextFirst:"Type some text first.",
+   typeSomethingFirst:"Type something first, or use Enter key.",
+   previewArtifactNotOpen:"Preview: {name} does not open here; nothing was loaded.",
+   rollupLast:"last activity {when}",
+   rollupCost:"cost ${amount} · {reported} of {seen} reported",
+   rollupCostNone:"cost: not reported",
+   rollupSpan:"span time {seconds}s · {reported} of {seen} reported",
+   rollupSpanNone:"span time: not reported",
+   relJustNow:"just now",
+   relSecondsAgo:"{count}s ago",
+   relMinutesAgo:"{count}m ago",
+   roleSample:"sample",
+   roleNoActivity:"no recorded activity yet",
+   roleEvents:"{count} recorded event(s) · last {when}",
+   roleLastActivity:"Last recorded activity: {summary}",
+   roleSampleData:"Sample data, connect for real role activity.",
+   evidenceSource:"{evidence}\n, source: {source}{tail}",
+   evidenceLiveTail:" (loopback-proven; live held)",
+   evidenceSampleTail:" (sample, not live)",
+   unknownSource:"unknown",
+   proactiveStatusLive:"Daemon {running}, setting {enabled}, ticks {ticks}, last signals {signals}{lastTick}. {label}{error}",
+   daemonRunning:"running",
+   daemonNotRunning:"not running",
+   settingOn:"on",
+   settingOff:"off",
+   proactiveLastTick:", last tick {time}",
+   lastErrorTail:" Last error: {error}",
+   feedPromptLive:"Prompt: {prompt} · topics {topics}",
+   feedPromptNone:"No feed prompt set yet.",
+   feedStatusLive:"{prompt} Edition due: {due} ({reason}). Units need verbatim citations; nothing fabricated.",
+   yesWord:"yes",
+   noWord:"no",
+   noneWord:"none",
+   scopesOffered:"Scopes offered: {scopes}",
+   grantedScopes:"Permissions you granted (granted scopes): {scopes}",
+   notGrantedScopes:"Not granted: {scopes}",
+   grantedUnknown:"Permissions you granted: the app did not report them (no server payload field); check with the settings list on this machine",
+   grantedNoneOff:"Permissions you granted: none (not turned on)",
+   grantedNonePreview:"Permissions you granted: none (preview, nothing turned on)",
+   providerHosts:"Websites it would contact (provider hosts): {hosts}",
+   hostsNoneLocal:"none (stays on this computer only)",
+   howToSetUp:"How to set up: {setup}",
+   folderNoneYet:"Folder: no folder chosen yet; enabling only records your permission (consent), and no folder is picked, read, or written.",
+   alsoAllowScope:"Also allow \"{scope}\" (extra permission, off by default; Enable alone allows reading only)",
+   channelEnabledPage:"Enabled in this page; connect the local app for the real channel status.",
+   channelOffStatus:"OFF (starts disabled): enable, add yourself to the allowlist, and store the channel secrets first.",
+   enabledBadge:"enabled",
+   offBadge:"off",
+   pollingBadge:"polling",
+   channelTextOnly:"Text replies only; risky actions still need an approval card in this app.",
+   webhookReadyBadge:"webhook ready",
+   disableChannelAria:"Disable {name} channel",
+   enableChannelAria:"Enable {name} channel",
+   disableChannelTip:"Disable {name} channel",
+   enableChannelTip:"Enable {name} (allowlist + secrets still required)",
+   extraKeySaved:"(saved in locked store)",
+   extraKeyNotSaved:"(not saved yet)",
+   extraKeyReplacePlaceholder:"Paste to replace it",
+   extraKeyPastePlaceholder:"Paste it; stored locked away (encrypted vault)",
+   extraKeySaveWord:"Save {label}",
+   extraKeySaveAria:"Save {label} in the locked store",
+   extraKeyRemoveWord:"Remove",
+   extraKeyRemoveAria:"Remove {label} from the locked store",
+   extraKeyLabel_slack_signing_secret:"Slack signing secret",
+   extraKeyLabel_whatsapp_app_secret:"WhatsApp app secret",
+   extraKeyLabel_whatsapp_verify_token:"WhatsApp verify token (you invent it)",
+   previewExtraKeysNote:" Its extra secret fields ({fields}) appear there too; nothing is asked for or stored in preview.",
+   slackIdPlaceholder:"U0123ABC456 (your Slack user id)",
+   whatsappNumberPlaceholder:"+6281234567890 (your number)",
+   whatsappPhoneIdPlaceholder:"123456789012345 (from Meta app)",
+   disableWord:"Disable",
+   enableWord:"Enable",
+   seamWiring:"Not connected yet: this is an empty placeholder slot (seam), so there is nothing to turn on here and no key is asked for or stored.",
+   consentWiring:"Turning it on records your permission (consent) on this computer.",
+   notConnectedYetBadge:"not connected yet",
+   customBadge:"custom",
+   needsRetestBadge:"needs retest",
+   keySavedBadge:"key saved in locked store",
+   noKeyBadge:"no key",
+   seamNoEnable:"Not available yet: no provider is connected, so there is no Enable and no key to paste.",
+   keyReplacePlaceholder:"Key already saved, paste to replace it",
+   keyPastePlaceholder:"Paste API key; it is stored locked away (encrypted vault)",
+   apiKeyAria:"{label} API key",
+   customActivateNote:"Custom connectors activate only through the library-API quarantine test + your approval (no CLI builder); there is no one-tap enable here.",
+   turnOffWord:"Turn off",
+   turnOffAria:"Turn off {label}",
+   enableAria:"Enable {label}",
+   removeKey:"Remove key",
+   previewPlaceholderNote:"Preview: nothing is turned on or stored, and no key is asked for while this is only a placeholder.",
+   previewOnBadge:"preview on",
+   previewConsentNote:"Preview: nothing is turned on or stored. Open MotherShip on this computer ({command}) to save keys in the locked key store (vault) and record your permission (consent).",
+   keyPastePreviewPlaceholder:"Paste API key (preview: not stored)",
+   turnOffPreview:"Turn off (preview)",
+   enablePreview:"Enable (preview)",
+   customConnectorHelp:"Custom connector from this machine's server payload (quarantine-tested scopes; revoke here, activate via the CLI).",
+   rolePlannerDesc:"Breaks goals into steps",
+   roleReviewerDesc:"Checks every claim against proof",
+   roleCriticDesc:"Argues the other side",
+   roleExecutorDesc:"Applies approved diffs only",
+   wizardGrantedPreview:"Preview: granted scopes, none. Nothing is enabled, stored, or granted in preview mode.",
+   notReportedPayload:"not reported by the server payload",
+   enabledWord:"Enabled",
+   offWord:"Off",
+   grantedRow:"Granted scopes: {granted} · Provider hosts: {hosts}",
+   hostsNoneLocalOnly:"none (local only)",
+   grantedBadge:"granted",
+   notGrantedBadge:"not granted",
+   noConnectorsReported:"No connectors reported by the server.",
+   seeProof:"See proof",
+   blackboardEmpty:"No blackboard entries yet. Enable a connector or save a setting and it appears here with its verbatim evidence.",
+   recordedAction:"Recorded action",
+   evKind:"kind: {kind}",
+   evAttribution:"attribution: {role}",
+   evSeq:"seq #{seq}",
+   evTool:"tool: {name}",
+   evScope:" · scope {scope}",
+   evCost:"cost: ${amount}",
+   evSpan:"span time: {seconds}s",
+   evProof:"proof: {key} (See proof)",
+   eventsEmpty:"No server events yet. Save a setting, enable a connector, or request an approval card and the real event appears here in order.",
+   recordedAttribution:" · recorded attribution",
+   gapLabel:"{gap} gap",
+   gapAria:"{seconds}s after previous event (gap, not work time)",
+   gapTip:"{seconds}s gap, not work time",
+   activeJustRecorded:"active, just recorded",
+   newRecordedEvents:"{count} new recorded events",
+   diffSummary:"Diff: {kind} +{additions} -{deletions} lines{unchanged}{truncated}{bom}",
+   newFile:"new file",
+   existingFile:"existing file",
+   diffUnchanged:" (unchanged)",
+   diffTruncated:", diff truncated for display",
+   diffBom:", existing file has a BOM the proposal does not",
+   noLineChanges:"(no line changes)",
+   mcpCallSummary:"MCP tool {tool} on {server} (risk {risk}), arguments sha256 {args}..., descriptor sha256 {desc}...",
+   proofSummary:"Exact call {hash} · outcome {outcome}{proof}{ledger}{error}",
+   proofRequirements:" · Proof {done}/{total} requirements evidenced",
+   proofLedger:" · ledger {count} entr{plural} · head {head}",
+   pendingWord:"pending",
+   singleUseBadge:"single-use",
+   sampleSimulationBadge:"sample simulation",
+   detailLabel2:"Detail: {detail}",
+   scopeBadge:"scope: {scope}",
+   statusLabel:"Status: {status}",
+   expiresIn:"expires in {time}",
+   frozenPlan:"Frozen plan v{version} · hash {hash}{annotations}",
+   planAnnotations:" · annotations {hash}",
+   commentPlanLine:"Comment on plan line {line}",
+   commentThisLine:"Comment on this line",
+   savePlanComments:"Save plan comments",
+   savePlanCommentsTip:"Save per-line plan comments (card stays pending)",
+   approveOnce:"Approve once",
+   alwaysAllow:"Always allow",
+   rejectWord:"Reject",
+   noPendingCards:"No pending approval cards.",
+   cardsOnceExpire:" (cards work once and expire)",
+   sampleEffect:"Sample simulation: approving records nothing outside this page; no live action exists here.",
+   simRunning:"Local simulation running (sample only, not a real run, no server or model involved).",
+   simulatingSample:"simulating (sample)",
+   laneHybrid:"HYBRID",
+   lanePlan:"PLAN",
+   laneBuild:"BUILD",
+   laneDiscuss:"DISCUSS",
+   attachmentBadge:"{name} ({count} chars)",
+   removeAttachmentAria:"Remove {name}",
+   removeAttachmentTip:"Remove attachment",
+   removeWord:"Remove",
+   attachmentsReady:"{count} text attachment(s) ready; they are sent as fenced data with the next message.",
+   previewReply:"Noted. Connect the local app to chat for real.",
+   previewReplyProof:"Preview reply, local only, nothing sent.",
+   ruleRow:"rule {id}{expiry}",
+   ruleExpires:" · expires {when}",
+   ruleNoExpiry:" · no expiry",
+   revokeWord:"Revoke",
+   historyCard:"{detail} · card {id} · {when}",
+   outcomeUncertain:"Outcome uncertain: this card is spent and cannot replay. Reconcile it with evidence of what actually happened.",
+   reconcileSucceeded:"Reconcile: it succeeded",
+   reconcileFailed:"Reconcile: it failed",
+   evidencePrompt:"Evidence of what actually happened (required):",
+   copiedWord:"Copied",
+   copyFailed:"Copy failed",
+   fileProposalLabel:"File proposal: {path} (not saved yet)",
+   copyWord:"Copy",
+   copyProposalTip:"Copy proposed file content",
+   copyCodeTip:"Copy code",
+   approvalCardTitle:"Approval card",
+   chatCardStatus:"Approval card {id} · {status} · single-use{project}",
+   chatCardProject:" · project {name}",
+   approveBrowserAction:"Approve browser action",
+   approveOnceWrite:"Approve once and write",
+   approveOnceRun:"Approve once and run",
+   browserRan:"Browser action ran: {name}{url}{title}. Ask in chat to continue from here.",
+   browserRanUrl:" on {url}",
+   approvedOutcome:"Approved, outcome {outcome}: {error}",
+   seeProofShort:"see Proof",
+   stillHeldApproval:"Still held for approval; nothing ran.",
+   approvedBrowserFailed:"Approved, but the browser action failed: {error}",
+   writtenProof:"Written: {path} ({size} bytes, sha256 {hash}...) · recorded in Proof",
+   notWritten:"Not written: {error}",
+   cardNothingWritten:"Approval card {status}; nothing written",
+   diffSummaryChat:"Diff: {kind} +{additions} -{deletions} lines{unchanged}{truncated}{bom}",
+   diffTruncatedChat:" (diff truncated for display; approval still writes exactly the proposed content)",
+   diffBomChat:" (existing file has a BOM the proposal does not)",
+   writeFileTitle:"Write file {path}",
+   proposedPath:"proposed path",
+   noCardCreated:"No approval card could be created.",
+   nothingWrittenTail:" Nothing was written.",
+   unavailableWord:"Unavailable",
+   noCardUnavailable:"No approval card · action unavailable · nothing written",
+   thoughtsLabel:"Thoughts",
+   thinkingEllipsis:"Thinking…",
+   copyWholeAnswer:"Copy whole answer",
+   thoughtFor:"Thought for {elapsed}",
+   streamingElapsed:"Streaming… {elapsed}",
+   thinkingElapsed:"Thinking… {elapsed}",
+   chatFailedHttp:"Chat failed (HTTP {status}). Try again.",
+   emptyReplyRetry:"Empty reply from the model; retrying once automatically with a bigger output budget (max {max} tokens)…",
+   doneProofFull:"{label} · recalled {count} memories · first token {ms} ms · {persona} · model {model} · effort {effort} (max {max} tokens) · mode {mode}{attached}",
+   doneAttached:" · attached {names}",
+   doneProof:"{label} · recalled {count} · first token {ms} ms{retry}{truncated}{reasoning}",
+   emptyRetried:" · empty reply retried once automatically",
+   replyTruncated:" · reply truncated at the output limit",
+   reasoningInstead:" · no final answer; reasoning shown instead",
+   browserToolStatus:"Browser tool {tool}: {status}{error}",
+   stoppedParen:"(stopped)",
+   stoppedByYou:"Stopped by you.",
+   stoppedAria:"Stopped by you. The partial reply above is all that arrived. A live call that already started may still finish on your key.",
+   chatFailedRetry:"Chat failed. Check the local app is running, then retry.",
+   nothingCharged:"Nothing was charged.",
+   provenanceLine:"Provenance: source {source} · v{version}{relation}",
+   whyRemembered:"Why is this remembered",
+   whyRememberedTip:"Why is this remembered (source, version, validity)",
+   whyWord:"Why",
+   provenanceRecorded:"Recorded from {source}, version {version}, valid from {from}{until}{relation}. Chain: {chain}",
+   provenanceUntil:" until {when}",
+   provenanceNone:"No provenance recorded for this memory (saved while the experimental feature was off).",
+   writePlanCommentFirst:"Write a comment on at least one plan line first.",
+   reviewTitle:"Review",
+   reviewHead:"{pending} pending · {items} item(s){diff}",
+   reviewDiff:" · diff: {reason}",
+   refreshReview:"Refresh review",
+   reviewCmd:" · cmd: {commands}",
+   reviewEvidence:" · evidence: {evidence}",
+   reviewSnapshot:" · snapshot {hash}",
+   approveRunsBrowser:"Approving here runs the exact browser action once.",
+   approveAuthorisesOnly:"Approving here only authorises; this card carries no stored action, so approve it where it was raised (chat or drawer) to run it.",
+   approveOnceTip:"Approve once (single-use card)",
+   revisePlan:"Revise plan",
+   revisePlanTip:"Revise: save per-line comments, card stays pending",
+   sendBack:"Send back",
+   sendBackTip:"Send back (reject this card)",
+   reviewEmpty:"Nothing to review yet. Approval cards and background handoffs will appear here.",
+   simFinished:"Local simulation finished (sample only). Run: idle, no real run happened.",
+   askPagePreview:"Preview: connect the local app and open a page in the browser drawer first; nothing was sent.",
+   askPageNoPage:"No page open in the browser drawer yet. Start the browser, open a page, then ask about it.",
+   browserPageContext:"[Browser page]\nTitle: {title}\nURL: {url}\nScreenshot: {shot}\n[/Browser page]",
+   untitledWord:"(untitled)",
+   shotCaptured:"captured in the drawer (not attached)",
+   shotNotCaptured:"not captured yet",
+   mcpEmpty:"No extra tools reported by the app on this computer yet (no MCP servers). Add your own below.",
+   unnamedWord:"unnamed",
+   builtinBadge:"Built-in · read-only",
+   customWord:"Custom",
+   toolsNotListed:"tools not listed yet",
+   toolCount:"{count} tool(s)",
+   noHash:"no-hash",
+   scopeOnMeta:"scope on",
+   scopeOffMeta:"scope off",
+   descriptorChangedTip:"Descriptor changed since its pin. Review the hash, then re-approve; calls and enabling stay blocked until then.",
+   scopeOn:"Scope on",
+   scopeOff:"Scope off",
+   disableScopeAria:"Disable scope for {tool}",
+   enableScopeAria:"Enable scope for {tool}",
+   toolWord:"tool",
+   pinFirstTip:"Pin the descriptor first (enable or re-approve)",
+   leastPrivilegeTip:"Least-privilege scope for this one tool",
+   testServerAria:"Test {name}",
+   testServerTip:"Test: list tools only, never tools/call",
+   disableServerAria:"Disable {name}",
+   enableServerAria:"Enable {name}",
+   disableServerTip:"Disable this server",
+   enableServerTip:"Enable this server",
+   reapproveDescriptorsAria:"Re-approve changed descriptors for {name}",
+   reapproveDescriptorsTip:"Re-approve: pin the reviewed descriptor hashes; server stays disabled until you enable it",
+   removeServerAria:"Remove {name}",
+   removeServerTip:"Remove this custom server",
+   previewOpenFirst:"Preview: open MotherShip on this computer first; nothing ran.",
+   previewAddMcp:"Preview: open MotherShip on this computer to add your own extra tool (custom MCP server); nothing was stored.",
+   nameTargetRequired:"Name and {target} are both required.",
+   urlWord:"URL",
+   commandWord:"command",
+   bearerHttpOnly:"Token variable name (bearer_env) is for http servers only; clear it or pick http. Nothing was stored.",
+   previewListMcp:"Preview: open MotherShip on this computer to list extra tools (MCP servers).",
+   mcpListNotLoaded:"Extra tools list not loaded (MCP servers): {error}",
+   egressOnStatus:"Page-request checking is ON (page egress interception): {intercepted}/{total} tabs checked (intercepted), {paused} paused, {continued} continued, {blocked} blocked this session.",
+   egressOffStatus:"Page-request checking is OFF (page egress interception): requests pages make on their own are watched in the network list (buffer), not blocked.",
+   egressEmpty:"No website rules yet (egress rules). Agent actions follow the default above; add a deny rule to refuse a website outright, or an allow rule to skip its approval card.",
+   removeEgressAria:"Remove website rule for {host} (egress rule)",
+   removeEgressTip:"Remove this website rule (egress rule)",
+   egressNoDecisions:"No egress decisions recorded yet.",
+   previewAddEgress:"Preview: open MotherShip on this computer to add a website rule (egress rule); nothing was stored.",
+   hostMethodRequired:"Website (host) and at least one action type (method) are required.",
+   egressCheckingOn:"Page-request checking ON (page egress interception: deny rules plus private-address guard). Some traffic types are not checked (WebSocket and service-worker egress are not intercepted).{failed}",
+   egressTabsRefused:" {count} tab(s) refused checking; see status.",
+   egressCheckingOff:"Page-request checking OFF (page egress interception).",
+   egressPinnedStatus:"Page-request checking and address pinning are ON (page egress pinned): {intercepted}/{total} tabs checked (intercepted), {blocked} blocked this session; local pin proxy {proxy}.",
+   egressProxyLive:"live ({tunnels} tunnels, {refused} destinations refused)",
+   egressProxyStarts:"starts at next browser launch (attached browsers are refused)",
+   egressProxyKeepsPinning:" The pin proxy from launch keeps pinning until the browser closes.",
+   egressPinnedOn:"Page-request checking and address pinning ON (page egress pinned: deny rules, private-address guard, DNS pinned through a local proxy at browser launch; local pages will not load).{failed}",
+   computerKillTip:"Stop desktop actions now and burn pending cards",
+   computerKillWord:"Kill switch: stop computer use",
+   computerRearmTip:"Re-arm after a kill; burned cards stay burned",
+   computerRearmWord:"Re-arm",
+   previewListEgress:"Preview: open MotherShip on this computer to list website rules (egress rules).",
+   egressNotLoaded:"Website rules not loaded (egress policy): {error}",
+   skillsEmpty:"No saved browser routines yet (browser skills). Add one below; it starts switched off (born disabled) until you review and enable it.",
+   disabledBadge:"Disabled",
+   skillMeta:"{steps} step(s) · tools: {tools} · hosts: {hosts} · sha256:{hash}",
+   runSkillAria:"Run skill {name}",
+   runSkillTip:"Run this skill step by step through the same approval and egress gates",
+   enableSkillFirstTip:"Enable the skill before running it",
+   disableSkillTip:"Disable this skill",
+   enableSkillTip:"Enable: pin the reviewed descriptor hash",
+   reapproveSkillAria:"Re-approve changed descriptor for {name}",
+   reapproveSkillTip:"Re-approve: pin the reviewed descriptor; the skill stays disabled until you enable it",
+   removeSkillAria:"Remove skill {name}",
+   removeSkillTip:"Remove this browser skill",
+   skillBrowserNotStarted:"Browser not started: open the browser drawer, start the browser, then run the skill. Nothing ran.",
+   runningSkill:"Running skill…",
+   skillStepResult:"step {step}: {status}{error}",
+   skillHeldStatus:"Held for approval at step {step}. Approve the card in Proof, then press Run again to resume; earlier steps will not re-run. {summary}",
+   skillRunSummary:"Run {status}{summary}",
+   skillRunFailedStatus:"Run failed: {error}",
+   skillRemoved:"Browser skill removed.",
+   skillReapproved:"Descriptor re-approved and pinned; the skill stays disabled until you enable it.",
+   skillToggled:"Browser skill {state}.",
+   previewAddSkill:"Preview: open MotherShip on this computer to add a browser routine (browser skill); nothing was stored.",
+   previewListSkills:"Preview: open MotherShip on this computer to list browser routines (browser skills).",
+   skillsNotLoaded:"Browser routines not loaded (browser skills): {error}",
+   aecUnknown:"mic echo processing unknown",
+   aecStatus:"echo cancellation {echo}, noise suppression {noise}, auto gain {gain}{fallback}",
+   aecFallback:" (browser rejected AEC constraints, plain audio fallback)",
+   onWord:"on",
+   stopVoiceNote:"Stop voice note",
+   voiceNote:"Voice note",
+   voiceNoteTip:"Voice note (tap to talk)",
+   discussOptionMeta:"option {kind} · source {source}{preference}{consumed}",
+   preferenceRecorded:" · preference recorded",
+   gassedTail:" · gassed",
+   preferThis:"Prefer this",
+   runBackgroundGas:"Run in background (Gas)",
+   discussHint:"Prefer this only records your choice. Run in background (Gas) starts that option; approval rules stay the same.",
+   backgroundTask:"Background: {label}",
+   taskMeta:"status {status} · stage {stage} · progress {progress}%{handoff}",
+   handoffTail:" · handoff {id}",
+   handoffReport:"Handoff report ({mode}{model})",
+   failedLabel:"Failed: {error}",
+   handoffChat:"Handoff: {label}\n{answer}",
+   handoffProof:"Background handoff report ({mode}) · follow-through options are in the Discuss card",
+   discussChatPrefix:"Discuss: {text}",
+   discussAnswerProof:"{label} Mode {mode}, options source {source}.",
+   fleetByok:" BYOK: {label}",
+   fleetLocal:" Local: {label}",
+   fleetGlobalStop:" GLOBAL STOP ON.",
+   wingmanMeta:"status {status} · pin {pin} · memory {memory} · handoffs {count}",
+   handoffMode:"Handoff ({mode}{model})",
+   dispatchTaskAbove:"Dispatch task above",
+   killSwitch:"Kill switch",
+   noWingmen:"No Wingmen. The captain flies solo until you create one.",
+   fleetTaskMeta:"status {status} · stage {stage} · progress {progress}% · pin {pin}",
+   droneHandoff:"Drone handoff: {prompt}\n{answer}",
+   wingmanHandoff:"Wingman handoff: {prompt}\n{answer}",
+   fleetHandoffProof:"Fleet handoff report ({mode})",
+   diffTooLarge:"(too large to diff in this preview: {before} x {after} lines)",
+   discardEdits:"Discard unsaved sample edits to {name}?",
+   terminalSampleStatus:"Sample terminal · NeuGI MotherShip · nothing here runs",
+   terminalConnected:"Connected (loopback-proven; live held) · run {status} · event seq {seq} · pending approval cards {cards} · blackboard entries {entries}",
+   terminalStatusFailed:"Status failed: {error}",
+   terminalHelp:"Commands: help · status · roles · clear",
+   terminalUnknown:"Unknown command. Try: help",
+   sampleTripReport:"Trip report",
+   sampleTripDesc:"HTML · sample artifact",
+   sampleBudget:"Budget sheet",
+   sampleBudgetDesc:"Spreadsheet · sample artifact",
+   sampleProofBundle:"Proof bundle",
+   sampleProofDesc:"Preview only · no certificates in this page",
+   openWord:"Open",
+   artifactMeta:"{path} sha256 {hash}… · {size} bytes · {verified}",
+   verifiedWord:"verified",
+   notVerified:"NOT verified: {reason}",
+   changedWord:"changed",
+   verifyWord:"Verify",
+   artifactsEmpty:"No artifacts registered yet. Register a file below; its hash is pinned, content never uploaded.",
+   goalDue:" · due {when}",
+   goalProgress:"{count} progress note(s) with proof",
+   cancelWord:"Cancel",
+   goalsEmpty:"No goals yet. Create one with evidence below; completion will need evidence too.",
+   signalsLabel:"Signals: {signals}",
+   ideaSource:"{summary} · source {source}",
+   actWord:"Act",
+   dismissWord:"Dismiss",
+   ideasEmpty:"No ideas saved yet.",
+   feedUnitMeta:"topics {topics} · citation: “{quote}” ({source})",
+   archiveWord:"Archive",
+   feedEmpty:"No feed units published yet.",
+   effectiveOn:"effective ON",
+   effectiveOff:"effective OFF",
+   experimentalMeta:"opt-in {optin} (default OFF) · provider {provider}{reason}",
+   voiceSettingStatus:"Voice replies setting: {voice}; browser speechSynthesis: {synth}; SpeechRecognition: {recog}.",
+   availableWord:"available",
+   notOfferedBrowser:"not offered by this browser",
+   voicePackStatus:"SWARAI ASR Nano voice pack: {ready} · model {model} · whisper-cli {cli}{next} · speaker {speaker}.",
+   readyWord:"ready",
+   notReadyWord:"not ready",
+   modelVerified:"present, SHA256 verified",
+   modelNotVerified:"present, NOT verified against the pin",
+   missingWord:"missing",
+   cliExecutable:"present, executable",
+   cliNotExecutable:"present, not executable",
+   nextSteps:" · next: {steps}",
+   artifactPinned:"Artifact hash-pinned in the registry.",
+   goalCreated:"Goal created with pinned evidence.",
+   ideaSaved:"Idea saved. Nothing executed.",
+   feedPromptSaved:"Feed prompt saved.",
+   feedPublished:"Feed unit published with citation.",
+   artifactReverified:"Artifact re-verified.",
+   ideaActed:"Idea marked acted; next step recorded, nothing run.",
+   ideaDismissed:"Idea dismissed.",
+   goalCancelled:"Goal cancelled.",
+   goalCancelReason:"cancelled from app UI",
+   feedArchived:"Feed unit archived.",
+   connectAppFirst:"Connect the local app first",
+   enableBrowserControl:"Enable browser control (experimental)",
+   browserControlOnSettings:"Browser control ON: open Settings",
+   connectThenEnable:"Connect first, then enable here",
+   experimentalAskApproval:"Experimental; external actions ask approval",
+   alreadyEnabledSettings:"Already enabled; toggle in Settings",
+   badgePreviewConnect:"Preview: connect the local app",
+   badgeBornOff:"Experimental, born OFF",
+   badgeOnNotStarted:"Experimental ON, browser not started",
+   badgeTakenOver:"You have taken over, agent paused",
+   badgeAgentDriving:"Agent driving, external actions ask approval",
+   drawerNotePreview:"Step 1: connect the local app (token in the wizard or Settings). Step 2: enable browser control here. Step 3: Start browser, take over, then Go. Controls below unlock in that order.",
+   drawerNoteOff:"Connected. Browser control is experimental and OFF: use the Enable button above (same toggle as Settings, saved on this machine). Start, Go, Click and Type unlock after enabling; external actions still ask your approval first.",
+   drawerNoteNotRunning:"Browser control is ON. Start browser, then take over to drive it yourself; Go, Click and Type unlock after takeover.",
+   drawerNoteAgent:"Browser is running and the agent may drive it. Take over to click the screenshot and type into the page yourself.",
+   drawerNoteDriving:"You are driving this page. Click the screenshot to click the page; type below to type into the focused field. Your input is not logged. The agent is paused until you resume, then continues on this same page.",
+   enableAboveFirst:"Enable browser control above first",
+   startBrowserFirst:"Start the browser first",
+   takeOverFirstShort:"Take over first",
+   unlockTip:"{why} to unlock this control",
+   lockedAria:"{label}: {why}",
+   addressDrivingAria:"Browser address: you are driving, type a URL and press Enter or Go",
+   addressDrivingTip:"You are driving: type a URL, Enter or Go navigates; the agent stays paused (its actions are refused) until you resume",
+   resumeAgent:"Resume agent",
+   takeOverWord:"Take over",
+   screenshotAria:"Browser screenshot: click to click the page",
+   screenshotTip:"Click to click the page",
+   loadingTail:" · loading",
+   blankPage:"Blank page",
+   untitledTab:"Untitled tab",
+   currentTab:"Current tab: {title}",
+   tabLabel:"Tab: {title}",
+   switchToTab:"Switch to {title}",
+   deleteClosesTab:". Delete closes this tab.",
+   closeTab:"Close tab: {title}",
+   closeTabShort:"Close tab",
+   previewNoBrowser:"Preview: connect the local app; no browser was driven.",
+   tabClosed:"Tab closed.",
+   newTabOpen:"New tab open. Type an address and Go.",
+   approvalNeeded:"Approval needed.",
+   approvedActionDone:"Approved external action done.",
+   controlLocked:"This control is locked right now."},
   ide:{
    files:{title:"Files: real workspace",
     hint:"Real files live in the Workspace IDE below, inside " +
@@ -2434,15 +3703,15 @@ const I18N={
    wizConnect:"Connect",
    demoBadgeConnected:"Connected locally, loopback only. Settings, vault, " +
     "and consent are real on this machine.",
-   demoDetailConnected:"Real here: settings, vault, connector consent, live state and events, blackboard evidence, and single-use approval cards (loopback-proven, live held). Chat, composer controls, persona, and always-allow rules are wired too. Real files, editor and terminal live in the Workspace IDE (editor.html), linked from the Files, Editor and Terminal tabs; the recorded workspace is recorded data only. Telegram channel wired, starts OFF; WhatsApp/Slack not built. Browser drawer and keyless voice are experimental, born OFF, wired when you turn them on.",
-   settingsModeConnected:"Connected: settings save on this computer. Telegram channel starts OFF and needs an allowlist + bot token; WhatsApp/Slack not built. Keys go to the locked key store (encrypted vault) and are never shown. Approvals work in CLI fix; Brain is a safety switch; media generation is a safety switch only.",
+   demoDetailConnected:"Real here: settings, vault, connector consent, live state and events, blackboard evidence, and single-use approval cards (loopback-proven, live held). Chat, composer controls, persona, and always-allow rules are wired too. Real files, editor and terminal live in the Workspace IDE (editor.html), linked from the Files, Editor and Terminal tabs; the recorded workspace is recorded data only. Chat channels wired, all start OFF (Telegram polling; Slack/WhatsApp signed webhooks, allowlist + secrets required). Browser drawer and keyless voice are experimental, born OFF, wired when you turn them on.",
+   settingsModeConnected:"Connected: settings save on this computer. Chat channels start OFF and each needs its allowlist + secrets. Keys go to the locked key store (encrypted vault) and are never shown. Approvals work in CLI fix; Brain is a safety switch; media generation is a safety switch only.",
    connectorsHintConnected:"Connected: Enable stores the key in the locked key " +
     "store on this computer (encrypted vault, never shown, " +
     "removable any time) and records your permission " +
     "(connector consent) here. Connectors whose provider " +
     "is not connected yet are placeholder slots (seams): " +
     "no Enable, and no key asked for or stored.",
-   channelsHintConnected:"Telegram is wired and starts OFF: enable it, store the bot token (telegram connector), and put your numeric chat id in the allowlist. WhatsApp and Slack are not built yet and cannot be saved.",
+   channelsHintConnected:"All three channels are wired and start OFF. Telegram polls with a bot token + chat allowlist; Slack and WhatsApp accept signed webhooks only with their allowlist + secrets stored and your HTTPS tunnel or proxy pointing at the webhook path (docs/CHANNELS.md).",
    rawHintConnected:"This only mirrors the page state; your saved settings " +
     "live on this computer, not in this text. You never " +
     "need to edit this.",
@@ -2457,7 +3726,7 @@ const I18N={
     "default, stores keys in the encrypted vault, and " +
     "records consent; placeholder-host connectors are " +
     "seams only, with no Enable and no key stored.",
-   wiz3Connected:"Connected: granted scopes below come from the server payload. Telegram starts OFF and needs an allowlist + bot token; WhatsApp/Slack not built.",
+   wiz3Connected:"Connected: granted scopes below come from the server payload. Chat channels start OFF and each needs its allowlist + secrets.",
    chatHintConnected:"Chat transport is wired: Snap reflex, persona, and " +
     "memory recall run on this machine; Savant answers on " +
     "your own SubQ key when connected, otherwise replies " +
@@ -2465,18 +3734,18 @@ const I18N={
    chatBadgeDummy:"Chat wired: dummy until SubQ key connected",
    chatBadgeLive:"Chat live: Savant on your key",
    chatBadgeDrone:"Drone running in background",
-   connectStateConnected:"Connected to NeuGI MotherShip v{version} on this computer. Settings are saved here; keys in the locked store (vault): {keys}. Live state, events, blackboard, and approval cards update from the app on this computer; chat works (labelled dummy until your SubQ key is connected); real files, editor, and terminal are in the Workspace IDE (editor.html); Telegram channel starts OFF, WhatsApp/Slack not built; browser and keyless voice are experimental and start OFF.",
+   connectStateConnected:"Connected to NeuGI MotherShip v{version} on this computer. Settings are saved here; keys in the locked store (vault): {keys}. Live state, events, blackboard, and approval cards update from the app on this computer; chat works (labelled dummy until your SubQ key is connected); real files, editor, and terminal are in the Workspace IDE (editor.html); chat channels start OFF (allowlist + secrets each); browser and keyless voice are experimental and start OFF.",
    keysNone:"none",
    wizDemo:"Not connected, preview mode.",
    demoBadgeDemo:"Preview: not connected, nothing here is stored, " +
     "connected, or sent.",
    demoDetailFile:"Opened as a file this page is a labelled preview.",
    demoDetailServer:"Not connected to the local server yet.",
-   demoDetailDemo:"Launch MotherShip from its shortcut or run neugi-mothership desktop; it connects automatically. Manual token paste in Settings is only a fallback. Connected, settings, vault, connector consent, live state and events, blackboard evidence, and single-use approval cards real on this machine (loopback only). Chat is wired once connected (labelled dummy until your SubQ key is connected); real files, editor and terminal are in the Workspace IDE (editor.html); artifacts are a real registry once connected; Telegram channel starts OFF, WhatsApp/Slack not built.",
-   settingsModeDemo:"Preview settings: changes are not saved and keys are not stored. Launch MotherShip from its shortcut, or run neugi-mothership desktop, to connect automatically. Telegram channel starts OFF once connected; WhatsApp/Slack not built.",
+   demoDetailDemo:"Launch MotherShip from its shortcut or run neugi-mothership desktop; it connects automatically. Manual token paste in Settings is only a fallback. Connected, settings, vault, connector consent, live state and events, blackboard evidence, and single-use approval cards real on this machine (loopback only). Chat is wired once connected (labelled dummy until your SubQ key is connected); real files, editor and terminal are in the Workspace IDE (editor.html); artifacts are a real registry once connected; chat channels start OFF (allowlist + secrets each).",
+   settingsModeDemo:"Preview settings: changes are not saved and keys are not stored. Launch MotherShip from its shortcut, or run neugi-mothership desktop, to connect automatically. Chat channels start OFF once connected (allowlist + secrets each).",
    connectorsHintDemo:"Preview connectors: nothing is turned on and no key " +
     "is stored.",
-   channelsHintDemo:"Preview: Telegram is wired in the connected app and starts OFF (allowlist + bot token required). WhatsApp and Slack are not built yet.",
+   channelsHintDemo:"Preview: chat channels are wired in the connected app and start OFF (allowlist + secrets required for each).",
    rawHintDemo:"Preview only; this is not your saved configuration. " +
     "You never need to edit this.",
    wiz1Demo:"This wizard is a preview: opened as a file it " +
@@ -2486,7 +3755,7 @@ const I18N={
    wiz2Demo:"Preview: scopes and hosts are shown for review; " +
     "nothing is enabled and keys typed here are not stored " +
     "anywhere in preview mode.",
-   wiz3Demo:"Preview: granted scopes, none. Telegram starts OFF once connected; WhatsApp/Slack not built; no live channel is connected by this page.",
+   wiz3Demo:"Preview: granted scopes, none. Chat channels start OFF once connected; no live channel is connected by this page.",
    chatHintDemo:"Preview: replies here are local previews and nothing " +
     "is sent. Connect the local app and this chat streams " +
     "for real: labelled dummy until your SubQ key is " +
@@ -2741,7 +4010,17 @@ function applyLanguage(){
       "connected")?c.connected:c.preview;
     document.dispatchEvent(new CustomEvent("ms-language",
       {detail:{lang:lang,nav:dict.nav,chrome:c,
-        proof:dict.proof}}));}
+        proof:dict.proof,frame:dict.frame}}));
+    try{localStorage.setItem("ms-language",lang);
+      localStorage.setItem("ms-frame",
+        JSON.stringify(dict.frame||{}));}catch(e){}
+    ["#ide-frame","#proof-frame"].forEach(id=>{
+      const f=$(id);
+      if(f&&f.contentWindow)f.contentWindow
+        .postMessage({type:"ms-frame-language",
+          lang:lang,frame:dict.frame||{}},
+          location.origin==="null"?"*"
+            :location.origin);});}
   /* Dynamic main surfaces follow too: connected/demo status
      paragraphs, IDE mode title/hint, preview renderers,
      artifacts badge/hint, composer + voice labels, persona
@@ -2779,6 +4058,29 @@ function applyLanguage(){
       {id:memoryHint.dataset.savedId,
        count:memoryHint.dataset.savedCount});
   renderWizard();
+  if(typeof patchRollup==="function")patchRollup();
+  if(typeof renderCards==="function")renderCards();
+  if(typeof renderBlackboard==="function"&&liveBoard)
+    renderBlackboard(liveBoard,localConnected?"live":"demo");
+  if(typeof renderDecisions==="function"&&lastDecisions)
+    renderDecisions(lastDecisions,lastDecisionsMode);
+  if(localConnected){
+    if(typeof loadMcpServers==="function")
+      loadMcpServers().catch(()=>{});
+    if(typeof loadEgress==="function")loadEgress().catch(()=>{});
+    if(typeof loadSkills==="function")loadSkills().catch(()=>{});
+    if(typeof loadApprovalRules==="function")
+      loadApprovalRules().catch(()=>{});
+    if(typeof loadApprovalHistory==="function")
+      loadApprovalHistory().catch(()=>{});
+    if(typeof loadReview==="function")loadReview().catch(()=>{});
+    if(typeof loadDiscuss==="function")loadDiscuss().catch(()=>{});
+    if(typeof loadFleet==="function")loadFleet().catch(()=>{});}
+  if(typeof renderBrowser==="function")renderBrowser();
+  if(typeof renderAttachments==="function")renderAttachments();
+  if(typeof syncComposerLane==="function")syncComposerLane();
+  if(typeof renderSurfaces==="function"&&surfacesData)
+    renderSurfaces();
   if(typeof renderProjects==="function")
     renderProjects(lastProjectView);
   if(typeof setProofBadge==="function")
@@ -2822,13 +4124,15 @@ function renderWizard(){
    (channels/voice: backend refuses saves, render
    disabled). */
 const SETTINGS=[
- {key:"language",label:"Language",badge:"Page menus only",
-  help:"App menu language only.",
-  wired:"Changes labels on this page only (menus, Settings "+
+ {key:"language",label:"Language",badge:"Labels, lists, frames",
+  help:"App labels, lists, cards, toasts and frame chrome.",
+  wired:"Changes labels on this page (menus, Settings "+
    "headings, labels and detail text, wizard steps, chips, "+
-   "main chat/settings surfaces, common messages), "+
-   "immediately, no reload. Proof/Editor iframe contents "+
-   "and server text stay in English. It does not change "+
+   "main chat/settings surfaces), its server-rendered "+
+   "lists, cards and toasts, and the static chrome inside "+
+   "Proof/Editor frames, immediately, no reload. Chat "+
+   "replies, recorded/sample content and text sent by the "+
+   "server stay as written. It does not change "+
    "the language replies come in, or where live runs send "+
    "your workspace.",
   kind:"choice",choices:["English","Bahasa Indonesia"]},
@@ -2907,19 +4211,22 @@ const SETTINGS=[
   "Ask for risky things","Read-only without asking"]},
  {key:"channels_enabled",label:"Chat channels",kind:"multi",
   choices:["Telegram","WhatsApp","Slack"],
-  disabledChoices:["WhatsApp","Slack"],
-  badge:"Telegram wired, starts OFF; WhatsApp/Slack not built",
-  wired:"Telegram is wired and starts OFF: ticking it starts "+
-   "long-polling only with a bot token (locked key store "+
-   "(vault), telegram connector, send permission, or the "+
+  badge:"All wired, start OFF; allowlist + secrets each",
+  wired:"All three wired and born OFF: Telegram long-polls "+
+   "only with a bot token (locked key store (vault), "+
+   "telegram connector, send permission, or the "+
    "MOTHERSHIP_TELEGRAM_BOT_TOKEN environment variable) and "+
-   "a non-empty chat allowlist below. Other chat ids are "+
-   "refused with no reply; replies are text only; risky "+
-   "actions still need an approval card here. WhatsApp and "+
-   "Slack are not built yet: their boxes are switched off "+
-   "and saving them is refused.",
-  help:"Talk to MotherShip through Telegram. WhatsApp and "+
-   "Slack are not built yet."},
+   "a non-empty chat allowlist below. Slack and WhatsApp "+
+   "accept signed webhooks only while ticked here, their "+
+   "allowlist names a peer, and the signing secret plus "+
+   "token are stored (slack/whatsapp connector, send "+
+   "permission, or environment); your own HTTPS tunnel or "+
+   "reverse proxy must point at the webhook path in "+
+   "docs/CHANNELS.md. Anyone not allowlisted is refused "+
+   "with no reply; replies are text only; risky actions "+
+   "still need an approval card here.",
+  help:"Talk to MotherShip through Telegram, WhatsApp, or "+
+   "Slack. All start OFF."},
  {key:"telegram_chat_allowlist",
   label:"Telegram chat allowlist",kind:"text",
   badge:"Required: empty means nobody",
@@ -2928,6 +4235,38 @@ const SETTINGS=[
    "never goes here (locked key store or environment only).",
   help:"Numeric Telegram chat ids allowed to talk to "+
    "MotherShip, comma separated. Empty means nobody."},
+ {key:"slack_allowlist",
+  label:"Slack allowlist",kind:"text",
+  badge:"Required: empty means nobody",
+  wired:"Wired: signed Slack events from a user id not in "+
+   "this list are refused with no reply; channel ids "+
+   "(C..., D...) in the same list only narrow where those "+
+   "users may talk, and a channel id alone lets nobody "+
+   "in. The bot token and signing secret never go here "+
+   "(locked key store or environment only).",
+  help:"Slack user ids allowed to talk to MotherShip, "+
+   "comma separated (for example U0123ABC456). Empty "+
+   "means nobody."},
+ {key:"whatsapp_allowlist",
+  label:"WhatsApp allowlist",kind:"text",
+  badge:"Required: empty means nobody",
+  wired:"Wired: signed WhatsApp messages from a number "+
+   "not in this list are refused with no reply. The "+
+   "access token, app secret and verify token never go "+
+   "here (locked key store or environment only).",
+  help:"WhatsApp numbers with country code allowed to "+
+   "talk to MotherShip, comma separated. Empty means "+
+   "nobody."},
+ {key:"whatsapp_phone_number_id",
+  label:"WhatsApp phone number id",kind:"text",
+  badge:"Required for WhatsApp replies",
+  wired:"Wired: WhatsApp replies post to "+
+   "graph.facebook.com under this id. It is an "+
+   "identifier from your Meta WhatsApp app, not a "+
+   "secret; the access token stays in the locked key "+
+   "store or environment.",
+  help:"Numeric phone number id from your Meta WhatsApp "+
+   "app (not the phone number itself)."},
  {key:"web_search",label:"Web search",kind:"toggle",
   badge:"Works, no key needed",
   wired:"Works: controls built-in web research; off means "+
@@ -2962,11 +4301,17 @@ const SETTINGS=[
  {key:"experimental_computer_use",
   label:"Experimental: computer use",kind:"toggle",
   badge:"Experimental, starts OFF, warning",
-  wired:"Your opt-in is recorded on this computer. No "+
-   "computer-use provider is included, so it stays actually "+
-   "OFF; the reason is in the status card below.",
-  help:"Warning: agent could misread the screen or act on "+
-   "the wrong element. Risky actions still ask."},
+  wired:"Works behind exact-call approval: a real desktop "+
+   "backend is detected on this computer (xdotool "+
+   "Linux/X11, ydotool subset Linux/Wayland, cliclick "+
+   "macOS; no Windows desktop backend yet) or it stays "+
+   "actually OFF with the reason shown; every action "+
+   "asks on its own card, kill switch in the status card "+
+   "below. PARTIAL, unproven on a physical desktop.",
+  help:"Warning: agent could act on the wrong element on "+
+   "the desktop outside the browser. Every action needs "+
+   "its own exact-call approval; the kill switch stops "+
+   "it immediately."},
  {key:"experimental_voice_control",
   label:"Experimental: voice control",kind:"toggle",
   badge:"Experimental, starts OFF, warning",
@@ -3063,11 +4408,11 @@ function renderSettings(){
         <input type="checkbox" data-setting-multi="${esc(s.key)}"
         value="${esc(c)}" ${(s.disabled||(s.disabledChoices||[]).includes(c))?"disabled aria-disabled=\"true\" data-tip=\"${esc(dict.notWired||'Not wired yet, cannot be saved')}\"":""}
         ${Array.isArray(state.settings[s.key])&&state.settings[s.key].includes(c)
-          ?"checked":""}> ${esc(c)}${(s.disabledChoices||[]).includes(c)?" (not built yet)":""}</label>`).join("")}</div>`
+          ?"checked":""}> ${esc(c)}${(s.disabledChoices||[]).includes(c)?uiText("notBuiltYetSuffix"):""}</label>`).join("")}</div>`
      : s.kind==="text"
      ? `<input type="text" data-setting="${esc(s.key)}"
         value="${esc(state.settings[s.key]||"")}"
-        placeholder="${s.key==="byok_base_url"?"api.example.com/v1 (https)":s.key==="telegram_chat_allowlist"?"123456789 (your numeric chat id)":s.key==="local_model_base_url"?"http://127.0.0.1:11434/v1":"model-name"}"
+        placeholder="${s.key==="byok_base_url"?"api.example.com/v1 (https)":s.key==="telegram_chat_allowlist"?uiText("telegramIdPlaceholder"):s.key==="slack_allowlist"?uiText("slackIdPlaceholder"):s.key==="whatsapp_allowlist"?uiText("whatsappNumberPlaceholder"):s.key==="whatsapp_phone_number_id"?uiText("whatsappPhoneIdPlaceholder"):s.key==="local_model_base_url"?"http://127.0.0.1:11434/v1":"model-name"}"
         aria-label="${esc(dict.labels[s.key]||s.label)}">`
      : `<select data-setting="${esc(s.key)}" ${s.disabled?"disabled aria-disabled=\"true\" data-tip=\"${esc(dict.notWired||'Not wired yet, cannot be saved')}\"":""} aria-label="${esc(dict.labels[s.key]||s.label)}">
         ${s.choices.map(c=>`<option value="${esc(c)}" ${c===state.settings[s.key]
@@ -3084,16 +4429,15 @@ renderSettings();
 document.addEventListener("click",async e=>{
   if(!e.target.closest||!e.target.closest("#local-probe"))return;
   const out=$("#local-probe-result");
-  if(out)out.textContent="Checking the local model server...";
+  if(out)out.textContent=uiText("localProbeChecking");
   try{
     const data=await api("/api/local-model/probe",{});
     if(out)out.textContent=data.label+
       (data.models&&data.models.length
-        ?" Models listed: "+data.models.join(", "):"")+
+        ?uiText("localProbeModels",{models:data.models.join(", ")}):"")+
       (data.error?" "+data.error:"");
   }catch(err){
-    if(out)out.textContent="Connect to the local app first, "+
-      "then check again. ("+err.message+")";
+    if(out)out.textContent=uiText("localProbeConnectFirst",{error:err.message});
   }
 });
 
@@ -3180,16 +4524,16 @@ function validatedSettings(health,data){
   if(!health||health.ok!==true||
      health.app!=="NeuGI MotherShip"||
      typeof health.version!=="string"||!health.version)
-    throw new Error("local app health check is not ok");
+    throw new Error(uiText("errHealthNotOk"));
   if(!data||!Array.isArray(data.cards)||
      !Array.isArray(data.vault_keys)||
      !data.vault_keys.every(k=>typeof k==="string")||
      new Set(data.vault_keys).size!==data.vault_keys.length)
-    throw new Error("malformed settings response; nothing applied");
+    throw new Error(uiText("errMalformedSettings"));
   const next={};const seen=new Set();
   for(const card of data.cards){
     if(!card||typeof card.key!=="string"||seen.has(card.key))
-      throw new Error("malformed settings response; nothing applied");
+      throw new Error(uiText("errMalformedSettings"));
     seen.add(card.key);
     const spec=SETTINGS.find(s=>s.key===card.key);
     if(!spec)continue; // newer server key: ignore, never guess
@@ -3200,23 +4544,20 @@ function validatedSettings(health,data){
         v.every(x=>spec.choices.includes(x))&&
         new Set(v).size===v.length)
       :spec.choices.includes(v);
-    if(!ok)throw new Error(
-      "settings value for "+card.key+" is not a valid choice; "+
-      "nothing applied");
+    if(!ok)throw new Error(uiText("errBadChoice",{key:card.key}));
     next[card.key]=Array.isArray(v)?[...v]:v;}
   for(const spec of SETTINGS)
     if(!(spec.key in next))
-      throw new Error("settings response is missing "+spec.key+
-        "; nothing applied");
+      throw new Error(uiText("errMissingSetting",{key:spec.key}));
   const connectors={};
   if(data.connectors!==undefined){
     if(!Array.isArray(data.connectors))
-      throw new Error("malformed connector response; nothing applied");
+      throw new Error(uiText("errMalformedConnector"));
     for(const card of data.connectors){
       if(!card||typeof card.name!=="string"||
          typeof card.enabled!=="boolean"||
          card.name in connectors)
-        throw new Error("malformed connector response; nothing applied");
+        throw new Error(uiText("errMalformedConnector"));
       const strArr=v=>v===undefined?undefined:
         (Array.isArray(v)&&v.every(x=>typeof x==="string")
          ?[...v]:null);
@@ -3225,8 +4566,7 @@ function validatedSettings(health,data){
         grantedScopes=strArr(card.granted_scopes);
       if(scopes===null||hosts===null||setup===null||
          grantedScopes===null)
-        throw new Error("malformed connector consent fields; "+
-          "nothing applied");
+        throw new Error(uiText("errMalformedConsent"));
       connectors[card.name]={enabled:card.enabled,
         key_stored:card.key_stored===true,
         placeholder:card.placeholder===true,
@@ -3242,15 +4582,14 @@ function validatedSettings(health,data){
     // that card as "off / no key" from empty state.
     for(const spec of CONNECTORS)
       if(!(spec.name in connectors))
-        throw new Error("connector response is missing "+
-          spec.name+"; nothing applied");}
+        throw new Error(uiText("errMissingConnector",{name:spec.name}));}
   let channels=null;
   if(data.channels!==undefined){
-    const tg=data.channels&&data.channels.telegram;
-    if(!tg||typeof tg.enabled!=="boolean"||
-       typeof tg.label!=="string")
-      throw new Error("malformed channel response; "+
-        "nothing applied");
+    for(const key of ["telegram","whatsapp","slack"]){
+      const ch=data.channels&&data.channels[key];
+      if(!ch||typeof ch.enabled!=="boolean"||
+         typeof ch.label!=="string")
+        throw new Error(uiText("errMalformedChannel"));}
     channels=data.channels;}
   return {settings:next,connectors:connectors,
     channels:channels,vaultKeys:[...data.vault_keys]};}
@@ -3378,7 +4717,7 @@ async function refreshConnectedState(){
   catch(err){/* persona display is cosmetic; chat still works */}
   loadComposerState().catch(()=>{});
   loadProjects().catch(err=>toast(
-    "Projects unavailable: "+err.message));
+    uiText("errProjectsUnavailable",{error:err.message})));
   loadMcpServers().catch(()=>{});
   loadEgress().catch(()=>{});
   loadSkills().catch(()=>{});
@@ -3440,15 +4779,23 @@ async function connectLocal(opts){
     toast(uiText("connectFailed",{error:e.message}));
   }finally{connectInFlight=false;btn.disabled=false;}}
 $("#connect-local").addEventListener("click",connectLocal);
-async function exchangeConnectCode(code){
+async function exchangeConnectCode(code,attempt){
   /* Trade the single-use code for the token, then connect.
      A refused code (replayed/expired) changes nothing: a
-     token this tab already holds stays untouched. */
+     token this tab already holds stays untouched. A 429
+     failure lockout does not burn the code, so retry it
+     after the server's delay instead of failing the
+     launch because something else hammered exchange. */
   try{
     const r=await fetch("/api/connect/exchange",{method:"POST",
       headers:{"Content-Type":"application/json"},
       body:JSON.stringify({code:code})});
     const data=await r.json().catch(()=>({}));
+    if(r.status===429&&(attempt||0)<3){
+      const wait=Math.min(30,Math.max(1,
+        Number(data.retry_after_seconds)||10));
+      await new Promise(res=>setTimeout(res,wait*1000));
+      return exchangeConnectCode(code,(attempt||0)+1);}
     if(!r.ok||typeof data.token!=="string"||!data.token)
       throw new Error(data.error||("HTTP "+r.status));
     localToken=data.token;storeToken(localToken);
@@ -3493,7 +4840,7 @@ async function persistSetting(key){
     const saved=await api("/api/settings",
       {key:key,value:state.settings[key]});
     if(!saved||saved.saved!==true||saved.key!==key)
-      throw new Error("server did not confirm the save");
+      throw new Error(uiText("errSaveUnconfirmed"));
     toast(uiText("savedMachine"));return "saved";
   }catch(e){toast(uiText("notSaved",{error:e.message}));return "failed";}}
 if(pendingConnectCode&&location.protocol.startsWith("http")){
@@ -3571,10 +4918,10 @@ document.addEventListener("change", e=>{
    simulation only -- it never claims to be live. Connected
    mode is loopback-proven; live held (no live provider, model,
    or channel is called by this page). */
-const ROLE_INFO=[["Planner","Breaks goals into steps"],
- ["Reviewer","Checks every claim against proof"],
- ["Critic","Argues the other side"],
- ["Executor","Applies approved diffs only"]];
+const ROLE_INFO=[["Planner","Breaks goals into steps","rolePlannerDesc"],
+ ["Reviewer","Checks every claim against proof","roleReviewerDesc"],
+ ["Critic","Argues the other side","roleCriticDesc"],
+ ["Executor","Applies approved diffs only","roleExecutorDesc"]];
 const DEMO_BOARD=[
  {key:"booking.status",value:"confirmed for Friday",
   evidence:"“The booking is confirmed for Friday.”, notes.md (sample)",
@@ -3604,7 +4951,7 @@ el.textContent=to;return;}
 const t0=performance.now(),step=t=>{const p=Math.min(1,(t-t0)/360);
 el.textContent=Math.round(from+(to-from)*(1-Math.pow(1-p,3)));
 if(p<1)requestAnimationFrame(step);};requestAnimationFrame(step);}
-function relTime(sec){if(!sec)return", ";const d=Math.max(0,Math.floor(Date.now()/1000-sec));return d<5?"just now":d<60?d+"s ago":d<3600?Math.floor(d/60)+"m ago":new Date(sec*1000).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"});}
+function relTime(sec){if(!sec)return", ";const d=Math.max(0,Math.floor(Date.now()/1000-sec));return d<5?uiText("relJustNow"):d<60?uiText("relSecondsAgo",{count:d}):d<3600?uiText("relMinutesAgo",{count:Math.floor(d/60)}):new Date(sec*1000).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"});}
 function kindIcon(kind){const k=String(kind||"").split(".")[0];
 return{settings:"S",connector:"C",vault:"V",tool:"T",
 decision:kind==="decision.approved"?"✓":
@@ -3615,52 +4962,54 @@ const box=$("#run-rollup");if(!box)return;const c=box.children;
 const ev=c[0].firstElementChild,pe=c[1].firstElementChild;
 countUp(ev,Number(ev.dataset.v||0),uiTrack.total);ev.dataset.v=uiTrack.total;
 countUp(pe,Number(pe.dataset.v||0),uiTrack.pending);pe.dataset.v=uiTrack.pending;
-c[2].textContent="last activity "+(uiTrack.last?relTime(uiTrack.last):", ");
-c[3].textContent=uiTrack.costN?"cost $"+(uiTrack.costSum<0.01?
-uiTrack.costSum.toFixed(4):uiTrack.costSum.toFixed(2))+" · "+
-uiTrack.costN+" of "+uiTrack.seen+" reported":"cost: not reported";
-c[4].textContent=uiTrack.spanN?"span time "+uiTrack.spanSum.toFixed(1)+
-"s · "+uiTrack.spanN+" of "+uiTrack.seen+" reported":"span time: not reported";}
+c[2].textContent=uiText("rollupLast",{when:uiTrack.last?relTime(uiTrack.last):", "});
+c[3].textContent=uiTrack.costN?uiText("rollupCost",{amount:uiTrack.costSum<0.01?
+uiTrack.costSum.toFixed(4):uiTrack.costSum.toFixed(2),
+reported:uiTrack.costN,seen:uiTrack.seen}):uiText("rollupCostNone");
+c[4].textContent=uiTrack.spanN?uiText("rollupSpan",{
+seconds:uiTrack.spanSum.toFixed(1),reported:uiTrack.spanN,
+seen:uiTrack.seen}):uiText("rollupSpanNone");}
 function roleMetaText(name,mode){
-if(mode!=="live")return"sample";
+if(mode!=="live")return uiText("roleSample");
 const n=uiTrack.counts[name]||0;
-if(!n&&!uiTrack.lastAt[name])return"no recorded activity yet";
-return n+" recorded event"+(n===1?"":"s")+" · last "+
-relTime(uiTrack.lastAt[name]);}
+if(!n&&!uiTrack.lastAt[name])return uiText("roleNoActivity");
+return uiText("roleEvents",{count:n,
+when:relTime(uiTrack.lastAt[name])});}
 document.addEventListener("visibilitychange",()=>document.body.classList.toggle("tab-hidden",document.hidden));
 function renderWizardGranted(){
   const box=$("#wizard-granted");if(!box)return;
   if(!localConnected){
-    box.innerHTML=`<p class="hint">Preview: granted scopes, none. `+
-     `Nothing is enabled, stored, or granted in preview mode.</p>`;
+    box.innerHTML=`<p class="hint">${esc(uiText("wizardGrantedPreview"))}</p>`;
     return;}
   const rows=Object.keys(connectorServer).sort().map(name=>{
     const srv=connectorServer[name];
     const granted=Array.isArray(srv.granted_scopes)
-      ?srv.granted_scopes.join(", ")||"none"
-      :"not reported by the server payload";
+      ?srv.granted_scopes.join(", ")||uiText("noneWord")
+      :uiText("notReportedPayload");
     return `<div class="setting"><div><strong>${esc(srv.label||name)}</strong>`+
-     `<div class="hint">${srv.enabled?"Enabled":"Off"} · `+
-     `Granted scopes: ${esc(granted)} · Provider hosts: `+
-     `${esc((srv.hosts||[]).join(", ")||"none (local only)")}</div></div>`+
-     `<span class="badge ${srv.enabled?"on":""}">${srv.enabled?"granted":"not granted"}</span></div>`;});
+     `<div class="hint">${esc(uiText(srv.enabled?"enabledWord":"offWord"))} · `+
+     `${esc(uiText("grantedRow",{granted:granted,hosts:(srv.hosts||[]).join(", ")||uiText("hostsNoneLocalOnly")}))}</div></div>`+
+     `<span class="badge ${srv.enabled?"on":""}">${esc(uiText(srv.enabled?"grantedBadge":"notGrantedBadge"))}</span></div>`;});
   box.innerHTML=rows.join("")||
-    `<p class="hint">No connectors reported by the server.</p>`;}
+    `<p class="hint">${esc(uiText("noConnectorsReported"))}</p>`;}
 function patchRoles(roles,mode){
 uiTrack.mode=mode;
 const grid=$("#role-cards");
 for(const r of roles){
 let card=grid.querySelector('[data-role="'+CSS.escape(r.name)+'"]');
+const info=ROLE_INFO.find(x=>x[0]===r.name)||[r.name,""];
 if(!card){
 card=mk("div","card role-card");card.style.margin="0";
 card.dataset.role=r.name;
-const info=ROLE_INFO.find(x=>x[0]===r.name)||[r.name,""];
+const roleDesc=info[2]?uiText(info[2]):info[1];
 card.innerHTML=`<h3><span class="role-dot" aria-hidden="true"></span>`+
-`${esc(r.name)}</h3><p class="hint">${esc(info[1])}</p>`+
+`${esc(r.name)}</h3><p class="hint" data-role-desc>${esc(roleDesc)}</p>`+
 `<p class="role-meta"><span class="status-chip" data-chip></span>`+
 `<span data-role-meta></span></p>`+
 `<p class="hint" data-role-last></p>`;
 grid.appendChild(card);}
+const descEl=card.querySelector("[data-role-desc]");
+if(descEl)descEl.textContent=info[2]?uiText(info[2]):info[1];
 const key=statusKey(r.status);
 card.dataset.status=key;
 const chip=card.querySelector("[data-chip]");
@@ -3669,8 +5018,8 @@ chip.dataset.status=key;
 card.querySelector("[data-role-meta]").textContent=
 roleMetaText(r.name,mode);
 card.querySelector("[data-role-last]").textContent=mode==="live"
-?"Last recorded activity: "+(r.last_summary||"none")
-:"Sample data, connect for real role activity.";
+?uiText("roleLastActivity",{summary:r.last_summary||uiText("noneWord")})
+:uiText("roleSampleData");
 if(mode==="live"&&Number.isFinite(r.last_at)&&r.last_at)
 uiTrack.lastAt[r.name]=Math.max(uiTrack.lastAt[r.name]||0,r.last_at);}
 patchRollup();
@@ -3682,7 +5031,7 @@ function renderRoles(roles,mode){patchRoles(roles,mode);}
 function renderBlackboard(entries,mode){
 liveBoard=entries;
 const box=$("#blackboard");
-const keys=entries.map(e=>e.key).join("\n");
+const keys=state.settings.language+"\n"+entries.map(e=>e.key).join("\n");
 if(box.dataset.keys===keys&&entries.length){
 entries.forEach((e,i)=>{
 const row=box.children[i];if(!row)return;
@@ -3694,43 +5043,39 @@ box.dataset.keys=keys;
 box.innerHTML=entries.length?entries.map((e,i)=>
 `<div class="setting"><div><strong>${esc(e.key)}</strong>`+
 `<div class="hint">${esc(e.value)} · ${esc(e.source||"")}</div></div>`+
-`<button data-board="${esc(i)}">See proof</button></div>`).join("")
-:`<p class="hint">No blackboard entries yet. Enable a `+
-`connector or save a setting and it appears here with its `+
-`verbatim evidence.</p>`;}
+`<button data-board="${esc(i)}">${esc(uiText("seeProof"))}</button></div>`).join("")
+:`<p class="hint">${esc(uiText("blackboardEmpty"))}</p>`;}
 function showEvidence(entry,btn){
 const panel=$("#evidence-panel");
 $$("#blackboard .setting").forEach(r=>r.removeAttribute("aria-current"));
 if(btn){const row=btn.closest(".setting");
 if(row)row.setAttribute("aria-current","true");}
-panel.textContent=entry.evidence+"\n, source: "+
-(entry.source||"unknown")+
-(localConnected?" (loopback-proven; live held)"
-:" (sample, not live)");
+panel.textContent=uiText("evidenceSource",{
+evidence:entry.evidence,
+source:entry.source||uiText("unknownSource"),
+tail:uiText(localConnected?"evidenceLiveTail":"evidenceSampleTail")});
 if(!reducedMotion()&&panel.animate)panel.animate([{opacity:0},{opacity:1}],{duration:120});}
 function evBodyText(e){
-const bits=["Recorded action","kind: "+e.kind,
-"attribution: "+e.role,"seq #"+e.seq];
+const bits=[uiText("recordedAction"),uiText("evKind",{kind:e.kind}),
+uiText("evAttribution",{role:e.role}),uiText("evSeq",{seq:e.seq})];
 if(e.tool&&typeof e.tool.name==="string")
-bits.push("tool: "+e.tool.name+
-(e.tool.scope?" · scope "+e.tool.scope:"")+
+bits.push(uiText("evTool",{name:e.tool.name})+
+(e.tool.scope?uiText("evScope",{scope:e.tool.scope}):"")+
 (e.tool.status?" · "+e.tool.status:""));
 if(e.usage&&Number.isFinite(e.usage.cost_usd))
-bits.push("cost: $"+e.usage.cost_usd);
+bits.push(uiText("evCost",{amount:e.usage.cost_usd}));
 if(Number.isFinite(e.started_at)&&Number.isFinite(e.ended_at))
-bits.push("span time: "+
-(e.ended_at-e.started_at).toFixed(1)+"s");
+bits.push(uiText("evSpan",{
+seconds:(e.ended_at-e.started_at).toFixed(1)}));
 const hit=liveBoard.find(b=>e.summary&&
 (e.summary.includes(b.key)||b.key.includes(e.kind)));
-if(hit)bits.push("proof: "+hit.key+" (See proof)");
+if(hit)bits.push(uiText("evProof",{key:hit.key}));
 return bits.join(" · ");}
 function renderEvents(events){
 const list=$("#event-stream");
 if(!events.length&&!list.querySelector("li.ev")){
 if(!list.children.length)
-list.innerHTML=`<li class="hint">No server events yet. `+
-`Save a setting, enable a connector, or request an `+
-`approval card and the real event appears here in order.</li>`;
+list.innerHTML=`<li class="hint">${esc(uiText("eventsEmpty"))}</li>`;
 return;}
 const ph=list.querySelector("li.hint");if(ph)ph.remove();
 const nearBottom=list.scrollHeight-list.scrollTop-
@@ -3746,7 +5091,7 @@ chip.setAttribute("aria-hidden","true");const sp=mk("span");
 sp.textContent=(handoff?handoff.from:uiTrack.prevRole)+" → "+
 (handoff?handoff.to:e.role)+(handoff
 ?(handoff.reason?" · "+handoff.reason:"")
-:" · recorded attribution");
+:uiText("recordedAttribution"));
 chip.appendChild(sp);list.appendChild(chip);}
 const li=mk("li","ev");li.dataset.seq=e.seq;li.dataset.role=e.role;
 li.dataset.family=String(e.kind||"").split(".")[0];
@@ -3759,9 +5104,9 @@ t.textContent=new Date(at*1000).toLocaleTimeString([],
 {hour:"2-digit",minute:"2-digit",second:"2-digit"});
 head.appendChild(t);}
 if(at&&uiTrack.prevAt&&at>=uiTrack.prevAt){
-const gap=at-uiTrack.prevAt,g=mk("span","ev-gap","+"+(gap<60?gap+"s":gap<3600?Math.floor(gap/60)+"m":Math.floor(gap/3600)+"h")+" gap");
-setLabel(g,gap+"s after previous event (gap, not work time)",
-gap+"s gap, not work time");
+const gap=at-uiTrack.prevAt,g=mk("span","ev-gap","+"+uiText("gapLabel",{gap:gap<60?gap+"s":gap<3600?Math.floor(gap/60)+"m":Math.floor(gap/3600)+"h"}));
+setLabel(g,uiText("gapAria",{seconds:gap}),
+uiText("gapTip",{seconds:gap}));
 head.appendChild(g);}
 const body=mk("div","ev-body"),inner=mk("div");inner.textContent=(e.summary||"")+"\n"+evBodyText(e);
 inner.style.whiteSpace="pre-wrap";body.appendChild(inner);
@@ -3784,7 +5129,7 @@ const card=document.querySelector(
 if(card){card.classList.add("flash");
 const chip=card.querySelector("[data-chip]");
 const wasIdle=card.dataset.status==="idle";
-if(chip&&wasIdle)chip.textContent="active, just recorded";
+if(chip&&wasIdle)chip.textContent=uiText("activeJustRecorded");
 setTimeout(()=>{card.classList.remove("flash");
 if(chip&&wasIdle&&localConnected)chip.textContent="idle";},1200);
 const meta=card.querySelector("[data-role-meta]");
@@ -3798,7 +5143,7 @@ const prev=victim.previousElementSibling;
 if(prev&&prev.classList.contains("handoff"))prev.remove();
 victim.remove();evs=$$("li.ev",list);}
 if(events.length>3)$("#event-summary").textContent=
-events.length+" new recorded events";
+uiText("newRecordedEvents",{count:events.length});
 if(nearBottom){list.scrollTop=list.scrollHeight;
 $("#new-events").hidden=true;}
 else $("#new-events").hidden=false;
@@ -3808,48 +5153,48 @@ patchRollup();}
    truncation and BOM flags, escaped unified diff. */
 function diffDetailsHtml(fw){
 if(!fw||typeof fw.diff!=="string")return "";
-return `<details open><summary>Diff: `+
-`${esc(fw.is_new?"new file":"existing file")} `+
-`+${esc(fw.additions)} -${esc(fw.deletions)} lines`+
-(fw.unchanged?" (unchanged)":"")+
-(fw.diff_truncated?", diff truncated for display":"")+
-(fw.existing_bom?", existing file has a BOM the proposal does not":"")+
-`</summary><pre class="diff">${esc(fw.diff||"(no line changes)")}</pre></details>`;}
+return `<details open><summary>${esc(uiText("diffSummary",{
+kind:uiText(fw.is_new?"newFile":"existingFile"),
+additions:fw.additions,deletions:fw.deletions,
+unchanged:fw.unchanged?uiText("diffUnchanged"):"",
+truncated:fw.diff_truncated?uiText("diffTruncated"):"",
+bom:fw.existing_bom?uiText("diffBom"):""}))}`+
+`</summary><pre class="diff">${esc(fw.diff||uiText("noLineChanges"))}</pre></details>`;}
 /* MCP call summary on the approval card: tool name plus
    argument/descriptor hashes, never argument values. */
 function mcpCallHtml(mc){
 if(!mc)return "";
-return `<p class="hint">MCP tool ${esc(mc.tool||"")} on `+
-`${esc(mc.server_id||"")} (risk ${esc(mc.risk||"")}), `+
-`arguments sha256 ${esc(String(mc.arguments_hash||"").slice(0,16))}..., `+
-`descriptor sha256 ${esc(String(mc.descriptor_hash||"").slice(0,16))}...</p>`;}
+return `<p class="hint">${esc(uiText("mcpCallSummary",{
+tool:mc.tool||"",server:mc.server_id||"",risk:mc.risk||"",
+args:String(mc.arguments_hash||"").slice(0,16),
+desc:String(mc.descriptor_hash||"").slice(0,16)}))}</p>`;}
 /* One Proof summary: exact call, outcome state, evidenced
    requirements and the hash-chained ledger size. */
 function proofSummaryHtml(d){
 if(!d||!d.call_hash)return "";
 const reqs=Array.isArray(d.requirements)?d.requirements:[];
 const ledger=Array.isArray(d.proof_ledger)?d.proof_ledger:[];
-return `Exact call ${esc(String(d.call_hash).slice(0,12))}`+
-` · outcome <strong>${esc(d.outcome_state||"pending")}</strong>`+
-(reqs.length?` · Proof ${reqs.filter(r=>r.satisfied).length}`+
-`/${reqs.length} requirements evidenced`:"")+
-(ledger.length?` · ledger ${ledger.length} entr`+
-`${ledger.length===1?"y":"ies"} · head `+
-`${esc(String(ledger[ledger.length-1].hash||"").slice(0,12))}`:"")+
-(d.agent_result&&d.agent_result.error
-?` · ${esc(d.agent_result.error)}`:"");}
+return esc(uiText("proofSummary",{
+hash:String(d.call_hash).slice(0,12),
+outcome:d.outcome_state||uiText("pendingWord"),
+proof:reqs.length?uiText("proofRequirements",{
+done:reqs.filter(r=>r.satisfied).length,total:reqs.length}):"",
+ledger:ledger.length?uiText("proofLedger",{count:ledger.length,
+plural:ledger.length===1?"y":"ies",
+head:String(ledger[ledger.length-1].hash||"").slice(0,12)}):"",
+error:d.agent_result&&d.agent_result.error
+?" · "+d.agent_result.error:""}));}
 function decisionCardHtml(d,mode){
 const left=Math.max(0,(d.expires_at||0)-
 Math.floor(Date.now()/1000));
 return `<div class="card" style="margin:12px 0" `+
 `data-decision="${esc(d.id)}" data-expires="${esc(d.expires_at||0)}" `+
 `data-created="${esc(d.created_at||0)}"><h3>${esc(d.action)} `+
-`<span class="badge">${esc(mode==="live"?"single-use":"sample simulation")}</span></h3>`+
-`<p>Detail: ${esc(d.detail)}<br><span class="badge ${/send|spending|public|write|delete/i.test(d.scope||"")?"scope-risk":"scope-read"}">scope: ${esc(d.scope)}</span><br>`+
-`Status: <strong>${esc(d.status)}</strong>`+
+`<span class="badge">${esc(uiText(mode==="live"?"singleUseBadge":"sampleSimulationBadge"))}</span></h3>`+
+`<p>${esc(uiText("detailLabel2",{detail:d.detail}))}<br><span class="badge ${/send|spending|public|write|delete/i.test(d.scope||"")?"scope-risk":"scope-read"}">${esc(uiText("scopeBadge",{scope:d.scope}))}</span><br>`+
+`${esc(uiText("statusLabel",{status:""}))}<strong>${esc(d.status)}</strong>`+
 (d.status==="pending"
-?` · <span data-ttl-text>expires in ${esc(Math.floor(left/60))}:`+
-`${esc(String(left%60).padStart(2,"0"))}</span>`:"")+
+?` · <span data-ttl-text>${esc(uiText("expiresIn",{time:Math.floor(left/60)+":"+String(left%60).padStart(2,"0")}))}</span>`:"")+
 `</p>`+(d.status==="pending"
 ?`<div class="ttl${left<60?" low":""}" aria-hidden="true">`+
 `<i style="--ttl:${Math.max(0,Math.min(1,left/Math.max(1,(d.expires_at||0)-(d.created_at||(d.expires_at||0)-300)))).toFixed(3)}"></i></div>`:"")+
@@ -3857,32 +5202,30 @@ return `<div class="card" style="margin:12px 0" `+
 (d.call_hash?`<p class="hint">${proofSummaryHtml(d)}</p>`:"")+
 diffDetailsHtml(d.file_write)+mcpCallHtml(d.mcp_call)+
 (d.plan&&Array.isArray(d.plan.lines)
-?`<div class="plan-lines"><p class="hint">Frozen plan `+
-`v${esc(d.plan.version)} · hash `+
-`${esc(String(d.plan.hash||"").slice(0,12))}`+
-(d.plan.annotation_hash?` · annotations `+
-`${esc(String(d.plan.annotation_hash).slice(0,12))}`:"")+
-`</p>`+d.plan.lines.map((line,i)=>{
+?`<div class="plan-lines"><p class="hint">${esc(uiText("frozenPlan",{
+version:d.plan.version,hash:String(d.plan.hash||"").slice(0,12),
+annotations:d.plan.annotation_hash?uiText("planAnnotations",{
+hash:String(d.plan.annotation_hash).slice(0,12)}):""}))}</p>`+d.plan.lines.map((line,i)=>{
 const note=(d.plan.annotations||[]).find(a=>a.line===i+1);
 return `<div class="plan-line"><span>${i+1}. `+
 `${esc(line)}</span>`+(d.status==="pending"
 ?`<textarea data-plan-line="${i+1}" rows="1" `+
-`maxlength="500" aria-label="Comment on plan line ${i+1}" `+
-`placeholder="Comment on this line">${esc(note?note.comment:"")}</textarea>`
+`maxlength="500" aria-label="${esc(uiText("commentPlanLine",{line:i+1}))}" `+
+`placeholder="${esc(uiText("commentThisLine"))}">${esc(note?note.comment:"")}</textarea>`
 :(note?`<span class="hint"> — ${esc(note.comment)}</span>`:""))+
 `</div>`;}).join("")+(d.status==="pending"
 ?`<div class="row"><button type="button" class="icon-btn" `+
-`data-plan-annotate="${esc(d.id)}" aria-label="Save plan comments" `+
-`data-tip="Save per-line plan comments (card stays pending)">`+
+`data-plan-annotate="${esc(d.id)}" aria-label="${esc(uiText("savePlanComments"))}" `+
+`data-tip="${esc(uiText("savePlanCommentsTip"))}">`+
 `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>`+
-`<span class="sr-only">Save plan comments</span></button></div>`:"")+
+`<span class="sr-only">${esc(uiText("savePlanComments"))}</span></button></div>`:"")+
 `</div>`:"")+
 (d.status==="pending"
 ?`<div class="row"><button class="primary" `+
-`data-decision-approve="${esc(d.id)}">Approve once</button>`+
+`data-decision-approve="${esc(d.id)}">${esc(uiText("approveOnce"))}</button>`+
 (d.always_allowable?`<button data-decision-always="`+
-`${esc(d.id)}">Always allow</button>`:"")+
-`<button data-decision-reject="${esc(d.id)}">Reject</button></div>`
+`${esc(d.id)}">${esc(uiText("alwaysAllow"))}</button>`:"")+
+`<button data-decision-reject="${esc(d.id)}">${esc(uiText("rejectWord"))}</button></div>`
 :"")+`</div>`;}
 function tickTtl(){
 const cards=$$("#decision-list [data-decision]");
@@ -3893,16 +5236,18 @@ const now=Math.floor(Date.now()/1000);
 for(const c of pending){
 const exp=Number(c.dataset.expires),cre=Number(c.dataset.created)||exp-300;
 const left=Math.max(0,exp-now);
-c.querySelector("[data-ttl-text]").textContent="expires in "+
-Math.floor(left/60)+":"+String(left%60).padStart(2,"0");
+c.querySelector("[data-ttl-text]").textContent=uiText("expiresIn",{
+time:Math.floor(left/60)+":"+String(left%60).padStart(2,"0")});
 const bar=c.querySelector(".ttl");
 if(bar){bar.classList.toggle("low",left<60);
 bar.firstElementChild.style.setProperty("--ttl",
 Math.max(0,Math.min(1,left/Math.max(1,exp-cre))).toFixed(3));}}}
+let lastDecisions=null,lastDecisionsMode="demo";
 function renderDecisions(list,mode){
+lastDecisions=list;lastDecisionsMode=mode;
 uiTrack.pending=list.filter(d=>d.status==="pending").length;
 const box=$("#decision-list");
-const ids=list.map(d=>[d.id,d.status,d.scope,
+const ids=state.settings.language+"\n"+list.map(d=>[d.id,d.status,d.scope,
   d.always_allowable?"1":"0",
   d.plan?d.plan.version_hash:""].join(":")).join("\n");
 if(box.dataset.ids===ids&&list.length){
@@ -3915,7 +5260,7 @@ card.dataset.created=d.created_at||0;}}
 box.dataset.ids=ids;
 box.innerHTML=list.length
 ?list.map(d=>decisionCardHtml(d,mode)).join("")
-:`<p class="hint">No pending approval cards.</p>`;
+:`<p class="hint">${esc(uiText("noPendingCards"))}</p>`;
 $$("[data-decision]",box).forEach(motionEnter);}
 if(uiTrack.pending&&!ttlTimer)ttlTimer=setInterval(tickTtl,1000);
 if(!uiTrack.pending&&ttlTimer){clearInterval(ttlTimer);ttlTimer=null;}
@@ -3928,19 +5273,19 @@ function validatedLiveState(data){
      !Array.isArray(data.blackboard)||
      !Array.isArray(data.decisions)||
      !Array.isArray(data.recent_events))
-    throw new Error("malformed live state; nothing applied");
+    throw new Error(uiText("errMalformedLive"));
   for(const r of data.roles)
     if(!ROLE_INFO.some(x=>x[0]===r.name)||
        typeof r.status!=="string")
-      throw new Error("malformed role state; nothing applied");
+      throw new Error(uiText("errMalformedRole"));
   for(const e of data.blackboard)
     if(!e||typeof e.key!=="string"||typeof e.value!=="string"||
        typeof e.evidence!=="string")
-      throw new Error("malformed blackboard; nothing applied");
+      throw new Error(uiText("errMalformedBoard"));
   for(const d of data.decisions)
     if(!d||typeof d.id!=="string"||typeof d.action!=="string"||
        typeof d.scope!=="string"||d.status!=="pending")
-      throw new Error("malformed approval card; nothing applied");
+      throw new Error(uiText("errMalformedCard"));
   return data;}
 async function refreshLiveState(){
   const data=validatedLiveState(await api("/api/state",null));
@@ -3962,7 +5307,7 @@ async function pollLive(){
     const data=await api("/api/events?since="+liveSeq,null);
     if(!data||!Array.isArray(data.events)||
        !Number.isInteger(data.seq))
-      throw new Error("malformed event stream");
+      throw new Error(uiText("errMalformedEvents"));
     liveDelay=2000;
     if(data.events.length){
       liveSeq=data.seq;
@@ -4038,21 +5383,16 @@ document.addEventListener("click",async e=>{
       try{
         const r=await api("/api/decisions/resolve",
           {id:id,verdict:verdict});
-        toast("Approval card "+r.status+
-          (verdict==="always"?" and remembered.": " once.")+
-          " Outcome: "+(r.outcome_state||r.status)+
-          (r.agent_result&&r.agent_result.error
-            ?". "+r.agent_result.error:"."));
+        toast(uiText("approvalCardOutcome",{status:r.status,scope:uiText(verdict==="always"?"scopeRemembered":"scopeOnce"),outcome:r.outcome_state||r.status,tail:r.agent_result&&r.agent_result.error?". "+r.agent_result.error:"."}));
         await refreshApprovals();loadReview().catch(()=>{});
       }catch(err){toast(uiText("cardNotResolved",
-        {error:err.message+" (cards work once and expire)"}));
+        {error:err.message+uiText("cardsOnceExpire")}));
         refreshApprovals().catch(()=>{});}
     }else{
       const d=demoDecisions.find(x=>x.id===id);
       if(d&&d.status==="pending"){
         d.status=verdict==="reject"?"rejected":"approved";
-        toast("Sample simulation: card "+d.status+" once on "+
-          "this page only. Nothing was sent or executed.");}
+        toast(uiText("sampleCardOnce",{status:d.status}));}
       renderDecisions(demoDecisions.filter(
         x=>x.status==="pending"),"demo");}
     return;}
@@ -4077,8 +5417,7 @@ $("#decision-create").addEventListener("click",async ()=>{
       action:action,detail:detail,scope:scope,
       status:"pending",created_at:Math.floor(Date.now()/1000),
       expires_at:Math.floor(Date.now()/1000)+300,
-      effect:"Sample simulation: approving records nothing "+
-        "outside this page; no live action exists here."});
+      effect:uiText("sampleEffect")});
     renderDecisions(demoDecisions.filter(
       d=>d.status==="pending"),"demo");
     toast(uiText("sampleCardCreated"));}});
@@ -4086,18 +5425,15 @@ $("#demo-run").addEventListener("click",()=>{
   if(simulationTimer)return;
   const order=["Planner","Reviewer","Critic","Executor"];
   let step=0;
-  $("#run-state").textContent="Local simulation running "+
-    "(sample only, not a real run, no server or model "+
-    "involved).";
+  $("#run-state").textContent=uiText("simRunning");
   const tick=()=>{
     renderRoles(ROLE_INFO.map(([name])=>({name:name,
-      status:name===order[step]?"simulating (sample)":"idle",
+      status:name===order[step]?uiText("simulatingSample"):"idle",
       last_summary:""})),localConnected?"live":"demo");
     step+=1;
     if(step>order.length){
       clearInterval(simulationTimer);simulationTimer=null;
-      $("#run-state").textContent="Local simulation finished "+
-        "(sample only). Run: idle, no real run happened.";
+      $("#run-state").textContent=uiText("simFinished");
       if(localConnected)refreshLiveState().catch(()=>{});
       else renderDemoDynamic();
       return;}};
@@ -4171,16 +5507,17 @@ async function loadComposerState(){
   return data;}
 function syncComposerLane(){
   const lane=$("#composer-lane"),mode=$("#composer-mode");
-  if(lane&&mode)lane.textContent=mode.value==="discuss"
-    ?"DISKUSI":mode.value.toUpperCase();}
+  if(lane&&mode)lane.textContent=uiText(
+    {hybrid:"laneHybrid",plan:"lanePlan",build:"laneBuild",
+     discuss:"laneDiscuss"}[mode.value]||"laneHybrid");}
 $("#composer-mode").addEventListener("change",syncComposerLane);
 function renderAttachments(){
   const box=$("#composer-attachments");if(!box)return;
   box.innerHTML=composerAttachments.map((a,i)=>
-    `<span class="badge">${esc(a.name)} (${a.text.length} chars) `+
+    `<span class="badge">${esc(uiText("attachmentBadge",{name:a.name,count:a.text.length}))} `+
     `<button type="button" data-attach-remove="${esc(i)}" `+
-    `aria-label="Remove ${esc(a.name)}" `+
-    `data-tip="Remove attachment">Remove</button></span>`
+    `aria-label="${esc(uiText("removeAttachmentAria",{name:a.name}))}" `+
+    `data-tip="${esc(uiText("removeAttachmentTip"))}">${esc(uiText("removeWord"))}</button></span>`
   ).join("");}
 document.addEventListener("click",e=>{
   const btn=e.target.closest("[data-attach-remove]");if(!btn)return;
@@ -4196,25 +5533,20 @@ $("#composer-attach").addEventListener("change",async e=>{
     const textLike=file.type.startsWith("text/")||
       /\.(md|py|js|json|csv|log|txt)$/i.test(file.name);
     if(!textLike){
-      toast("Attach refused: "+file.name+" is not a text file. "+
-        "PDF/image attach is not wired yet.");continue;}
+      toast(uiText("attachNotText",{name:file.name}));continue;}
     const text=await file.text().catch(()=>"");
     if(!text.trim()){
-      toast("Attach refused: "+file.name+" is empty or "+
-        "unreadable as text.");continue;}
+      toast(uiText("attachEmpty",{name:file.name}));continue;}
     if(text.length>16000){
-      toast("Attach refused: "+file.name+" is "+text.length+
-        " chars, over the 16000 char per-file cap.");continue;}
+      toast(uiText("attachTooLong",{name:file.name,count:text.length}));continue;}
     const total=composerAttachments.reduce(
       (n,a)=>n+a.text.length,0)+text.length;
     if(total>32000){
-      toast("Attach refused: attachments would total "+total+
-        " chars, over the 32000 char cap.");continue;}
+      toast(uiText("attachTotalTooLong",{count:total}));continue;}
     composerAttachments.push({name:file.name,text:text});}
   renderAttachments();
-  if(composerAttachments.length)toast(
-    composerAttachments.length+" text attachment(s) ready; "+
-    "they are sent as fenced data with the next message.");});
+  if(composerAttachments.length)toast(uiText("attachmentsReady",
+    {count:composerAttachments.length}));});
 $("#composer-stop").addEventListener("click",()=>{
   if(chatAbort)chatAbort.abort();});
 /* Keyboard contract, one submit path: Enter sends/discusses
@@ -4257,9 +5589,8 @@ async function submitComposer(intent){
        labelled. The static greeting sample line in
        app.html uses the same single mechanism. */
     setTimeout(()=>{$("#chat-log").insertAdjacentHTML("beforeend",
-      `<div class="msg" data-still-demo>Noted. Connect the `+
-      `local app to chat for real.<div class="proof">`+
-      `Preview reply, local only, nothing sent.</div></div>`);
+      `<div class="msg" data-still-demo>${esc(uiText("previewReply"))}<div class="proof">`+
+      `${esc(uiText("previewReplyProof"))}</div></div>`);
       renderFollowupChips();
       window.scrollTo(0,document.body.scrollHeight);},350);
     return false;}
@@ -4301,12 +5632,9 @@ async function loadApprovalRules(){
   box.innerHTML=rules.map(r=>
     `<div class="setting"><div><strong>${esc(r.connector)}`+
     `</strong> ${esc(r.action)} <span class="badge">`+
-    `${esc(r.risk||"")} · ${esc(r.mode||"")}</span><div class="hint">rule `+
-    `${esc(r.id)}${r.expires_at?" · expires "+
-      esc(new Date(r.expires_at*1000).toLocaleString())
-      :" · no expiry"}</div></div>`+
+    `${esc(r.risk||"")} · ${esc(r.mode||"")}</span><div class="hint">${esc(uiText("ruleRow",{id:r.id,expiry:r.expires_at?uiText("ruleExpires",{when:new Date(r.expires_at*1000).toLocaleString()}):uiText("ruleNoExpiry")}))}</div></div>`+
     `<button type="button" data-rule-revoke="${esc(r.id)}">`+
-    `Revoke</button></div>`).join("");}
+    `${esc(uiText("revokeWord"))}</button></div>`).join("");}
 $("#approval-rules-refresh").addEventListener("click",()=>{
   if(!localConnected){toast(
     uiText("previewLoadRules"));
@@ -4331,18 +5659,15 @@ async function loadApprovalHistory(){
     `<div class="setting"><div><strong>${esc(d.action)}`+
     `</strong> <span class="badge">${esc(d.status)} · `+
     `${esc(d.scope)}</span><div class="hint">`+
-    `${esc(d.detail||"")} · card ${esc(d.id)} · `+
-    `${esc(new Date(d.created_at*1000).toLocaleString())}`+
+    `${esc(uiText("historyCard",{detail:d.detail||"",id:d.id,when:new Date(d.created_at*1000).toLocaleString()}))}`+
     (d.call_hash?` · ${proofSummaryHtml(d)}`:"")+
     `</div>`+diffDetailsHtml(d.file_write)+mcpCallHtml(d.mcp_call)+mcpCallHtml(d.mcp_call)+
     (d.outcome_state==="uncertain"
-    ?`<div class="hint">Outcome uncertain: this card is `+
-    `spent and cannot replay. Reconcile it with evidence `+
-    `of what actually happened.</div><div class="row">`+
+    ?`<div class="hint">${esc(uiText("outcomeUncertain"))}</div><div class="row">`+
     `<button data-reconcile="succeeded" `+
-    `data-card="${esc(d.id)}">Reconcile: it succeeded`+
+    `data-card="${esc(d.id)}">${esc(uiText("reconcileSucceeded"))}`+
     `</button><button data-reconcile="failed" `+
-    `data-card="${esc(d.id)}">Reconcile: it failed`+
+    `data-card="${esc(d.id)}">${esc(uiText("reconcileFailed"))}`+
     `</button></div>`:"")+
     `</div></div>`).join("");}
 $("#approval-history-refresh").addEventListener("click",()=>{
@@ -4354,16 +5679,14 @@ $("#approval-history-refresh").addEventListener("click",()=>{
 document.addEventListener("click",async e=>{
   const rec=e.target.closest("[data-reconcile]");
   if(rec){
-    const evidence=window.prompt(
-      "Evidence of what actually happened (required):","");
+    const evidence=window.prompt(uiText("evidencePrompt"),"");
     if(!evidence||!evidence.trim())return;
     rec.disabled=true;
     try{
       await api("/api/decisions/reconcile",
         {id:rec.dataset.card,outcome:rec.dataset.reconcile,
          evidence:evidence.trim()});
-      toast("Uncertain outcome reconciled as "+
-        rec.dataset.reconcile+".");
+      toast(uiText("reconciledAs",{value:rec.dataset.reconcile}));
       loadApprovalHistory();
     }catch(err){rec.disabled=false;
       toast(uiText("notReconciled",{error:err.message}));}
@@ -4502,7 +5825,7 @@ function makeCopyButton(cls,label,tip,getText){
   let timer=null;
   btn.addEventListener("click",async()=>{
     const ok=await copyTextToClipboard(getText());
-    span.textContent=ok?"Copied":"Copy failed";
+    span.textContent=uiText(ok?"copiedWord":"copyFailed");
     setLabel(btn,span.textContent,span.textContent);
     btn.classList.toggle("copied",ok);
     clearTimeout(timer);
@@ -4522,10 +5845,10 @@ function mdCodeBlock(lang,code,path){
   const isProposal=lang==="mothership-file"&&path;
   if(isProposal)wrap.classList.add("md-proposal");
   head.appendChild(mdEl("span","md-code-lang",
-    isProposal?"File proposal: "+path+" (not saved yet)"
+    isProposal?uiText("fileProposalLabel",{path:path})
       :(lang||"code")));
-  head.appendChild(makeCopyButton("md-copy","Copy",
-    isProposal?"Copy proposed file content":"Copy code",
+  head.appendChild(makeCopyButton("md-copy",uiText("copyWord"),
+    uiText(isProposal?"copyProposalTip":"copyCodeTip"),
     ()=>code));
   const pre=mdEl("pre");
   pre.appendChild(mdEl("code",null,code));
@@ -4664,25 +5987,22 @@ function fmtElapsed(ms){
 function renderChatApprovalCard(card,label,browserTool){
   const log=$("#chat-log");if(!log||!card)return;
   const box=mdEl("div","msg");
-  const title=mdEl("strong","",card.action||"Approval card");
+  const title=mdEl("strong","",card.action||uiText("approvalCardTitle"));
   const detail=mdEl("div","hint",
     (card.detail||"")+" "+(card.effect||label||""));
-  const status=mdEl("div","proof",
-    "Approval card "+card.id+" · "+card.status+
-    " · single-use"+
-    (card.project_name
-      ?" · project "+card.project_name:""));
+  const status=mdEl("div","proof",uiText("chatCardStatus",{
+    id:card.id,status:card.status,
+    project:card.project_name?uiText("chatCardProject",
+      {name:card.project_name}):""}));
   const row=mdEl("div","row");
   const isBrowser=card.scope==="browser:external"&&
     browserTool&&browserTool.action;
   const approve=mdEl("button","primary",
-    isBrowser?"Approve browser action"
-    :card.scope==="workspace:file-write"
-      ?"Approve once and write"
-    :card.scope==="mcp:tool-call"
-      ?"Approve once and run":"Approve once");
+    uiText(isBrowser?"approveBrowserAction"
+    :card.scope==="workspace:file-write"?"approveOnceWrite"
+    :card.scope==="mcp:tool-call"?"approveOnceRun":"approveOnce"));
   approve.type="button";
-  const reject=mdEl("button","","Reject");
+  const reject=mdEl("button","",uiText("rejectWord"));
   reject.type="button";
   async function resolve(verdict){
     approve.disabled=true;reject.disabled=true;
@@ -4699,12 +6019,11 @@ function renderChatApprovalCard(card,label,browserTool){
            the card; report its recorded outcome, never
            re-run it from here. */
         status.textContent=r.outcome_state==="succeeded"
-          ?"Browser action ran: "+browserTool.name+
-            (result.url?" on "+result.url:"")+
-            (result.title?" ("+result.title+")":"")+
-            ". Ask in chat to continue from here."
-          :"Approved, outcome "+r.outcome_state+": "+
-            (result.error||"see Proof");
+          ?uiText("browserRan",{name:browserTool.name,
+            url:result.url?uiText("browserRanUrl",{url:result.url}):"",
+            title:result.title?" ("+result.title+")":""})
+          :uiText("approvedOutcome",{outcome:r.outcome_state,
+            error:result.error||uiText("seeProofShort")});
         toast(status.textContent);
         if(typeof refreshApprovals==="function")
           refreshApprovals().catch(()=>{});
@@ -4725,14 +6044,13 @@ function renderChatApprovalCard(card,label,browserTool){
               browserTool.arguments||{}));
           const out=ran.result||{};
           status.textContent=ran.needs_approval
-            ?"Still held for approval; nothing ran."
-            :"Browser action ran: "+browserTool.name+
-              (out.url?" on "+out.url:"")+
-              (out.title?" ("+out.title+")":"")+
-              ". Ask in chat to continue from here.";
+            ?uiText("stillHeldApproval")
+            :uiText("browserRan",{name:browserTool.name,
+              url:out.url?uiText("browserRanUrl",{url:out.url}):"",
+              title:out.title?" ("+out.title+")":""});
         }catch(err2){
-          status.textContent="Approved, but the browser "+
-            "action failed: "+err2.message;}
+          status.textContent=uiText("approvedBrowserFailed",
+            {error:err2.message});}
         toast(status.textContent);
         if(typeof refreshApprovals==="function")
           refreshApprovals().catch(()=>{});
@@ -4740,13 +6058,11 @@ function renderChatApprovalCard(card,label,browserTool){
           loadReview().catch(()=>{});
         return;}
       status.textContent=result.saved
-        ?"Written: "+result.path+" ("+result.size+
-          " bytes, sha256 "+
-          String(result.sha256||"").slice(0,12)+
-          "...) · recorded in Proof"
+        ?uiText("writtenProof",{path:result.path,size:result.size,
+          hash:String(result.sha256||"").slice(0,12)})
         :result.error
-          ?"Not written: "+result.error
-          :"Approval card "+r.status+"; nothing written";
+          ?uiText("notWritten",{error:result.error})
+          :uiText("cardNothingWritten",{status:r.status});
       toast(status.textContent);
       if(typeof refreshApprovals==="function")
         refreshApprovals().catch(()=>{});
@@ -4754,7 +6070,7 @@ function renderChatApprovalCard(card,label,browserTool){
         loadReview().catch(()=>{});
     }catch(err){
       approve.disabled=false;reject.disabled=false;
-      toast("Card not resolved: "+err.message);}}
+      toast(uiText("cardNotResolved",{error:err.message}));}}
   approve.addEventListener("click",()=>resolve("approve"));
   reject.addEventListener("click",()=>resolve("reject"));
   row.appendChild(approve);row.appendChild(reject);
@@ -4765,18 +6081,14 @@ function renderChatApprovalCard(card,label,browserTool){
   if(fw&&typeof fw.diff==="string"){
     const det=mdEl("details","proposal-diff");
     det.open=true;
-    det.appendChild(mdEl("summary","",
-      "Diff: "+(fw.is_new?"new file":"existing file")+
-      " +"+fw.additions+" -"+fw.deletions+" lines"+
-      (fw.unchanged?" (unchanged)":"")+
-      (fw.diff_truncated
-        ?" (diff truncated for display; approval still "+
-         "writes exactly the proposed content)":"")+
-      (fw.existing_bom
-        ?" (existing file has a BOM the proposal "+
-         "does not)":"")));
+    det.appendChild(mdEl("summary","",uiText("diffSummaryChat",{
+      kind:uiText(fw.is_new?"newFile":"existingFile"),
+      additions:fw.additions,deletions:fw.deletions,
+      unchanged:fw.unchanged?uiText("diffUnchanged"):"",
+      truncated:fw.diff_truncated?uiText("diffTruncatedChat"):"",
+      bom:fw.existing_bom?uiText("diffBomChat"):""})));
     det.appendChild(mdEl("pre","diff",
-      fw.diff||"(no line changes)"));
+      fw.diff||uiText("noLineChanges")));
     box.appendChild(det);}
   box.appendChild(row);box.appendChild(status);
   log.appendChild(box);
@@ -4789,25 +6101,22 @@ function renderChatApprovalCard(card,label,browserTool){
 function renderChatFileProposalUnavailable(event){
   const log=$("#chat-log");if(!log||!event)return;
   const box=mdEl("div","msg");
-  box.appendChild(mdEl("strong","",
-    "Write file "+(event.path||"proposed path")));
+  box.appendChild(mdEl("strong","",uiText("writeFileTitle",
+    {path:event.path||uiText("proposedPath")})));
   box.appendChild(mdEl("div","hint",
-    (event.reason||"No approval card could be created.")+
-    " Nothing was written."));
+    (event.reason||uiText("noCardCreated"))+
+    uiText("nothingWrittenTail")));
   const row=mdEl("div","row");
-  const approve=mdEl("button","primary",
-    "Approve once and write");
+  const approve=mdEl("button","primary",uiText("approveOnceWrite"));
   approve.type="button";approve.disabled=true;
   approve.setAttribute("aria-disabled","true");
-  setLabel(approve,event.reason||"Unavailable",
-    event.reason||"Unavailable");
-  const reject=mdEl("button","","Reject");
+  setLabel(approve,event.reason||uiText("unavailableWord"),
+    event.reason||uiText("unavailableWord"));
+  const reject=mdEl("button","",uiText("rejectWord"));
   reject.type="button";reject.disabled=true;
   row.appendChild(approve);row.appendChild(reject);
   box.appendChild(row);
-  box.appendChild(mdEl("div","proof",
-    "No approval card · action unavailable · "+
-    "nothing written"));
+  box.appendChild(mdEl("div","proof",uiText("noCardUnavailable")));
   log.appendChild(box);
   window.scrollTo(0,document.body.scrollHeight);}
 async function streamChat(text,sentAttachments,mode){
@@ -4819,7 +6128,7 @@ async function streamChat(text,sentAttachments,mode){
   const thoughts=mdEl("details","thoughts");
   thoughts.hidden=true;
   const summary=mdEl("summary","thoughts-summary");
-  summary.appendChild(mdEl("span","thoughts-label","Thoughts"));
+  summary.appendChild(mdEl("span","thoughts-label",uiText("thoughtsLabel")));
   const thoughtsMeta=mdEl("span","thoughts-meta","");
   summary.appendChild(thoughtsMeta);
   const thoughtsBody=mdEl("div","thoughts-body");
@@ -4836,9 +6145,9 @@ async function streamChat(text,sentAttachments,mode){
   const body=mdEl("div","msg-body md");
   const foot=mdEl("div","msg-foot");
   const proof=mdEl("span","proof");
-  proof.textContent="Thinking…";
-  const copyAnswer=makeCopyButton("msg-copy","Copy",
-    "Copy whole answer",()=>answer);
+  proof.textContent=uiText("thinkingEllipsis");
+  const copyAnswer=makeCopyButton("msg-copy",uiText("copyWord"),
+    uiText("copyWholeAnswer"),()=>answer);
   copyAnswer.hidden=true;
   foot.appendChild(proof);foot.appendChild(copyAnswer);
   bubble.appendChild(thoughts);bubble.appendChild(body);
@@ -4874,8 +6183,8 @@ async function streamChat(text,sentAttachments,mode){
     if(answer)renderFollowupChips();
     if(thoughtText){
       const end=thoughtEndAt||performance.now();
-      thoughtsMeta.textContent="Thought for "+
-        fmtElapsed(end-(thoughtStartAt||startedAt));}}
+      thoughtsMeta.textContent=uiText("thoughtFor",{
+        elapsed:fmtElapsed(end-(thoughtStartAt||startedAt))});}}
   function revealTick(){
     rafId=null;
     const backlog=answer.length-shown;
@@ -4899,10 +6208,11 @@ async function streamChat(text,sentAttachments,mode){
   const timer=setInterval(()=>{
     if(finished||doneReceived||streamEnded)return;
     const elapsed=fmtElapsed(performance.now()-startedAt);
-    proof.textContent=(firstTokenAt?"Streaming… ":"Thinking… ")+
-      elapsed;
+    proof.textContent=uiText(firstTokenAt?"streamingElapsed"
+      :"thinkingElapsed",{elapsed:elapsed});
     if(thoughtText&&!firstTokenAt)
-      thoughtsMeta.textContent="Thinking… "+elapsed;
+      thoughtsMeta.textContent=uiText("thinkingElapsed",
+        {elapsed:elapsed});
   },100);
   paint();
   chatAbort=new AbortController();
@@ -4922,8 +6232,8 @@ async function streamChat(text,sentAttachments,mode){
         composer_mode:mode||$("#composer-mode").value,
         attachments:sentAttachments||[]})});
     if(!r.ok){const d=await r.json().catch(()=>({}));
-      throw new Error(d.error||("Chat failed (HTTP "+
-        r.status+"). Try again."));}
+      throw new Error(d.error||uiText("chatFailedHttp",
+        {status:r.status}));}
     const reader=r.body.getReader(),
           decoder=new TextDecoder();
     let buffer="";
@@ -4948,21 +6258,19 @@ async function streamChat(text,sentAttachments,mode){
           if(thoughts.open)
             thoughtsBody.scrollTop=thoughtsBody.scrollHeight;
           if(!firstTokenAt)thoughtsMeta.textContent=
-            "Thinking… "+
-            fmtElapsed(performance.now()-startedAt);}
+            uiText("thinkingElapsed",{elapsed:
+            fmtElapsed(performance.now()-startedAt)});}
         else if(event.type==="token"){
           if(!firstTokenAt){
             firstTokenAt=performance.now();
             if(thoughtText&&!thoughtEndAt)
               thoughtEndAt=firstTokenAt;
-            proof.textContent="Streaming… "+
-              fmtElapsed(firstTokenAt-startedAt);}
+            proof.textContent=uiText("streamingElapsed",{elapsed:
+              fmtElapsed(firstTokenAt-startedAt)});}
           answer+=event.text;scheduleReveal();}
         else if(event.type==="retry"){
-          proof.textContent="Empty reply from the model; "+
-            "retrying once automatically with a bigger "+
-            "output budget (max "+(event.max_tokens||"")+
-            " tokens)…";}
+          proof.textContent=uiText("emptyReplyRetry",
+            {max:event.max_tokens||""});}
         else if(event.type==="recall"){
           recalled=event.memories.length;}
         else if(event.type==="done"){
@@ -4970,26 +6278,21 @@ async function streamChat(text,sentAttachments,mode){
           if(thoughtText&&!thoughtEndAt)
             thoughtEndAt=performance.now();
           const comp=event.composer||{};
-          const full=event.label+" · recalled "+
-            recalled+" memories · first token "+
-            Math.round(event.first_token_ms)+" ms · "+
-            event.persona_name+" · model "+(comp.model||"")+
-            " · effort "+(comp.effort||"")+" (max "+
-            (comp.max_tokens||"")+" tokens) · mode "+
-            (comp.composer_mode||"")+
-            ((comp.attachments||[]).length
-              ?" · attached "+comp.attachments.join(", "):"");
-          proof.textContent=event.label+" · recalled "+
-            recalled+" · first token "+
-            Math.round(event.first_token_ms)+" ms"+
-            (event.empty_reply_retries
-              ?" · empty reply retried once automatically"
-              :"")+
-            (event.truncated
-              ?" · reply truncated at the output limit":"")+
-            (event.surfaced_reasoning
-              ?" · no final answer; reasoning shown instead"
-              :"");
+          const full=uiText("doneProofFull",{label:event.label,
+            count:recalled,ms:Math.round(event.first_token_ms),
+            persona:event.persona_name,model:comp.model||"",
+            effort:comp.effort||"",max:comp.max_tokens||"",
+            mode:comp.composer_mode||"",
+            attached:(comp.attachments||[]).length
+              ?uiText("doneAttached",
+                {names:comp.attachments.join(", ")}):""});
+          proof.textContent=uiText("doneProof",{label:event.label,
+            count:recalled,ms:Math.round(event.first_token_ms),
+            retry:event.empty_reply_retries
+              ?uiText("emptyRetried"):"",
+            truncated:event.truncated?uiText("replyTruncated"):"",
+            reasoning:event.surfaced_reasoning
+              ?uiText("reasoningInstead"):""});
           proof.setAttribute("aria-label",full);
           const badge=$("#chat-mode-badge");
           if(badge){chatBadgeKey=event.mode==="live"
@@ -4997,9 +6300,9 @@ async function streamChat(text,sentAttachments,mode){
             ?"chatBadgeDrone":"chatBadgeDummy";
             badge.textContent=uiText(chatBadgeKey);}}
         else if(event.type==="tool"){
-          proof.textContent="Browser tool "+event.tool+
-            ": "+event.status+
-            (event.error?" ("+event.error+")":"");}
+          proof.textContent=uiText("browserToolStatus",{
+            tool:event.tool,status:event.status,
+            error:event.error?" ("+event.error+")":""});}
         else if(event.type==="approval"){
           renderChatApprovalCard(event.card,event.label,
             event.browser_tool);}
@@ -5022,19 +6325,15 @@ async function streamChat(text,sentAttachments,mode){
   catch(err){
     if(err&&err.name==="AbortError"){
       if(!answer&&!errorShown){
-        errorShown=true;body.textContent="(stopped)";}
-      proof.textContent="Stopped by you.";
-      proof.setAttribute("aria-label",
-        "Stopped by you. The partial reply above is all "+
-        "that arrived. A live call that already started "+
-        "may still finish on your key.");
+        errorShown=true;body.textContent=uiText("stoppedParen");}
+      proof.textContent=uiText("stoppedByYou");
+      proof.setAttribute("aria-label",uiText("stoppedAria"));
     }else{
       if(!answer){
         errorShown=true;
         body.replaceChildren();
-        body.textContent=err.message||
-          "Chat failed. Check the local app is running, then retry.";}
-      proof.textContent="Nothing was charged.";}}
+        body.textContent=err.message||uiText("chatFailedRetry");}
+      proof.textContent=uiText("nothingCharged");}}
   finally{chatAbort=null;}
   streamEnded=true;
   if(thoughtText&&!thoughtEndAt)thoughtEndAt=performance.now();
@@ -5082,16 +6381,16 @@ $("#memory-form").addEventListener("submit", async e=>{
 function renderMemoryProvenance(memory){
   const box=$("#memory-provenance");if(!box)return;
   if(!memory||memory.version==null){box.innerHTML="";return;}
-  box.innerHTML=`<p class="hint">Provenance: source `+
-   `${esc(memory.source||"user")} · v${esc(memory.version)}`+
-   (memory.relation?` · ${esc(memory.relation)} `+
-    `${esc(memory.related_id||"")}`:"")+
+  box.innerHTML=`<p class="hint">${esc(uiText("provenanceLine",{
+   source:memory.source||"user",version:memory.version,
+   relation:memory.relation?" · "+memory.relation+" "+
+    (memory.related_id||""):""}))}`+
    ` <button type="button" class="icon-btn" `+
    `data-memory-why="${esc(memory.id)}" `+
-   `aria-label="Why is this remembered" `+
-   `data-tip="Why is this remembered (source, version, validity)">`+
+   `aria-label="${esc(uiText("whyRemembered"))}" `+
+   `data-tip="${esc(uiText("whyRememberedTip"))}">`+
    `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.4 2.3c-.6.3-.9.7-.9 1.7"/><path d="M12 17h.01"/></svg>`+
-   `<span class="sr-only">Why</span></button></p>`+
+   `<span class="sr-only">${esc(uiText("whyWord"))}</span></button></p>`+
    `<div id="memory-why" aria-live="polite"></div>`;}
 document.addEventListener("click",async e=>{
   const why=e.target.closest("[data-memory-why]");
@@ -5102,19 +6401,15 @@ document.addEventListener("click",async e=>{
       const m=data.memory,box=$("#memory-why");
       if(box)box.innerHTML=`<p class="hint">`+
        (m.provenance_recorded
-        ?`Recorded from ${esc(m.source)}, version `+
-         `${esc(m.version)}, valid from `+
-         `${esc(m.valid_from?new Date(m.valid_from*1000).toLocaleString():"unknown")}`+
-         (m.valid_until?` until `+
-          `${esc(new Date(m.valid_until*1000).toLocaleString())}`:"")+
-         (m.relation?`, ${esc(m.relation)} `+
-          `${esc(m.related_id||"")}`:"")+
-         `. Chain: `+(m.chain||[]).map(c=>
-          `${esc(c.id)} v${esc(c.version==null?"?":c.version)}`).join(" → ")
-        :`No provenance recorded for this memory `+
-         `(saved while the experimental feature was off).`)+
+        ?esc(uiText("provenanceRecorded",{source:m.source,
+          version:m.version,
+          from:m.valid_from?new Date(m.valid_from*1000).toLocaleString():uiText("unknownSource"),
+          until:m.valid_until?uiText("provenanceUntil",{when:new Date(m.valid_until*1000).toLocaleString()}):"",
+          relation:m.relation?", "+m.relation+" "+(m.related_id||""):"",
+          chain:(m.chain||[]).map(c=>c.id+" v"+(c.version==null?"?":c.version)).join(" → ")}))
+        :esc(uiText("provenanceNone")))+
        `</p>`;
-    }catch(err){toast("Memory not explained: "+err.message);}
+    }catch(err){toast(uiText("memoryNotExplained",{error:err.message}));}
     return;}
   const ann=e.target.closest("[data-plan-annotate]");
   if(ann){
@@ -5124,18 +6419,16 @@ document.addEventListener("click",async e=>{
       .filter(t=>t.value.trim())
       .map(t=>({line:Number(t.dataset.planLine),
         comment:t.value.trim()})):[];
-    if(!notes.length){toast(
-      "Write a comment on at least one plan line first.");
+    if(!notes.length){toast(uiText("writePlanCommentFirst"));
       return;}
     ann.disabled=true;
     try{
       const r=await api("/api/decisions/annotate",
         {id:ann.dataset.planAnnotate,annotations:notes});
-      toast("Plan comments saved (plan v"+r.plan_version+
-        "); the card is still pending your verdict.");
+      toast(uiText("planCommentsSaved",{version:r.plan_version}));
       await refreshApprovals();loadReview().catch(()=>{});
     }catch(err){ann.disabled=false;
-      toast("Plan comments not saved: "+err.message);}
+      toast(uiText("planCommentsNotSaved",{error:err.message}));}
     return;}});
 /* Review strip (one door in Proof): aggregates existing
    approval cards, history and discuss handoffs from
@@ -5158,15 +6451,14 @@ async function loadReview(){
   const head=(data.decision_store_error
    ?`<p class="hint">${esc(data.decision_store_error)}</p>`:"")+
    `<div class="row" style="justify-content:space-between">`+
-   `<strong>Review</strong><span class="hint">`+
-   `${esc(data.pending_count||0)} pending · `+
-   `${items.length} item(s)`+
-   (data.workspace_diff_reason?` · diff: `+
-    `${esc(data.workspace_diff_reason)}`:"")+`</span>`+
+   `<strong>${esc(uiText("reviewTitle"))}</strong><span class="hint">`+
+   `${esc(uiText("reviewHead",{pending:data.pending_count||0,
+     items:items.length,diff:data.workspace_diff_reason
+     ?uiText("reviewDiff",{reason:data.workspace_diff_reason}):""}))}</span>`+
    `<button type="button" class="icon-btn" id="review-refresh" `+
-   `aria-label="Refresh review" data-tip="Refresh review">`+
+   `aria-label="${esc(uiText("refreshReview"))}" data-tip="${esc(uiText("refreshReview"))}">`+
    `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg>`+
-   `<span class="sr-only">Refresh review</span></button></div>`;
+   `<span class="sr-only">${esc(uiText("refreshReview"))}</span></button></div>`;
   box.innerHTML=head+(items.length?items.map(item=>{
     const card=item.card||{};
     const plan=card.plan;
@@ -5175,30 +6467,28 @@ async function loadReview(){
      `<span class="badge">${esc(item.intent)} · `+
      `${esc(item.status)}</span>`+
      `<div class="hint">${esc(item.detail||"")}`+
-     ((item.commands||[]).length?` · cmd: `+
-      `${esc(item.commands.join("; "))}`:"")+
-     (item.test_evidence?` · evidence: `+
-      `${esc(typeof item.test_evidence==="string"
+     ((item.commands||[]).length?esc(uiText("reviewCmd",
+      {commands:item.commands.join("; ")})):"")+
+     (item.test_evidence?esc(uiText("reviewEvidence",
+      {evidence:typeof item.test_evidence==="string"
         ?item.test_evidence.slice(0,160)
-        :JSON.stringify(item.test_evidence).slice(0,160))}`:"")+
-     ` · snapshot ${esc(String(item.snapshot_hash||"").slice(0,12))}`+
+        :JSON.stringify(item.test_evidence).slice(0,160)})):"")+
+     esc(uiText("reviewSnapshot",
+      {hash:String(item.snapshot_hash||"").slice(0,12)}))+
      (card.call_hash?`<br>${proofSummaryHtml(card)}`:"")+
      (card.scope==="browser:external"&&
       item.status==="pending"
       ?(card.browser_runnable
-        ?`<br>Approving here runs the exact browser `+
-         `action once.`
-        :`<br>Approving here only authorises; this card `+
-         `carries no stored action, so approve it where `+
-         `it was raised (chat or drawer) to run it.`):"")+
+        ?`<br>${esc(uiText("approveRunsBrowser"))}`
+        :`<br>${esc(uiText("approveAuthorisesOnly"))}`):"")+
      `</div>`+diffDetailsHtml(card.file_write)+mcpCallHtml(card.mcp_call)+
      (plan?`<div class="plan-lines">`+plan.lines.map((line,i)=>{
        const note=(plan.annotations||[]).find(a=>a.line===i+1);
        return `<div class="plan-line"><span>${i+1}. `+
         `${esc(line)}</span>`+(item.status==="pending"
         ?`<textarea data-plan-line="${i+1}" rows="1" `+
-         `maxlength="500" aria-label="Comment on plan line ${i+1}" `+
-         `placeholder="Comment on this line">${esc(note?note.comment:"")}</textarea>`
+         `maxlength="500" aria-label="${esc(uiText("commentPlanLine",{line:i+1}))}" `+
+         `placeholder="${esc(uiText("commentThisLine"))}">${esc(note?note.comment:"")}</textarea>`
         :(note?`<span class="hint"> — ${esc(note.comment)}</span>`:""))+
         `</div>`;}).join("")+`</div>`:"")+
      `</div>`+
@@ -5206,22 +6496,21 @@ async function loadReview(){
       ?`<div class="row">`+
        `<button type="button" class="icon-btn primary" `+
        `data-review-approve="${esc(item.id)}" `+
-       `aria-label="Approve once" data-tip="Approve once (single-use card)">`+
+       `aria-label="${esc(uiText("approveOnce"))}" data-tip="${esc(uiText("approveOnceTip"))}">`+
        `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12.5l5 5L20 6.5"/></svg>`+
-       `<span class="sr-only">Approve once</span></button>`+
+       `<span class="sr-only">${esc(uiText("approveOnce"))}</span></button>`+
        (plan?`<button type="button" class="icon-btn" `+
         `data-plan-annotate="${esc(item.id)}" `+
-        `aria-label="Revise plan" data-tip="Revise: save per-line comments, card stays pending">`+
+        `aria-label="${esc(uiText("revisePlan"))}" data-tip="${esc(uiText("revisePlanTip"))}">`+
         `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>`+
-        `<span class="sr-only">Revise plan</span></button>`:"")+
+        `<span class="sr-only">${esc(uiText("revisePlan"))}</span></button>`:"")+
        `<button type="button" class="icon-btn danger" `+
        `data-review-revise="${esc(item.id)}" `+
-       `aria-label="Send back" data-tip="Send back (reject this card)">`+
+       `aria-label="${esc(uiText("sendBack"))}" data-tip="${esc(uiText("sendBackTip"))}">`+
        `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3"/></svg>`+
-       `<span class="sr-only">Send back</span></button></div>`
+       `<span class="sr-only">${esc(uiText("sendBack"))}</span></button></div>`
       :"")+`</div>`;}).join("")
-   :`<p class="hint">Nothing to review yet. Approval cards `+
-    `and background handoffs will appear here.</p>`);
+   :`<p class="hint">${esc(uiText("reviewEmpty"))}</p>`);
   const refresh=$("#review-refresh",box);
   if(refresh)refresh.addEventListener("click",()=>
     loadReview().catch(err=>
@@ -5236,10 +6525,7 @@ document.addEventListener("click",async e=>{
   try{
     const r=await api("/api/decisions/resolve",
       {id:id,verdict:verdict});
-    toast("Approval card "+r.status+" once. Outcome: "+
-      (r.outcome_state||r.status)+
-      (r.agent_result&&r.agent_result.error
-        ?". "+r.agent_result.error:"."));
+    toast(uiText("approvalCardOnce",{status:r.status,outcome:r.outcome_state||r.status,tail:r.agent_result&&r.agent_result.error?". "+r.agent_result.error:"."}));
     await refreshApprovals();await loadReview();
   }catch(err){btn.disabled=false;
     toast(uiText("cardNotResolved",{error:err.message}));}});
@@ -5413,26 +6699,19 @@ function syncVoicePill(force){
    no second browser, screenshot pixels are never pasted into
    the composer: only its captured/not-captured state. */
 function askAboutPage(){
-  if(!localConnected){toast(
-    "Preview: connect the local app and open a page in the "+
-    "browser drawer first; nothing was sent.");return;}
+  if(!localConnected){toast(uiText("askPagePreview"));return;}
   const url=browserState&&browserState.url;
   if(!browserState||!browserState.running||!url||
-     url==="about:blank"){toast(
-    "No page open in the browser drawer yet. Start the "+
-    "browser, open a page, then ask about it.");return;}
+     url==="about:blank"){toast(uiText("askPageNoPage"));return;}
   const view=browserEl("#drawer-view"),
         img=browserEl("#drawer-img");
   const shot=!!(view&&!view.hidden&&img&&
     img.getAttribute("src"));
   const context=chipText().browserAsk+"\n"+
-    "[Browser page]\n"+
-    "Title: "+(browserState.title||"(untitled)")+"\n"+
-    "URL: "+url+"\n"+
-    "Screenshot: "+(shot
-      ?"captured in the drawer (not attached)"
-      :"not captured yet")+"\n"+
-    "[/Browser page]\n"+chipText().browserTail;
+    uiText("browserPageContext",{
+      title:browserState.title||uiText("untitledWord"),url:url,
+      shot:uiText(shot?"shotCaptured":"shotNotCaptured")})+
+    "\n"+chipText().browserTail;
   const close=browserEl("#drawer-close");
   if(close)close.click();
   show("chat");
@@ -5443,8 +6722,7 @@ function askAboutPage(){
     box.focus({preventScroll:true});
     try{box.setSelectionRange(box.value.length,
       box.value.length);}catch(e){}}
-  toast("Page context is in the composer. Review it, then "+
-    "Send; nothing was sent yet.");}
+  toast(uiText("pageContextReady"));}
 
 /* MCP servers card (Settings). Built-in rows get Test/Toggle, never Remove.
    Custom rows get all three icon actions with
@@ -5523,9 +6801,7 @@ function renderMcpServers(servers){
   setMcpFormEnabled(true);
   list.replaceChildren();
   if(!servers.length){
-    list.appendChild(mcpEl("p","hint",
-      "No extra tools reported by the app on this computer "+
-      "yet (no MCP servers). Add your own below."));return;}
+    list.appendChild(mcpEl("p","hint",uiText("mcpEmpty")));return;}
   for(const s of servers){
     const builtin=mcpIsBuiltin(s);
     const enabled=s.enabled!==false;
@@ -5541,33 +6817,31 @@ function renderMcpServers(servers){
     const main=mcpEl("div","mcp-main");
     const nameRow=mcpEl("div","mcp-name");
     nameRow.appendChild(mcpEl("span",null,
-      String(s.name||s.id||"unnamed")));
+      String(s.name||s.id||uiText("unnamedWord"))));
     nameRow.appendChild(mcpEl("span","badge",
-      builtin?"Built-in · read-only":"Custom"));
+      uiText(builtin?"builtinBadge":"customWord")));
     main.appendChild(nameRow);
     const target=mcpTarget(s);
     const meta=mcpEl("div","mcp-meta",
       [String(s.transport||"stdio"),target,status,
-       tools==null?"tools not listed yet"
-         :tools+" tool"+(tools===1?"":"s")]
+       tools==null?uiText("toolsNotListed")
+         :uiText("toolCount",{count:tools})]
         .filter(Boolean).join(" · "));
     if(target)meta.title=target;
     main.appendChild(meta);
     for(const t of (Array.isArray(s.tools)?s.tools:[])){
       const hash=typeof t.descriptor_hash==="string"
-        ?t.descriptor_hash.slice(0,12):"no-hash";
+        ?t.descriptor_hash.slice(0,12):uiText("noHash");
       const pin=String(t.pin_status||"unpinned");
       const line=mcpEl("div","mcp-meta",
-        [String(t.name||"tool"),String(t.risk||"write"),
+        [String(t.name||uiText("toolWord")),String(t.risk||"write"),
          "sha256:"+hash,pin,
-         t.scope_enabled?"scope on":"scope off"]
+         uiText(t.scope_enabled?"scopeOnMeta":"scopeOffMeta")]
           .join(" \u00b7 "));
       if(pin==="needs_reapprove")
-        line.dataset.tip="Descriptor changed since its pin. "+
-          "Review the hash, then re-approve; calls and "+
-          "enabling stay blocked until then.";
+        line.dataset.tip=uiText("descriptorChangedTip");
       const scopeBtn=mcpEl("button","badge",
-        t.scope_enabled?"Scope on":"Scope off");
+        uiText(t.scope_enabled?"scopeOn":"scopeOff"));
       scopeBtn.type="button";
       scopeBtn.dataset.mcpScope="1";
       scopeBtn.dataset.mcpId=String(s.id);
@@ -5576,22 +6850,24 @@ function renderMcpServers(servers){
       scopeBtn.setAttribute("aria-pressed",
         t.scope_enabled?"true":"false");
       scopeBtn.setAttribute("aria-label",
-        (t.scope_enabled?"Disable scope for "
-          :"Enable scope for ")+String(t.name||"tool"));
-      scopeBtn.dataset.tip=pin!=="pinned"&&!t.scope_enabled
-        ?"Pin the descriptor first (enable or re-approve)"
-        :"Least-privilege scope for this one tool";
+        uiText(t.scope_enabled?"disableScopeAria"
+          :"enableScopeAria",
+          {tool:String(t.name||uiText("toolWord"))}));
+      scopeBtn.dataset.tip=uiText(
+        pin!=="pinned"&&!t.scope_enabled
+        ?"pinFirstTip":"leastPrivilegeTip");
       line.appendChild(document.createTextNode(" "));
       line.appendChild(scopeBtn);
       main.appendChild(line);}
     row.appendChild(main);
     {const actions=mcpEl("div","mcp-actions");
       actions.appendChild(mcpIconButton("test",s,
-        "Test "+(s.name||s.id),
-        "Test: list tools only, never tools/call"));
+        uiText("testServerAria",{name:s.name||s.id}),
+        uiText("testServerTip")));
       const toggleBtn=mcpIconButton("toggle",s,
-        (enabled?"Disable ":"Enable ")+(s.name||s.id),
-        enabled?"Disable this server":"Enable this server",
+        uiText(enabled?"disableServerAria":"enableServerAria",
+          {name:s.name||s.id}),
+        uiText(enabled?"disableServerTip":"enableServerTip"),
         enabled);
       toggleBtn.dataset.mcpEnabled=enabled?"1":"0";
       actions.appendChild(toggleBtn);
@@ -5599,12 +6875,11 @@ function renderMcpServers(servers){
           (Array.isArray(s.tools)&&s.tools.some(
             t=>t.pin_status==="needs_reapprove")))
         actions.appendChild(mcpIconButton("reapprove",s,
-          "Re-approve changed descriptors for "+(s.name||s.id),
-          "Re-approve: pin the reviewed descriptor hashes; "+
-          "server stays disabled until you enable it"));
+          uiText("reapproveDescriptorsAria",{name:s.name||s.id}),
+          uiText("reapproveDescriptorsTip")));
       if(!builtin)actions.appendChild(mcpIconButton("remove",s,
-        "Remove "+(s.name||s.id),
-        "Remove this custom server"));
+        uiText("removeServerAria",{name:s.name||s.id}),
+        uiText("removeServerTip")));
       row.appendChild(actions);}
     list.appendChild(row);}}
 /* Multi-project switcher (header): the select is the one
@@ -5763,13 +7038,10 @@ async function mcpAction(action,id,btn){
       const status=data&&typeof data.status==="string"
         ?data.status:"";
       if(/^error/i.test(status))
-        toast("Extra tool test failed (MCP): "+status+
-          ". No tool was called.");
+        toast(uiText("mcpTestFailed",{status:status}));
       else{
         const n=data?mcpToolCount(data):null;
-        toast("Extra tool test ok (MCP)"+(n==null?""
-          :": "+n+" tool"+(n===1?"":"s")+" listed")+
-          ". Review, then enable. No tool was called.");}}
+        toast(uiText("mcpTestOk",{listed:n==null?"":uiText("mcpToolsListed",{count:n})}));}}
     else toast(action==="remove"
       ?"Your extra tool was removed (custom MCP server)."
       :action==="reapprove"
@@ -5781,14 +7053,14 @@ async function mcpAction(action,id,btn){
     await loadMcpServers();
   }catch(err){
     if(btn)btn.disabled=false;
-    toast("Extra tool "+action+" failed (MCP): "+err.message);}}
+    toast(uiText("mcpActionFailed",{action:action,error:err.message}));}}
 const mcpListEl=$("#mcp-list");
 if(mcpListEl)mcpListEl.addEventListener("click",async e=>{
   const scopeBtn=e.target.closest("[data-mcp-scope]");
   if(scopeBtn){
     if(scopeBtn.disabled)return;
     if(!localConnected){toast(
-      "Preview: open MotherShip on this computer first; nothing ran.");
+      uiText("previewOpenFirst"));
       return;}
     scopeBtn.disabled=true;
     try{
@@ -5798,38 +7070,34 @@ if(mcpListEl)mcpListEl.addEventListener("click",async e=>{
         {tool:scopeBtn.dataset.mcpTool,
          enabled:scopeBtn.dataset.mcpScopeOn!=="1"},
         null,15000);
-      toast("Tool permission updated for "+
-        scopeBtn.dataset.mcpTool+" (scope).");
+      toast(uiText("toolPermissionUpdated",{tool:scopeBtn.dataset.mcpTool}));
       await loadMcpServers();
     }catch(err){
       scopeBtn.disabled=false;
-      toast("Tool permission not changed (scope): "+err.message);}
+      toast(uiText("toolPermissionNotChanged",{error:err.message}));}
     return;}
   const btn=e.target.closest("[data-mcp-action]");
   if(!btn||btn.disabled)return;
   if(!localConnected){toast(
-    "Preview: open MotherShip on this computer first; nothing ran.");
+    uiText("previewOpenFirst"));
     return;}
   mcpAction(btn.dataset.mcpAction,btn.dataset.mcpId,btn);});
 const mcpFormEl=$("#mcp-form");
 if(mcpFormEl)mcpFormEl.addEventListener("submit",async e=>{
   e.preventDefault();
   if(!localConnected){toast(
-    "Preview: open MotherShip on this computer to add your "+
-    "own extra tool (custom MCP server); nothing was stored.");return;}
+    uiText("previewAddMcp"));return;}
   const name=$("#mcp-name").value.trim();
   const transport=$("#mcp-transport").value;
   const target=$("#mcp-target").value.trim();
-  if(!name||!target){toast(
-    "Name and "+(transport==="http"?"URL":"command")+
-    " are both required.");return;}
+  if(!name||!target){toast(uiText("nameTargetRequired",
+    {target:uiText(transport==="http"?"urlWord":"commandWord")}));return;}
   const body={name:name,transport:transport};
   const bearerEnv=$("#mcp-bearer-env").value.trim();
   if(transport==="http"){body.url=target;
     if(bearerEnv)body.bearer_env=bearerEnv;}
   else if(bearerEnv){toast(
-    "Token variable name (bearer_env) is for http servers "+
-    "only; clear it or pick http. Nothing was stored.");
+    uiText("bearerHttpOnly"));
     return;}
   else body.command=target;
   const add=$("#mcp-add");add.disabled=true;
@@ -5837,22 +7105,19 @@ if(mcpFormEl)mcpFormEl.addEventListener("submit",async e=>{
     await api("/api/mcp/servers",body,null,15000);
     $("#mcp-name").value="";$("#mcp-target").value="";
     $("#mcp-bearer-env").value="";
-    toast("Your extra tool was added and starts switched off "+
-      "(custom MCP server, born disabled). Test it to list "+
-      "what it can do, review, then enable; nothing was "+
-      "called.");
+    toast(uiText("mcpAddedOff"));
     await loadMcpServers();
-  }catch(err){toast("Extra tool not added (MCP server): "+err.message);}
+  }catch(err){toast(uiText("mcpNotAdded",{error:err.message}));}
   finally{add.disabled=!localConnected;}});
 const mcpRefreshEl=$("#mcp-refresh");
 if(mcpRefreshEl)mcpRefreshEl.addEventListener("click",()=>{
   if(!localConnected){renderMcpPreview();toast(
-    "Preview: open MotherShip on this computer to list extra tools (MCP servers).");
+    uiText("previewListMcp"));
     return;}
   loadMcpServers()
-    .then(()=>toast("Extra tools list refreshed (MCP servers)."))
+    .then(()=>toast(uiText("mcpListRefreshed")))
     .catch(err=>toast(
-      "Extra tools list not loaded (MCP servers): "+err.message));});
+      uiText("mcpListNotLoaded",{error:err.message})));});
 renderMcpPreview();
 /* Browser egress (M4) + skills (M5) cards (Settings). One
    owner for both surfaces, reusing api()/toast()/mcpEl()/
@@ -5902,29 +7167,34 @@ function renderEgress(view,counters){
   const def=$("#egress-default");
   if(def)def.value=view.default==="deny"?"deny":"approval";
   const pageMode=$("#egress-page-mode");
-  if(pageMode)pageMode.checked=
-    view.page_egress==="deny_list";
+  if(pageMode)pageMode.value=
+    ["deny_list","pinned"].includes(view.page_egress)
+      ?view.page_egress:"off";
   const status=$("#egress-status");
   if(status){
     const c=counters||{};
-    status.textContent=view.page_egress==="deny_list"
-      ?"Page-request checking is ON (page egress "+
-       "interception): "+(c.intercepted_tabs||0)+"/"+
-       (c.total_tabs||0)+" tabs checked (intercepted), "+
-       (c.paused||0)+" paused, "+(c.continued||0)+
-       " continued, "+(c.blocked||0)+" blocked this session."
-      :"Page-request checking is OFF (page egress "+
-       "interception): requests pages make on their own are "+
-       "watched in the network list (buffer), not blocked.";}
+    const proxy=c.pinned_proxy||{};
+    status.textContent=
+      view.page_egress==="pinned"
+      ?uiText("egressPinnedStatus",{intercepted:c.intercepted_tabs||0,
+        total:c.total_tabs||0,blocked:c.blocked||0,
+        proxy:proxy.running
+          ?uiText("egressProxyLive",{tunnels:proxy.tunnels||0,
+            refused:proxy.refused_policy||0})
+          :uiText("egressProxyStarts")})
+      :view.page_egress==="deny_list"
+      ?uiText("egressOnStatus",{intercepted:c.intercepted_tabs||0,
+        total:c.total_tabs||0,paused:c.paused||0,
+        continued:c.continued||0,blocked:c.blocked||0})
+        +(proxy.running?uiText("egressProxyKeepsPinning"):"")
+      :uiText("egressOffStatus")
+        +(proxy.running?uiText("egressProxyKeepsPinning"):"");}
   const list=$("#egress-list");
   if(list){
     list.replaceChildren();
     const rules=Array.isArray(view.rules)?view.rules:[];
     if(!rules.length)list.appendChild(mcpEl("p","hint",
-      "No website rules yet (egress rules). Agent actions "+
-      "follow the default above; add a deny rule to refuse a "+
-      "website outright, or an allow rule to skip its "+
-      "approval card."));
+      uiText("egressEmpty")));
     for(const rule of rules){
       const row=mcpEl("div","mcp-row");
       const dot=mcpEl("span","mcp-status-dot"+
@@ -5945,8 +7215,8 @@ function renderEgress(view,counters){
       row.appendChild(main);
       const actions=mcpEl("div","mcp-actions");
       actions.appendChild(bpIconButton("remove",rule.id,
-        "Remove website rule for "+rule.host+" (egress rule)",
-        "Remove this website rule (egress rule)"));
+        uiText("removeEgressAria",{host:rule.host}),
+        uiText("removeEgressTip")));
       row.appendChild(actions);
       list.appendChild(row);}}
   const audit=$("#egress-audit");
@@ -5955,7 +7225,7 @@ function renderEgress(view,counters){
     const tail=Array.isArray(view.audit_tail)
       ?view.audit_tail.slice(-8).reverse():[];
     if(!tail.length)audit.appendChild(mcpEl("p","hint",
-      "No egress decisions recorded yet."));
+      uiText("egressNoDecisions")));
     for(const entry of tail){
       const row=mcpEl("div","mcp-row");
       const main=mcpEl("div","mcp-main");
@@ -5980,42 +7250,40 @@ if(egressListEl)egressListEl.addEventListener("click",
     const btn=e.target.closest("[data-bp-action]");
     if(!btn||btn.disabled)return;
     if(!localConnected){toast(
-      "Preview: open MotherShip on this computer first; nothing ran.");
+      uiText("previewOpenFirst"));
       return;}
     btn.disabled=true;
     try{
       await api("/api/browser/egress/rules/"+
         encodeURIComponent(btn.dataset.bpId)+"/remove",
         {},null,15000);
-      toast("Website rule removed (egress rule).");
+      toast(uiText("egressRuleRemoved"));
       await loadEgress();
     }catch(err){
       btn.disabled=false;
-      toast("Website rule not removed (egress rule): "+err.message);}});
+      toast(uiText("egressRuleNotRemoved",{error:err.message}));}});
 const egressFormEl=$("#egress-form");
 if(egressFormEl)egressFormEl.addEventListener("submit",
   async e=>{
     e.preventDefault();
     if(!localConnected){toast(
-      "Preview: open MotherShip on this computer to add a "+
-      "website rule (egress rule); nothing was stored.");return;}
+      uiText("previewAddEgress"));return;}
     const host=$("#egress-host").value.trim();
     const methods=[];
     if($("#egress-method-get").checked)methods.push("GET");
     if($("#egress-method-interact").checked)
       methods.push("INTERACT");
     if(!host||!methods.length){toast(
-      "Website (host) and at least one action type (method) are required.");return;}
+      uiText("hostMethodRequired"));return;}
     const add=$("#egress-add");add.disabled=true;
     try{
       await api("/api/browser/egress/rules",
         {effect:$("#egress-effect").value,host:host,
          methods:methods},null,15000);
       $("#egress-host").value="";
-      toast("Website rule added (egress rule).");
+      toast(uiText("egressRuleAdded"));
       await loadEgress();
-    }catch(err){toast("Website rule not added (egress rule): "+
-      err.message);}
+    }catch(err){toast(uiText("egressRuleNotAdded",{error:err.message}));}
     finally{add.disabled=!localConnected;}});
 const egressDefaultEl=$("#egress-default");
 if(egressDefaultEl)egressDefaultEl.addEventListener(
@@ -6024,47 +7292,44 @@ if(egressDefaultEl)egressDefaultEl.addEventListener(
     try{
       await api("/api/browser/egress/default",
         {default:egressDefaultEl.value},null,15000);
-      toast("Egress default set to "+
-        egressDefaultEl.value+".");
+      toast(uiText("egressDefaultSet",{value:egressDefaultEl.value}));
       await loadEgress();
     }catch(err){
-      toast("Egress default not changed: "+err.message);
+      toast(uiText("egressDefaultNotChanged",{error:err.message}));
       loadEgress().catch(()=>{});}});
 const egressPageModeEl=$("#egress-page-mode");
 if(egressPageModeEl)egressPageModeEl.addEventListener(
   "change",async ()=>{
     if(!localConnected){renderEgressPreview();return;}
-    const on=egressPageModeEl.checked;
+    const chosen=egressPageModeEl.value;
     egressPageModeEl.disabled=true;
     try{
       const data=await api(
         "/api/browser/egress/page-mode",
-        {mode:on?"deny_list":"off"},null,15000);
+        {mode:chosen},null,15000);
       const tabs=Array.isArray(data.tabs)?data.tabs:[];
       const failed=tabs.filter(t=>t.error);
-      toast(on
-        ?"Page-request checking ON (page egress interception: "+
-         "deny rules plus private-address guard). Some traffic "+
-         "types are not checked (WebSocket and service-worker "+
-         "egress are not intercepted)."
-         +(failed.length?" "+failed.length+" tab(s) "+
-           "refused checking; see status.":"")
-        :"Page-request checking OFF (page egress interception).");
+      toast(chosen==="pinned"
+        ?uiText("egressPinnedOn",{failed:failed.length
+          ?uiText("egressTabsRefused",{count:failed.length}):""})
+        :chosen==="deny_list"
+        ?uiText("egressCheckingOn",{failed:failed.length
+          ?uiText("egressTabsRefused",{count:failed.length}):""})
+        :uiText("egressCheckingOff"));
       await loadEgress();
     }catch(err){
-      toast("Page-request checking not changed (page egress mode): "+err.message);
+      toast(uiText("egressModeNotChanged",{error:err.message}));
       loadEgress().catch(()=>{});}
     finally{egressPageModeEl.disabled=!localConnected;}});
 const egressRefreshEl=$("#egress-refresh");
 if(egressRefreshEl)egressRefreshEl.addEventListener(
   "click",()=>{
     if(!localConnected){renderEgressPreview();toast(
-      "Preview: open MotherShip on this computer to list "+
-      "website rules (egress rules).");return;}
+      uiText("previewListEgress"));return;}
     loadEgress()
-      .then(()=>toast("Website rules refreshed (egress policy)."))
+      .then(()=>toast(uiText("egressListRefreshed")))
       .catch(err=>toast(
-        "Website rules not loaded (egress policy): "+err.message));});
+        uiText("egressNotLoaded",{error:err.message})));});
 renderEgressPreview();
 
 function setSkillFormEnabled(on){
@@ -6091,10 +7356,7 @@ function renderSkills(skills){
   if(!list)return;
   list.replaceChildren();
   if(!skills.length){
-    list.appendChild(mcpEl("p","hint",
-      "No saved browser routines yet (browser skills). Add "+
-      "one below; it starts switched off (born disabled) "+
-      "until you review and enable it."));return;}
+    list.appendChild(mcpEl("p","hint",uiText("skillsEmpty")));return;}
   for(const skill of skills){
     const enabled=skill.enabled===true;
     const pin=String(skill.pin_status||"unpinned");
@@ -6107,9 +7369,9 @@ function renderSkills(skills){
     const main=mcpEl("div","mcp-main");
     const nameRow=mcpEl("div","mcp-name");
     nameRow.appendChild(mcpEl("span",null,
-      String(skill.name||skill.id||"unnamed")));
+      String(skill.name||skill.id||uiText("unnamedWord"))));
     nameRow.appendChild(mcpEl("span","badge",
-      enabled?"Enabled":"Disabled"));
+      uiText(enabled?"enabledWord":"disabledBadge")));
     nameRow.appendChild(mcpEl("span","badge",pin));
     main.appendChild(nameRow);
     if(skill.description)main.appendChild(
@@ -6117,42 +7379,34 @@ function renderSkills(skills){
     const scope=skill.scope||{};
     const steps=Array.isArray(skill.steps)
       ?skill.steps.length:0;
-    main.appendChild(mcpEl("div","mcp-meta",
-      [steps+" step"+(steps===1?"":"s"),
-       "tools: "+(Array.isArray(scope.tools)
-         ?scope.tools.join(", "):""),
-       "hosts: "+(Array.isArray(scope.hosts)
-         &&scope.hosts.length
-         ?scope.hosts.join(", "):"none"),
-       "sha256:"+String(skill.descriptor_hash||"")
-         .slice(0,12)].join(" · ")));
+    main.appendChild(mcpEl("div","mcp-meta",uiText("skillMeta",{
+      steps:steps,
+      tools:Array.isArray(scope.tools)?scope.tools.join(", "):"",
+      hosts:Array.isArray(scope.hosts)&&scope.hosts.length
+        ?scope.hosts.join(", "):uiText("noneWord"),
+      hash:String(skill.descriptor_hash||"").slice(0,12)})));
     row.appendChild(main);
     const actions=mcpEl("div","mcp-actions");
     const runBtn=bpIconButton("run",skill.id,
-      "Run skill "+(skill.name||skill.id),
-      enabled?"Run this skill step by step through "+
-        "the same approval and egress gates"
-        :"Enable the skill before running it");
+      uiText("runSkillAria",{name:skill.name||skill.id}),
+      uiText(enabled?"runSkillTip":"enableSkillFirstTip"));
     runBtn.disabled=!enabled;
     actions.appendChild(runBtn);
     const toggleBtn=bpIconButton("toggle",skill.id,
-      (enabled?"Disable ":"Enable ")+
-        (skill.name||skill.id),
-      enabled?"Disable this skill"
-        :"Enable: pin the reviewed descriptor hash",
+      uiText(enabled?"disableServerAria":"enableServerAria",
+        {name:skill.name||skill.id}),
+      uiText(enabled?"disableSkillTip":"enableSkillTip"),
       enabled);
     toggleBtn.dataset.bpEnabled=enabled?"1":"0";
     actions.appendChild(toggleBtn);
     if(pin==="needs_reapprove")
       actions.appendChild(bpIconButton("reapprove",
         skill.id,
-        "Re-approve changed descriptor for "+
-          (skill.name||skill.id),
-        "Re-approve: pin the reviewed descriptor; the "+
-        "skill stays disabled until you enable it"));
+        uiText("reapproveSkillAria",{name:skill.name||skill.id}),
+        uiText("reapproveSkillTip")));
     actions.appendChild(bpIconButton("remove",skill.id,
-      "Remove skill "+(skill.name||skill.id),
-      "Remove this browser skill"));
+      uiText("removeSkillAria",{name:skill.name||skill.id}),
+      uiText("removeSkillTip")));
     row.appendChild(actions);
     list.appendChild(row);}}
 async function loadSkills(){
@@ -6171,43 +7425,36 @@ async function skillRun(skillId,body,btn){
     try{
       const browser=await api("/api/browser",null);
       if(!browser.running){
-        renderSkillRunStatus("Browser not started: open "+
-          "the browser drawer, start the browser, then "+
-          "run the skill. Nothing ran.");
-        toast("Start the browser in the drawer first; "+
-          "nothing ran.");
+        renderSkillRunStatus(uiText("skillBrowserNotStarted"));
+        toast(uiText("browserDrawerFirst"));
         if(btn)btn.disabled=false;
         return;}
     }catch(err){/* server run will report honestly */}}
-  renderSkillRunStatus("Running skill…");
+  renderSkillRunStatus(uiText("runningSkill"));
   try{
     const data=await api("/api/browser/skills/"+
       encodeURIComponent(skillId)+"/run",body,null,120000);
     const results=Array.isArray(data.results)
       ?data.results:[];
-    const summary=results.map(r=>
-      "step "+r.step+": "+r.status+
-      (r.error?" ("+r.error+")":"")).join("; ");
+    const summary=results.map(r=>uiText("skillStepResult",{
+      step:r.step,status:r.status,
+      error:r.error?" ("+r.error+")":""})).join("; ");
     if(data.status==="needs_approval"){
       skillRunHeld={skillId:skillId,runId:data.run_id,
         approvalId:data.card&&data.card.id};
-      renderSkillRunStatus(
-        "Held for approval at step "+
-        (results.length)+". Approve the card in Proof, "+
-        "then press Run again to resume; earlier steps "+
-        "will not re-run. "+summary);
-      toast("Skill held for approval. Approve the card "+
-        "in Proof, then resume from here.");
+      renderSkillRunStatus(uiText("skillHeldStatus",{
+        step:results.length,summary:summary}));
+      toast(uiText("skillHeldApproval"));
     }else{
       skillRunHeld=null;
-      renderSkillRunStatus("Run "+data.status+
-        (summary?": "+summary:"."));
-      toast("Skill run "+data.status+".");}
+      renderSkillRunStatus(uiText("skillRunSummary",{
+        status:data.status,summary:summary?": "+summary:"."}));
+      toast(uiText("skillRunStatus",{status:data.status}));}
     await loadSkills();
     loadEgress().catch(()=>{});
   }catch(err){
-    renderSkillRunStatus("Run failed: "+err.message);
-    toast("Skill run failed: "+err.message);
+    renderSkillRunStatus(uiText("skillRunFailedStatus",{error:err.message}));
+    toast(uiText("skillRunFailed",{error:err.message}));
   }finally{if(btn)btn.disabled=false;}}
 const skillsListEl=$("#skills-list");
 if(skillsListEl)skillsListEl.addEventListener("click",
@@ -6233,33 +7480,29 @@ if(skillsListEl)skillsListEl.addEventListener("click",
     try{
       await api("/api/browser/skills/"+
         encodeURIComponent(id)+"/"+action,body,null,15000);
-      toast(action==="remove"?"Browser skill removed."
-        :action==="reapprove"
-        ?"Descriptor re-approved and pinned; the skill "+
-         "stays disabled until you enable it."
-        :"Browser skill "+
-         (body.enabled?"enabled":"disabled")+".");
+      toast(action==="remove"?uiText("skillRemoved")
+        :action==="reapprove"?uiText("skillReapproved")
+        :uiText("skillToggled",{state:uiText(body.enabled
+          ?"enabledBadge":"disabledBadge")}));
       await loadSkills();
     }catch(err){
       btn.disabled=false;
-      toast("Skill "+action+" failed: "+err.message);}});
+      toast(uiText("skillActionFailed",{action:action,error:err.message}));}});
 const skillFormEl=$("#skill-form");
 if(skillFormEl)skillFormEl.addEventListener("submit",
   async e=>{
     e.preventDefault();
     if(!localConnected){toast(
-      "Preview: open MotherShip on this computer to add a "+
-      "browser routine (browser skill); nothing was stored.");return;}
+      uiText("previewAddSkill"));return;}
     const name=$("#skill-name").value.trim();
     const description=$("#skill-description").value.trim();
     const hosts=$("#skill-hosts").value.split(",")
       .map(h=>h.trim()).filter(Boolean);
     let steps;
     try{steps=JSON.parse($("#skill-steps").value);}
-    catch(err){toast("Steps must be a JSON list: "+
-      err.message);return;}
+    catch(err){toast(uiText("stepsJsonList",{error:err.message}));return;}
     if(!Array.isArray(steps)||!steps.length){
-      toast("Steps must be a non-empty JSON list.");return;}
+      toast(uiText("stepsNonEmpty"));return;}
     const tools=[...new Set(steps.map(
       s=>s&&s.tool).filter(t=>typeof t==="string"))];
     const add=$("#skill-add");add.disabled=true;
@@ -6272,23 +7515,19 @@ if(skillFormEl)skillFormEl.addEventListener("submit",
       $("#skill-description").value="";
       $("#skill-hosts").value="";
       $("#skill-steps").value="";
-      toast("Browser routine added, starts switched off "+
-        "(born disabled). Review what it may use (scope) and "+
-        "its fingerprint (hash), then enable it.");
+      toast(uiText("routineAddedOff"));
       await loadSkills();
-    }catch(err){toast("Browser routine not added (browser skill): "+
-      err.message);}
+    }catch(err){toast(uiText("routineNotAdded",{error:err.message}));}
     finally{add.disabled=!localConnected;}});
 const skillsRefreshEl=$("#skills-refresh");
 if(skillsRefreshEl)skillsRefreshEl.addEventListener(
   "click",()=>{
     if(!localConnected){renderSkillsPreview();toast(
-      "Preview: open MotherShip on this computer to list "+
-      "browser routines (browser skills).");return;}
+      uiText("previewListSkills"));return;}
     loadSkills()
-      .then(()=>toast("Browser routine list refreshed (browser skills)."))
+      .then(()=>toast(uiText("routineListRefreshed")))
       .catch(err=>toast(
-        "Browser routines not loaded (browser skills): "+err.message));});
+        uiText("skillsNotLoaded",{error:err.message})));});
 renderSkillsPreview();
 
 let voiceStatusCache=null,voiceRecorder=null,voiceChunks=[];
@@ -6341,20 +7580,17 @@ async function openMicStreamAecFirst(){
     fallback_plain_audio:fallback};
   return stream;}
 function aecStatusText(){
-  if(!voiceAecSettings)
-    return "mic echo processing unknown";
+  if(!voiceAecSettings)return uiText("aecUnknown");
   const a=voiceAecSettings.applied;
-  const fmt=v=>v===true?"on":v===false?"off":"unknown";
-  return "echo cancellation "+fmt(a.echoCancellation)+
-    ", noise suppression "+fmt(a.noiseSuppression)+
-    ", auto gain "+fmt(a.autoGainControl)+
-    (voiceAecSettings.fallback_plain_audio?
-      " (browser rejected AEC constraints, plain audio "+
-      "fallback)":"");}
+  const fmt=v=>uiText(v===true?"onWord":v===false?"offBadge":"unknownSource");
+  return uiText("aecStatus",{echo:fmt(a.echoCancellation),
+    noise:fmt(a.noiseSuppression),gain:fmt(a.autoGainControl),
+    fallback:voiceAecSettings.fallback_plain_audio
+      ?uiText("aecFallback"):""});}
 function setVoiceBtn(on){const b=$("#voice-btn");if(!b)return;
   b.setAttribute("aria-pressed",on?"true":"false");
-  setLabel(b,on?"Stop voice note":"Voice note",
-    on?"Stop voice note":"Voice note (tap to talk)");
+  setLabel(b,uiText(on?"stopVoiceNote":"voiceNote"),
+    uiText(on?"stopVoiceNote":"voiceNoteTip"));
   b.classList.toggle("recording",!!on);
   syncVoicePill();}
 function insertTranscript(text){
@@ -6385,10 +7621,7 @@ $("#voice-btn").addEventListener("click",async ()=>{
       row.classList.add("ms-highlight");
       setTimeout(()=>row.classList.remove(
         "ms-highlight"),2400);}
-    toast("Voice control is experimental and OFF "+
-      "(default). Read the warning and flip this "+
-      "toggle, then tap the mic again; nothing was "+
-      "recorded.");return;}
+    toast(uiText("voiceExperimentalOff"));return;}
   if(voicePcmStop){voicePcmStop("manual");return;}
   if(voiceRecorder&&voiceRecorder.state==="recording"){
     voiceRecorder.stop();return;}
@@ -6398,12 +7631,9 @@ $("#voice-btn").addEventListener("click",async ()=>{
   /* Instant feedback (reaudit P2-6): a click must never look
      dead while the browser permission prompt is pending. */
   setVoiceBtn(true);
-  toast("Opening microphone… allow access if the browser "+
-    "asks; nothing is recorded until it opens.");
+  toast(uiText("micOpening"));
   try{await startVoiceInput();}
-  catch(err){toast("Voice input failed: "+
-    (err&&err.message?err.message:err)+
-    ". Nothing was sent.");}
+  catch(err){toast(uiText("voiceInputFailed",{error:err&&err.message?err.message:err}));}
   finally{voiceStarting=false;
     if(!voicePcmStop&&!(voiceRecorder&&
         voiceRecorder.state==="recording")&&!voiceRec)
@@ -6418,24 +7648,16 @@ function bytesToB64(bytes){
 async function transcribeLocalAudio(blob){
   voiceTranscribing=true;syncVoicePill();
   const buf=await blob.arrayBuffer();
-  toast("Transcribing locally (keyless)…");
+  toast(uiText("transcribingLocal"));
   try{
     const data=await api("/api/voice/stt",
       {audio_base64:bytesToB64(new Uint8Array(buf)),
        mime:blob.type,language:null},null,180000);
     if(!insertTranscript(data.text)){
-      toast("No speech heard (silence gated "+
-        "locally); draft unchanged, nothing sent.");
+      toast(uiText("noSpeechGated"));
       return;}
-    toast("Heard locally in "+
-      Math.round(data.latency_ms/100)/10+
-      "s ("+data.provider+"): "+data.text+
-      (data.gate&&data.gate.human_confirmation_required
-        ?" (command-like: review carefully; "+
-         "nothing runs without your confirmation)"
-        :" (review, then Send)"));
-  }catch(err){toast("Local transcription failed: "+
-    err.message+". Nothing was sent.");}
+    toast(uiText("heardLocal",{seconds:Math.round(data.latency_ms/100)/10,provider:data.provider,text:data.text,tail:uiText(data.gate&&data.gate.human_confirmation_required?"heardCommandLike":"heardReviewSend")}));
+  }catch(err){toast(uiText("localTranscriptionFailed",{error:err.message}));}
   finally{voiceTranscribing=false;syncVoicePill();}}
 function pcmWavBlob(chunks,total){
   /* 16 kHz mono PCM16 WAV: the format whisper-cli and
@@ -6516,13 +7738,11 @@ async function startPcmCapture(stream){
     ctx.close().catch(()=>{});
     stream.getTracks().forEach(t=>t.stop());
     if(reason==="silence"){
-      toast("No speech heard in 15s (local VAD); "+
-        "microphone released, nothing sent.");return;}
+      toast(uiText("noSpeech15s"));return;}
     if(reason==="off"){
-      toast("Voice off; recording discarded, "+
-        "nothing sent.");return;}
+      toast(uiText("voiceOffDiscarded"));return;}
     if(total<1600){
-      toast("Recording too short; nothing sent.");return;}
+      toast(uiText("recordingTooShort"));return;}
     transcribeLocalAudio(pcmWavBlob(chunks,total));}
   const noSpeechTimer=setTimeout(()=>{
     /* Only auto-stop on silence when VAD answers; a
@@ -6553,10 +7773,7 @@ async function startPcmCapture(stream){
   source.connect(processor);
   processor.connect(mute);mute.connect(ctx.destination);
   voicePcmStop=finish;
-  toast("Recording for local keyless transcription; "+
-    "pause to finish (local VAD) or tap the mic to "+
-    "stop. Audio stays on this machine. Mic: "+
-    aecStatusText()+".");
+  toast(uiText("recordingVad",{mic:aecStatusText()}));
   return true;}
 async function startVoiceInput(){
   if(voiceAudio||("speechSynthesis" in window&&
@@ -6566,9 +7783,7 @@ async function startVoiceInput(){
      open the mic or SpeechRecognition while voice is OFF
      server-side (recording first, 403 after, is a lie). */
   if(status&&status.experimental_on===false){
-    toast("Voice control is OFF on this machine; "+
-      "nothing was recorded. Flip the experimental "+
-      "voice toggle in Settings first.");return;}
+    toast(uiText("voiceOffMachine"));return;}
   const localStt=status&&status.stt&&status.stt.available;
   if(localStt&&navigator.mediaDevices&&
      navigator.mediaDevices.getUserMedia&&
@@ -6587,8 +7802,7 @@ async function startVoiceInput(){
       voiceRecorder.onerror=()=>{
         stream.getTracks().forEach(t=>t.stop());
         voiceRecorder=null;setVoiceBtn(false);
-        toast("Recording failed; microphone released. "+
-          "Nothing was sent.");};
+        toast(uiText("recordingFailed"));};
       voiceRecorder.onstop=()=>{
         stream.getTracks().forEach(t=>t.stop());
         const mimeType=voiceRecorder.mimeType||"audio/webm";
@@ -6598,14 +7812,11 @@ async function startVoiceInput(){
            after OFF. */
         if(voiceDiscardRecording){
           voiceDiscardRecording=false;voiceChunks=[];
-          toast("Voice turned off; recording discarded, "+
-            "nothing was transcribed or sent.");return;}
+          toast(uiText("voiceTurnedOff"));return;}
         transcribeLocalAudio(
           new Blob(voiceChunks,{type:mimeType}));};
       voiceRecorder.start();
-      toast("Recording for local keyless transcription; "+
-        "tap the mic again to stop. Audio stays on this "+
-        "machine. Mic: "+aecStatusText()+".");
+      toast(uiText("recordingTapStop",{mic:aecStatusText()}));
       return;
     }catch(err){
       /* Permission/hardware errors get the next step, not
@@ -6613,26 +7824,14 @@ async function startVoiceInput(){
          way with no guidance. */
       if(err&&(err.name==="NotAllowedError"||
          err.name==="SecurityError")){
-        toast("Microphone permission denied; nothing "+
-          "was recorded. Allow the microphone in this "+
-          "site's browser settings, then tap the mic "+
-          "again.");return;}
+        toast(uiText("micDenied"));return;}
       if(err&&(err.name==="NotFoundError"||
          err.name==="OverconstrainedError")){
-        toast("No microphone found; nothing was "+
-          "recorded. Plug in or enable a microphone, "+
-          "then tap the mic again.");return;}
-      toast("Microphone unavailable ("+err.message+
-        "); trying browser speech fallback.");}}
+        toast(uiText("micNotFound"));return;}
+      toast(uiText("micUnavailableFallback",{error:err.message}));}}
   const Rec=window.SpeechRecognition||
     window.webkitSpeechRecognition;
-  if(!Rec){toast("No local transcription provider and "+
-    "this browser offers no SpeechRecognition; voice "+
-    "input disabled here."+
-    (status&&status.stt&&status.stt.install_command
-      ?" Install the local voice pack: "+
-       status.stt.install_command
-      :" See Settings voice status."));
+  if(!Rec){toast(uiText("noSttProvider",{tail:status&&status.stt&&status.stt.install_command?uiText("installVoicePack",{command:status.stt.install_command}):uiText("seeVoiceStatus")}));
     return;}
   const rec=new Rec();voiceRec=rec;
   rec.lang=state.settings.language==="Bahasa Indonesia"
@@ -6648,18 +7847,14 @@ async function startVoiceInput(){
     $("#composer-text").value=baseDraft.trim()?
       baseDraft.replace(/\s+$/,"")+" "+text:text;
     refreshComposer();
-    if(final)toast("Heard via browser speech fallback: "+
-      text+" (review, then Send; nothing auto-sent)");};
+    if(final)toast(uiText("heardBrowserFallback",{text:text}));};
   rec.onerror=e=>{voiceRec=null;setVoiceBtn(false);
-    toast("Voice input failed: "+e.error+
-    ". Nothing was sent.");};
+    toast(uiText("voiceInputFailed",{error:e.error}));};
   rec.onend=()=>{if(voiceRec===rec){voiceRec=null;setVoiceBtn(false);}};
-  toast("Listening via browser speech fallback; it may "+
-    "send audio to the browser vendor.");
+  toast(uiText("listeningBrowserFallback"));
   try{rec.start();}
   catch(err){voiceRec=null;setVoiceBtn(false);
-    toast("Voice input could not start: "+err.message+
-      ". Nothing was sent.");}}
+    toast(uiText("voiceCouldNotStart",{error:err.message}));}}
 let decisionDone=false;
 let decisionSeconds=300;
 function finishDecision(text){
@@ -6701,25 +7896,25 @@ let discussScope=null, discussHandoffSeen=new Set();
 function discussOptionHtml(o){
   return `<div class="msg" style="max-width:100%;margin:8px 0">
    <strong>${esc(o.label)}</strong>
-   <div class="proof">option ${esc(o.kind)} · source ${esc(o.source)}${o.preference?" · preference recorded":""}${o.consumed?" · gassed":""}</div>
+   <div class="proof">${esc(uiText("discussOptionMeta",{kind:o.kind,source:o.source,preference:o.preference?uiText("preferenceRecorded"):"",consumed:o.consumed?uiText("gassedTail"):""}))}</div>
    <div class="row" style="margin-top:8px">
-    <button data-discuss-pref="${esc(o.option_id)}" ${o.consumed?"disabled":""}>Prefer this</button>
-    <button class="primary" data-discuss-gas="${esc(o.option_id)}" ${o.consumed?"disabled":""}>Run in background (Gas)</button>
+    <button data-discuss-pref="${esc(o.option_id)}" ${o.consumed?"disabled":""}>${esc(uiText("preferThis"))}</button>
+    <button class="primary" data-discuss-gas="${esc(o.option_id)}" ${o.consumed?"disabled":""}>${esc(uiText("runBackgroundGas"))}</button>
    </div></div>`;}
 function renderDiscuss(data){
   discussScope=data.scope_hash;
   const box=$("#discuss-options");
   if(box)box.innerHTML=(data.options||[]).length
-    ? `<p class="hint">Prefer this only records your choice. Run in background (Gas) starts that option; approval rules stay the same.</p>`
+    ? `<p class="hint">${esc(uiText("discussHint"))}</p>`
       +data.options.map(discussOptionHtml).join("") : "";
   const tasks=$("#discuss-tasks");
   if(tasks)tasks.innerHTML=(data.tasks||[]).map(t=>
     `<div class="msg" style="max-width:100%;margin:8px 0">
-     <strong>Background: ${esc(t.label)}</strong>
-     <div class="proof">status ${esc(t.status)} · stage ${esc(t.stage)} · progress ${esc(t.progress)}%${t.handoff_id?" · handoff "+esc(t.handoff_id):""}</div>
+     <strong>${esc(uiText("backgroundTask",{label:t.label}))}</strong>
+     <div class="proof">${esc(uiText("taskMeta",{status:t.status,stage:t.stage,progress:t.progress,handoff:t.handoff_id?uiText("handoffTail",{id:t.handoff_id}):""}))}</div>
      ${t.status==="done"&&t.result?`<div>${esc(t.result.answer)}</div>
-       <div class="proof">Handoff report (${esc(t.result.mode)}${t.result.model?", "+esc(t.result.model):""})</div>`:""}
-     ${t.status==="failed"?`<div class="proof">Failed: ${esc(t.error||"")}</div>`:""}
+       <div class="proof">${esc(uiText("handoffReport",{mode:t.result.mode,model:t.result.model?", "+t.result.model:""}))}</div>`:""}
+     ${t.status==="failed"?`<div class="proof">${esc(uiText("failedLabel",{error:t.error||""}))}</div>`:""}
      ${t.follow?`<p class="hint">${esc(t.follow.label)} ${(t.follow.suggestions||[]).map(x=>esc(x.prepare)).join(" ")}</p>`:""}
     </div>`).join("");
   for(const t of data.tasks||[]){
@@ -6728,11 +7923,10 @@ function renderDiscuss(data){
       $("#chat-log").insertAdjacentHTML("beforeend",
         `<div class="msg"><span></span><div class="proof"></div></div>`);
       const bubble=$("#chat-log").lastElementChild;
-      bubble.querySelector("span").textContent=
-        "Handoff: "+t.label+"\n"+t.result.answer;
-      bubble.querySelector(".proof").textContent=
-        "Background handoff report ("+t.result.mode+") · "+
-        "follow-through options are in the Discuss card";
+      bubble.querySelector("span").textContent=uiText(
+        "handoffChat",{label:t.label,answer:t.result.answer});
+      bubble.querySelector(".proof").textContent=uiText(
+        "handoffProof",{mode:t.result.mode});
       chatHistory.push({role:"assistant",
         content:("Handoff: "+t.label+" "+t.result.answer).slice(0,4000)});}}}
 async function loadDiscuss(){
@@ -6761,17 +7955,17 @@ $("#discuss-form").addEventListener("submit",async e=>{
     try{data=await api("/api/discuss",discussBody,null,240000);}
     catch(err){
       if(!err||!err.timeout)throw err;
-      toast("Discuss is taking long; still waiting on "+
-        "the same request...");
+      toast(uiText("discussWaiting"));
       data=await api("/api/discuss",discussBody,null,240000);}
     input.value="";
     $("#chat-log").insertAdjacentHTML("beforeend",
       `<div class="msg me"></div>`);
-    $("#chat-log").lastElementChild.textContent="Discuss: "+text;
+    $("#chat-log").lastElementChild.textContent=
+      uiText("discussChatPrefix",{text:text});
     clearChips();
     const ans=$("#discuss-answer");
     ans.innerHTML=`<div class="msg" style="max-width:100%;margin:8px 0"><span></span>
-      <div class="proof">${esc(data.label)} Mode ${esc(data.mode)}, options source ${esc(data.options_source)}.</div></div>`;
+      <div class="proof">${esc(uiText("discussAnswerProof",{label:data.label,mode:data.mode,source:data.options_source}))}</div></div>`;
     ans.querySelector("span").textContent=data.answer;
     chatHistory.push({role:"user",content:text},
       {role:"assistant",content:data.answer.slice(0,4000)});
@@ -6788,7 +7982,7 @@ document.addEventListener("click",async e=>{
       {option_id:optionId,scope_hash:discussScope,execute:!!gas});
     toast(data.label);
     await loadDiscuss();
-  }catch(err){toast("Choice refused: "+err.message);}});
+  }catch(err){toast(uiText("choiceRefused",{error:err.message}));}});
 setInterval(()=>{loadDiscuss().catch(()=>{});},2000);
 /* Fleet: Wingman lanes + Drone tasks (/api/fleet). One line per
    lane, dispatch/kill per lane, global stop. Handoffs render
@@ -6796,25 +7990,25 @@ setInterval(()=>{loadDiscuss().catch(()=>{});},2000);
 let fleetHandoffSeen=new Set();
 function renderFleet(data){
   const label=$("#fleet-label"); if(label&&data.label)label.textContent=data.label+
-    (data.byok?" BYOK: "+data.byok.label:"")+
-    (data.local?" Local: "+data.local.label:"")+
-    (data.global_stopped?" GLOBAL STOP ON.":"");
+    (data.byok?uiText("fleetByok",{label:data.byok.label}):"")+
+    (data.local?uiText("fleetLocal",{label:data.local.label}):"")+
+    (data.global_stopped?uiText("fleetGlobalStop"):"");
   const list=$("#fleet-list");
   if(list)list.innerHTML=(data.wingmen||[]).map(w=>
    `<div class="msg" style="max-width:100%;margin:8px 0">
      <strong>${esc(w.name)}</strong> ${esc(w.role||"")}
-     <div class="proof">status ${esc(w.status)} · pin ${esc(w.provider_pin)} · memory ${esc(w.memory_scope)} · handoffs ${(w.handoffs||[]).length}</div>
-     ${(w.handoffs||[]).slice(-1).map(h=>`<div>${esc(h.answer)}</div><div class="proof">Handoff (${esc(h.mode||"")}${h.model?", "+esc(h.model):""})</div>`).join("")}
+     <div class="proof">${esc(uiText("wingmanMeta",{status:w.status,pin:w.provider_pin,memory:w.memory_scope,count:(w.handoffs||[]).length}))}</div>
+     ${(w.handoffs||[]).slice(-1).map(h=>`<div>${esc(h.answer)}</div><div class="proof">${esc(uiText("handoffMode",{mode:h.mode||"",model:h.model?", "+h.model:""}))}</div>`).join("")}
      ${w.status==="active"?`<div class="row" style="margin-top:8px">
-       <button data-fleet-dispatch="${esc(w.id)}">Dispatch task above</button>
-       <button data-fleet-kill="${esc(w.id)}">Kill switch</button></div>`:""}
-    </div>`).join("")||'<p class="hint">No Wingmen. The captain flies solo until you create one.</p>';
+       <button data-fleet-dispatch="${esc(w.id)}">${esc(uiText("dispatchTaskAbove"))}</button>
+       <button data-fleet-kill="${esc(w.id)}">${esc(uiText("killSwitch"))}</button></div>`:""}
+    </div>`).join("")||`<p class="hint">${esc(uiText("noWingmen"))}</p>`;
   const tasks=$("#fleet-tasks");
   if(tasks)tasks.innerHTML=(data.tasks||[]).slice(0,5).map(t=>
    `<div class="msg" style="max-width:100%;margin:8px 0">
      <strong>${esc(t.kind)}${t.wingman_name?" "+esc(t.wingman_name):""}: ${esc(t.prompt)}</strong>
-     <div class="proof">status ${esc(t.status)} · stage ${esc(t.stage)} · progress ${esc(t.progress)}% · pin ${esc(t.provider_pin)}</div>
-     ${t.status==="done"&&t.result?`<div>${esc(t.result.answer)}</div><div class="proof">Handoff (${esc(t.result.mode||"")})</div>`:""}
+     <div class="proof">${esc(uiText("fleetTaskMeta",{status:t.status,stage:t.stage,progress:t.progress,pin:t.provider_pin}))}</div>
+     ${t.status==="done"&&t.result?`<div>${esc(t.result.answer)}</div><div class="proof">${esc(uiText("handoffMode",{mode:t.result.mode||"",model:""}))}</div>`:""}
      ${t.error?`<div class="proof">${esc(t.error)}</div>`:""}
     </div>`).join("");
   for(const t of data.tasks||[]){
@@ -6823,11 +8017,11 @@ function renderFleet(data){
       $("#chat-log").insertAdjacentHTML("beforeend",
         `<div class="msg"><span></span><div class="proof"></div></div>`);
       const bubble=$("#chat-log").lastElementChild;
-      bubble.querySelector("span").textContent=
-        (t.kind==="drone"?"Drone handoff: ":"Wingman handoff: ")+
-        t.prompt+"\n"+t.result.answer;
-      bubble.querySelector(".proof").textContent=
-        "Fleet handoff report ("+t.result.mode+")";
+      bubble.querySelector("span").textContent=uiText(
+        t.kind==="drone"?"droneHandoff":"wingmanHandoff",
+        {prompt:t.prompt,answer:t.result.answer});
+      bubble.querySelector(".proof").textContent=uiText(
+        "fleetHandoffProof",{mode:t.result.mode});
       chatHistory.push({role:"assistant",
         content:("Fleet handoff: "+t.result.answer).slice(0,4000)});}}}
 async function loadFleet(){
@@ -6886,8 +8080,8 @@ function lcsDiff(before,after){
   // not every line after it. The DP table is O(n*m) memory, so
   // a huge paste is refused by name instead of freezing the tab.
   if(before.length*after.length>4000000)
-    return ["(too large to diff in this preview: "+
-      before.length+" x "+after.length+" lines)"];
+    return [uiText("diffTooLarge",{before:before.length,
+      after:after.length})];
   const dp=Array.from({length:before.length+1},
     ()=>new Array(after.length+1).fill(0));
   for(let i=before.length-1;i>=0;i--)
@@ -6914,9 +8108,8 @@ function editorDirty(){
     (FILES[$("#editor-title").textContent]||"");}
 document.addEventListener("click",e=>{
   const f=e.target.closest("[data-file]");if(!f)return;
-  if(editorDirty() && !window.confirm(
-      "Discard unsaved sample edits to "+
-      $("#editor-title").textContent+"?"))return;
+  if(editorDirty() && !window.confirm(uiText("discardEdits",
+      {name:$("#editor-title").textContent})))return;
   $("#editor-title").textContent=f.dataset.file;
   $("#editor-text").value=FILES[f.dataset.file];syncLines();
   $("#editor-diff").hidden=true;
@@ -6948,17 +8141,16 @@ $("#terminal-form").addEventListener("submit",async e=>{
   e.preventDefault();
   const input=$("#terminal-text"), cmd=input.value.trim();
   input.value="";const out=$("#terminal-out");
-  let statusLine="Sample terminal · NeuGI MotherShip · "+
-    "nothing here runs";
+  let statusLine=uiText("terminalSampleStatus");
   if(cmd==="status"&&localConnected){
     try{const st=validatedLiveState(
         await api("/api/state",null));
-      statusLine="Connected (loopback-proven; live held) · "+
-        "run "+st.run.status+" · event seq "+st.seq+
-        " · pending approval cards "+st.decisions.length+
-        " · blackboard entries "+st.blackboard.length;
-    }catch(err){statusLine="Status failed: "+err.message;}}
-  const answers={help:"Commands: help · status · roles · clear",
+      statusLine=uiText("terminalConnected",{status:st.run.status,
+        seq:st.seq,cards:st.decisions.length,
+        entries:st.blackboard.length});
+    }catch(err){statusLine=uiText("terminalStatusFailed",
+      {error:err.message});}}
+  const answers={help:uiText("terminalHelp"),
    status:statusLine,
    roles:"Planner · Reviewer · Critic · Executor",
    clear:""};
@@ -6966,7 +8158,7 @@ $("#terminal-form").addEventListener("submit",async e=>{
     +esc(cmd)+"\n"
     +(Object.prototype.hasOwnProperty.call(answers,cmd)
       ?answers[cmd]+"\n"
-      :"Unknown command. Try: help\n");
+      :esc(uiText("terminalUnknown"))+"\n");
   if(cmd==="clear")out.innerHTML=
     `<span class="prompt">mothership&gt;</span> `;
 });
@@ -6984,85 +8176,84 @@ function renderArtifacts(){
     $("#artifacts-hint").textContent=
       uiText("artifactsHintPreview");
     box.innerHTML=[
-     ["Trip report","HTML · sample artifact"],["Budget sheet",
-      "Spreadsheet · sample artifact"],["Proof bundle",
-      "Preview only · no certificates in this page"]]
+     [uiText("sampleTripReport"),uiText("sampleTripDesc")],
+     [uiText("sampleBudget"),uiText("sampleBudgetDesc")],
+     [uiText("sampleProofBundle"),uiText("sampleProofDesc")]]
      .map(([t,d])=>`<div class="card" style="margin:0">`+
       `<h3>${esc(t)}</h3><p class="hint">${esc(d)}</p>`+
-      `<button data-artifact="${esc(t)}">Open</button></div>`)
+      `<button data-artifact="${esc(t)}">${esc(uiText("openWord"))}</button></div>`)
      .join("");return;}
   $("#artifacts-badge").textContent=uiText("artifactsBadgeReal");
   $("#artifacts-hint").textContent=uiText("artifactsHintReal");
   const rows=surfacesData.artifacts||[];
   box.innerHTML=rows.length?rows.map(a=>
    `<div class="card" style="margin:0"><h3>${esc(a.title)}</h3>`+
-   `<p class="hint">${esc(a.path)}<br>sha256 `+
-   `${esc(String(a.sha256).slice(0,16))}… · ${esc(a.size)} `+
-   `bytes · ${a.verified?"verified":"NOT verified: "+
-     esc(a.verify_reason||"changed")}</p>`+
-   `<button data-artifact-verify="${esc(a.id)}">Verify`+
+   `<p class="hint">${esc(uiText("artifactMeta",{path:a.path,
+     hash:String(a.sha256).slice(0,16),size:a.size,
+     verified:a.verified?uiText("verifiedWord")
+       :uiText("notVerified",{reason:a.verify_reason
+         ||uiText("changedWord")})}))}</p>`+
+   `<button data-artifact-verify="${esc(a.id)}">${esc(uiText("verifyWord"))}`+
    `</button></div>`).join("")
-   :`<p class="hint">No artifacts registered yet. Register `+
-    `a file below; its hash is pinned, content never uploaded.</p>`;}
+   :`<p class="hint">${esc(uiText("artifactsEmpty"))}</p>`;}
 function renderSurfaces(){
   renderArtifacts();
   if(!surfacesData)return;
   const pro=surfacesData.proactive||{};
-  $("#proactive-status").textContent=
-    "Daemon "+(pro.daemon_running?"running":"not running")+
-    ", setting "+(pro.enabled?"on":"off")+", ticks "+
-    (pro.ticks||0)+", last signals "+(pro.last_signals||0)+
-    (pro.last_tick_at?", last tick "+
-      new Date(pro.last_tick_at*1000).toLocaleTimeString():"")+
-    ". "+(pro.label||"")+
-    (pro.last_error?" Last error: "+pro.last_error:"");
+  $("#proactive-status").textContent=uiText("proactiveStatusLive",{
+    running:uiText(pro.daemon_running?"daemonRunning":"daemonNotRunning"),
+    enabled:uiText(pro.enabled?"settingOn":"settingOff"),
+    ticks:pro.ticks||0,signals:pro.last_signals||0,
+    lastTick:pro.last_tick_at?uiText("proactiveLastTick",{time:
+      new Date(pro.last_tick_at*1000).toLocaleTimeString()}):"",
+    label:pro.label||"",
+    error:pro.last_error?uiText("lastErrorTail",{error:pro.last_error}):""});
   const goals=(surfacesData.goals||{}).items||[];
   const signals=(surfacesData.goals||{}).signals||[];
   $("#goal-list").innerHTML=(goals.length?goals.map(g=>
    `<div class="setting"><div><strong>${esc(g.title)}</strong> `+
    `<span class="badge">${esc(g.kind)} · ${esc(g.status)}`+
    `</span><div class="hint">${esc(g.id)}`+
-   `${g.due_at?" · due "+esc(new Date(g.due_at*1000)
-     .toLocaleDateString()):""} · `+
-   `${(g.progress||[]).length} progress note(s) with proof`+
+   `${g.due_at?esc(uiText("goalDue",{when:new Date(g.due_at*1000)
+     .toLocaleDateString()})):""} · `+
+   `${esc(uiText("goalProgress",{count:(g.progress||[]).length}))}`+
    `</div></div>`+
    (g.status==="active"
-     ?`<button data-goal-cancel="${esc(g.id)}">Cancel</button>`
+     ?`<button data-goal-cancel="${esc(g.id)}">${esc(uiText("cancelWord"))}</button>`
      :"")+"</div>").join("")
-   :`<p class="hint">No goals yet. Create one with evidence `+
-    `below; completion will need evidence too.</p>`)+
-   (signals.length?`<p class="hint">Signals: `+
-     signals.map(x=>esc(x.kind)+": "+esc(x.title))
-     .join("; ")+"</p>":"");
+   :`<p class="hint">${esc(uiText("goalsEmpty"))}</p>`)+
+   (signals.length?`<p class="hint">${esc(uiText("signalsLabel",
+     {signals:signals.map(x=>x.kind+": "+x.title)
+     .join("; ")}))}</p>`:"");
   const ideas=surfacesData.ideas||[];
   $("#idea-list").innerHTML=ideas.length?ideas.map(i=>
    `<div class="setting"><div><strong>${esc(i.title)}</strong> `+
    `<span class="badge">${esc(i.status)}</span>`+
-   `<div class="hint">${esc(i.summary)} · source `+
-   `${esc(i.source)}</div></div>`+
+   `<div class="hint">${esc(uiText("ideaSource",
+     {summary:i.summary,source:i.source}))}</div></div>`+
    (i.status==="saved"
-     ?`<span><button data-idea-act="${esc(i.id)}">Act</button> `+
-      `<button data-idea-dismiss="${esc(i.id)}">Dismiss`+
+     ?`<span><button data-idea-act="${esc(i.id)}">${esc(uiText("actWord"))}</button> `+
+      `<button data-idea-dismiss="${esc(i.id)}">${esc(uiText("dismissWord"))}`+
       `</button></span>`:"")+"</div>").join("")
-   :`<p class="hint">No ideas saved yet.</p>`;
+   :`<p class="hint">${esc(uiText("ideasEmpty"))}</p>`;
   const feed=surfacesData.feed||{};
-  $("#feed-status").textContent=(feed.config
-    ?"Prompt: "+feed.config.prompt+" · topics "+
-     (feed.config.topics||[]).join(", ")
-    :"No feed prompt set yet.")+" Edition due: "+
-    ((feed.due||{}).due?"yes":"no")+" ("+
-    ((feed.due||{}).reason||"")+
-    "). Units need verbatim citations; nothing fabricated.";
+  $("#feed-status").textContent=uiText("feedStatusLive",{
+    prompt:feed.config?uiText("feedPromptLive",{
+      prompt:feed.config.prompt,
+      topics:(feed.config.topics||[]).join(", ")}):uiText("feedPromptNone"),
+    due:uiText((feed.due||{}).due?"yesWord":"noWord"),
+    reason:(feed.due||{}).reason||""});
   const units=feed.units||[];
   $("#feed-list").innerHTML=units.length?units.map(u=>
    `<div class="card" style="margin:0 0 10px"><h3>`+
    `${esc(u.title)}</h3><p>${esc(u.body)}</p>`+
-   `<p class="hint">topics ${esc((u.topics||[]).join(", "))} · `+
-   `citation: “${esc(((u.citations||[])[0]||{}).quote||"")}” `+
-   `(${esc(((u.citations||[])[0]||{}).source_ref||"")})</p>`+
-   `<button data-feed-archive="${esc(u.id)}">Archive`+
+   `<p class="hint">${esc(uiText("feedUnitMeta",{
+     topics:(u.topics||[]).join(", "),
+     quote:((u.citations||[])[0]||{}).quote||"",
+     source:((u.citations||[])[0]||{}).source_ref||""}))}</p>`+
+   `<button data-feed-archive="${esc(u.id)}">${esc(uiText("archiveWord"))}`+
    `</button></div>`).join("")
-   :`<p class="hint">No feed units published yet.</p>`;
+   :`<p class="hint">${esc(uiText("feedEmpty"))}</p>`;
   renderExperimental(surfacesData.experimental);}
 function renderExperimental(exp){
   const box=$("#experimental-status");if(!box||!exp)return;
@@ -7070,38 +8261,57 @@ function renderExperimental(exp){
   box.innerHTML=Object.keys(feats).map(name=>{
     const f=feats[name];
     return `<div class="setting"><div><strong>${esc(name)}`+
-     `</strong> <span class="badge">${f.effective
-       ?"effective ON":"effective OFF"}</span>`+
-     `<div class="hint">opt-in ${f.opt_in?"ON":"OFF"} `+
-     `(default OFF) · provider `+
-     `${esc(f.provider||"none")}${f.reason?" · "+
-       esc(f.reason):""}</div>`+
-     `<div class="hint">${esc(f.warning||"")}</div></div></div>`;
+     `</strong> <span class="badge">${esc(uiText(f.effective
+       ?"effectiveOn":"effectiveOff"))}</span>`+
+     `<div class="hint">${esc(uiText("experimentalMeta",{
+       optin:uiText(f.opt_in?"settingOn":"settingOff"),
+       provider:f.provider||uiText("noneWord"),
+       reason:f.reason?" · "+f.reason:""}))}</div>`+
+     `<div class="hint">${esc(f.warning||"")}</div>`+
+     (name==="computer_use"
+       ?`<div class="hint"><button type="button" `+
+        `id="computer-kill" data-tip="${esc(uiText("computerKillTip"))}">`+
+        `${esc(uiText("computerKillWord"))}</button> `+
+        `<button type="button" id="computer-rearm" `+
+        `data-tip="${esc(uiText("computerRearmTip"))}">`+
+        `${esc(uiText("computerRearmWord"))}</button></div>`
+       :"")+
+     `</div></div>`;
   }).join("")+
-   `<p class="hint">Voice replies setting: `+
-   `${exp.voice_replies?"on":"off"}; browser speechSynthesis: `+
-   `${"speechSynthesis" in window?"available":"not offered "+
-     "by this browser"}; SpeechRecognition: `+
-   `${(window.SpeechRecognition||window.webkitSpeechRecognition)
-     ?"available":"not offered by this browser"}.</p>`+
+   `<p class="hint">${esc(uiText("voiceSettingStatus",{
+     voice:uiText(exp.voice_replies?"settingOn":"settingOff"),
+     synth:uiText("speechSynthesis" in window?"availableWord"
+       :"notOfferedBrowser"),
+     recog:uiText((window.SpeechRecognition
+       ||window.webkitSpeechRecognition)?"availableWord"
+       :"notOfferedBrowser")}))}</p>`+
    `<p class="hint" id="voice-pack-status"></p>`;
   loadVoiceStatus().then(status=>{
     const el=$("#voice-pack-status");
     if(!el||!status||!status.voice_pack_status)return;
     const pack=status.voice_pack_status;
     const model=pack.model||{},cli=pack.whisper_cli||{};
-    el.textContent="SWARAI ASR Nano voice pack: "+
-      (pack.ready?"ready":"not ready")+" · model "+
-      (model.present
-        ?(model.verified?"present, SHA256 verified"
-          :"present, NOT verified against the pin")
-        :"missing")+" · whisper-cli "+
-      (cli.executable?"present, executable"
-        :cli.present?"present, not executable":"missing")+
-      ((pack.next_steps||[]).length
-        ?" · next: "+pack.next_steps.join("; "):"")+
-      " · speaker "+(status.speaker||"voice-1")+".";
+    el.textContent=uiText("voicePackStatus",{
+      ready:uiText(pack.ready?"readyWord":"notReadyWord"),
+      model:uiText(model.present?(model.verified
+        ?"modelVerified":"modelNotVerified"):"missingWord"),
+      cli:uiText(cli.executable?"cliExecutable"
+        :cli.present?"cliNotExecutable":"missingWord"),
+      next:(pack.next_steps||[]).length?uiText("nextSteps",
+        {steps:pack.next_steps.join("; ")}):"",
+      speaker:status.speaker||"voice-1"});
   }).catch(()=>{});
+  const killBtn=$("#computer-kill"),rearmBtn=$("#computer-rearm");
+  const killCall=async action=>{
+    if(!localConnected){toast(uiText("previewSaveSurface"));return;}
+    try{const data=await api("/api/computer-use/kill",{action});
+      toast(uiText(action==="engage"
+        ?"computerKillOn":"computerKillOff"));
+      loadSurfaces().catch(()=>{});
+    }catch(err){toast(uiText("computerKillFailed",
+      {error:err.message}));}};
+  if(killBtn)killBtn.addEventListener("click",()=>killCall("engage"));
+  if(rearmBtn)rearmBtn.addEventListener("click",()=>killCall("rearm"));
   refreshBrowser().catch(()=>{});}
 async function loadSurfaces(){
   if(!localConnected)return;
@@ -7127,9 +8337,7 @@ $("#proactive-tick").addEventListener("click",async ()=>{
   if(!localConnected){toast(uiText("previewTick"));return;}
   try{
     const data=await api("/api/proactive/tick",{});
-    toast("Tick done: "+
-      (data.report.goal_signals||[]).length+
-      " goal signal(s), "+data.report.deltas+" delta(s).");
+    toast(uiText("tickDone",{signals:(data.report.goal_signals||[]).length,deltas:data.report.deltas}));
     await loadSurfaces();
   }catch(err){toast(uiText("tickFailed",{error:err.message}));}});
 $("#artifact-form").addEventListener("submit",e=>{
@@ -7137,26 +8345,26 @@ $("#artifact-form").addEventListener("submit",e=>{
   surfaceAction({action:"artifact_register",
     title:$("#artifact-title").value.trim(),
     path:$("#artifact-path").value.trim()},
-    "Artifact hash-pinned in the registry.");});
+    uiText("artifactPinned"));});
 $("#goal-form").addEventListener("submit",e=>{
   e.preventDefault();
   surfaceAction({action:"goal_create",kind:"goal",
     title:$("#goal-title").value.trim(),
     evidence_source:$("#goal-evidence-source").value.trim(),
     evidence_quote:$("#goal-evidence-quote").value.trim()},
-    "Goal created with pinned evidence.");});
+    uiText("goalCreated"));});
 $("#idea-form").addEventListener("submit",e=>{
   e.preventDefault();
   surfaceAction({action:"idea_save",
     title:$("#idea-title").value.trim(),
     summary:$("#idea-summary").value.trim()},
-    "Idea saved. Nothing executed.");});
+    uiText("ideaSaved"));});
 $("#feed-prompt-form").addEventListener("submit",e=>{
   e.preventDefault();
   surfaceAction({action:"feed_prompt",
     prompt:$("#feed-prompt").value.trim(),
     topics:$("#feed-topics").value.trim(),
-    interval_seconds:86400},"Feed prompt saved.");});
+    interval_seconds:86400},uiText("feedPromptSaved"));});
 $("#feed-publish-form").addEventListener("submit",e=>{
   e.preventDefault();
   surfaceAction({action:"feed_publish",
@@ -7165,27 +8373,27 @@ $("#feed-publish-form").addEventListener("submit",e=>{
     topics:$("#feed-topics").value.trim(),
     evidence_source:$("#feed-evidence-source").value.trim(),
     evidence_quote:$("#feed-evidence-quote").value.trim()},
-    "Feed unit published with citation.");});
+    uiText("feedPublished"));});
 document.addEventListener("click",e=>{
   const verify=e.target.closest("[data-artifact-verify]");
   if(verify){surfaceAction({action:"artifact_verify",
-    id:verify.dataset.artifactVerify},"Artifact re-verified.");
+    id:verify.dataset.artifactVerify},uiText("artifactReverified"));
     return;}
   const act=e.target.closest("[data-idea-act]");
   if(act){surfaceAction({action:"idea_act",
     id:act.dataset.ideaAct},
-    "Idea marked acted; next step recorded, nothing run.");
+    uiText("ideaActed"));
     return;}
   const dismiss=e.target.closest("[data-idea-dismiss]");
   if(dismiss){surfaceAction({action:"idea_dismiss",
-    id:dismiss.dataset.ideaDismiss},"Idea dismissed.");return;}
+    id:dismiss.dataset.ideaDismiss},uiText("ideaDismissed"));return;}
   const cancel=e.target.closest("[data-goal-cancel]");
   if(cancel){surfaceAction({action:"goal_cancel",
     id:cancel.dataset.goalCancel,
-    reason:"cancelled from app UI"},"Goal cancelled.");return;}
+    reason:uiText("goalCancelReason")},uiText("goalCancelled"));return;}
   const archive=e.target.closest("[data-feed-archive]");
   if(archive){surfaceAction({action:"feed_archive",
-    id:archive.dataset.feedArchive},"Feed unit archived.");
+    id:archive.dataset.feedArchive},uiText("feedArchived"));
     return;}});
 /* Voice: keyless local first (SWARAI Nano TTS via
    /api/voice/tts), browser speechSynthesis fallback,
@@ -7235,9 +8443,7 @@ async function bargeInVoice(){
       null,10000);
     adoptVoiceTurn(data&&data.turn_id);}
   catch(e){}
-  toast("Barge-in: reply stopped"+
-    (total?" after about "+heard+" of "+total+
-      " chars":"")+", listening.");}
+  toast(uiText("bargeInStopped",{tail:total?uiText("bargeInTail",{heard:heard,total:total}):""}));}
 async function speakReply(text){
   if(!state.settings.experimental_voice_control||
      !state.settings.voice_replies)return;
@@ -7272,8 +8478,7 @@ async function speakReplyInner(text){
         if(first){first=false;
           if(voiceProviderNamed!==data.provider){
             voiceProviderNamed=data.provider;
-            toast("Speaking with "+data.provider+
-              " (keyless, chunked; tap mic to barge in).");}}
+            toast(uiText("speakingProvider",{provider:data.provider}));}}
         const chunkLen=plan.chunks[i].length;
         voiceSpoken.heard_chars=heardBase;
         await new Promise(res=>{
@@ -7313,8 +8518,7 @@ async function speakReplyInner(text){
   speechSynthesis.speak(utter);syncVoicePill();
   if(voiceProviderNamed!=="browser"){
     voiceProviderNamed="browser";
-    toast("Speaking with browser speechSynthesis "+
-      "fallback (keyless browser/OS voice).");}}
+    toast(uiText("speakingBrowser"));}}
 /* Browser drawer: real loopback CDP via /api/browser.
    Manual driving only in takeover; agent actions pause
    during takeover; external actions return an approval
@@ -7350,45 +8554,24 @@ function renderBrowser(){
   const enable=browserEl("#drawer-enable");
   if(enable){
     enable.disabled=false;
-    enable.textContent=!localConnected
-      ?"Connect the local app first"
-      :!on?"Enable browser control (experimental)"
-      :"Browser control ON: open Settings";
-    setLabel(enable,enable.textContent,!localConnected
-      ?"Connect first, then enable here"
-      :!on?"Experimental; external actions ask approval"
-      :"Already enabled; toggle in Settings");}
-  badge.textContent=!localConnected
-    ?"Preview: connect the local app"
-    :!on?"Experimental, born OFF"
-    :!running?"Experimental ON, browser not started"
-    :takeover?"You have taken over, agent paused"
-    :"Agent driving, external actions ask approval";
+    enable.textContent=uiText(!localConnected
+      ?"connectAppFirst":!on?"enableBrowserControl"
+      :"browserControlOnSettings");
+    setLabel(enable,enable.textContent,uiText(!localConnected
+      ?"connectThenEnable":!on?"experimentalAskApproval"
+      :"alreadyEnabledSettings"));}
+  badge.textContent=uiText(!localConnected
+    ?"badgePreviewConnect":!on?"badgeBornOff"
+    :!running?"badgeOnNotStarted"
+    :takeover?"badgeTakenOver":"badgeAgentDriving");
   const note=browserEl("#drawer-browser-note");
-  if(note)note.textContent=!localConnected
-    ?"Step 1: connect the local app (token in the wizard "+
-     "or Settings). Step 2: enable browser control here. "+
-     "Step 3: Start browser, take over, then Go. Controls "+
-     "below unlock in that order."
-    :!on?"Connected. Browser control is experimental and "+
-     "OFF: use the Enable button above (same toggle as "+
-     "Settings, saved on this machine). Start, Go, Click "+
-     "and Type unlock after enabling; external actions "+
-     "still ask your approval first."
-    :!running?"Browser control is ON. Start browser, then "+
-     "take over to drive it yourself; Go, Click and Type "+
-     "unlock after takeover."
-    :!takeover?"Browser is running and the agent may drive "+
-     "it. Take over to click the screenshot and type into "+
-     "the page yourself."
-    :"You are driving this page. Click the screenshot to "+
-     "click the page; type below to type into the focused "+
-     "field. Your input is not logged. The agent is paused "+
-     "until you resume, then continues on this same page.";
-  const why=!localConnected?"Connect the local app first"
-    :!on?"Enable browser control above first"
-    :!running?"Start the browser first"
-    :"Take over first";
+  if(note)note.textContent=uiText(!localConnected
+    ?"drawerNotePreview":!on?"drawerNoteOff"
+    :!running?"drawerNoteNotRunning"
+    :!takeover?"drawerNoteAgent":"drawerNoteDriving");
+  const why=uiText(!localConnected?"connectAppFirst"
+    :!on?"enableAboveFirst":!running?"startBrowserFirst"
+    :"takeOverFirstShort");
   const dis=(id,off)=>{const el=browserEl(id);if(!el)return;
     if(el.dataset.tipBase==null){
       el.dataset.tipBase=el.dataset.tip||"";
@@ -7407,9 +8590,9 @@ function renderBrowser(){
     else{el.disabled=off;
       if(/INPUT|TEXTAREA/.test(el.tagName))el.readOnly=off;}
     el.setAttribute("aria-disabled",off?"true":"false");
-    if(off)setLabel(el,
-      (el.dataset.ariaBase||el.textContent.trim())+": "+why,
-      why+" to unlock this control");
+    if(off)setLabel(el,uiText("lockedAria",{
+      label:el.dataset.ariaBase||el.textContent.trim(),why:why}),
+      uiText("unlockTip",{why:why}));
     else setLabel(el,el.dataset.ariaBase||
       el.textContent.trim(),el.dataset.tipBase||null);};
   dis("#drawer-start",!localConnected||!on||running);
@@ -7449,15 +8632,11 @@ function renderBrowser(){
       addrEl.value="";delete addrEl.dataset.mirroredUrl;}
     /* Who is driving, on the field itself: locked state
        already carries the unlock reason from dis() above. */
-    if(!drive)setLabel(addrEl,
-      "Browser address: you are driving, type a URL "+
-      "and press Enter or Go",
-      "You are driving: type a URL, Enter or Go "+
-      "navigates; the agent stays paused (its actions "+
-      "are refused) until you resume");}
+    if(!drive)setLabel(addrEl,uiText("addressDrivingAria"),
+      uiText("addressDrivingTip"));}
   const take=browserEl("#drawer-takeover");
-  if(take){take.textContent=takeover
-      ?"Resume agent":"Take over";
+  if(take){take.textContent=uiText(takeover
+      ?"resumeAgent":"takeOverWord");
     if(take.getAttribute("aria-disabled")!=="true")
       setLabel(take,take.textContent,take.textContent);}
   /* Human input box + screenshot clicking exist only in
@@ -7470,16 +8649,15 @@ function renderBrowser(){
     if(field)field.value="";}
   const img=browserEl("#drawer-img");
   if(img){img.style.cursor=humanOn?"pointer":"";
-    if(humanOn)setLabel(img,
-      "Browser screenshot: click to click the page",
-      "Click to click the page");
+    if(humanOn)setLabel(img,uiText("screenshotAria"),
+      uiText("screenshotTip"));
     else{img.removeAttribute("aria-label");
       delete img.dataset.tip;}}
   const status=browserEl("#drawer-status");
   if(status&&browserState)status.textContent=
     (browserState.title||"")+
     (browserState.url?" · "+browserState.url:"")+
-    (browserState.ready==="loading"?" · loading":"")+
+    (browserState.ready==="loading"?uiText("loadingTail"):"")+
     (browserState.provider
       ?" · "+browserState.provider:"");}
 function shortTabUrl(url){
@@ -7499,14 +8677,13 @@ function browserTabStripHtml(tabs,activeId,locked,why){
     const active=i===activeIdx;
     const url=shortTabUrl(tab.url);
     const title=String(tab.title||"").trim()||
-      (url==="about:blank"?"Blank page":url)||
-      "Untitled tab";
-    const label=(active?"Current tab: ":"Tab: ")+title+
-      (url&&url!==title?", "+url:"");
-    const tip=locked?why+" to unlock this control"
-      :(active?"Current tab: "+title
-        :"Switch to "+title)+
-       ". Delete closes this tab.";
+      (url==="about:blank"?uiText("blankPage"):url)||
+      uiText("untitledTab");
+    const label=uiText(active?"currentTab":"tabLabel",
+      {title:title})+(url&&url!==title?", "+url:"");
+    const tip=locked?uiText("unlockTip",{why:why})
+      :uiText(active?"currentTab":"switchToTab",{title:title})+
+       uiText("deleteClosesTab");
     return '<span class="drawer-tab'+
       (active?" is-active":"")+'">'+
       '<button type="button" role="tab"'+
@@ -7516,7 +8693,7 @@ function browserTabStripHtml(tabs,activeId,locked,why){
       ' aria-keyshortcuts="Delete"'+
       ' tabindex="'+((active||activeIdx<0&&i===0)?0:-1)+'"'+
       ' aria-disabled="'+locked+'"'+
-      ' aria-label="'+esc(locked?label+": "+why:label)+'"'+
+      ' aria-label="'+esc(locked?uiText("lockedAria",{label:label,why:why}):label)+'"'+
       ' data-tip="'+esc(tip)+'">'+
       '<span class="drawer-tab-title">'+esc(title)+
       '</span>'+
@@ -7527,10 +8704,10 @@ function browserTabStripHtml(tabs,activeId,locked,why){
       '<button type="button" class="drawer-tab-close"'+
       ' data-tab-close="'+esc(id)+'" tabindex="-1"'+
       ' aria-disabled="'+locked+'"'+
-      ' aria-label="'+esc("Close tab: "+title+
+      ' aria-label="'+esc(uiText("closeTab",{title:title})+
         (locked?": "+why:""))+'"'+
       ' data-tip="'+esc(locked
-        ?why+" to unlock this control":"Close tab")+'">'+
+        ?uiText("unlockTip",{why:why}):uiText("closeTabShort"))+'">'+
       '<svg viewBox="0 0 24 24" aria-hidden="true">'+
       '<path d="M6 6l12 12M18 6L6 18"/></svg></button>'+
       '</span>';}).join("");}
@@ -7544,8 +8721,8 @@ function renderBrowserTabs(locked,why){
   if(!tabs.length){wrap.hidden=true;strip.innerHTML="";
     delete strip.dataset.tabsSig;return;}
   wrap.hidden=false;
-  const sig=JSON.stringify([tabs.map(t=>[
-    t.tab_id||t.tabId,t.title,t.url]),
+  const sig=JSON.stringify([state.settings.language,
+    tabs.map(t=>[t.tab_id||t.tabId,t.title,t.url]),
     browserState.active_tab_id,locked,why]);
   /* Signature lives on the strip element: it only avoids
      rebuilding identical DOM on every render. */
@@ -7595,7 +8772,7 @@ async function browserTabAction(body,okText){
      e.g. closing the last tab, surface verbatim. */
   if(browserTabBusy)return null;
   if(!localConnected){toast(
-    "Preview: connect the local app; no browser was driven.");
+    uiText("previewNoBrowser"));
     return null;}
   browserTabBusy=true;
   const prevActive=browserState&&
@@ -7609,7 +8786,7 @@ async function browserTabAction(body,okText){
     return {data:data,prevActive:prevActive};
   }catch(err){
     await refreshBrowserTabs().catch(()=>{});
-    toast("Browser: "+err.message);
+    toast(uiText("browserError",{error:err.message}));
     const status=browserEl("#drawer-status");
     if(status)status.textContent=err.message;
     return null;
@@ -7639,7 +8816,7 @@ async function closeBrowserTab(tabId){
     strip.contains(document.activeElement));
   const r=await browserTabAction(
     {action:"tab_close",source:"manual",tab_id:tabId},
-    "Tab closed.");
+    uiText("tabClosed"));
   if(r){
     if(browserState&&
        browserState.active_tab_id!==r.prevActive)
@@ -7648,7 +8825,7 @@ async function closeBrowserTab(tabId){
 async function openBrowserTab(){
   const r=await browserTabAction(
     {action:"tab_open",source:"manual"},
-    "New tab open. Type an address and Go.");
+    uiText("newTabOpen"));
   if(!r)return;
   await browserShot();
   const addr=browserEl("#drawer-address");
@@ -7657,7 +8834,7 @@ async function openBrowserTab(){
     addr.focus({preventScroll:true});}}
 async function browserAction(body,okText){
   if(!localConnected){toast(
-    "Preview: connect the local app; no browser was driven.");
+    uiText("previewNoBrowser"));
     return null;}
   try{
     const data=await api("/api/browser",body,null,90000);
@@ -7666,14 +8843,14 @@ async function browserAction(body,okText){
       pendingBrowserAction=body;
       const box=browserEl("#drawer-approval");
       if(box){box.hidden=false;box.innerHTML=
-        "<p><strong>Approval needed.</strong> "+
+        "<p><strong>"+esc(uiText("approvalNeeded"))+"</strong> "+
         esc(data.card.action)+": "+esc(data.card.detail)+
         "<br>"+esc(data.card.effect)+"</p>"+
         '<div class="drawer-controls">'+
         '<button type="button" class="primary" '+
-        'id="drawer-approve">Approve once</button>'+
+        'id="drawer-approve">'+esc(uiText("approveOnce"))+'</button>'+
         '<button type="button" id="drawer-reject">'+
-        "Reject</button></div>";
+        esc(uiText("rejectWord"))+"</button></div>";
         browserEl("#drawer-approve").addEventListener(
           "click",async ()=>{
             try{
@@ -7688,20 +8865,19 @@ async function browserAction(body,okText){
                 await browserAction(Object.assign({},
                   pendingBrowserAction,
                   {approval_id:data.card.id}),
-                  "Approved external action done.");
+                  uiText("approvedActionDone"));
               }else{
                 toast(r.outcome_state==="succeeded"
-                  ?"Approved external action done."
-                  :"Approved, outcome "+
-                   r.outcome_state+": "+
-                   ((r.agent_result||{}).error||
-                    "see Proof"));
+                  ?uiText("approvedActionDone")
+                  :uiText("approvedOutcome",{
+                    outcome:r.outcome_state,
+                    error:(r.agent_result||{}).error
+                      ||uiText("seeProofShort")}));
                 await refreshBrowser().catch(()=>{});
               }
               await refreshBrowserTabs().catch(()=>{});
               pendingBrowserAction=null;
-            }catch(err){toast("Approval failed: "+
-              err.message);}});
+            }catch(err){toast(uiText("approvalFailed",{error:err.message}));}});
         browserEl("#drawer-reject").addEventListener(
           "click",async ()=>{
             try{await api("/api/decisions/resolve",
@@ -7710,13 +8886,12 @@ async function browserAction(body,okText){
             box.hidden=true;pendingBrowserAction=null;
             refreshApprovals().catch(()=>{});
             loadReview().catch(()=>{});
-            toast("Rejected; nothing was navigated, "+
-              "clicked or typed.");});}
+            toast(uiText("rejectedNothing"));});}
       toast(data.label);renderBrowser();return data;}
     renderBrowser();
     if(okText)toast(okText);
     return data;
-  }catch(err){toast("Browser: "+err.message);
+  }catch(err){toast(uiText("browserError",{error:err.message}));
     refreshBrowser().catch(()=>{});return null;}}
 async function browserShot(){
   const data=await browserAction(
@@ -7738,7 +8913,7 @@ async function humanBrowserAction(body){
      a stale screenshot click can never race the agent;
      the server/controller refuse it again. */
   if(!(browserState&&browserState.takeover)){
-    toast("Take over first: the agent is driving.");
+    toast(uiText("takeOverFirst"));
     return null;}
   if(browserHumanBusy)return null;
   browserHumanBusy=true;
@@ -7752,7 +8927,7 @@ function wireBrowserDrawer(){
     if(el)el.addEventListener("click",e=>{
       if(el.getAttribute("aria-disabled")==="true"){
         toast(el.dataset.tip||
-          "This control is locked right now.");return;}
+          uiText("controlLocked"));return;}
       fn(e);});};
   on("#drawer-enable",async ()=>{
     if(!localConnected){
@@ -7761,8 +8936,7 @@ function wireBrowserDrawer(){
       show("welcome");
       const field=$("#wizard-token");
       if(field)field.focus({preventScroll:true});
-      toast("Connect first: launch MotherShip from its shortcut, then "+
-        "open the Browser drawer and enable control.");
+      toast(uiText("connectFirstBrowser"));
       return;}
     if(state.settings.experimental_browser_control){
       const close=browserEl("#drawer-close");
@@ -7781,18 +8955,15 @@ function wireBrowserDrawer(){
     if(r==="saved"){
       renderSettings();renderBrowser();
       loadSurfaces().catch(()=>{});
-      toast("Browser control enabled (experimental). "+
-        "Start browser is unlocked; external actions "+
-        "still ask approval.");
+      toast(uiText("browserControlEnabled"));
     }else{
       state.settings.experimental_browser_control=false;
       renderSettings();renderBrowser();
-      if(r==="demo")toast("Preview: browser control was "+
-        "not enabled. Connect the local app first.");
+      if(r==="demo")toast(uiText("previewBrowserNotEnabled"));
     }
     if(btn)btn.disabled=false;});
   on("#drawer-start",async ()=>{
-    toast("Starting local Chromium (loopback CDP)…");
+    toast(uiText("startingChromium"));
     const data=await browserAction(
       {action:"start",source:"manual"},
       "Browser live. Take over to drive it yourself.");
@@ -7820,7 +8991,7 @@ function wireBrowserDrawer(){
     if(empty)empty.hidden=false;});
   on("#drawer-go",async ()=>{
     const url=browserEl("#drawer-address").value.trim();
-    if(!url){toast("Type an address first.");return;}
+    if(!url){toast(uiText("typeAddressFirst"));return;}
     /* Honest loading state: Go can take the whole
        navigation budget (45s default, env-tunable) on a
        slow page; say so and lock Go instead of looking
@@ -7899,7 +9070,7 @@ function wireBrowserDrawer(){
         switchBrowserTab(next.dataset.tabId);});}
   on("#drawer-click",async ()=>{
     const sel=browserEl("#drawer-selector").value.trim();
-    if(!sel){toast("Type a selector or visible text.");
+    if(!sel){toast(uiText("typeSelectorFirst"));
       return;}
     const body=sel.startsWith("#")||sel.startsWith(".")||
       sel.includes("[")||sel.includes(">")
@@ -7909,7 +9080,7 @@ function wireBrowserDrawer(){
     if(data&&!data.needs_approval)await browserShot();});
   on("#drawer-type",async ()=>{
     const text=browserEl("#drawer-type-text").value;
-    if(!text){toast("Type some text first.");return;}
+    if(!text){toast(uiText("typeTextFirst"));return;}
     const sel=browserEl("#drawer-selector").value.trim();
     const body={action:"type",source:"manual",text:text,
       submit:!!browserEl("#drawer-submit").checked};
@@ -7927,7 +9098,7 @@ function wireBrowserDrawer(){
   const shot=browserEl("#drawer-img");
   if(shot)shot.addEventListener("click",async e=>{
     if(!(browserState&&browserState.takeover)){
-      toast("Take over first: the agent is driving.");
+      toast(uiText("takeOverFirst"));
       return;}
     const rect=shot.getBoundingClientRect();
     if(!rect.width||!rect.height)return;
@@ -7939,7 +9110,7 @@ function wireBrowserDrawer(){
   const sendHumanText=async ()=>{
     const field=browserEl("#drawer-human-text");
     if(!field||!field.value){
-      toast("Type something first, or use Enter key.");
+      toast(uiText("typeSomethingFirst"));
       return;}
     const text=field.value;
     field.value="";  /* never keep human input around */
@@ -7970,8 +9141,7 @@ document.addEventListener("DOMContentLoaded",
 renderArtifacts();
 document.addEventListener("click",e=>{
   const a=e.target.closest("[data-artifact]");
-  if(a)toast("Preview: "+a.dataset.artifact+
-    " does not open here; nothing was loaded.");});
+  if(a)toast(uiText("previewArtifactNotOpen",{name:a.dataset.artifact}));});
 renderDemoDynamic();
 /* No custom connector button: building one is CLI-only
    today, and the card says so instead of offering a button

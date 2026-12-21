@@ -1,6 +1,7 @@
 """Innovation backend tests: memory provenance, one-door
 review in Proof, plan annotation (all experimental, born OFF
 except review which only aggregates existing data)."""
+import gc
 import json
 import pathlib
 import sqlite3
@@ -117,7 +118,7 @@ class AppInnovationsTest(unittest.TestCase):
     def tearDown(self):
         # Windows: sqlite handle must close before rmtree.
         try:
-            self.app.chat_memory.close()
+            self.app.close()
         except Exception:
             pass
         self.tmp.cleanup()
@@ -294,6 +295,52 @@ class AppInnovationsTest(unittest.TestCase):
                        "experimental_memory_provenance",
                        "experimental_plan_annotation"):
             self.assertIn(needle, js)
+
+
+class SqliteHandleHygieneTest(unittest.TestCase):
+    """WinError 32 (reaudit v0.10.14): chat-memory handle
+    still open at teardown/interpreter exit blocked
+    deleting the app home on Windows."""
+
+    def test_close_idempotent_and_context_manager(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "mem.sqlite3"
+            with chat_transport.MemoryFTS(path) as store:
+                store.remember("fakta hygiene")
+            store.close()  # second close: no error
+            with self.assertRaises(sqlite3.ProgrammingError):
+                store._conn.execute("SELECT 1")
+
+    def test_dropped_store_closes_handle(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = chat_transport.MemoryFTS(
+                pathlib.Path(tmp) / "mem.sqlite3")
+            conn = store._conn
+            del store
+            gc.collect()
+            with self.assertRaises(sqlite3.ProgrammingError):
+                conn.execute("SELECT 1")
+
+    def test_dropped_app_closes_chat_memory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app = MotherShipApp(pathlib.Path(tmp) / "home")
+            conn = app.chat_memory._conn
+            del app
+            gc.collect()
+            with self.assertRaises(sqlite3.ProgrammingError):
+                conn.execute("SELECT 1")
+
+    def test_failed_init_closes_handle(self):
+        # A corrupt db file fails schema init after connect;
+        # the half-built store must not leak the handle
+        # (on Windows the file would stay undeletable).
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "mem.sqlite3"
+            path.write_bytes(b"not a sqlite database" * 64)
+            with self.assertRaises(sqlite3.DatabaseError):
+                chat_transport.MemoryFTS(path)
+            path.unlink()  # deletable: no leaked handle
+            self.assertFalse(path.exists())
 
 
 if __name__ == "__main__":

@@ -68,10 +68,15 @@ class SampleAddressStaticTest(unittest.TestCase):
     def test_preview_reply_artifact_is_still_demo(self):
         # The dynamic preview reply must hide whole on connect,
         # not leave preview text in the real conversation.
-        self.assertIn('<div class="msg" data-still-demo>Noted.',
-                      APP_JS)
-        self.assertIn("Preview reply, local only, nothing sent.",
-                      APP_JS)
+        self.assertIn(
+            '<div class="msg" data-still-demo>'
+            '${esc(uiText("previewReply"))}', APP_JS)
+        self.assertIn(
+            'previewReply:"Noted. Connect the local app to '
+            'chat for real."', APP_JS)
+        self.assertIn(
+            'previewReplyProof:"Preview reply, local only, '
+            'nothing sent."', APP_JS)
 
     def test_demo_labels_never_overwrite_label_text(self):
         body = slice_fn(APP_JS, "function setDemoLabels()",
@@ -125,7 +130,9 @@ class SampleAddressStaticTest(unittest.TestCase):
         self.assertIn("el.readOnly=off", body)
         self.assertIn("el.disabled=off", body)
         # Who is driving is stated on the Address field.
-        self.assertIn("you are driving, type a URL", body)
+        self.assertIn('uiText("addressDrivingAria")', body)
+        self.assertIn(
+            "you are driving, type a URL", APP_JS)
         # Typed-but-unsent address is never mirror-clobbered.
         self.assertIn("dataset.mirroredUrl", body)
 

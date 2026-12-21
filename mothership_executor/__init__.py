@@ -40,7 +40,13 @@ from .firewall import (
 from .ledger import LedgerError, OutcomeLedger
 from .isolation import (
     BWRAP_NPROC_LIMIT,
+    AppContainerError,
+    WindowsAppContainerRunner,
     WindowsJobObject,
+    appcontainer_available,
+    appcontainer_profile_name,
+    windows_command_line,
+    windows_env_block,
     argv0_prefix_refused,
     backend_label,
     build_bwrap_argv,
@@ -71,6 +77,9 @@ __all__ = [
     "build_sandbox_exec_argv", "build_sandbox_profile",
     "sandbox_exec_available", "WindowsJobObject",
     "job_object_available", "select_backend", "backend_label",
+    "AppContainerError", "WindowsAppContainerRunner",
+    "appcontainer_available", "appcontainer_profile_name",
+    "windows_command_line", "windows_env_block",
     "check_egress_host",
 ]
 __version__ = "0.5.0"

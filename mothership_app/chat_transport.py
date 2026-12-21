@@ -70,6 +70,7 @@ import time
 import urllib.error
 import urllib.request
 import uuid
+import weakref
 
 from mothership_core_session import MODE_VALUES
 from mothership_http_transport import (
@@ -505,6 +506,23 @@ class MemoryFTS:
             str(self.path), check_same_thread=False,
             timeout=30.0)
         self._conn.row_factory = sqlite3.Row
+        self._closed = False
+        # WinError 32 hygiene (reaudit v0.10.14): an open
+        # sqlite handle blocks deleting/moving the file on
+        # Windows. Explicit close() is the contract; this
+        # finalizer is the safety net for owners dropped
+        # without close (failed __init__, leaked test app,
+        # interpreter exit), closing before a surrounding
+        # TemporaryDirectory finalizer registered earlier.
+        self._finalizer = weakref.finalize(
+            self, self._conn.close)
+        try:
+            self._init_schema()
+        except BaseException:
+            self.close()
+            raise
+
+    def _init_schema(self):
         with self._lock, self._conn:
             # Cross-process writers (app + CLI) queue instead
             # of failing with "database is locked".
@@ -884,8 +902,20 @@ class MemoryFTS:
         return int(row["n"])
 
     def close(self):
+        """Idempotent; safe to call from any teardown."""
         with self._lock:
+            if self._closed:
+                return
+            self._closed = True
+            self._finalizer.detach()
             self._conn.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+        return False
 
 
 # -- persona + context assembly ---------------------------------------

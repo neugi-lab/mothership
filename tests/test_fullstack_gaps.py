@@ -209,5 +209,5 @@ class FrigateToFileCard(unittest.TestCase):
                 (ws / "sum.py").read_text(
                     encoding="utf-8"), "print(4 + 7)\n")
         finally:
-            app.chat_memory.close()
+            app.close()
             tmp.cleanup()

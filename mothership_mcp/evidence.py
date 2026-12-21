@@ -259,7 +259,11 @@ def build_evidence_server(claims_path=None, memory_path=None,
     def ledger_report(arguments):
         if not ledger_path:
             raise McpToolError("ledger not configured")
-        report = OutcomeLedger(ledger_path).report()
+        ledger = OutcomeLedger(ledger_path)
+        try:
+            report = ledger.report()
+        finally:
+            ledger.close()
         # Repeat-mistake detail is the unbounded part; cap it and
         # say so instead of dumping an ever-growing list.
         mistakes = report.get("repeat_mistakes") or []

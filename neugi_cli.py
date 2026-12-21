@@ -4590,6 +4590,10 @@ def cmd_settings(args):
     except SettingsError as exc:
         return _human_fail(str(exc) + ".",
                            "run: neugi-mothership settings list")
+    finally:
+        # WinError 32: never leave chat-memory open past
+        # the command, including the return paths above.
+        app.close()
     return 2
 
 

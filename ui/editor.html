@@ -5,7 +5,7 @@
 <link rel="apple-touch-icon" href="neugi-mothership-icon-180.png">
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#f97002">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-kEnuep4Ugu28SXubwtAKGdF3eiDWNILPgp/OU581tQ0='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-/hz5R2DIPg6iUzSYeumIeGJDHrw5O8fq0uiesKOCiAU='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="description" content="NeuGI MotherShip workspace editor: confined local files, allowlisted terminal, Python LSP, breakpoint snapshots. Loopback web workspace, not a native IDE.">
 <title>NeuGI MotherShip, Editor</title><link rel="stylesheet" href="theme.css">
@@ -339,7 +339,7 @@ body.mode-vibe #vibe-preview{height:320px}
 <a class="skip skip-link" href="#main">Skip to main content</a>
 <a class="skip skip-link" href="#code">Skip to editor</a>
 <header class="top">
- <div class="brand"><video class="header-logo header-logo-video" autoplay loop muted playsinline preload="auto" poster="assets/mothership-header-64.png" width="512" height="64" role="img" aria-label="MotherShip"><source src="assets/mothership-header-dot-pixel.webm" type="video/webm"></video><img class="header-logo header-logo-static" src="assets/mothership-header-64.png" srcset="assets/mothership-header-64.png 521w, assets/mothership-header-96.png 781w" sizes="(max-width:759px) 192px, 224px" alt="MotherShip" width="521" height="64" decoding="async"><h1 class="sr-only">NeuGI MotherShip Workspace IDE</h1><span aria-hidden="true">Workspace IDE</span> <span class="pill ms-version">v0.10.14</span></div>
+ <div class="brand"><video class="header-logo header-logo-video" autoplay loop muted playsinline preload="auto" poster="assets/mothership-header-64.png" width="512" height="64" role="img" aria-label="MotherShip"><source src="assets/mothership-header-dot-pixel.webm" type="video/webm"></video><img class="header-logo header-logo-static" src="assets/mothership-header-64.png" srcset="assets/mothership-header-64.png 521w, assets/mothership-header-96.png 781w" sizes="(max-width:759px) 192px, 224px" alt="MotherShip" width="521" height="64" decoding="async"><h1 class="sr-only">NeuGI MotherShip Workspace IDE</h1><span aria-hidden="true">Workspace IDE</span> <span class="pill ms-version">v0.10.15</span></div>
  <span class="pill" id="conn-pill" data-tip="Loopback only; token is the human-act evidence"><span class="dot warn"></span><span id="conn-text">Not connected</span></span>
  <div class="mode-switch" role="group" aria-label="Workspace mode">
   <button data-mode-btn="developer" aria-pressed="true" aria-label="Cruiser mode, code" aria-keyshortcuts="Control+Alt+1" data-tip="Cruiser · Daily driver. Code, files, and terminal, nothing in the way."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5"/></svg><span class="mode-name">Cruiser</span><span class="mode-sub" aria-hidden="true">Code</span></button>
@@ -1976,11 +1976,12 @@ document.querySelectorAll(".grip").forEach(g=>{
  if(cur){g.setAttribute("aria-valuenow",String(Math.round(cur)));
   g.setAttribute("aria-valuetext",Math.round(cur)+" pixels");}});
 if(pendingConnectCode){const _code=pendingConnectCode;pendingConnectCode="";
- fetch("/api/connect/exchange",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({code:_code})})
- .then(r=>r.json().then(d=>({ok:r.ok,d:d}))).then(({ok,d})=>{
+ const _try=(n)=>fetch("/api/connect/exchange",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({code:_code})})
+ .then(r=>r.json().then(d=>({ok:r.ok,status:r.status,d:d}))).then(({ok,status,d})=>{
+  if(status===429&&n<3)return new Promise(res=>setTimeout(res,Math.min(30,Math.max(1,Number(d.retry_after_seconds)||10))*1000)).then(()=>_try(n+1));
   if(!ok||!d.token)throw new Error(d.error||"connect code refused");
   token=d.token;try{sessionStorage.setItem("neugi-token",token);}catch(e){}connect();})
- .catch(e=>{announce("Connect code refused: "+e.message);if(token)connect();});}
+ .catch(e=>{announce("Connect code refused: "+e.message);if(token)connect();});_try(0);}
 else if(token)connect();else announce("Launch MotherShip from its shortcut to connect, or paste a local token. Press ? for shortcuts.");
 if(new URLSearchParams(location.search).get("probe")==="1"){
  setTimeout(()=>{const p=$("probe");p.hidden=false;

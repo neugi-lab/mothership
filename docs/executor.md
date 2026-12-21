@@ -22,7 +22,11 @@ Contract, in short:
   on physical Mac/Windows hardware; the Job Object is
   process-tree containment, not AppContainer, and stays
   same-user with the filesystem open), otherwise
-  policy-only. See docs/THREAT-MODEL.md for the residuals,
+  policy-only. Windows also has an explicit
+  `isolation="appcontainer"` mode (container token, no
+  network capability, ACL-granted sandbox dirs, Job Object
+  on top; PARTIAL, unproven on physical Windows, never
+  selected by `auto` yet). See docs/THREAT-MODEL.md for the residuals,
   including the same-uid bound.
 - Every run leaves a receipt: what was approved, what ran,
   and the test result after the change.

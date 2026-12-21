@@ -1,30 +1,27 @@
-"""i18n coverage gate (residual lane, base v0.10.13).
+"""i18n coverage gate (Lane B totalitas, 21 Dec 2026).
 
 One owner only: the I18N dictionary + applyLanguage/uiText in
-ui/mothership-app.js. This gate counts coverage honestly:
+ui/mothership-app.js. theme.js only transports/applies the
+I18N.frame dictionary inside Proof/Editor frames; it holds no
+dictionary of its own. This gate counts coverage honestly:
 
-* static app-shell strings in ui/app.html (visible text plus
-  placeholder/aria-label/data-tip/title attributes, excluding
-  brand/version/code/sample-file content and stored-value
-  <option>s without a value attribute),
-* tagged strings (data-i18n / -aria / -placeholder / -tip /
-  -title) must exist, non-empty, in BOTH languages,
-* Settings labels/badges/help/wired detail and choice display
-  labels must cover every SETTINGS key/choice,
-* dynamic common messages (msg/state) must be at parity and
-  every uiText("key") call must resolve in both languages.
+* static app shell: 441/458 raw; the 17 uncovered strings are
+  proper names, sample/command/protocol text and theme names,
+  pinned exactly below, so eligible coverage is 441/441 and
+  any new untranslated shell string fails,
+* toast literals: 0 (was 83); every toast goes via uiText,
+* server-rendered lists/cards: labels via uiText/msg parity
+  plus connector label/help/setup in I18N.connectors,
+* iframe static chrome (editor/feed/index/inspector/memory/
+  meter/v050/workspace): 615/681 occurrences translated via
+  I18N.frame exact-match; the 66 remaining occurrences are
+  the 43 proper/sample/code/theme strings pinned below, so
+  eligible frame coverage is 615/615.
 
-Explicitly NOT covered (do not overclaim "full"): contents of
-the Proof/Editor/Workspace/inspector/memory/meter/feed/index/
-v050 iframes, server-rendered lists and cards (connectors,
-MCP/egress/skills rows, approval/discuss/fleet/role/blackboard/
-event/goal/idea/feed rows), chat replies, sample file/terminal
-content, theme names, technical model-chain detail paragraphs,
-rollup labels, proactive/feed status paragraphs, evidence
-panel placeholder, and the remaining literal toast() strings
-(voice/browser/MCP/egress/skills specifics, server err.message
-suffixes). The toast-literal ceiling below locks that count so
-it can only shrink.
+Explicitly NOT covered (do not overclaim "full"): chat
+replies, recorded/sample content, text sent by the server
+(data labels, model output), and frame text generated at
+runtime that does not match a static chrome string.
 """
 import json
 import pathlib
@@ -35,6 +32,7 @@ from html.parser import HTMLParser
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 HTML = (ROOT / "ui/app.html").read_text(encoding="utf-8")
 JS = (ROOT / "ui/mothership-app.js").read_text(encoding="utf-8")
+THEME = (ROOT / "ui/theme.js").read_text(encoding="utf-8")
 
 # --- minimal JS object-literal parser (strings, numbers,
 # arrays, nested objects, identifier/quoted keys, comments) ---
@@ -351,10 +349,9 @@ class DynamicCoverage(unittest.TestCase):
     def test_toast_literal_ceiling_only_shrinks(self):
         literal = len(re.findall(r'\btoast\("', JS))
         via_dict = len(re.findall(r'\btoast\(uiText\(', JS))
-        self.assertGreaterEqual(via_dict, 50)
-        # 83 at this lane; remaining literals are voice/browser/
-        # MCP/egress/skills specifics and server-text suffixes.
-        self.assertLessEqual(literal, 83)
+        self.assertGreaterEqual(via_dict, 140)
+        # Was 83 literal toast() strings; now zero.
+        self.assertEqual(literal, 0)
 
 
 CHROME_IDS = {"skip-link", "hdr-state", "about-open",
@@ -472,14 +469,185 @@ class StaticCoverageCount(unittest.TestCase):
 
         candidates = [r for r in rows if not excluded(*r)]
         hit = [r for r in candidates if covered(r[0], r[1])]
-        # Measured at this lane: 403/435 = 92.6% (before: tagged
-        # 17 + chrome/nav/proof/wizard 68 = 85/435 = 19.5%).
-        self.assertGreaterEqual(len(candidates), 430)
-        self.assertGreaterEqual(len(hit), 400)
-        self.assertGreaterEqual(len(hit) / len(candidates), 0.92)
+        # Before Lane B: 426/458 = 93.0%. Lane B: 441/458 raw.
+        # Integration adds the 3 page-egress mode options
+        # (lane C), all data-i18n covered: 444/461 raw; the
+        # 17 uncovered are proper/sample/command/protocol/theme
+        # strings, pinned exactly so new English fails here.
+        self.assertEqual(len(candidates), 461)
+        self.assertEqual(len(hit), 444)
+        uncovered = {r[2] for r in candidates
+                     if not covered(r[0], r[1])}
+        self.assertEqual(uncovered, {
+            "HYBRID", "Drone", "Wingman", "notes.md",
+            "mothership>",
+            "help Commands: help \u00b7 status \u00b7 roles "
+            "\u00b7 clear", "help", "path/to/report.md",
+            "ai, lokal", "Hull Signal", "Graphite Deck",
+            "Daylight Manifest", "Beacon Contrast",
+            "Black Monogram", "stdio", "http",
+            'Steps JSON, e.g. [{"tool":"browser_navigate",'
+            '"arguments":{"url":"https://example.com/"}}]',
+        })
         # State/dynamic ids counted above must have a JS owner.
         for sid in STATE_IDS:
             self.assertIn(f'"#{sid}"', JS, sid)
+
+
+
+FRAME_PAGES = ["editor", "feed", "index", "inspector",
+               "memory", "meter", "v050", "workspace"]
+FRAME_EXCLUDED = {
+    "MotherShip", "NeuGI MotherShip Workspace IDE", "Cruiser",
+    "Frigate", "Ctrl+P", "workspace $",
+    "ls \u00b7 git status \u00b7 serve python3 -m "
+    "http.server 8810 (approval)", "Python LSP", "Git",
+    "Ctrl+S", "Ctrl+Space", "Alt+click",
+    "\"Local news and things worth my time, every morning.\"",
+    "Harbour festival opens Friday",
+    "The festival gates open Friday morning, with ferries "
+    "running hourly.",
+    "Proof: \"the harbour festival opens on friday "
+    "morning\", note.md",
+    "Ferry times this weekend",
+    "Hourly harbour crossings all weekend.",
+    "Proof: \"ferries cross the harbour hourly\", note.md",
+    "Morning brief",
+    "A one-page summary of your day, ready before breakfast.",
+    "Book the nine o'clock train?", "Yes, book it", "Not yet",
+    "Pay EUR 12.50 for a train ticket?", "NeuGI MotherShip",
+    "Planner", "Reviewer", "Critic",
+    "NeuGI MotherShip / workspace", "/ workspace", "Ctrl K",
+    "Ctrl P", "Ctrl ,",
+    "Planner \u2192 Reviewer \u2192 Critic \u2192 Executor",
+    "Ctrl B", "Ctrl J", "Esc", "Hull Signal", "Graphite Deck",
+    "Daylight Manifest", "Beacon Contrast", "Black Monogram",
+}
+
+
+def frame_candidates():
+    rows = []
+    for page in FRAME_PAGES:
+        src = (ROOT / f"ui/{page}.html").read_text(
+            encoding="utf-8")
+        src = re.sub(r"<style.*?</style>", "", src, flags=re.S)
+        src = re.sub(r"<script.*?</script>", "", src, flags=re.S)
+        src = re.sub(r"<!--.*?-->", "", src, flags=re.S)
+
+        class P(HTMLParser):
+            def __init__(self):
+                super().__init__(convert_charrefs=True)
+                self.stack = []
+
+            def handle_starttag(self, tag, attrs):
+                d = dict(attrs)
+                el = {"tag": tag, "attrs": d,
+                      "parent": self.stack[-1]
+                      if self.stack else None}
+                if tag not in ("br", "input", "img", "link",
+                               "meta", "source", "hr"):
+                    self.stack.append(el)
+                for attr in ("placeholder", "aria-label",
+                             "title", "data-tip"):
+                    if d.get(attr, "").strip():
+                        rows.append((el, attr,
+                                     " ".join(d[attr].split())))
+
+            def handle_endtag(self, tag):
+                for i in range(len(self.stack) - 1, -1, -1):
+                    if self.stack[i]["tag"] == tag:
+                        del self.stack[i:]
+                        break
+
+            def handle_data(self, data):
+                text = " ".join(data.split())
+                if text and self.stack:
+                    rows.append((self.stack[-1], "text", text))
+
+        P().feed(src)
+
+    def excluded(el, kind, text):
+        tags = []
+        e = el
+        while e:
+            tags.append(e["tag"])
+            e = e["parent"]
+        if any(t in ("script", "style", "code", "pre",
+                     "title", "svg", "noscript") for t in tags):
+            return True
+        if kind == "text" and "textarea" in tags:
+            return True
+        if el["tag"] == "option" and "value" not in el["attrs"]:
+            return True
+        if re.fullmatch(r"v\d+\.\d+\.\d+", text):
+            return True
+        return not re.search(r"[A-Za-z]{2,}", text)
+
+    return [r for r in rows if not excluded(*r)]
+
+
+class FrameAndConnectorCoverage(unittest.TestCase):
+    def test_frame_static_chrome_coverage(self):
+        frame = ID["frame"]
+        self.assertEqual(EN["frame"], {})
+        self.assertGreaterEqual(len(frame), 440)
+        for en_text, id_text in frame.items():
+            self.assertTrue(id_text.strip(), en_text)
+            if en_text not in ("Vibe", "Terminal", "terminal",
+                               "stage, commit, push",
+                               "Status", "Commit", "Push",
+                               "Debugger", "Ledger",
+                               "Cache", "Prompt"):
+                self.assertNotEqual(id_text, en_text, en_text)
+        # Orientation anchors: ID values are Indonesian.
+        self.assertEqual(frame["Explorer"], "Penjelajah")
+        self.assertEqual(frame["Overview"], "Ringkasan")
+        self.assertEqual(frame["Memory"], "Memori")
+        self.assertEqual(frame["Settings"], "Pengaturan")
+        candidates = frame_candidates()
+        hit = [r for r in candidates if r[2] in frame]
+        # 615/681 raw; remaining 66 occurrences are exactly
+        # the 43 proper/sample/code/theme strings pinned here.
+        self.assertEqual(len(candidates), 681)
+        self.assertEqual(len(hit), 615)
+        uncovered = {r[2] for r in candidates
+                     if r[2] not in frame}
+        self.assertEqual(uncovered, FRAME_EXCLUDED)
+
+    def test_frame_transport_one_owner(self):
+        # Dictionary lives in mothership-app.js only; theme.js
+        # applies it and must not carry translations itself.
+        self.assertIn("ms-frame-language", JS)
+        self.assertIn("ms-frame-language", THEME)
+        self.assertIn('"ms-frame"', JS)
+        self.assertIn('"ms-frame"', THEME)
+        self.assertNotIn("Penjelajah", THEME)
+        self.assertNotIn("Pengaturan", THEME)
+        self.assertEqual(THEME.count("ms-frame-language"), 1)
+
+    def test_connector_labels_covered(self):
+        block = JS.split("const CONNECTORS=[", 1)[1]
+        block = block.split("const SETTINGS=[", 1)[0]
+        names = set(re.findall(r'name:"([a-z_]+)"', block))
+        self.assertGreaterEqual(len(names), 10)
+        self.assertEqual(set(ID["connectors"]), names)
+        self.assertEqual(EN["connectors"], {})
+        for name, entry in ID["connectors"].items():
+            self.assertTrue(entry["label"].strip(), name)
+            self.assertTrue(entry["help"].strip(), name)
+            self.assertTrue(entry["setup"], name)
+            for step in entry["setup"]:
+                self.assertTrue(step.strip(), name)
+
+    def test_server_render_uses_dictionary(self):
+        # Server-rendered rows/cards go through uiText; the
+        # call count locks the Lane B surface against removal.
+        self.assertGreaterEqual(
+            len(re.findall(r'uiText\("', JS)), 600)
+        for marker in ("connText(", "renderDecisions",
+                       "renderBlackboard", "channelCard",
+                       "connectorCard"):
+            self.assertIn(marker, JS)
 
 
 if __name__ == "__main__":

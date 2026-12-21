@@ -10,6 +10,7 @@ and host, and every step re-enters takeover/approval/egress.
 import json
 import pathlib
 import secrets
+import shutil
 import sys
 import tempfile
 import threading
@@ -118,10 +119,16 @@ class FakeCDP:
         return [m for m, _ in self.calls]
 
 
-def make_app(url="http://127.0.0.1:9/a"):
+def make_app(url="http://127.0.0.1:9/a", testcase=None):
     tmp = tempfile.mkdtemp(prefix="ms-m4m5-")
     home = pathlib.Path(tmp) / "home"
     app = MotherShipApp(home)
+    if testcase is not None:
+        # WinError 32 hygiene: close chat-memory before
+        # removing the home (addCleanup is LIFO).
+        testcase.addCleanup(
+            shutil.rmtree, tmp, ignore_errors=True)
+        testcase.addCleanup(app.close)
     app.set_setting("experimental_browser_control", True)
     controller = BrowserController(home)
     fake = FakeCDP(url)
@@ -251,7 +258,7 @@ class EgressPolicyUnit(unittest.TestCase):
 
 class EgressGateIntegration(unittest.TestCase):
     def test_allow_skips_card_deny_refuses_with_card(self):
-        app, controller, fake, home = make_app()
+        app, controller, fake, home = make_app(testcase=self)
         app.browser_egress_add_rule({
             "effect": "allow", "host": "example.org",
             "methods": ["GET"]})
@@ -299,7 +306,7 @@ class EgressGateIntegration(unittest.TestCase):
 
     def test_manual_takeover_recorded_never_blocked(self):
         app, controller, fake, home = make_app(
-            "https://example.org/form")
+            "https://example.org/form", testcase=self)
         app.browser_egress_set_default({"default": "deny"})
         app.browser_action({"action": "takeover",
                             "source": "manual"})
@@ -336,7 +343,7 @@ class EgressGateIntegration(unittest.TestCase):
 class SkillRegistryUnit(unittest.TestCase):
     def setUp(self):
         self.app, self.controller, self.fake, self.home = \
-            make_app()
+            make_app(testcase=self)
 
     def test_born_disabled_pin_enable_update_reapprove(self):
         skill = self.app.browser_skill_add(skill_body())
@@ -400,7 +407,7 @@ class SkillRegistryUnit(unittest.TestCase):
 class SkillRunIntegration(unittest.TestCase):
     def setUp(self):
         self.app, self.controller, self.fake, self.home = \
-            make_app()
+            make_app(testcase=self)
         skill = self.app.browser_skill_add(skill_body())
         self.skill_id = skill["id"]
         self.app.browser_skill_toggle(
@@ -506,10 +513,7 @@ class HttpRoutes(unittest.TestCase):
     def tearDown(self):
         self.server.shutdown()
         self.server.server_close()
-        try:
-            self.app.chat_memory.close()
-        except Exception:
-            pass
+        self.app.close()
         self.tmp.cleanup()
 
     def call(self, method, path, body=None, use_token=True):

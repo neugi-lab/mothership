@@ -233,8 +233,13 @@ class DefaultEnglish(unittest.TestCase):
                       html)
         self.assertIn("Prefer this only records your choice",
                       html)
-        self.assertIn(">Prefer this</button>", js)
-        self.assertIn(">Run in background (Gas)</button>", js)
+        self.assertIn(
+            '>${esc(uiText("preferThis"))}</button>', js)
+        self.assertIn('preferThis:"Prefer this"', js)
+        self.assertIn(
+            '>${esc(uiText("runBackgroundGas"))}</button>', js)
+        self.assertIn(
+            'runBackgroundGas:"Run in background (Gas)"', js)
 
 
 class PredatorFixes(unittest.TestCase):

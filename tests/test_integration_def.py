@@ -39,7 +39,7 @@ class IntegrationDefTest(unittest.TestCase):
 
     def tearDown(self):
         try:
-            self.app.chat_memory.close()
+            self.app.close()
         except Exception:
             pass
         self.tmp.cleanup()

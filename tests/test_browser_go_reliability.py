@@ -209,6 +209,98 @@ class NavigateEvidence(unittest.TestCase):
                     "NEUGI_BROWSER_NAV_TIMEOUT_S": raw}):
                 self.assertEqual(bc.nav_timeout_s(), want)
 
+    def test_ack_timeout_earns_fresh_commit_budget(self):
+        # Reaudit v0.10.14: ack burned ~22s of the shared
+        # 45s, commit died at "within 23s" on a live page.
+        new = {"url": "http://127.0.0.1/b", "title": "B",
+               "ready": "complete"}
+        c = nav_controller([OLD, new])
+        real_call = c._cdp.call
+
+        def slow_ack(method, params=None, timeout=20.0):
+            if method == "Page.navigate":
+                raise BrowserError(
+                    "CDP Page.navigate timed out", 504)
+            return real_call(method, params, timeout)
+
+        c._cdp.call = slow_ack
+        seen = {}
+        real_await = c._await_navigation
+
+        def capture(loaded, before, target, timeout=20.0):
+            seen["timeout"] = timeout
+            return real_await(
+                loaded, before, target, timeout=timeout)
+
+        c._await_navigation = capture
+        with mock.patch.dict(os.environ, {
+                "NEUGI_BROWSER_NAV_TIMEOUT_S": "45"}):
+            nav = c._navigate("http://127.0.0.1/b")
+        self.assertEqual(nav["url"], "http://127.0.0.1/b")
+        # Fresh full budget, not the shared remainder.
+        self.assertEqual(seen["timeout"], 45.0)
+
+    def test_prompt_ack_keeps_shared_budget(self):
+        self.assertEqual(
+            bc._commit_timeout_s(45.0, time.monotonic(),
+                                 False) <= 45.0, True)
+        self.assertEqual(
+            bc._commit_timeout_s(
+                45.0, time.monotonic() - 100.0, False),
+            1.0)
+        self.assertEqual(
+            bc._commit_timeout_s(
+                45.0, time.monotonic() - 100.0, True),
+            45.0)
+
+    def test_settle_after_input_uses_nav_budget(self):
+        loading = {"url": "http://127.0.0.1/b", "title": "",
+                   "ready": "loading"}
+        c = nav_controller([loading])
+        seen = {}
+
+        def capture(loaded, before, target, timeout=20.0):
+            seen["timeout"] = timeout
+            return loading
+
+        c._await_navigation = capture
+        loaded = c._cdp.expect_event("Page.loadEventFired")
+        with mock.patch.dict(os.environ, {
+                "NEUGI_BROWSER_NAV_TIMEOUT_S": "33"}):
+            c._settle_after_input(loaded, OLD["url"])
+        self.assertEqual(seen["timeout"], 33.0)
+
+    def test_poll_evaluate_timeout_backs_off(self):
+        self.assertEqual(
+            [bc._poll_evaluate_timeout_s(n)
+             for n in (0, 1, 2, 3, 9)],
+            [2.5, 5.0, 10.0, 10.0, 10.0])
+        # And the await loop actually uses the backoff:
+        # two failing evaluates, then commit evidence.
+        new = {"url": "http://127.0.0.1/b", "title": "B",
+               "ready": "complete"}
+        c = nav_controller([new])
+        real_call = c._cdp.call
+        timeouts = []
+        failures = [2]
+
+        def flaky(method, params=None, timeout=20.0):
+            if method == "Runtime.evaluate":
+                timeouts.append(timeout)
+                if failures[0]:
+                    failures[0] -= 1
+                    raise BrowserError(
+                        "evaluate timed out", 504)
+            return real_call(method, params, timeout)
+
+        c._cdp.call = flaky
+        loaded = c._cdp.expect_event("Page.loadEventFired")
+        state = c._await_navigation(
+            loaded, OLD["url"], "http://127.0.0.1/b",
+            timeout=10)
+        self.assertEqual(state["ready"], "complete")
+        self.assertEqual(timeouts, [2.5, 5.0, 10.0])
+
     def test_refused_history_leaks_no_waiter(self):
         c = nav_controller([OLD])
         with self.assertRaises(BrowserError) as ctx:

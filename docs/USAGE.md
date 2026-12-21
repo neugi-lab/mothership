@@ -265,7 +265,7 @@ neugi-mothership desktop --workspace .   # app plus editor for this folder
 
 The server binds `127.0.0.1` only and the app connects
 automatically: the launcher hands the UI a single-use connect
-code in the URL fragment (30 s on the auto-open desktop path,
+code in the URL fragment (20 s on the auto-open desktop path,
 120 s on printed manual links), the UI exchanges it for the
 per-run token over loopback, stores the token only in that tab
 session, and scrubs the fragment. The token itself never
@@ -559,17 +559,22 @@ itself. Decisions reuse the existing single-use, hash-bound
 approval endpoint: if the underlying change moved, the
 approval no longer applies and you review the new state.
 
-## Chat channels: Telegram (born OFF)
+## Chat channels: Telegram, Slack, WhatsApp (born OFF)
 
-Telegram is the one wired chat channel and starts OFF.
-Enable it in Settings only after storing your own bot
-token in the vault (telegram connector, send scope) or
-setting `MOTHERSHIP_TELEGRAM_BOT_TOKEN`, and naming your
-numeric chat id in the Telegram chat allowlist; empty
-allowlist means nobody can talk to it. Replies are text
-only, other chat ids are refused with no reply, and risky
-actions still need an approval card in the app. WhatsApp
-and Slack are not built yet. Full setup and honest bounds:
+All three chat channels are wired and start OFF. Telegram
+long-polls with your own bot token (vault, telegram
+connector, send scope, or `MOTHERSHIP_TELEGRAM_BOT_TOKEN`)
+and a numeric chat id in the Telegram chat allowlist.
+Slack and WhatsApp accept signed webhooks (Slack Events
+API signing secret, WhatsApp Cloud API app secret plus
+verify token) only with their allowlist and secrets stored
+and your own public HTTPS tunnel or reverse proxy
+forwarding only the webhook path to this machine; the app
+binds loopback only and opens no public port. Empty
+allowlist means nobody can talk to a channel. Replies are
+text only, anyone not allowlisted is refused with no
+reply, and risky actions still need an approval card in
+the app. Full setup and honest bounds:
 [docs/CHANNELS.md](CHANNELS.md).
 
 ## Voice (experimental)

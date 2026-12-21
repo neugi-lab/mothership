@@ -1,4 +1,4 @@
-"""Telegram channel: one wired chat channel, born DISABLED.
+"""Telegram channel: polling chat channel, born DISABLED.
 
 Deterministic and offline: a fake Telegram Bot API runs on
 127.0.0.1 (real HTTP, fake token) and is injected as the
@@ -9,8 +9,9 @@ reply; empty allowlist / disabled polls nothing; token
 (vault or environment) never reaches status, events,
 settings payload or Proof; disable stops polling; a file
 proposal from a Telegram turn becomes the existing
-approval card and writes nothing; WhatsApp/Slack stay
-unbuilt and refused.
+approval card and writes nothing; WhatsApp/Slack are wired
+webhook channels under the same born-disabled contract
+(tests/test_webhook_channels.py).
 """
 import json
 import pathlib
@@ -117,7 +118,8 @@ class TelegramChannelTest(unittest.TestCase):
             chat_transport_seam=seam,
             telegram_transport=fake.transport,
             telegram_environ=environ if environ is not None
-            else {})
+            else {},
+            slack_environ={}, whatsapp_environ={})
         self.addCleanup(app.close)
         return app, fake, ws
 
@@ -125,7 +127,7 @@ class TelegramChannelTest(unittest.TestCase):
         app.set_setting("telegram_chat_allowlist", allowlist)
         app.set_setting("channels_enabled", ["Telegram"])
 
-    def test_born_disabled_and_unbuilt_channels_refused(self):
+    def test_born_disabled_all_channels(self):
         app, fake, _ = self.make_app(
             [update(1, ALLOWED, "halo")],
             environ={"MOTHERSHIP_TELEGRAM_BOT_TOKEN":
@@ -134,17 +136,34 @@ class TelegramChannelTest(unittest.TestCase):
         self.assertFalse(status["telegram"]["enabled"])
         self.assertIn("born disabled",
                       status["telegram"]["label"])
-        self.assertFalse(status["whatsapp"]["built"])
-        self.assertFalse(status["slack"]["built"])
+        # WhatsApp/Slack are wired webhook channels now,
+        # born disabled under the same contract.
+        for key in ("whatsapp", "slack"):
+            self.assertTrue(status[key]["built"])
+            self.assertFalse(status[key]["enabled"])
+            self.assertFalse(status[key]["ready"])
+            self.assertIn("born disabled",
+                          status[key]["label"])
         result = app.telegram_poll_once()
         self.assertEqual(result["reason"], "disabled")
         self.assertEqual(fake.calls, [])
-        for name in ("WhatsApp", "Slack"):
-            with self.assertRaises(SettingsError) as ctx:
-                app.set_setting("channels_enabled", [name])
-            self.assertIn("not built yet", str(ctx.exception))
-        self.assertEqual(
-            app.settings.get("channels_enabled"), [])
+        # Ticking a webhook channel saves, but it stays
+        # idle (allowlist/secrets named missing) and its
+        # webhook refuses; nothing connects.
+        app.set_setting("channels_enabled",
+                        ["WhatsApp", "Slack"])
+        status = app.channels_status()
+        for key in ("whatsapp", "slack"):
+            self.assertTrue(status[key]["enabled"])
+            self.assertFalse(status[key]["ready"])
+            self.assertIn("allowlist is empty",
+                          status[key]["label"])
+        code, _ = app.channel_webhook_post(
+            "slack", {}, b"{}")
+        self.assertEqual(code, 503)
+        code, _ = app.channel_webhook_post(
+            "whatsapp", {}, b"{}")
+        self.assertEqual(code, 503)
 
     def test_poll_allowlisted_message_gets_text_reply(self):
         app, fake, _ = self.make_app(

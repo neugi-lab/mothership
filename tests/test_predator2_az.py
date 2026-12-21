@@ -29,7 +29,7 @@ class Predator2AzTest(unittest.TestCase):
     def tearDown(self):
         # Windows cannot delete the sqlite file while the
         # FTS connection is open (WinError 32 in CI).
-        self.app.chat_memory.close()
+        self.app.close()
         self.tmp.cleanup()
 
     def test_generic_card_cannot_mint_internal_scopes(self):

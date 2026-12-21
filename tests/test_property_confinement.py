@@ -98,10 +98,17 @@ class PathConfinementPropertyTest(unittest.TestCase):
                 or self.root.resolve() in result.parents, rel)
 
     def test_symlink_escape_always_refused(self):
-        if os.name == "nt":
-            self.skipTest("symlink creation needs privilege")
         link = self.root / "escape"
-        link.symlink_to(self.outside, target_is_directory=True)
+        try:
+            link.symlink_to(
+                self.outside, target_is_directory=True)
+        except OSError as exc:
+            # WinError 1314 without symlink privilege
+            # (reaudit v0.10.14): fixture unbuildable here.
+            # Developer-Mode Windows CAN create it, so try
+            # first instead of blanket-skipping on nt.
+            self.skipTest(
+                f"cannot create symlink here: {exc}")
         rng = random.Random(777)
         for _ in range(50):
             rel = "escape/" + "/".join(

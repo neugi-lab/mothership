@@ -384,6 +384,25 @@ class OutputSpool(unittest.TestCase):
             self.assertEqual(entry["exit_code"], 0)
             self.assertLessEqual(len(entry["output"]), 4096)
 
+    def test_executor_python_alias_is_this_interpreter(self):
+        # Reaudit v0.10.14: literal "python3" through PATH is
+        # the Microsoft Store stub on the auditor's Windows
+        # (exit 9009), so the flood test never flooded. The
+        # executor resolves python aliases to sys.executable.
+        from mothership_executor import ExecPolicy, GitSandbox
+        with GitSandbox(
+                task_id="lane2-python-alias",
+                policy=ExecPolicy(
+                    allow_code_execution=True,
+                    isolation="none")) as sb:
+            for alias in ("python3", "python", "python.exe"):
+                result = sb.run(
+                    [alias, "-c",
+                     "import sys; print(sys.executable)"])
+                self.assertTrue(result.ok, result.to_dict())
+                self.assertEqual(result.stdout.strip(),
+                                 sys.executable)
+
     def test_executor_output_file_cap_kills_flood(self):
         from mothership_executor import ExecPolicy, GitSandbox
         with GitSandbox(
@@ -498,15 +517,16 @@ class ChromiumSandboxFallback(unittest.TestCase):
 
 
 class ConnectTtl(unittest.TestCase):
-    def test_tauri_spawns_30_manual_default_120(self):
+    def test_tauri_spawns_20_manual_default_120(self):
         main = (ROOT / "src-tauri/src/main.rs").read_text(
             encoding="utf-8")
-        self.assertIn('"--connect-ttl", "30"', main)
+        self.assertIn('"--connect-ttl", "20"', main)
         server = (ROOT / "mothership_app/app_server.py"
                   ).read_text(encoding="utf-8")
         self.assertIn("CONNECT_CODE_TTL_SECONDS = 120", server)
-        self.assertIn("mint_connect_code(ttl=connect_ttl)",
-                      server)
+        self.assertIn(
+            "mint_connect_code(ttl=connect_ttl, purpose='app')",
+            server)
         cli = (ROOT / "neugi_cli.py").read_text(encoding="utf-8")
         self.assertIn('"--connect-ttl"', cli)
 

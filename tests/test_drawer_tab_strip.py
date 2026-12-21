@@ -90,7 +90,10 @@ class StripWiring(unittest.TestCase):
         # Backend refusal text is shown, not swallowed or
         # pre-empted by hiding the close button.
         self.assertIn("cannot close the last tab", CONTROL)
-        self.assertIn('toast("Browser: "+err.message)', APP)
+        self.assertIn(
+            'toast(uiText("browserError",{error:err.message}))',
+            APP)
+        self.assertIn('browserError:"Browser: {error}"', APP)
         self.assertIn("status.textContent=err.message", APP)
         self.assertIn("data-tab-close", APP)
 
@@ -120,6 +123,10 @@ const spec = JSON.parse(fs.readFileSync(process.argv[2],
 const esc = v => String(v == null ? "" : v)
   .replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",
     ">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const state = {settings:{language:"English"}};
+eval(spec.i18n.replace("const I18N=", "globalThis.I18N="));
+eval(spec.uiText.replace("function uiText(",
+  "globalThis.uiText=function("));
 eval(spec.helpers);
 const tabs = [
   {tab_id:"t1", title:"Example <script>alert(1)</script>",
@@ -148,7 +155,17 @@ class StripRenderProbe(unittest.TestCase):
             self.skipTest("node not available")
         start = APP.index("function shortTabUrl(")
         end = APP.index("function renderBrowserTabs(")
-        spec = {"helpers": APP[start:end]}
+        def slice_fn(start_marker, end_marker):
+            return APP[APP.index(start_marker):
+                       APP.index(end_marker,
+                                 APP.index(start_marker))]
+        spec = {"helpers": APP[start:end],
+                "i18n": slice_fn(
+                    "const I18N={",
+                    "/* One lookup for dynamic strings"),
+                "uiText": slice_fn(
+                    "function uiText(",
+                    "/* Re-render connected/demo")}
         with tempfile.TemporaryDirectory() as tmp:
             spec_path = pathlib.Path(tmp) / "spec.json"
             harness = pathlib.Path(tmp) / "harness.js"

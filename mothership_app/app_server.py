@@ -13,8 +13,9 @@ Security shape (fail-closed):
 - every API call needs the per-run token in
   ``X-Neugi-Token``; the token itself is never printed and
   never rides a browser command line -- launchers hand the
-  UI a single-use connect code (30 s on the auto-open desktop
-  path, 120 s on printed manual links) in the URL fragment
+  UI a single-use connect code (20 s on the auto-open desktop
+  path, minted only at handoff, 120 s on printed manual
+  links) in the URL fragment
   and the UI exchanges it for the token over loopback
   (``POST /api/connect/exchange``);
 - Host header must be loopback (DNS-rebinding defence) and any
@@ -36,11 +37,21 @@ needs no key to run; the vault stores keys the user chooses
 to save, and local models are a privacy opt-in.
 
 Honest residual: a same-uid local process that reads the
-browser command line inside the code window (30 s auto-open,
-120 s manual) and wins the
-race to exchange the single-use code holds the token; the
-code is burned on first exchange either way, and loopback
-is not a sandbox against the user's own machine. Live channels stay held.
+browser command line inside the code window (20 s auto-open,
+120 s manual) and wins the race to exchange the single-use
+code holds the token; the code is burned on first exchange
+either way, minting supersedes the previous code for the
+same purpose, failed exchanges are rate-limited with a
+short lockout, and mint/exchange/replay land in the audit
+event ring (never the code itself) -- but loopback is not
+a sandbox against the user's own machine, and no header
+binding changes that: a same-uid process can forge any
+Origin/User-Agent. Only a protected OS IPC channel that
+never puts the code in argv, a terminal, or a browser
+profile could close this, and that is not shipped. Chat channels (Telegram polling, Slack/WhatsApp signed
+webhooks) are wired but born DISABLED: allowlist plus
+vault/environment secrets plus an explicit tick, or
+nothing connects.
 One live path is wired: approving a ``frigate:agent-run``
 card runs exactly one capped Savant call on the user's own
 vault key (BYOK, see frigate_agent.py); without that key and
@@ -59,6 +70,7 @@ import socket
 import sys
 import threading
 import time
+import weakref
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
@@ -80,7 +92,8 @@ from mothership_http_refusal import (
     read_body, send_expect_100_if_pending)
 from version import __version__
 
-from . import chat_actions, chat_transport, telegram_channel
+from . import (chat_actions, chat_transport, telegram_channel,
+               webhook_channels)
 from .browser_control import (
     BROWSER_TOOL_SCHEMA, BrowserController, BrowserError,
     is_external_url, validate_navigate_url)
@@ -95,6 +108,30 @@ from .mcp_registry import (
     McpRegistry, McpRegistryError, arguments_hash)
 from .project_registry import (
     ProjectRegistry, ProjectRegistryError)
+from .computer_use import (
+    ComputerUseError, ComputerUseService, action_hash,
+    action_summary, validate_action)
+
+# Chat-channel vault keys / connectors whose change must
+# re-sync channel state (Telegram polling start/stop, Slack
+# and WhatsApp webhook readiness + stop reset).
+_CHANNEL_VAULT_KEYS = frozenset({
+    telegram_channel.VAULT_KEY,
+    "slack_bot_token", "slack_signing_secret",
+    "whatsapp_access_token", "whatsapp_app_secret",
+    "whatsapp_verify_token"})
+_CHANNEL_CONNECTORS = frozenset({
+    telegram_channel.CONNECTOR, "slack", "whatsapp"})
+# Signed webhook inbound paths (Slack Events API, WhatsApp
+# Cloud API). These two POSTs and the WhatsApp GET verify
+# are authenticated by the provider signature / verify
+# token, not the app token, and only while the channel is
+# explicitly enabled (born DISABLED). Everything else on
+# the server keeps the token + Host/Origin guard.
+WEBHOOK_PATHS = {
+    webhook_channels.SPECS["slack"]["webhook_path"]: "slack",
+    webhook_channels.SPECS["whatsapp"]["webhook_path"]:
+        "whatsapp"}
 
 MAX_BODY = 64 * 1024
 # Editor save / LSP bridge carry file text; still capped.
@@ -122,12 +159,48 @@ MAX_CHAT_TOOL_ROUNDS = 4
 DECISION_TTL_SECONDS = 300
 CONNECT_CODE_TTL_SECONDS = 120
 # Auto-open launchers (desktop shell, Tauri) navigate
-# immediately, so their printed link needs only a short
-# window; a human copying a manual link keeps 120 s. The
-# internal --connect-ttl flag / NEUGI_CONNECT_TTL_SECONDS env
-# may only shorten the window, never widen it past manual.
+# immediately, so their link needs only a short window; a
+# human copying a manual link keeps 120 s. Measured
+# 2026-12-21 on the build VM: mint + HTTP exchange median
+# 1.4 ms (max 29.6 ms, n=20) and app.html served in
+# 4.8 ms, so the window is almost entirely browser/webview
+# cold start, which this VM cannot measure for a slow
+# Windows first run. 20 s keeps ~20 s of cold-start margin
+# while cutting the race window by a third; the desktop
+# launcher also mints only at handoff (after the server
+# answers and a browser is found), so startup time no
+# longer eats the window. A code that still expires costs
+# a relaunch, never data. The internal --connect-ttl flag /
+# NEUGI_CONNECT_TTL_SECONDS env may only shorten the
+# window, never widen it past manual.
+CONNECT_CODE_AUTO_TTL_SECONDS = 20
 CONNECT_CODE_TTL_MIN_SECONDS = 5
 MAX_CONNECT_CODES = 8
+# One live code per purpose: minting supersedes the
+# previous unused code for that purpose, so a relaunch
+# kills the code sitting in an old terminal scrollback or
+# browser argv instead of leaving up to MAX_CONNECT_CODES
+# live at once. Purposes are an allowlist, not free text:
+# they land in audit summaries.
+CONNECT_CODE_PURPOSES = ("app", "editor")
+# Failed-exchange budget: the code carries 192 bits, so
+# guessing is already infeasible; this bounds hammering,
+# oracle probing and audit-ring flooding. After this many
+# failures inside the window, exchanges lock out briefly.
+# Attempts during lockout neither burn a valid code nor
+# extend the lockout, and the UI retries after it, so a
+# flooding same-uid process can delay a launch but the
+# lockout itself cannot eat the legitimate code. A
+# successful exchange clears the failure count.
+CONNECT_EXCHANGE_MAX_FAILURES = 10
+CONNECT_EXCHANGE_FAILURE_WINDOW_SECONDS = 60
+CONNECT_EXCHANGE_LOCKOUT_SECONDS = 10
+# Burned-code tombstones (digest only) let a replay be
+# told apart from a guess in the audit ring. Bounded and
+# pruned; a tombstone is a sha256 of a 192-bit code, not
+# the code, and it is never emitted in an event.
+MAX_CONNECT_TOMBSTONES = 64
+CONNECT_TOMBSTONE_SECONDS = 600
 # Polling budget for /api/state + /api/events: generous for a
 # 2-second UI poll, hard cap against a runaway local client.
 POLL_LIMIT = 240
@@ -152,8 +225,16 @@ _EVENT_ROLE = {
     "decision.reconciled": "Reviewer",
     "channel.telegram.handled": "Executor",
     "channel.telegram.refused": "Reviewer",
+    "channel.slack.handled": "Executor",
+    "channel.slack.refused": "Reviewer",
+    "channel.whatsapp.handled": "Executor",
+    "channel.whatsapp.refused": "Reviewer",
     "workspace.saved": "Executor",
     "workspace.write_failed": "Critic",
+    "connect.minted": "Executor",
+    "connect.exchanged": "Executor",
+    "connect.refused": "Reviewer",
+    "connect.replay_refused": "Reviewer",
     "proof.file_write": "Executor",
     "proof.mcp_call": "Executor",
     "mcp.call_proposed": "Executor",
@@ -415,7 +496,11 @@ class MotherShipApp:
                  frigate_transport=None,
                  chat_transport_seam=None, snap_client=None,
                  byok_transport=None, telegram_transport=None,
-                 telegram_environ=None, local_transport=None):
+                 telegram_environ=None, local_transport=None,
+                 slack_transport=None, slack_environ=None,
+                 whatsapp_transport=None,
+                 whatsapp_environ=None,
+                 computer_backend=None):
         # frigate_transport is a test seam only: None means
         # the real fixed SubQ egress; an injected transport
         # labels every result "mock" (see frigate_agent.py).
@@ -435,6 +520,16 @@ class MotherShipApp:
         self._telegram_transport = telegram_transport
         self._telegram_environ = telegram_environ
         self._telegram = None
+        # Slack/WhatsApp webhook channel seams, same shape:
+        # injected transports are local fakes in tests; None
+        # means fixed provider egress, which still never
+        # runs until the channel is enabled with allowlist
+        # + secrets (born DISABLED, no polling thread).
+        self._webhook_seams = {
+            "slack": (slack_transport, slack_environ),
+            "whatsapp": (whatsapp_transport,
+                         whatsapp_environ)}
+        self._webhook_channels = {}
         self._channels_serving = False
         self._local_transport = local_transport
         self.home = pathlib.Path(home).expanduser()
@@ -448,15 +543,36 @@ class MotherShipApp:
         # FTS5 recall index, both under the app home.
         self.persona_store = PersonaStore(
             self.home / "persona.json")
+        self._closed = False
+        self._telegram = None
+        self._project_bundles = {}
         self.chat_memory = chat_transport.MemoryFTS(
             self.home / "chat-memory.sqlite3")
+        # WinError 32 safety net (reaudit v0.10.14): if a
+        # later __init__ step raises, or an owner drops the
+        # app without close(), the chat-memory handle still
+        # closes (GC / interpreter exit, before an earlier-
+        # registered TemporaryDirectory finalizer). The
+        # explicit close() below remains the contract and
+        # detaches this.
+        self._chat_memory_finalizer = weakref.finalize(
+            self, self.chat_memory.close)
         self.token = secrets.token_urlsafe(32)
         # Single-use connect codes (R3): sha256(code) ->
-        # expiry (monotonic). Only the hash is kept, the
-        # code is burned on first exchange attempt that
-        # matches it, and the real token never enters a
-        # browser argv or a launcher terminal.
+        # {expiry, minted_at, purpose, id} (monotonic).
+        # Only the hash is kept, the code is burned on
+        # first exchange attempt that matches it, minting
+        # supersedes the previous code for the purpose,
+        # and the real token never enters a browser argv
+        # or a launcher terminal. Burned digests are kept
+        # briefly as tombstones so a replay is auditable
+        # as a replay, not mistaken for a guess.
         self._connect_codes = {}
+        self._connect_burned = {}
+        self._connect_failures = collections.deque()
+        self._connect_lockout_until = 0.0
+        self._connect_lockout_audited = False
+        self._connect_seq = 0
         self._connect_lock = threading.Lock()
         self._lock = threading.Lock()
         self._event_lock = threading.Lock()
@@ -564,6 +680,17 @@ class MotherShipApp:
         # moment their toggle goes OFF.
         self._browser = BrowserController(self.home)
         self._voice = VoiceKeyless(self.home)
+        # Experimental computer use (desktop actions
+        # outside the browser): born OFF, backend detected
+        # honestly or disabled with the reason, every
+        # action its own exact-call card, latched kill
+        # switch. computer_backend is a test seam only;
+        # a fake there proves approval/kill/proof logic,
+        # never real desktop control.
+        self._computer = ComputerUseService(
+            lambda: bool(self.settings.get(
+                "experimental_computer_use")),
+            backend=computer_backend)
         # MCP registry: lazy file under the app home; the
         # default evidence server is seeded on first read,
         # custom servers are born disabled (mcp_registry.py).
@@ -602,6 +729,10 @@ class MotherShipApp:
         if self._closed:
             return
         self._closed = True
+        finalizer = getattr(
+            self, "_chat_memory_finalizer", None)
+        if finalizer is not None:
+            finalizer.detach()
         if self._telegram is not None:
             self._telegram.stop()
         # Dev servers belong to their project bundle; closing
@@ -619,47 +750,233 @@ class MotherShipApp:
         self.chat_memory.close()
 
     # -- API ------------------------------------------------------
-    def mint_connect_code(self, ttl=CONNECT_CODE_TTL_SECONDS):
+    def _connect_prune_locked(self, now):
+        """Drop long-dead codes/tombstones (lock held).
+
+        Recently expired codes stay briefly so presenting
+        one is audited as expired, not as a guess; mint
+        counts only unexpired codes against the cap."""
+        self._connect_codes = {
+            k: v for k, v in self._connect_codes.items()
+            if v["expiry"] > now - CONNECT_TOMBSTONE_SECONDS}
+        self._connect_burned = {
+            k: v for k, v in self._connect_burned.items()
+            if v[0] > now}
+        while self._connect_failures and \
+                now - self._connect_failures[0] > \
+                CONNECT_EXCHANGE_FAILURE_WINDOW_SECONDS:
+            self._connect_failures.popleft()
+
+    def _connect_tombstone_locked(self, digest, reason, now):
+        self._connect_burned[digest] = (
+            now + CONNECT_TOMBSTONE_SECONDS, reason)
+        while len(self._connect_burned) > \
+                MAX_CONNECT_TOMBSTONES:
+            oldest = min(
+                self._connect_burned,
+                key=lambda k: self._connect_burned[k][0])
+            del self._connect_burned[oldest]
+
+    def _connect_failure_locked(self, now):
+        """Count one failed exchange; arm lockout at cap.
+
+        Returns True when this failure armed the lockout.
+        Attempts during lockout never reach here, so they
+        cannot extend it."""
+        self._connect_failures.append(now)
+        if len(self._connect_failures) >= \
+                CONNECT_EXCHANGE_MAX_FAILURES and \
+                now >= self._connect_lockout_until:
+            self._connect_lockout_until = (
+                now + CONNECT_EXCHANGE_LOCKOUT_SECONDS)
+            self._connect_lockout_audited = False
+            self._connect_failures.clear()
+            return True
+        return False
+
+    def mint_connect_code(self, ttl=CONNECT_CODE_TTL_SECONDS,
+                          purpose="app"):
         """One single-use, short-lived connect code.
 
         Launchers put this (never the token) in the URL
         fragment, so a browser command line or terminal
         scrollback holds only a code that dies on first
-        exchange or after ``ttl`` seconds. Bounded: minting
-        prunes expired codes and refuses past the cap
-        instead of growing without limit."""
+        exchange or after ``ttl`` seconds. Minting
+        supersedes the previous unused code for the same
+        purpose (a relaunch kills the old code wherever
+        it was copied), prunes expired codes, and refuses
+        past the cap instead of growing without limit.
+        The audit event carries purpose/ttl/id only, never
+        the code or its digest."""
+        if purpose not in CONNECT_CODE_PURPOSES:
+            raise AppServerError(
+                f"connect code purpose {purpose!r} is not "
+                f"one of {CONNECT_CODE_PURPOSES}", 400)
         code = secrets.token_urlsafe(24)
         digest = hashlib.sha256(code.encode()).hexdigest()
         now = time.monotonic()
+        superseded = 0
         with self._connect_lock:
-            self._connect_codes = {
-                k: v for k, v in self._connect_codes.items()
-                if v > now}
-            if len(self._connect_codes) >= MAX_CONNECT_CODES:
+            self._connect_prune_locked(now)
+            for old_digest, record in list(
+                    self._connect_codes.items()):
+                if record["purpose"] == purpose and \
+                        record["expiry"] > now:
+                    del self._connect_codes[old_digest]
+                    self._connect_tombstone_locked(
+                        old_digest, "superseded", now)
+                    superseded += 1
+            live = sum(
+                1 for r in self._connect_codes.values()
+                if r["expiry"] > now)
+            if live >= MAX_CONNECT_CODES:
                 raise AppServerError(
                     "too many unused connect codes; open the "
                     "app window or wait for them to expire",
                     429)
-            self._connect_codes[digest] = now + ttl
+            self._connect_seq += 1
+            code_id = self._connect_seq
+            self._connect_codes[digest] = {
+                "expiry": now + ttl, "minted_at": now,
+                "purpose": purpose, "id": code_id}
+        self._emit(
+            "connect.minted",
+            f"Connect code minted (id={code_id}, "
+            f"purpose={purpose}, ttl={ttl}s"
+            + (f", superseded={superseded}" if superseded
+               else "")
+            + "); single-use, code not recorded")
         return code
 
-    def exchange_connect_code(self, code):
+    def exchange_connect_code_detailed(self, code):
         """Trade a connect code for the per-run token once.
 
-        Returns the token, or None for an unknown, expired,
-        or replayed code. A matching code is burned before
-        the expiry check, so replay after a successful or
-        an expired exchange is refused identically."""
+        Returns (token_or_None, outcome, retry_after_s);
+        outcome is one of ok / unknown / replay / expired
+        / superseded / malformed / locked. A matching
+        code is burned before the expiry check, so replay
+        after a successful or an expired exchange is
+        refused identically to the caller (the HTTP layer
+        gives one message for every refusal); only the
+        audit ring tells them apart, and it never carries
+        the code or its digest. During a failure lockout
+        nothing is burned and the lockout does not
+        extend, so the legitimate code survives to the
+        UI's retry."""
+        now = time.monotonic()
         if not isinstance(code, str) or not code \
                 or len(code) > 200:
-            return None
+            with self._connect_lock:
+                self._connect_prune_locked(now)
+                if now < self._connect_lockout_until:
+                    return self._connect_locked_locked(now)
+                armed = self._connect_failure_locked(now)
+            self._emit(
+                "connect.refused",
+                "Connect exchange refused (malformed code)"
+                + ("; failure lockout armed" if armed
+                   else ""))
+            return None, "malformed", 0
         digest = hashlib.sha256(
             code.encode("utf-8", "surrogatepass")).hexdigest()
         with self._connect_lock:
-            expiry = self._connect_codes.pop(digest, None)
-        if expiry is None or time.monotonic() >= expiry:
-            return None
-        return self.token
+            self._connect_prune_locked(now)
+            if now < self._connect_lockout_until:
+                return self._connect_locked_locked(now)
+            record = self._connect_codes.pop(digest, None)
+            burned = self._connect_burned.get(digest)
+            if record is not None:
+                expired = now >= record["expiry"]
+                self._connect_tombstone_locked(
+                    digest,
+                    "expired" if expired else "exchanged",
+                    now)
+                if not expired:
+                    self._connect_failures.clear()
+                    age = max(0.0, now - record["minted_at"])
+                    outcome = ("ok", record, age)
+                else:
+                    armed = self._connect_failure_locked(now)
+                    outcome = ("expired", record, armed)
+            elif burned is not None:
+                armed = self._connect_failure_locked(now)
+                outcome = ("replay", burned[1], armed)
+            else:
+                armed = self._connect_failure_locked(now)
+                outcome = ("unknown", None, armed)
+        kind, detail, extra = outcome
+        if kind == "ok":
+            self._emit(
+                "connect.exchanged",
+                f"Connect code exchanged (id={detail['id']}, "
+                f"purpose={detail['purpose']}, "
+                f"age={extra:.1f}s); token handed to the "
+                "loopback UI, code burned")
+            return self.token, "ok", 0
+        if kind == "replay":
+            # detail is the tombstone reason: exchanged /
+            # expired / superseded. A replay of an exchanged
+            # code is the theft signal worth surfacing.
+            self._emit(
+                "connect.replay_refused",
+                f"Connect code replay refused (code was "
+                f"already {detail})"
+                + ("; failure lockout armed" if extra
+                   else ""))
+            return None, "replay", 0
+        if kind == "expired":
+            self._emit(
+                "connect.refused",
+                f"Connect exchange refused (expired code, "
+                f"id={detail['id']}, "
+                f"purpose={detail['purpose']})"
+                + ("; failure lockout armed" if extra
+                   else ""))
+            return None, "expired", 0
+        self._emit(
+            "connect.refused",
+            "Connect exchange refused (unknown code)"
+            + ("; failure lockout armed" if extra else ""))
+        return None, "unknown", 0
+
+    def _connect_locked_locked(self, now):
+        """Lockout reply (lock held); audit once per lockout
+        so a flood cannot evict the audit ring."""
+        retry = max(
+            1, int(self._connect_lockout_until - now + 0.999))
+        audit = not self._connect_lockout_audited
+        self._connect_lockout_audited = True
+        result = (None, "locked", retry)
+        if audit:
+            # _emit takes the event lock, not this one; safe
+            # to call after releasing via a marker is overkill
+            # -- emit here, lock ordering is connect -> event
+            # everywhere in this section.
+            self._emit(
+                "connect.refused",
+                "Connect exchange refused (failure lockout, "
+                f"retry after {retry}s); valid codes are "
+                "not burned during lockout")
+        return result
+
+    def exchange_connect_code(self, code):
+        """Token for a valid code once, else None.
+
+        Thin wrapper over exchange_connect_code_detailed
+        for callers that do not surface the outcome."""
+        token, _outcome, _retry = \
+            self.exchange_connect_code_detailed(code)
+        return token
+
+    def connect_audit(self, limit=20):
+        """Recent connect mint/exchange/replay audit events
+        for Proof. Summaries never carry a code or digest;
+        this is the same bounded event ring /api/events
+        serves, filtered to the connect kinds."""
+        with self._event_lock:
+            events = [dict(e) for e in self._events
+                      if e["kind"].startswith("connect.")]
+        return events[-max(1, min(int(limit), 100)):]
 
     def health(self):
         # Measured, not constant (v0.6.5 anti-stub gate): UI
@@ -701,9 +1018,10 @@ class MotherShipApp:
                           "browser drawer real over "
                           "loopback CDP + keyless local "
                           "voice (experimental, born "
-                          "OFF), Telegram channel wired born OFF "
-                          "(allowlist + vault/env token), "
-                          "WhatsApp/Slack not built"}
+                          "OFF), chat channels wired born OFF "
+                          "(Telegram polling; Slack/WhatsApp "
+                          "signed webhooks; allowlist + "
+                          "vault/env secrets each)"}
 
     def get_settings(self):
         connectors = self.catalog.cards()
@@ -732,14 +1050,22 @@ class MotherShipApp:
             saved = self.settings.set(key, value, provenance=stamp)
         self._emit("settings.saved", f"Setting saved: {key}")
         if key in ("channels_enabled",
-                   "telegram_chat_allowlist"):
-            self._sync_telegram_channel()
+                   "telegram_chat_allowlist",
+                   "slack_allowlist", "whatsapp_allowlist",
+                   "whatsapp_phone_number_id"):
+            self._sync_channels()
             return {"key": key, "value": saved, "saved": True,
                     "channels": self.channels_status()}
         if key == "experimental_browser_control" and not saved:
             self._browser.close(source="manual")
         if key == "experimental_voice_control" and not saved:
             self._voice.stop()
+        if key == "experimental_computer_use" and not saved:
+            # Stop immediately: pending desktop cards die
+            # (generation bump) and in-flight work stops.
+            self._computer.stop_for_opt_out()
+            self._burn_pending_computer_cards(
+                "experimental computer use turned OFF")
         if key.startswith("experimental_"):
             status = self.experimental_status()
             feature = key[len("experimental_"):]
@@ -767,8 +1093,8 @@ class MotherShipApp:
             result = self.vault.put(name, secret, provenance=stamp)
         self._emit("vault.stored",
                    f"Key stored in vault: {name} (value never shown)")
-        if name == telegram_channel.VAULT_KEY:
-            self._sync_telegram_channel()
+        if name in _CHANNEL_VAULT_KEYS:
+            self._sync_channels()
         return {"name": result["name"], "stored": True,
                 "display": result["display"]}
 
@@ -782,8 +1108,8 @@ class MotherShipApp:
             result = self.vault.revoke(name, provenance=stamp)
         self._emit("vault.revoked",
                    f"Key removed from vault: {name}")
-        if name == telegram_channel.VAULT_KEY:
-            self._sync_telegram_channel()
+        if name in _CHANNEL_VAULT_KEYS:
+            self._sync_channels()
         return result
 
     def connector_action(self, name, action, scopes=None):
@@ -833,8 +1159,8 @@ class MotherShipApp:
                     f"Connector enabled: {name} "
                     f"(granted scopes: "
                     f"{', '.join(granted) or 'none'})")
-                if name == telegram_channel.CONNECTOR:
-                    self._sync_telegram_channel()
+                if name in _CHANNEL_CONNECTORS:
+                    self._sync_channels()
                 return result
             if action == "revoke":
                 stamp = mint_human_stamp(
@@ -844,8 +1170,8 @@ class MotherShipApp:
                     name, provenance=stamp)
                 self._emit("connector.revoked",
                            f"Connector turned off: {name}")
-                if name == telegram_channel.CONNECTOR:
-                    self._sync_telegram_channel()
+                if name in _CHANNEL_CONNECTORS:
+                    self._sync_channels()
                 return result
         raise SettingsError("action must be enable or revoke")
 
@@ -1781,16 +2107,35 @@ class MotherShipApp:
                             request_id, None)
 
 
-    # -- chat channels: Telegram wired, WA/Slack not built --
+    # -- chat channels: Telegram polling, Slack/WhatsApp
+    # signed webhooks; all three wired, all born DISABLED --
     def _telegram_obj(self):
         if self._telegram is None:
             self._telegram = telegram_channel.TelegramChannel(
                 catalog=self.catalog,
                 transport=self._telegram_transport,
-                chat_turn=self._telegram_chat_turn,
+                chat_turn=lambda text, peer, history,
+                request_id=None: self._channel_chat_turn(
+                    "telegram", text, peer, history,
+                    request_id=request_id),
                 emit=self._emit,
                 environ=self._telegram_environ)
         return self._telegram
+
+    def _webhook_obj(self, name):
+        if name not in self._webhook_channels:
+            transport, environ = self._webhook_seams[name]
+            self._webhook_channels[name] = \
+                webhook_channels.WebhookChannel(
+                    name, catalog=self.catalog,
+                    transport=transport,
+                    chat_turn=lambda text, peer, history,
+                    request_id=None, _name=name:
+                    self._channel_chat_turn(
+                        _name, text, peer, history,
+                        request_id=request_id),
+                    emit=self._emit, environ=environ)
+        return self._webhook_channels[name]
 
     def _telegram_config(self):
         return {
@@ -1799,28 +2144,44 @@ class MotherShipApp:
             "allowlist": telegram_channel.parse_allowlist(
                 self.settings.get("telegram_chat_allowlist"))}
 
+    def _webhook_config(self, name):
+        enabled = webhook_channels.SPECS[name]["label"] in (
+            self.settings.get("channels_enabled") or [])
+        if name == "slack":
+            return {
+                "enabled": enabled,
+                "allowlist":
+                    webhook_channels.parse_slack_allowlist(
+                        self.settings.get("slack_allowlist"))}
+        return {
+            "enabled": enabled,
+            "allowlist":
+                webhook_channels.parse_whatsapp_allowlist(
+                    self.settings.get("whatsapp_allowlist")),
+            "phone_number_id": self.settings.get(
+                "whatsapp_phone_number_id")}
+
     def channels_status(self):
         """Honest per-channel state for Settings/UI."""
-        telegram = self._telegram_obj().status(
-            self._telegram_config())
-        unbuilt = lambda name: {
-            "channel": name, "built": False, "enabled": False,
-            "running": False, "allowlist_count": 0,
-            "token_source": None,
-            "label": name + " is not built yet: no "
-                     "transport exists, saving it is "
-                     "refused, and nothing connects"}
-        return {"telegram": telegram,
-                "whatsapp": unbuilt("WhatsApp"),
-                "slack": unbuilt("Slack")}
+        return {
+            "telegram": self._telegram_obj().status(
+                self._telegram_config()),
+            "whatsapp": self._webhook_obj("whatsapp").status(
+                self._webhook_config("whatsapp")),
+            "slack": self._webhook_obj("slack").status(
+                self._webhook_config("slack"))}
 
-    def _sync_telegram_channel(self):
-        """Start/stop polling to match saved config.
+    def _sync_channels(self):
+        """Match channel state to saved config.
 
-        Polling runs only while the app server is serving
-        (serve() sets the flag; tests opt in explicitly), so
-        constructing the app or saving settings in a test
-        never starts network egress by itself.
+        Telegram polling runs only while the app server is
+        serving (serve() sets the flag; tests opt in
+        explicitly), so constructing the app or saving
+        settings in a test never starts network egress by
+        itself. Slack/WhatsApp have no thread: disabling one
+        clears its 429/rejected-token stop, so the human
+        disable + re-enable is the resume act, and the
+        webhook paths refuse while disabled either way.
         """
         channel = self._telegram_obj()
         config = self._telegram_config()
@@ -1830,12 +2191,15 @@ class MotherShipApp:
             channel.start(self._telegram_config)
         else:
             channel.stop()
+        for name in ("slack", "whatsapp"):
+            if not self._webhook_config(name)["enabled"]:
+                self._webhook_obj(name).reset_stop()
         return self.channels_status()
 
     def start_channels(self):
         """serve() entry: resume a configured channel."""
         self._channels_serving = True
-        return self._sync_telegram_channel()
+        return self._sync_channels()
 
     def stop_channels(self):
         self._channels_serving = False
@@ -1847,9 +2211,25 @@ class MotherShipApp:
         return self._telegram_obj().poll_once(
             self._telegram_config())
 
-    def _telegram_chat_turn(self, text, chat_id, history,
-                            request_id=None):
-        """Allowlisted Telegram text -> existing chat owner.
+    def channel_webhook_post(self, name, headers, raw):
+        """One signed Slack/WhatsApp webhook POST.
+
+        Returns (http_status, payload). Config is read
+        fresh, so disabling the channel, clearing the
+        allowlist or revoking the connector refuses the
+        next webhook; nothing is queued.
+        """
+        return self._webhook_obj(name).handle_post(
+            self._webhook_config(name), headers, raw)
+
+    def whatsapp_webhook_verify(self, query):
+        """WhatsApp GET hub handshake -> (status, text)."""
+        return self._webhook_obj("whatsapp").handle_verify(
+            self._webhook_config("whatsapp"), query)
+
+    def _channel_chat_turn(self, channel, text, peer,
+                           history, request_id=None):
+        """Allowlisted channel text -> existing chat owner.
 
         Same chat_events pipeline as the app (persona,
         recall, redaction, dummy/live label, file-proposal
@@ -1861,7 +2241,7 @@ class MotherShipApp:
         body = {"message": text, "history": history,
                 "request_id": request_id}
         parts, notes = [], []
-        for event in self.chat_events(body, channel="telegram"):
+        for event in self.chat_events(body, channel=channel):
             kind = event.get("type")
             if kind == "token":
                 parts.append(event.get("text") or "")
@@ -2364,6 +2744,19 @@ class MotherShipApp:
                       "where it was raised (chat or drawer) "
                       "so that surface can run the exact "
                       "action once. Rejecting runs nothing.")
+        elif record["scope"] == "computer:desktop":
+            effect = ("approving runs this ONE desktop "
+                      "action once through the detected "
+                      "computer-use backend, then the card "
+                      "is consumed and the receipt is "
+                      "recorded in Proof. It cannot approve "
+                      "a different action, there is no "
+                      "always-allow, and rejecting (or the "
+                      "kill switch) runs nothing."
+                      if record.get("_computer_action")
+                      else "this card carries no stored "
+                      "desktop action to run; rejecting "
+                      "runs nothing.")
         elif record["scope"] == "mcp:tool-call":
             proposal = record.get("_mcp_call") or {}
             effect = (
@@ -2433,6 +2826,16 @@ class MotherShipApp:
             # payload itself never enters a view.
             view["browser_runnable"] = bool(
                 record.get("_browser_action"))
+        if record["scope"] == "computer:desktop":
+            # Hash + summary only; typed text stays in the
+            # detail the human approved, never in a payload
+            # copy here.
+            payload = record.get("_computer_action") or {}
+            view["computer_runnable"] = bool(payload)
+            view["computer_action"] = {
+                "action": payload.get("action"),
+                "action_sha256": payload.get("action_sha256"),
+                "backend": payload.get("backend")}
         if record.get("_file_write") is not None:
             # Diff summary only: the proposed content stays
             # server-side on the card record, never in a view
@@ -2602,6 +3005,15 @@ class MotherShipApp:
                      "experimental "
                      "browser control is ON; external "
                      "actions ask approval first"}
+        state["computer_use"] = {
+            "endpoint": "/api/computer-use/action",
+            "kill_endpoint": "/api/computer-use/kill",
+            "label": "Desktop actions outside the browser "
+                     "while experimental computer use is ON "
+                     "and a real desktop backend is detected; "
+                     "every action mints its own exact-call "
+                     "approval card, kill switch in Settings; "
+                     "browser actions stay in browser control"}
         state["voice"] = {
             "endpoint": "/api/voice",
             "keyless": True,
@@ -2622,6 +3034,7 @@ class MotherShipApp:
                         and now >= record["expires_at"]:
                     record["status"] = "expired"
                     record["outcome_state"] = "not_executed"
+                    record.pop("_computer_action", None)
                     expired.append(record["action"])
             if expired and self._decision_store is not None:
                 try:
@@ -2876,6 +3289,18 @@ class MotherShipApp:
                 "descriptor_hash":
                     mcp.get("descriptor_hash"),
                 "risk": mcp.get("risk")}
+        computer = record.get("_computer_action") or {}
+        computer_action = None
+        if record.get("_computer_action") is not None:
+            # Hash-bound like MCP: scrubbing typed text at
+            # terminal state must not change the hash; the
+            # stored payload is re-hashed before execution.
+            computer_action = {
+                "action": computer.get("action"),
+                "action_sha256":
+                    computer.get("action_sha256"),
+                "backend": computer.get("backend"),
+                "generation": computer.get("generation")}
         payload = {
             "action": record.get("action"),
             "detail": record.get("detail"),
@@ -2886,6 +3311,7 @@ class MotherShipApp:
             "binding": record.get("_binding"),
             "file_write": file_write,
             "mcp_call": mcp_call,
+            "computer_action": computer_action,
             "plan_hash": plan.get("hash")}
         if record.get("project_id") is not None:
             # Project binding is part of the exact call: a
@@ -2937,6 +3363,16 @@ class MotherShipApp:
                 {"id": "mcp_receipt_recorded",
                  "label": "Receipt hash recorded for the "
                           "exact arguments and descriptor",
+                 "evidence": None}]
+        elif record.get("scope") == "computer:desktop":
+            reqs += [
+                {"id": "computer_action_completed",
+                 "label": "Desktop backend reported the "
+                          "approved action completed",
+                 "evidence": None},
+                {"id": "computer_receipt_recorded",
+                 "label": "Proof receipt hash recorded "
+                          "for the exact approved action",
                  "evidence": None}]
         elif record.get("scope") == "browser:external":
             reqs += [
@@ -3004,7 +3440,7 @@ class MotherShipApp:
                         connector=None, policy_action=None,
                         risk=None, binding=None, plan=None,
                         file_write=None, browser_action=None,
-                        mcp_call=None):
+                        mcp_call=None, computer_action=None):
         self._require_decision_store()
         for label, value, cap in (("action", action, 120),
                                   ("detail", detail, 400),
@@ -3024,9 +3460,11 @@ class MotherShipApp:
         # (Predator2 deep play, 20 Dec 2026).
         if scope.strip() in ("workspace:file-write",
                              "browser:external",
-                             "mcp:tool-call") and \
+                             "mcp:tool-call",
+                             "computer:desktop") and \
                 file_write is None and binding is None and \
-                mcp_call is None:
+                mcp_call is None and \
+                computer_action is None:
             raise SettingsError(
                 f"scope {scope.strip()!r} is internal; "
                 "generic decision cards cannot mint it")
@@ -3180,6 +3618,47 @@ class MotherShipApp:
                 "arguments_view": args_view,
                 "arguments_truncated": args_truncated,
                 "arguments_secret_masked": args_masked}
+        if computer_action is not None:
+            # Internal only (computer-use action route mints
+            # it; the HTTP decisions route never passes it):
+            # the exact normalised desktop action one
+            # approval authorises, bound to the backend and
+            # kill-switch generation at mint time. Typed
+            # text never enters the card view payload and
+            # is scrubbed at terminal state.
+            if scope.strip() != "computer:desktop" or \
+                    not isinstance(computer_action, dict):
+                raise SettingsError(
+                    "computer_action proposal is malformed")
+            try:
+                normalised = validate_action(computer_action)
+            except ComputerUseError as exc:
+                raise SettingsError(str(exc)) from None
+            digest = action_hash(normalised)
+            if computer_action.get("action_sha256") is not None \
+                    and not hmac.compare_digest(
+                        str(computer_action["action_sha256"]),
+                        digest):
+                raise SettingsError(
+                    "computer_action sha256 does not match "
+                    "its action; refusing a card whose "
+                    "proof would lie")
+            generation = computer_action.get("generation")
+            if not isinstance(generation, int) or \
+                    isinstance(generation, bool) or \
+                    generation < 0:
+                raise SettingsError(
+                    "computer_action needs the kill-switch "
+                    "generation it was minted under")
+            backend = computer_action.get("backend")
+            if not isinstance(backend, str) or not backend:
+                raise SettingsError(
+                    "computer_action needs the detected "
+                    "backend name it was minted for")
+            record["_computer_action"] = dict(
+                normalised, action_sha256=digest,
+                backend=backend, generation=generation)
+            record["always_allowable"] = False
         if connector is not None or policy_action is not None \
                 or risk is not None:
             from mothership_trust.approvals import (
@@ -3259,6 +3738,7 @@ class MotherShipApp:
                     "browser:external",
                     "workspace:file-write",
                     "mcp:tool-call",
+                    "computer:desktop",
                     "frigate:agent-run") else "succeeded")
         elif record["status"] == "rejected":
             record["outcome_state"] = "not_executed"
@@ -3514,6 +3994,7 @@ class MotherShipApp:
                              "refused, nothing executed",
                     "saved": False}
                 record.pop("_browser_action", None)
+                record.pop("_computer_action", None)
                 self._persist_decisions()
                 raise AppServerError(
                     "approval card no longer matches the "
@@ -3561,12 +4042,14 @@ class MotherShipApp:
                     "executing" if record["scope"] in (
                         "workspace:file-write",
                         "mcp:tool-call",
+                        "computer:desktop",
                         "frigate:agent-run")
                     else "approved" if record["scope"]
                     == "browser:external" else "succeeded")
             else:
                 record["outcome_state"] = "not_executed"
                 record.pop("_browser_action", None)
+                record.pop("_computer_action", None)
                 if record.get("_mcp_call") is not None:
                     record["_mcp_call"]["arguments"] = {}
                     record["_mcp_call"][
@@ -3786,6 +4269,10 @@ class MotherShipApp:
                 and view["scope"] == "mcp:tool-call":
             view = self._run_approved_mcp_card(
                 decision_id, view)
+        if verdict == "approve" \
+                and view["scope"] == "computer:desktop":
+            view = self._run_approved_computer_card(
+                decision_id, view)
         return view
 
     def _run_approved_browser_card(self, decision_id, view):
@@ -3864,6 +4351,179 @@ class MotherShipApp:
                 view = self._decision_view(stored)
         return view
 
+
+    # -- experimental computer use (desktop, exact-call) -----
+    def computer_use_status(self):
+        return self._computer.status()
+
+    def computer_use_action(self, body):
+        """Mint one exact-call card for a desktop action.
+
+        Minting runs nothing: opt-in, kill latch, detected
+        backend and capability are checked first, then the
+        decision-card owner holds the exact action until a
+        human approves that one card. No always-allow."""
+        if not isinstance(body, dict):
+            raise ComputerUseError(
+                "computer-use body must be an object",
+                status=400)
+        action = validate_action(body)
+        generation = self._computer.check_proposable(action)
+        backend = self._computer.backend().name
+        summary = action_summary(action)
+        card = self.create_decision(
+            "Computer use: " + action["action"],
+            "Experimental computer use via " + backend
+            + ": " + summary
+            + ". Warning: the agent could act on the wrong "
+              "element; approving runs this one action "
+              "once, kill switch in Settings stops it.",
+            "computer:desktop",
+            computer_action=dict(
+                action, backend=backend,
+                generation=generation,
+                action_sha256=action_hash(action)))
+        return {"needs_approval": True, "card": card,
+                "action": action["action"],
+                "action_sha256": action_hash(action),
+                "backend": backend,
+                "label": "nothing ran; approve the exact "
+                         "card to run this one desktop "
+                         "action once"}
+
+    def _burn_pending_computer_cards(self, reason):
+        burned = 0
+        with self._event_lock:
+            for record in self._decisions.values():
+                if record["scope"] == "computer:desktop" \
+                        and record["status"] == "pending":
+                    record["status"] = "rejected"
+                    record["outcome_state"] = "not_executed"
+                    record["agent_result"] = {
+                        "error": reason
+                        + "; pending desktop card burned, "
+                          "nothing ran",
+                        "ran": False}
+                    record.pop("_computer_action", None)
+                    burned += 1
+            if burned:
+                self._persist_decisions()
+        return burned
+
+    def computer_use_kill(self, body):
+        """Latched kill switch (human surface). Engaging
+        stops in-flight work and burns pending cards;
+        re-arming never revives them."""
+        action = (body or {}).get("action") or "engage"
+        if action == "engage":
+            result = self._computer.engage_kill()
+            burned = self._burn_pending_computer_cards(
+                "computer-use kill switch engaged")
+            self._emit(
+                "computer_use.kill",
+                "Computer-use kill switch engaged; "
+                f"{burned} pending desktop card(s) burned")
+            return {"kill_switch": result,
+                    "burned_cards": burned,
+                    "status": self._computer.status()}
+        if action == "rearm":
+            result = self._computer.rearm()
+            self._emit(
+                "computer_use.rearm",
+                "Computer-use kill switch re-armed by human")
+            return {"kill_switch": result,
+                    "status": self._computer.status()}
+        raise ComputerUseError(
+            "kill action must be engage or rearm",
+            status=400)
+
+    def _run_approved_computer_card(self, decision_id, view):
+        """Run the exact stored desktop action once.
+
+        The card is already spent; opt-in/kill/generation/
+        backend are re-checked at run time, the stored
+        payload is re-hashed, and the Proof receipt (hash
+        only, typed text scrubbed) lands on the card. A
+        backend failure after it may have acted is
+        uncertain, never a success claim or a replay."""
+        with self._event_lock:
+            record = self._decisions.get(decision_id)
+            payload = dict(
+                (record or {}).get("_computer_action") or {})
+        receipt = None
+        uncertain = False
+        try:
+            if not payload:
+                raise ComputerUseError(
+                    "approved, but this card carries no "
+                    "stored desktop action; nothing ran",
+                    ran=False)
+            action = validate_action(payload)
+            if not hmac.compare_digest(
+                    str(payload.get("action_sha256") or ""),
+                    action_hash(action)):
+                raise ComputerUseError(
+                    "stored desktop action does not match "
+                    "its approved hash; nothing ran",
+                    ran=False)
+            if payload.get("backend") != \
+                    self._computer.backend().name:
+                raise ComputerUseError(
+                    "desktop backend changed after "
+                    "approval; nothing ran", ran=False)
+            receipt = self._computer.execute_approved(
+                action, payload.get("generation"))
+        except ComputerUseError as exc:
+            uncertain = bool(exc.ran)
+            receipt = {"error": str(exc),
+                       "ran": bool(exc.ran),
+                       "saved": None if uncertain else False}
+            if uncertain:
+                self._emit(
+                    "decision.uncertain",
+                    "Desktop action outcome uncertain: "
+                    + str(exc)[:160])
+        except Exception as exc:
+            uncertain = True
+            receipt = {"error": "desktop action outcome "
+                                "uncertain: "
+                                + str(exc)[:160],
+                       "ran": True, "saved": None}
+        with self._event_lock:
+            stored = self._decisions.get(decision_id)
+            if stored is not None:
+                stored["agent_result"] = receipt
+                stored.pop("_computer_action", None)
+                if uncertain:
+                    stored["outcome_state"] = "uncertain"
+                elif receipt.get("saved") is False:
+                    stored["outcome_state"] = "failed"
+                else:
+                    self._add_evidence(
+                        stored, "computer_action_completed",
+                        "backend " + str(receipt["backend"])
+                        + " completed "
+                        + str(receipt["action"])
+                        + " exit " + str(receipt["exit_code"]))
+                    self._add_evidence(
+                        stored, "computer_receipt_recorded",
+                        "action sha256 "
+                        + str(receipt["action_sha256"])[:16]
+                        + " receipt recorded in Proof")
+                    self._set_outcome(stored, "succeeded")
+                view = self._decision_view(stored)
+                self._persist_decisions()
+        if receipt and receipt.get("action_sha256"):
+            self._emit(
+                "proof.computer_use",
+                "Proof: computer use "
+                + str(receipt["action"]) + " via "
+                + str(receipt["backend"])
+                + " (action sha256 "
+                + str(receipt["action_sha256"])[:12]
+                + "...) after exact-call approval")
+        return view
+
     def reconcile_decision(self, decision_id, outcome,
                            evidence):
         """Close an uncertain outcome with human evidence.
@@ -3917,7 +4577,9 @@ class MotherShipApp:
             "experimental_computer_use",
             "Warning: experimental, not for production. The "
             "agent could misread the screen or act on the "
-            "wrong element; risky actions still ask."),
+            "wrong element; every desktop action asks for "
+            "its own exact-call approval and the kill "
+            "switch stops it immediately."),
         "voice_control": (
             "experimental_voice_control",
             "Warning: experimental. Voice is keyless: "
@@ -4560,22 +5222,59 @@ class MotherShipApp:
         return decision
 
     def browser_egress_set_page_mode(self, body):
+        previous = self.browser_policy.page_egress_mode()
         result = self.browser_policy.set_page_egress_mode(
             body)
-        applied = self._browser.set_page_egress(
-            result["page_egress"], self._page_egress_decide)
-        self._emit(
-            "browser.egress",
-            "Page egress interception "
-            + ("ON (deny_list): deny rules, the "
-               "private-literal guard and DNS "
-               "resolve-and-block (not pinning) now block "
-               "page-initiated requests; WebSocket and "
-               "service-worker egress are not intercepted"
-               if result["page_egress"] == "deny_list"
-               else "OFF: page-initiated egress is "
-               "observed in the network buffer only"))
+        try:
+            applied = self._browser.set_page_egress(
+                result["page_egress"],
+                self._page_egress_decide)
+        except BrowserError:
+            # The controller refused to claim enforcement it
+            # cannot live up to (pinned on a browser launched
+            # without the CONNECT proxy): roll the persisted
+            # mode back so policy and browser never disagree
+            # about the pin, then surface the refusal.
+            self.browser_policy.set_page_egress_mode(
+                {"mode": previous})
+            raise
+        mode = result["page_egress"]
+        proxy = applied.get("pinned_proxy") or {}
+        if mode == "pinned":
+            detail = (
+                "ON (pinned): deny rules and the "
+                "private-literal guard block page-initiated "
+                "requests, and page egress is DNS-pinned "
+                "through a loopback CONNECT proxy that "
+                "resolves once and refuses any "
+                "private/metadata answer before connecting "
+                "(TLS names the original host; loopback "
+                "pages refused, QUIC/non-proxied WebRTC "
+                "UDP disabled)"
+                + ("; proxy live now" if proxy.get("running")
+                   else "; applies when the browser next "
+                        "launches (attach mode is refused)"))
+        elif mode == "deny_list":
+            detail = (
+                "ON (deny_list): deny rules, the "
+                "private-literal guard and DNS "
+                "resolve-and-block (not pinning) now block "
+                "page-initiated requests; WebSocket and "
+                "service-worker egress are not intercepted"
+                + ("; the pinned CONNECT proxy from launch "
+                   "keeps pinning until the browser closes"
+                   if proxy.get("running") else ""))
+        else:
+            detail = (
+                "OFF: page-initiated egress is observed in "
+                "the network buffer only"
+                + ("; the pinned CONNECT proxy from launch "
+                   "keeps pinning until the browser closes"
+                   if proxy.get("running") else ""))
+        self._emit("browser.egress",
+                   "Page egress interception " + detail)
         return {**result, "tabs": applied["tabs"],
+                "pinned_proxy": proxy,
                 "page_egress_status":
                     self._browser.page_egress_status()}
 
@@ -5014,12 +5713,23 @@ class MotherShipApp:
         self._require_voice_on()
         return self._voice.cancel_voice()
 
+    def _computer_provider(self):
+        status = self._computer.status()
+        return {"available": status["available"],
+                "provider": status["provider"],
+                "reason": (
+                    "kill switch engaged; re-arm it in "
+                    "Settings"
+                    if status["kill_switch"]["engaged"]
+                    else status["backend_reason"]
+                    or "detected desktop backend; every "
+                       "action needs exact-call approval"),
+                "capabilities": status["capabilities"],
+                "kill_switch": status["kill_switch"]}
+
     def experimental_status(self):
         providers = {
-            "computer_use": {
-                "available": False, "provider": None,
-                "reason": "no computer-use provider bundled "
-                          "in this build"},
+            "computer_use": self._computer_provider(),
             "voice_control": self._voice_provider(),
             "screen_watch": {
                 "available": False, "provider": None,
@@ -5043,7 +5753,10 @@ class MotherShipApp:
             # even without a server provider; the UI confirms
             # speechSynthesis presence before speaking.
             client_voice = name == "voice_control"
-            effective = opt_in and (
+            killed = bool(
+                (provider.get("kill_switch") or {})
+                .get("engaged"))
+            effective = opt_in and not killed and (
                 provider["available"] or client_voice)
             features[name] = {
                 "setting": key, "opt_in": opt_in,
@@ -5202,6 +5915,7 @@ class MotherShipApp:
                 "items": items,
                 "counts": {"items": len(items),
                            "pending": pending}},
+            "connect_audit": self.connect_audit(),
             "label": "Live data from this machine via the "
                      "connected local app; recorded sections "
                      "below stay labelled recorded."}
@@ -6087,7 +6801,7 @@ def make_server(app, port=0):
                 if callable(close):
                     close()
 
-        def _guard(self):
+        def _guard(self, webhook=False):
             # Duplicate framing/auth headers + chunked TE:
             # refuse the ambiguity a front proxy could frame
             # differently (v0.6.7 lane A, webhook parity).
@@ -6098,13 +6812,26 @@ def make_server(app, port=0):
             if any(counts.get(_n, 0) > 1 for _n in (
                     "content-length", "content-type",
                     "transfer-encoding", "host", "origin",
-                    "x-neugi-token")):
+                    "x-neugi-token", "x-slack-signature",
+                    "x-slack-request-timestamp",
+                    "x-hub-signature-256")):
                 self._send(400, {"error": "duplicate header"})
                 return False
             if self.headers.get("Transfer-Encoding"):
                 self._send(400, {
                     "error": "transfer encoding refused"})
                 return False
+            if webhook:
+                # The two signed channel webhook paths only:
+                # a provider behind the operator's tunnel or
+                # reverse proxy cannot present a loopback
+                # Host/Origin, and does not need to -- the
+                # provider signature (or WhatsApp verify
+                # token), the allowlist and the born-disabled
+                # enable gate are the authentication, checked
+                # before anything runs. Every other path
+                # keeps the full guard below.
+                return True
             port = self.server.server_address[1]
             if not _host_ok(self.headers.get("Host"), port):
                 self._send(400, {"error": "bad host"})
@@ -6123,10 +6850,28 @@ def make_server(app, port=0):
                 app.token.encode("ascii"))
 
         def do_GET(self):
-            if not self._guard():
-                return
             parsed = urlparse(self.path)
             path = parsed.path
+            if path in WEBHOOK_PATHS:
+                # WhatsApp hub verification handshake (the
+                # Slack events path is POST-only). Guard
+                # framing checks still apply; auth is the
+                # verify token inside the channel, and only
+                # while WhatsApp is explicitly enabled.
+                if not self._guard(webhook=True):
+                    return
+                if WEBHOOK_PATHS[path] != "whatsapp":
+                    return self._send(
+                        405, {"error": "method not allowed"})
+                query = {k: v[0] for k, v in
+                         parse_qs(parsed.query).items() if v}
+                status, text = app.whatsapp_webhook_verify(
+                    query)
+                return self._send(
+                    status, text.encode("utf-8"),
+                    "text/plain; charset=utf-8")
+            if not self._guard():
+                return
             if path.startswith("/api/"):
                 if not self._authed():
                     return self._send(401, {"error": "token required"})
@@ -6178,6 +6923,9 @@ def make_server(app, port=0):
                 if path == "/api/browser":
                     return self._send(
                         200, app.browser_status())
+                if path == "/api/computer-use":
+                    return self._send(
+                        200, app.computer_use_status())
                 if path == "/api/voice":
                     return self._send(
                         200, app.voice_status())
@@ -6281,18 +7029,24 @@ def make_server(app, port=0):
                               csp=csp)
 
         def do_POST(self):
-            if not self._guard():
-                return
             path = urlparse(self.path).path
+            webhook = path in WEBHOOK_PATHS
+            if not self._guard(webhook=webhook):
+                return
             if not path.startswith("/api/"):
                 return self._send_refused(
                     404, {"error": "not found"})
-            if not self._authed() and \
+            if not webhook and not self._authed() and \
                     path != "/api/connect/exchange":
-                # The exchange is the one unauthenticated
-                # POST: its credential is the single-use
+                # The exchange is unauthenticated by app
+                # token: its credential is the single-use
                 # connect code in the body, checked below.
-                # Host/Origin guard above still applies.
+                # The two channel webhook paths authenticate
+                # by provider signature instead (checked in
+                # the channel before anything runs, and only
+                # while that channel is explicitly enabled).
+                # Host/Origin guard above still applies to
+                # every non-webhook path.
                 return self._send_refused(
                     401, {"error": "token required"})
             length = (self.headers.get("Content-Length")
@@ -6307,7 +7061,7 @@ def make_server(app, port=0):
             cap = (9 * 1024 * 1024
                    if path == "/api/voice/stt"
                    else 256 * 1024
-                   if path in ("/api/browser",
+                   if webhook or path in ("/api/browser",
                                "/api/voice/tts",
                                "/api/voice/vad")
                    else MAX_BODY_WORKSPACE if path in (
@@ -6330,6 +7084,15 @@ def make_server(app, port=0):
                 return self._send(408, {
                     "error": "request body did not arrive "
                              "within the total deadline"})
+            if webhook:
+                # Signature is over the raw body, so the
+                # channel sees bytes + headers before any
+                # JSON parsing here.
+                headers = {k.lower(): v for k, v in
+                           self.headers.items()}
+                status, payload = app.channel_webhook_post(
+                    WEBHOOK_PATHS[path], headers, raw)
+                return self._send(status, payload)
             try:
                 body = json.loads(raw)
             except ValueError:
@@ -6338,9 +7101,45 @@ def make_server(app, port=0):
                 return self._send(400, {"error": "object required"})
             try:
                 if path == "/api/connect/exchange":
-                    token = app.exchange_connect_code(
-                        body.get("code"))
+                    # Context binding, honestly scoped: the
+                    # exchange is a browser handoff, so it
+                    # must carry a same-origin loopback
+                    # Origin (the guard already refused a
+                    # bad one; here a missing one is refused
+                    # too). This stops drive-by web pages
+                    # and header-less local scripts from
+                    # using the endpoint as an oracle. It is
+                    # NOT same-uid protection: a local
+                    # process can forge any Origin, and the
+                    # docs say so. A refusal here burns
+                    # nothing and counts no failure, so it
+                    # cannot be used to lock out the UI.
+                    if self.headers.get("Origin") is None:
+                        app._emit(
+                            "connect.refused",
+                            "Connect exchange refused (no "
+                            "Origin header; browser context "
+                            "required, code not burned)")
+                        return self._send(403, {
+                            "error": "connect exchange "
+                                     "requires the app "
+                                     "window (same-origin "
+                                     "browser context)"})
+                    token, outcome, retry = \
+                        app.exchange_connect_code_detailed(
+                            body.get("code"))
+                    if outcome == "locked":
+                        return self._send(429, {
+                            "error": "too many failed "
+                                     "connect exchanges; "
+                                     "retry shortly (your "
+                                     "code was not burned)",
+                            "retry_after_seconds": retry})
                     if token is None:
+                        # One message for unknown / expired /
+                        # replayed / superseded: the caller
+                        # learns nothing about which, the
+                        # audit ring keeps the distinction.
                         return self._send(401, {
                             "error": "connect code unknown, "
                                      "expired, or already "
@@ -6539,6 +7338,18 @@ def make_server(app, port=0):
                     return self._send(200, app.connector_action(
                         body.get("name"), body.get("action"),
                         body.get("scopes")))
+                if path in ("/api/computer-use/action",
+                            "/api/computer-use/kill"):
+                    try:
+                        if path.endswith("/action"):
+                            return self._send(
+                                201,
+                                app.computer_use_action(body))
+                        return self._send(
+                            200, app.computer_use_kill(body))
+                    except ComputerUseError as exc:
+                        return self._send(
+                            exc.status, {"error": str(exc)})
                 if path == "/api/decisions":
                     return self._send(200, app.create_decision(
                         body.get("action"), body.get("detail"),
@@ -6651,8 +7462,12 @@ def serve(home, port=8766, seconds=None, workspace_root=None,
             f"port {port!r} is not usable; pick a port "
             "between 0 and 65535")
     app = MotherShipApp(home, workspace_root=workspace_root)
-    app.start_proactive_daemon()
-    app.start_channels()
+    try:
+        app.start_proactive_daemon()
+        app.start_channels()
+    except BaseException:
+        app.close()
+        raise
     try:
         server = make_server(app, port=port)
     except OSError as exc:
@@ -6663,26 +7478,35 @@ def serve(home, port=8766, seconds=None, workspace_root=None,
             f"port {port} is already in use on this machine "
             f"({exc.strerror or exc}); another MotherShip may "
             "already be running there") from None
-    bound = server.server_address[1]
-    print(f"NeuGI MotherShip v{__version__} app: "
-          f"http://127.0.0.1:{bound}/app.html"
-          f"#connect={app.mint_connect_code(ttl=connect_ttl)}",
-          flush=True)
-    print(f"Open that link within {connect_ttl} seconds and "
-          "the app "
-          "connects automatically (the single-use connect "
-          "code in the fragment is exchanged for the token "
-          "over loopback and scrubbed by the UI; the token "
-          "itself is never printed)", flush=True)
-    print("Loopback only. Settings persist, keys go to the "
-          "vault and are never shown. Ctrl-C stops.", flush=True)
-    if app.workspace is not None:
-        print(f"Workspace editor (confined to "
-              f"{app.workspace.root}): "
-              f"http://127.0.0.1:{bound}/editor.html"
-              f"#connect={app.mint_connect_code(ttl=connect_ttl)}",
-              flush=True)
     try:
+        bound = server.server_address[1]
+        print(f"NeuGI MotherShip v{__version__} app: "
+              f"http://127.0.0.1:{bound}/app.html"
+              f"#connect={app.mint_connect_code(ttl=connect_ttl, purpose='app')}",
+              flush=True)
+        print(f"Open that link within {connect_ttl} seconds and "
+              "the app "
+              "connects automatically (the single-use connect "
+              "code in the fragment is exchanged for the token "
+              "over loopback and scrubbed by the UI; the token "
+              "itself is never printed)", flush=True)
+        print("Loopback only. Settings persist, keys go to the "
+              "vault and are never shown. Ctrl-C stops.", flush=True)
+        if app.workspace is not None and \
+                connect_ttl >= CONNECT_CODE_TTL_SECONDS:
+            # Manual path only. On the auto-open path (short
+            # TTL, Tauri shell reading this stdout pipe) an
+            # editor code would sit live in the pipe for its
+            # whole window with nobody meant to use it: one
+            # more code for a same-uid reader to race, for no
+            # benefit -- the editor opens from the connected
+            # app on the same origin. Manual runs keep the
+            # printed editor link.
+            print(f"Workspace editor (confined to "
+                  f"{app.workspace.root}): "
+                  f"http://127.0.0.1:{bound}/editor.html"
+                  f"#connect={app.mint_connect_code(ttl=connect_ttl, purpose='editor')}",
+                  flush=True)
         if seconds:
             timer = threading.Timer(seconds, server.shutdown)
             timer.daemon = True
@@ -6691,10 +7515,14 @@ def serve(home, port=8766, seconds=None, workspace_root=None,
     except KeyboardInterrupt:
         pass
     finally:
-        app.stop_proactive_daemon()
-        app.stop_channels()
-        app._browser.close(source="manual")
-        app._voice.stop()
-        server.server_close()
-        app.close()
+        try:
+            app.stop_proactive_daemon()
+            app.stop_channels()
+            app._browser.close(source="manual")
+            app._voice.stop()
+            server.server_close()
+        finally:
+            # Even if a stop above faults, chat-memory
+            # closes (WinError 32 hygiene).
+            app.close()
     return 0

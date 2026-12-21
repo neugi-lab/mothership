@@ -8,6 +8,7 @@ loopback CDP against a data: fixture when a binary exists
 """
 import json
 import pathlib
+import shutil
 import sys
 import tempfile
 import threading
@@ -324,7 +325,10 @@ class ToolSchemaAndEndpoint(unittest.TestCase):
     def test_endpoint_routing_and_external_gate(self):
         from mothership_app.app_server import MotherShipApp
         tmp = tempfile.mkdtemp(prefix="ms-m1-app-")
+        self.addCleanup(
+            shutil.rmtree, tmp, ignore_errors=True)
         app = MotherShipApp(pathlib.Path(tmp) / "home")
+        self.addCleanup(app.close)
         app.set_setting("experimental_browser_control", True)
         tools = app.browser_action({"action": "tools"})
         self.assertEqual(tools["tools"], BROWSER_TOOL_SCHEMA)

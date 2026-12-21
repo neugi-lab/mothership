@@ -243,10 +243,11 @@ class ExecutorFailClosed(unittest.TestCase):
         for mode in isolation.ISOLATION_MODES:
             ExecPolicy(isolation=mode)
         with self.assertRaises(PolicyError):
-            ExecPolicy(isolation="appcontainer")
+            ExecPolicy(isolation="vm")
 
     def test_required_foreign_backend_refuses_code(self):
-        for mode in ("sandbox-exec", "job-object"):
+        for mode in ("sandbox-exec", "job-object",
+                     "appcontainer"):
             with GitSandbox(
                     task_id="os-sandbox",
                     policy=ExecPolicy(

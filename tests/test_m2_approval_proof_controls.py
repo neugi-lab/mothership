@@ -29,7 +29,7 @@ class M2ApprovalProofTest(unittest.TestCase):
 
     def tearDown(self):
         try:
-            self.app.chat_memory.close()
+            self.app.close()
         except Exception:
             pass
         self.tmp.cleanup()

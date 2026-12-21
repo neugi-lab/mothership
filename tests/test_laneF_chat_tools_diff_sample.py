@@ -167,7 +167,7 @@ class ChatToolLoopTest(unittest.TestCase):
             str(pathlib.Path(tmp.name) / "home"),
             workspace_root=str(ws),
             chat_transport_seam=transport)
-        self.addCleanup(app.chat_memory.close)
+        self.addCleanup(app.close)
         if browser_on:
             app.set_setting(
                 "experimental_browser_control", True)
@@ -404,7 +404,7 @@ class ProposalDiffTest(unittest.TestCase):
             str(pathlib.Path(tmp.name) / "home"),
             workspace_root=str(ws),
             chat_transport_seam=transport)
-        self.addCleanup(app.chat_memory.close)
+        self.addCleanup(app.close)
         return app, ws
 
     def propose(self, app, path, content):

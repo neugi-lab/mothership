@@ -105,7 +105,12 @@ MAX_TARGET = 2000
 MAX_TOOLS = 200
 MAX_DESCRIPTION = 500
 MAX_DESCRIPTOR_BYTES = 64 * 1024
-TEST_TIMEOUT = 5  # per JSON-RPC request; initialize + list only
+# Per JSON-RPC request; initialize + list only. 10 s, not 5:
+# initialize includes the cold spawn, and on a slow Windows
+# box a Python MCP server can need >5 s to first answer
+# (reaudit v0.10.14: probe timed out, tools stayed empty,
+# and the next scope toggle masked it as unknown tool).
+TEST_TIMEOUT = 10
 CALL_TIMEOUT = 15  # per JSON-RPC request on a tools/call
 MAX_CALL_ARGUMENT_BYTES = 64 * 1024
 MAX_CATALOGUE_TOOLS = 50
@@ -732,9 +737,15 @@ class McpRegistry:
             tools = {t["name"]: t
                      for t in current.get("tools") or []}
             if tool_name not in tools:
+                # Name the recorded status: after a failed
+                # probe the tool list is empty because the
+                # test errored, not because nobody tested,
+                # and "test it first" alone hides that.
                 raise McpRegistryError(
                     f"unknown tool {tool_name!r} on this "
-                    "server; test it first", status=404)
+                    "server; test it first (server status: "
+                    f"{current.get('status') or 'untested'})",
+                    status=404)
             descriptor = next(
                 (d for d in current.get("descriptors") or []
                  if d["name"] == tool_name), None)

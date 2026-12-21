@@ -76,9 +76,13 @@ class ChatExperienceUi(unittest.TestCase):
         self.assertIn("md-code-lang", self.block)
         self.assertIn("navigator.clipboard.writeText", self.block)
         self.assertIn('document.execCommand("copy")', self.block)
-        self.assertIn('"Copied"', self.block)
-        self.assertIn('"Copy code"', self.block)
-        self.assertIn('"Copy whole answer"', self.block)
+        # Labels via the one i18n dict (Lane B); English text
+        # lives in I18N English msg, render uses uiText keys.
+        self.assertIn('"copiedWord"', self.js)
+        self.assertIn('uiText("copyWord")', self.block)
+        self.assertIn('uiText("copyWholeAnswer")', self.block)
+        self.assertIn('copyWholeAnswer:"Copy whole answer"',
+                      self.js)
 
     def test_thoughts_panel_honest_and_persisted(self):
         self.assertIn('event.type==="thought"', self.block)
@@ -87,7 +91,9 @@ class ChatExperienceUi(unittest.TestCase):
         self.assertIn("thoughts.hidden=true", self.block)
         self.assertIn("thoughts.hidden=false", self.block)
         self.assertIn('"ms-thoughts-open"', self.block)
-        self.assertIn('"Thought for "', self.block)
+        self.assertIn('uiText("thoughtFor"', self.block)
+        self.assertIn('thoughtFor:"Thought for {elapsed}"',
+                      self.js)
         # Thoughts are display-only.
         history = self.block.split("chatHistory.push")[1]
         self.assertNotIn("thought", history.split("speakReply")[0]
@@ -100,8 +106,8 @@ class ChatExperienceUi(unittest.TestCase):
                       self.block)
         self.assertIn("Math.ceil(backlog/5)", self.block)
         self.assertIn("stream-cursor", self.block)
-        self.assertIn('"Thinking… "', self.block)
-        self.assertIn('"Streaming… "', self.block)
+        self.assertIn('uiText("thinkingElapsed"', self.block)
+        self.assertIn('uiText("streamingElapsed"', self.block)
         self.assertIn("fmtElapsed", self.block)
         self.assertIn("prefers-reduced-motion: reduce",
                       self.block)

@@ -15,6 +15,7 @@ import math
 import os
 import pathlib
 import queue
+import shutil
 import struct
 import subprocess
 import sys
@@ -907,7 +908,13 @@ class AppVoiceRoutes(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
         from mothership_app.app_server import MotherShipApp
-        self.app = MotherShipApp(tempfile.mkdtemp())
+        home = tempfile.mkdtemp()
+        self.addCleanup(
+            shutil.rmtree, home, ignore_errors=True)
+        self.app = MotherShipApp(home)
+        # LIFO: voice stops first, then app (chat-memory)
+        # closes, then the home is removed.
+        self.addCleanup(self.app.close)
         self.addCleanup(self.app._voice.stop)
 
     @staticmethod

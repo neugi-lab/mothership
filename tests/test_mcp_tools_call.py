@@ -132,7 +132,22 @@ class McpToolsCallMatrix(unittest.TestCase):
             {"name": "Fixture", "transport": "stdio",
              "command": command})
         self.server_id = server["id"]
-        registry.test_server(self.server_id, stamp)
+        tested = registry.test_server(self.server_id, stamp)
+        if str(tested.get("status", "")).startswith("error"):
+            # Cold spawn on a slow box can time the probe
+            # out once (reaudit v0.10.14); retry once, then
+            # fail with the real probe status instead of
+            # masking it as unknown tool 'echo' below.
+            tested = registry.test_server(
+                self.server_id, stamp)
+        names = {tool["name"]
+                 for tool in tested.get("tools") or []}
+        if not {"echo", "add", "boom", "huge", "inject",
+                "secret"} <= names:
+            raise AssertionError(
+                "fixture probe did not list its tools; "
+                f"status={tested.get('status')!r} "
+                f"tools={sorted(names)}")
         registry.toggle_server(
             self.server_id, {"enabled": True}, stamp)
         # Non-read-risk fixture tools (boom/inject/secret

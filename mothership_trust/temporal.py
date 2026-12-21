@@ -36,6 +36,7 @@ import sqlite3
 import time
 import unicodedata
 import uuid
+import weakref
 
 from .firewall import normalize_key
 from .authority import is_human, provenance_label
@@ -129,6 +130,25 @@ class ClaimGraph:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(str(self.path))
         self.db.row_factory = sqlite3.Row
+        self._closed = False
+        # WinError 32 hygiene (reaudit v0.10.14): an open
+        # sqlite handle blocks deleting/moving the file on
+        # Windows. Explicit close() is the contract; this
+        # finalizer is the safety net for owners dropped
+        # without close (failed __init__, leaked test app,
+        # interpreter exit), closing before a surrounding
+        # TemporaryDirectory finalizer registered earlier.
+        self._finalizer = weakref.finalize(
+            self, self.db.close)
+        try:
+            self._init_schema()
+        except BaseException:
+            # A refused load (tampered anchor) must not
+            # leak the handle it just opened.
+            self.close()
+            raise
+
+    def _init_schema(self):
         self.db.executescript("""
             CREATE TABLE IF NOT EXISTS claims (
                 id TEXT PRIMARY KEY, subject TEXT NOT NULL,
@@ -712,7 +732,19 @@ class ClaimGraph:
         return True
 
     def close(self):
+        """Idempotent; safe to call from any teardown."""
+        if self._closed:
+            return
+        self._closed = True
+        self._finalizer.detach()
         self.db.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+        return False
 
 
 def _overlaps(a_from, a_to, b_from, b_to):

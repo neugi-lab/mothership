@@ -109,16 +109,21 @@ class ConnectCode(unittest.TestCase):
         self.assertIsNone(self.app.exchange_connect_code(code))
 
     def test_code_cap(self):
-        for _ in range(8):
+        # One live code per purpose (lane D supersede):
+        # minting the same purpose repeatedly keeps exactly
+        # one live code and never raises past the cap.
+        for _ in range(20):
             self.app.mint_connect_code()
-        with self.assertRaises(AppServerError):
-            self.app.mint_connect_code()
+        self.assertEqual(len(self.app._connect_codes), 1)
 
     def _post(self, port, path, body, token=None):
         req = urllib.request.Request(
             f"http://127.0.0.1:{port}{path}",
             data=json.dumps(body).encode(),
             headers={"Content-Type": "application/json",
+                     # Browser context: exchange requires a
+                     # same-origin Origin (lane D).
+                     "Origin": f"http://127.0.0.1:{port}",
                      **({"X-Neugi-Token": token}
                         if token else {})},
             method="POST")
@@ -202,7 +207,16 @@ class McpCallApproval(unittest.TestCase):
             {"name": "Fake", "transport": "stdio",
              "command": command})
         self.server_id = server["id"]
-        registry.test_server(self.server_id, stamp)
+        tested = registry.test_server(self.server_id, stamp)
+        if str(tested.get("status", "")).startswith("error"):
+            # Same cold-spawn retry as test_mcp_tools_call:
+            # surface the probe status, never mask it.
+            tested = registry.test_server(
+                self.server_id, stamp)
+        if not tested.get("tools"):
+            raise AssertionError(
+                "fixture probe listed no tools; "
+                f"status={tested.get('status')!r}")
         registry.toggle_server(
             self.server_id, {"enabled": True}, stamp)
         self.log.write_text("", encoding="utf-8")
@@ -389,14 +403,19 @@ class ReauditV0112FollowUp(unittest.TestCase):
                      "no CLI `mcp register`"):
             self.assertIn(fact, flat)
 
-    def test_auto_open_connect_code_ttl_30_manual_120(self):
+    def test_auto_open_connect_code_ttl_20_manual_120(self):
         desktop_src = (ROOT / "mothership_desktop.py").read_text(
             encoding="utf-8")
-        self.assertIn("mint_connect_code(ttl=30)", desktop_src)
+        self.assertIn(
+            "mint_connect_code(ttl=CONNECT_CODE_AUTO_TTL_SECONDS",
+            desktop_src)
         server_src = (ROOT / "mothership_app" /
                       "app_server.py").read_text(encoding="utf-8")
         # Printed manual links keep the default 120 s window.
         self.assertIn("CONNECT_CODE_TTL_SECONDS = 120",
                       server_src)
-        self.assertIn("#connect={app.mint_connect_code(ttl=connect_ttl)}",
+        self.assertIn(
+            "#connect={app.mint_connect_code(ttl=connect_ttl, purpose='app')}",
+            server_src)
+        self.assertIn("CONNECT_CODE_AUTO_TTL_SECONDS = 20",
                       server_src)

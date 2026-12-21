@@ -43,7 +43,7 @@ class FileProposalActionTest(unittest.TestCase):
             str(root / "home"),
             workspace_root=str(ws) if workspace else None,
             chat_transport_seam=lambda m: iter([answer]))
-        self.addCleanup(app.chat_memory.close)
+        self.addCleanup(app.close)
         return app, ws
 
     def chat(self, app, mode="hybrid"):

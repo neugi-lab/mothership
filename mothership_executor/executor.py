@@ -34,8 +34,11 @@ sandbox-exec deny-default profile and on Windows a Job Object
 (kill-on-close + process/memory limits, NOT AppContainer:
 same-user filesystem residual) when their probes pass (see
 isolation.py; both PARTIAL until proven on physical hardware).
-A specific mode ("bwrap"/"sandbox-exec"/"job-object") requires
-that backend on its platform and refuses to run without it
+A specific mode ("bwrap"/"sandbox-exec"/"job-object"/
+"appcontainer") requires that backend on its platform and
+refuses to run without it. AppContainer is explicit-only:
+"auto" on Windows stays Job Object until a named physical
+Windows run proves AppContainer containment (PARTIAL).
 (fail closed); "none" is the explicit
 residual mode where code runs as the harness uid with the host
 filesystem open (write outside the repo, read same-uid files incl.
@@ -66,6 +69,7 @@ import shutil
 import signal
 import stat
 import subprocess
+import sys
 import tempfile
 import time
 import hashlib
@@ -85,7 +89,10 @@ from mothership_portable_lock import ConfinedDir
 from .isolation import (
     BWRAP_NPROC_LIMIT,
     ISOLATION_MODES,
+    AppContainerError,
+    WindowsAppContainerRunner,
     WindowsJobObject,
+    appcontainer_profile_name,
     backend_label,
     _prlimit_path,
     build_bwrap_argv,
@@ -118,8 +125,14 @@ class PolicyError(SandboxError):
 
 @dataclass(frozen=True)
 class ExecPolicy:
+    # Python aliases all mean this interpreter (see run()):
+    # bare "python3" resolved through PATH is the Microsoft
+    # Store stub on many Windows boxes (exit 9009, no output;
+    # reaudit v0.10.14), and "python.exe" was not allowed
+    # at all, so executor code runs could never work there.
     allowed_programs: frozenset = frozenset(
-        {"python3", "git", "ls", "cat", "echo", "node", "pytest"}
+        {"python", "python3", "python.exe", "python3.exe",
+         "git", "ls", "cat", "echo", "node", "pytest"}
     )
     default_timeout_s: float = 30.0
     max_timeout_s: float = 300.0
@@ -134,8 +147,9 @@ class ExecPolicy:
     # opts in per task for trusted code / real FS isolation only.
     allow_code_execution: bool = False
     # Same-uid fence for executed code (see isolation.py):
-    # "auto" = platform backend (bwrap/sandbox-exec/job-object)
-    # when a probe proves it works, else labelled policy-only;
+    # "auto" = platform backend (bwrap/sandbox-exec/job-object;
+    # never appcontainer until physical Windows proof) when a
+    # probe proves it works, else labelled policy-only;
     # a specific backend = require it, refuse without it;
     # "none" = explicit same-uid residual.
     isolation: str = "auto"
@@ -194,7 +208,9 @@ class ExecPolicy:
         binds = self.isolation_ro_binds
         if isinstance(binds, (str, bytes)) or not isinstance(
                 binds, (tuple, list)) or not all(
-                isinstance(b, str) and b.startswith("/")
+                isinstance(b, str)
+                and (b.startswith("/")
+                     or re.match(r"^[A-Za-z]:[\\/]", b))
                 and "\x00" not in b for b in binds):
             raise PolicyError(
                 "isolation_ro_binds must be absolute paths")
@@ -575,7 +591,11 @@ class GitSandbox:
     # git here means the read-only subcommand/flag allowlist
     # below; cat/ls paths are confined; echo prints.
     _NON_CODE_PROGRAMS = frozenset({"git", "ls", "cat", "echo"})
-    _CODE_PROGRAMS = frozenset({"python3", "node", "pytest"})
+    _CODE_PROGRAMS = frozenset(
+        {"python", "python3", "python.exe", "python3.exe",
+         "node", "pytest"})
+    _PYTHON_ALIASES = frozenset(
+        {"python", "python3", "python.exe", "python3.exe"})
     _GIT_READONLY = frozenset(
         {"status", "diff", "log", "show", "rev-parse", "ls-files"})
     _GIT_SAFE_FLAGS = frozenset(
@@ -741,7 +761,15 @@ class GitSandbox:
                               duration_ms=int((time.monotonic() - start) * 1000))
         timeout = min(max(timeout_s or self.policy.default_timeout_s, 0.1),
                       self.policy.max_timeout_s)
-        cmd = argv
+        # Resolve a python alias to this interpreter, never
+        # through PATH: the Store stub above. Validation and
+        # the approval digest keep the caller's exact argv;
+        # only the spawned command is resolved, and the
+        # isolation builders bind/grant its real prefix.
+        exec_argv = ([sys.executable, *argv[1:]]
+                     if argv[0] in self._PYTHON_ALIASES
+                     else argv)
+        cmd = exec_argv
         run_env = self._env()
         isolation = "none"
         network_isolation = self.network_isolation
@@ -756,7 +784,8 @@ class GitSandbox:
         if backend == "bwrap":
             try:
                 cmd = build_bwrap_argv(
-                    argv, self.repo, self.home, self.tmp, run_env,
+                    exec_argv, self.repo, self.home, self.tmp,
+                    run_env,
                     extra_ro_binds=self.policy.isolation_ro_binds)
             except (RuntimeError, ValueError) as e:
                 return ExecResult(
@@ -776,11 +805,12 @@ class GitSandbox:
             # sandbox-exec execs argv[0] itself; resolve a bare
             # name against PATH first so the profile's
             # interpreter-prefix read rule sees the real path.
-            resolved = argv[0] if "/" in argv[0] else \
-                shutil.which(argv[0]) or argv[0]
+            resolved = exec_argv[0] if "/" in exec_argv[0] \
+                else shutil.which(exec_argv[0]) or exec_argv[0]
             try:
                 cmd = build_sandbox_exec_argv(
-                    [resolved, *argv[1:]], self.repo, self.home,
+                    [resolved, *exec_argv[1:]], self.repo,
+                    self.home,
                     self.tmp,
                     extra_ro_binds=self.policy.isolation_ro_binds)
             except (RuntimeError, ValueError) as e:
@@ -798,6 +828,13 @@ class GitSandbox:
             # below; filesystem/network stay same-user and the
             # labels say so.
             isolation = backend_label("job-object")
+        elif backend == "appcontainer":
+            # Explicit mode only (auto never picks it yet):
+            # container token + ACL-granted sandbox dirs +
+            # Job Object, no network capability. Launched
+            # through the isolation owner below, not Popen.
+            isolation = backend_label("appcontainer")
+            network_isolation = "appcontainer-no-capability"
         elif is_code and self.policy.isolation not in ("auto", "none"):
             return ExecResult(
                 ok=False, argv=argv,
@@ -820,7 +857,7 @@ class GitSandbox:
             prlimit = _prlimit_path()
             inner = ([prlimit,
                       f"--nproc={BWRAP_NPROC_LIMIT}", "--"]
-                     if prlimit else []) + list(argv)
+                     if prlimit else []) + list(exec_argv)
             cmd = ["unshare", "--map-root-user", "--net",
                    "--", *inner]
             isolation = "netns-only (same-uid residual)" \
@@ -832,6 +869,10 @@ class GitSandbox:
         out_path = self.tmp / "stdout.bin"
         err_path = self.tmp / "stderr.bin"
         policy = self.policy
+        if backend == "appcontainer":
+            return self._run_appcontainer(
+                argv, exec_argv, run_env, timeout, start,
+                isolation, network_isolation, classify_argv)
 
         # NPROC in preexec would run before bwrap/unshare
         # clones its namespace; RLIMIT_NPROC counts per real
@@ -977,6 +1018,90 @@ class GitSandbox:
                       "network_isolation": network_isolation,
                       "isolation": isolation},
                      evidence=stdout_b + b"\x00" + stderr_b)
+        return result
+
+
+    def _run_appcontainer(self, argv, exec_argv, run_env,
+                          timeout, start, isolation,
+                          network_isolation, classify):
+        """One explicit-AppContainer run (Windows, PARTIAL).
+
+        Same output caps and receipt shape as the Popen path;
+        any container/grant/launch failure is a refusal,
+        never a same-user fallback."""
+        resolved = exec_argv[0] if ("/" in exec_argv[0]
+                                    or "\\" in exec_argv[0]) \
+            else shutil.which(exec_argv[0]) or exec_argv[0]
+        exe_dir = str(Path(resolved).resolve().parent)
+        grant_rx = [exe_dir, *self.policy.isolation_ro_binds]
+        runner = WindowsAppContainerRunner(
+            appcontainer_profile_name(str(self.root)))
+        out_path = self.tmp / "stdout.bin"
+        err_path = self.tmp / "stderr.bin"
+        try:
+            outcome = runner.run(
+                [resolved, *exec_argv[1:]], cwd=self.repo,
+                env=run_env, timeout_s=timeout,
+                stdout_path=out_path, stderr_path=err_path,
+                grant_rw=[self.repo, self.home, self.tmp],
+                grant_rx=grant_rx)
+        except (AppContainerError, RuntimeError,
+                ValueError) as e:
+            return ExecResult(
+                ok=False, argv=argv,
+                rejected=f"appcontainer isolation "
+                         f"unavailable: {e}",
+                network_isolation=network_isolation,
+                isolation="appcontainer-required-unavailable",
+                duration_ms=int(
+                    (time.monotonic() - start) * 1000))
+        cap = self.policy.max_output_bytes
+        file_cap = max(self.policy.max_file_bytes, cap)
+        stdout_b = err_b = b""
+        output_capped = False
+        for path, slot in ((out_path, "out"), (err_path, "err")):
+            size = path.stat().st_size if path.exists() else 0
+            output_capped = output_capped or size > file_cap
+            data = path.read_bytes()[:cap] if path.exists() \
+                else b""
+            if slot == "out":
+                stdout_b = data
+            else:
+                err_b = data
+        truncated = output_capped or (
+            out_path.exists()
+            and out_path.stat().st_size > cap) or (
+            err_path.exists()
+            and err_path.stat().st_size > cap)
+        if output_capped:
+            err_b = (err_b + b"\n[output file cap exceeded]"
+                     )[:cap]
+        result = ExecResult(
+            ok=(outcome["exit_code"] == 0
+                and not outcome["timed_out"]
+                and not output_capped),
+            argv=argv, exit_code=outcome["exit_code"],
+            stdout=stdout_b.decode("utf-8", "replace"),
+            stderr=err_b.decode("utf-8", "replace"),
+            truncated=truncated,
+            timed_out=outcome["timed_out"],
+            network_isolation=network_isolation,
+            isolation=isolation,
+            duration_ms=int(
+                (time.monotonic() - start) * 1000))
+        self._record("run", classify(argv),
+                     "ok" if result.ok else "failed",
+                     {"argv": argv,
+                      "exit_code": outcome["exit_code"],
+                      "timed_out": outcome["timed_out"],
+                      "network_isolation":
+                          network_isolation,
+                      "isolation": isolation,
+                      "appcontainer_profile":
+                          outcome["profile"],
+                      "appcontainer_capabilities":
+                          outcome["capabilities"]},
+                     evidence=stdout_b + b"\x00" + err_b)
         return result
 
     def run_tests(self, framework: str = "unittest", target: str = "tests",

@@ -36,7 +36,10 @@ class McpCard(unittest.TestCase):
                       block)
         self.assertIn('s.kind==="default"', block)
         self.assertIn('api("/api/mcp/servers",body', block)
-        self.assertIn("Built-in · read-only", block)
+        self.assertIn('uiText(builtin?"builtinBadge"', block)
+        self.assertIn(
+            'builtinBadge:"Built-in \u00b7 read-only"',
+            read("ui/mothership-app.js"))
         # server data via DOM/textContent only
         self.assertNotIn("innerHTML", block)
         self.assertIn("textContent", block)
@@ -90,10 +93,16 @@ class BrowserCopilot(unittest.TestCase):
         self.assertIn("browserState.title", ask)
         self.assertNotIn("api(", ask)
         self.assertNotIn("fetch(", ask)
-        self.assertIn("[Browser page]", ask)
+        self.assertIn('uiText("browserPageContext"', ask)
+        self.assertIn(
+            'browserPageContext:"[Browser page]',
+            read("ui/mothership-app.js"))
         self.assertIn('show("chat")', ask)
         # honest toast when no page is open
-        self.assertIn("No page open in the browser drawer", ask)
+        self.assertIn('uiText("askPageNoPage")', ask)
+        self.assertIn(
+            "No page open in the browser drawer",
+            read("ui/mothership-app.js"))
 
 class VoicePill(unittest.TestCase):
     def test_pill_markup_and_states(self):
@@ -180,7 +189,7 @@ class ProofBadge(unittest.TestCase):
 class NoRegressions(unittest.TestCase):
     def test_version_and_logo_untouched(self):
         html = read("ui/app.html")
-        self.assertIn('id="hdr-version">v0.10.14<', html)
+        self.assertIn('id="hdr-version">v0.10.15<', html)
         self.assertIn("mothership-header-dot-pixel.webm", html)
     def test_composer_still_fixed(self):
         css = read("ui/app-shell.css")

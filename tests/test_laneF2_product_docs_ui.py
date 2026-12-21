@@ -255,11 +255,11 @@ class StaleClaimsGate(unittest.TestCase):
                           "injects the token via URL fragment",
                           "per-run token from the child's"):
                 self.assertNotIn(stale, text, f)
-            self.assertIn("30 s", text, f)
+            self.assertIn("20 s", text, f)
             self.assertIn("120 s", text, f)
             self.assertIn("connect code", text, f)
         src = read("mothership_app/app_server.py")
-        self.assertIn("30 s on the auto-open desktop", src)
+        self.assertIn("20 s on the auto-open desktop", src)
         self.assertIn("120 s manual", src)
 
     def test_wingman_drone_no_overclaim(self):

@@ -101,7 +101,10 @@ class BrowserSmokeTest(unittest.TestCase):
             cls.browser = cls._pw.chromium.launch(**launch)
         except Exception as exc:
             cls.server.shutdown()
+            cls.server.server_close()
+            cls.app.close()
             cls._pw.stop()
+            cls._tmp.cleanup()
             _unavailable(f"chromium launch failed: {exc}")
 
     @classmethod
@@ -113,6 +116,10 @@ class BrowserSmokeTest(unittest.TestCase):
         if getattr(cls, "server", None):
             cls.server.shutdown()
             cls.server.server_close()
+        if getattr(cls, "app", None):
+            # Before tmp cleanup: open chat-memory blocks
+            # deleting the home on Windows (WinError 32).
+            cls.app.close()
         if getattr(cls, "_tmp", None):
             cls._tmp.cleanup()
 

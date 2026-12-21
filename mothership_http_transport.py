@@ -57,8 +57,10 @@ the wire leg is pinned, not urllib's re-resolving opener:
   cannot reroute a credential-bearing request (in plaintext
   for http) or a loopback CDP call. A proxy the operator
   actually wants must be an explicit, reviewed configuration,
-  not ambient environment; there is no CONNECT-proxy support
-  here.
+  not ambient environment. (The one proxy this owner runs is
+  the opposite direction: ConnectProxy below, a loopback
+  server the launched Chromium is explicitly pointed at in
+  M4 pinned mode; it is never read from the environment.)
 - Response and error bodies are read through ``read_capped``
   (fail closed over the cap) or ``read_capped_truncate``
   (error-detail reads, where only a prefix is ever shown), so
@@ -69,10 +71,14 @@ Honest limits: this pins the Python legs that open through
 this owner (provider/BYOK/Snap/OAuth/download/loopback-CDP).
 The connector runtime, MCP HTTP client and web research legs
 already pin the same way in their own owners. Browser
-page-egress (browser_policy M4 stage A) is still
-resolve-and-block, NOT pinning: Chromium re-resolves at
-connect, and real browser pinning needs a local CONNECT
-proxy that is not shipped. Scheme policy (https-only for a
+page-egress is pinned only in M4 "pinned" mode (opt-in,
+born OFF, launched Chromium only): ConnectProxy below
+resolves each CONNECT/absolute-URI destination once through
+pinned_addresses and relays to a validated address, TLS
+end-to-end. In "deny_list" mode page-egress remains stage A
+resolve-and-block, NOT pinning (Chromium re-resolves at
+connect), and attach mode cannot be pinned at all; neither
+must be described as pinned. Scheme policy (https-only for a
 given provider) stays with the calling owner; this module
 pins and validates whatever http/https destination it is
 given, it does not bless plaintext credential legs.
@@ -770,3 +776,526 @@ def read_capped_truncate(stream, cap=ERROR_BODY_CAP):
         chunks.append(chunk)
         total += len(chunk)
     return b"".join(chunks)
+
+
+# ------------------------------------------------------------------
+# Local CONNECT proxy: browser page-egress DNS pin (M4 stage B)
+# ------------------------------------------------------------------
+# Chromium resolves again at connect, so the Fetch-domain
+# resolve-and-block check (browser_policy stage A) cannot pin
+# a page request. The pin is a loopback-only HTTP proxy the
+# launched Chromium is pointed at (--proxy-server): the
+# browser sends the original hostname (CONNECT authority for
+# https/wss, absolute URI for http/ws), this owner resolves
+# it exactly once through pinned_addresses (same poison rule
+# as every Python leg: one private/metadata/non-public answer
+# refuses the whole lookup before any connect), connects to a
+# validated address, and then relays raw bytes. For CONNECT
+# the TLS session is end-to-end between Chromium and the
+# origin, so SNI, Host and certificate verification keep
+# naming the original hostname; the proxy never sees plaintext
+# and holds no certificate. Plain-http requests are forwarded
+# in origin form with the original Host header and every
+# Proxy-* header stripped.
+#
+# Fail closed, never bypass: a refused destination gets a 403
+# and no connect is attempted; an unresolvable name gets 502;
+# if the proxy dies, Chromium's explicit --proxy-server has
+# no direct fallback (ERR_PROXY_CONNECTION_FAILED), and the
+# controller refuses to launch/toggle into pinned mode
+# without a live proxy (browser_control). Loopback
+# destinations are refused here too (pinned_addresses would
+# allow the explicit loopback shape for CDP legs; a page must
+# not reach local services through the pin, and the launch
+# flags force loopback through the proxy with
+# --proxy-bypass-list=<-loopback> instead of Chromium's
+# implicit loopback bypass). Fake-IP TUN answers are accepted
+# by default for parity with stage A (on such a network every
+# public name answers 198.18.0.0/15 and the TUN routes the
+# connect to the real public address; refusing them would
+# break all browsing in pinned mode, measured in a fake-IP
+# VM where even Chromium's own plain-http component requests
+# answer that way). The opt-in to pinned mode is the
+# explicit consent, and it covers plain http as stage A did;
+# residual: without a TUN, a DNS answer in the benchmarking
+# range is connected to as-is. A fake-IP answer mixed with a
+# genuinely private one still poisons the lookup, and
+# allow_fake_ip=False restores the strict refusal.
+#
+# The listener binds 127.0.0.1 on an OS-chosen port and lives
+# only while the launched browser lives. It has no proxy
+# auth: any same-user local process can reach it, but such a
+# process can already connect directly (the A5 same-user
+# boundary), and through this proxy it can reach strictly
+# less (public destinations only). Bounds: capped request
+# head, capped concurrent tunnels, head/connect/idle
+# timeouts; excess or malformed input is refused, not queued
+# without bound.
+
+_PROXY_HEAD_CAP = 64 * 1024
+_PROXY_HOP_HEADERS = frozenset({
+    "proxy-authorization", "proxy-connection", "connection",
+    "keep-alive", "te", "trailer"})
+
+
+def _proxy_error(client, status, reason):
+    body = (reason + "\n").encode("utf-8", "replace")
+    try:
+        client.sendall(
+            f"HTTP/1.1 {status} {reason}\r\n"
+            "Content-Type: text/plain; charset=utf-8\r\n"
+            f"Content-Length: {len(body)}\r\n"
+            "Connection: close\r\n\r\n".encode("ascii")
+            + body)
+    except OSError:
+        pass
+
+
+def _parse_authority(authority, default_port=None):
+    """(host, port) from a CONNECT authority / Host value, or
+    None when malformed. No userinfo, path or zone ids."""
+    if not authority or any(
+            ch in authority for ch in " \t\r\n/@?#\\%"):
+        return None
+    if authority.startswith("["):
+        end = authority.find("]")
+        if end < 0:
+            return None
+        host, rest = authority[1:end], authority[end + 1:]
+        if rest == "":
+            port = default_port
+        elif rest.startswith(":") and rest[1:].isdigit():
+            port = int(rest[1:])
+        else:
+            return None
+    else:
+        if authority.count(":") > 1:
+            return None
+        if ":" in authority:
+            host, _sep, port_text = authority.rpartition(":")
+            if not port_text.isdigit():
+                return None
+            port = int(port_text)
+        else:
+            host, port = authority, default_port
+    if not host or port is None or not 1 <= port <= 65535:
+        return None
+    return host, port
+
+
+class ConnectProxy:
+    """Loopback CONNECT/absolute-URI proxy pinning every
+    destination through pinned_addresses. One instance per
+    launched browser; start() binds, stop() closes the
+    listener and every live tunnel. ``resolver`` and
+    ``connector(family, sockaddr, timeout) -> socket`` are
+    test seams: the connector receives exactly the validated
+    sockaddr the pin chose, so a fixture can prove the
+    connect target (and that a refused destination never
+    reaches it) while relaying to a loopback origin."""
+
+    def __init__(self, resolver=None, allow_fake_ip=True,
+                 connector=None, max_tunnels=64,
+                 head_timeout=10.0, connect_timeout=10.0,
+                 idle_timeout=120.0):
+        self._resolver = resolver
+        self._allow_fake_ip = bool(allow_fake_ip)
+        self._connector = connector
+        self._slots = threading.BoundedSemaphore(max_tunnels)
+        self._head_timeout = float(head_timeout)
+        self._connect_timeout = float(connect_timeout)
+        self._idle_timeout = float(idle_timeout)
+        self._listener = None
+        self._accept_thread = None
+        self._lock = threading.Lock()
+        self._live = set()
+        self._counters = {
+            "accepted": 0, "tunnels": 0, "forwarded_http": 0,
+            "refused_policy": 0, "refused_connect": 0,
+            "refused_malformed": 0, "refused_busy": 0}
+
+    @property
+    def running(self):
+        return self._listener is not None
+
+    @property
+    def port(self):
+        if self._listener is None:
+            return None
+        return self._listener.getsockname()[1]
+
+    @property
+    def proxy_url(self):
+        return f"http://127.0.0.1:{self.port}"
+
+    def status(self):
+        with self._lock:
+            counters = dict(self._counters)
+            active = len(self._live)
+        return {"running": self.running, "port": self.port,
+                "active": active, **counters}
+
+    def start(self):
+        """Bind 127.0.0.1:0 and accept. Raises OSError when
+        the bind fails; the caller must then refuse to launch
+        the browser rather than run it unpinned."""
+        if self._listener is not None:
+            return self.port
+        listener = socket.socket(
+            socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            listener.setsockopt(
+                socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            listener.bind(("127.0.0.1", 0))
+            listener.listen(128)
+            listener.settimeout(0.5)
+        except BaseException:
+            listener.close()
+            raise
+        self._listener = listener
+        self._accept_thread = threading.Thread(
+            target=self._accept_loop, daemon=True,
+            name="mothership-connect-proxy")
+        self._accept_thread.start()
+        return self.port
+
+    def stop(self):
+        listener, self._listener = self._listener, None
+        if listener is not None:
+            try:
+                listener.close()
+            except OSError:
+                pass
+        with self._lock:
+            live = list(self._live)
+        for sock in live:
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            try:
+                sock.close()
+            except OSError:
+                pass
+        thread = self._accept_thread
+        if thread is not None and thread.is_alive():
+            thread.join(timeout=2.0)
+        self._accept_thread = None
+
+    # -- internals -------------------------------------------
+    def _count(self, name):
+        with self._lock:
+            self._counters[name] += 1
+
+    def _accept_loop(self):
+        while self._listener is not None:
+            try:
+                client, _addr = self._listener.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                return
+            self._count("accepted")
+            if not self._slots.acquire(blocking=False):
+                self._count("refused_busy")
+                _proxy_error(client, 503, "proxy busy")
+                client.close()
+                continue
+            with self._lock:
+                self._live.add(client)
+            threading.Thread(
+                target=self._handle, args=(client,),
+                daemon=True,
+                name="mothership-connect-proxy-conn").start()
+
+    def _read_head(self, client):
+        """(head_bytes, leftover); (b"", b"") for a peer that
+        connected and closed without a request (Chromium
+        preconnects; not malformed), (None, b"") when the
+        head is oversized, slow or truncated."""
+        client.settimeout(self._head_timeout)
+        data = b""
+        try:
+            while b"\r\n\r\n" not in data \
+                    and b"\n\n" not in data:
+                if len(data) > _PROXY_HEAD_CAP:
+                    return None, b""
+                chunk = client.recv(16384)
+                if not chunk:
+                    return (b"", b"") if not data \
+                        else (None, b"")
+                data += chunk
+        except OSError:
+            return None, b""
+        for sep in (b"\r\n\r\n", b"\n\n"):
+            index = data.find(sep)
+            if index >= 0:
+                return data[:index], data[index + len(sep):]
+        return None, b""
+
+    def _connect_validated(self, host, port, scheme):
+        """Socket to a validated address, or raise
+        PinnedEgressRefused (policy/unresolved, before any
+        connect) / OSError (every validated address failed).
+        The hostname is resolved exactly once, here."""
+        normalised = _normalise_host(host)
+        if normalised is None:
+            _refuse(f"malformed egress host: {host!r}")
+        if _is_loopback_host(normalised):
+            _refuse(
+                f"loopback destination {normalised!r} "
+                "refused through the page-egress proxy")
+        # pinned_addresses only accepts fake-IP answers for
+        # https (TLS identity pins that leg for the Python
+        # owners). Here the explicit opt-in to pinned mode
+        # is the consent and it covers plain http too, for
+        # stage A parity (see the section header); without
+        # that consent the real scheme judges.
+        addresses = pinned_addresses(
+            normalised, port,
+            scheme="https" if self._allow_fake_ip else scheme,
+            resolver=self._resolver,
+            allow_fake_ip=self._allow_fake_ip,
+            timeout=self._connect_timeout)
+        deadline = time.monotonic() + self._connect_timeout
+        last_error = None
+        for family, sockaddr in addresses:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            try:
+                if self._connector is not None:
+                    return self._connector(
+                        family, sockaddr, remaining)
+                sock = socket.socket(family, socket.SOCK_STREAM)
+                try:
+                    sock.settimeout(remaining)
+                    sock.connect(sockaddr)
+                    return sock
+                except BaseException:
+                    sock.close()
+                    raise
+            except Exception as exc:
+                last_error = exc
+        raise OSError(
+            f"connect to validated address for "
+            f"{normalised!r} failed: "
+            f"{type(last_error).__name__ if last_error else 'timeout'}")
+
+    def _handle(self, client):
+        upstream = None
+        try:
+            head, leftover = self._read_head(client)
+            if head == b"":
+                return  # preconnect closed; nothing judged
+            if head is None:
+                self._count("refused_malformed")
+                _proxy_error(client, 400, "malformed request head")
+                return
+            lines = head.replace(b"\r\n", b"\n").split(b"\n")
+            try:
+                request_line = lines[0].decode("latin-1")
+                parts = request_line.split(" ")
+            except (IndexError, UnicodeDecodeError):
+                parts = []
+            if len(parts) != 3 \
+                    or not parts[2].startswith("HTTP/"):
+                self._count("refused_malformed")
+                _proxy_error(client, 400, "malformed request line")
+                return
+            method, target, version = parts
+            headers = []
+            for line in lines[1:]:
+                if b":" not in line:
+                    self._count("refused_malformed")
+                    _proxy_error(client, 400, "malformed header")
+                    return
+                name, _sep, value = line.partition(b":")
+                headers.append((
+                    name.decode("latin-1").strip(),
+                    value.decode("latin-1").strip()))
+            if method.upper() == "CONNECT":
+                upstream = self._handle_connect(
+                    client, target, leftover)
+                if upstream is not None:
+                    self._count("tunnels")
+            else:
+                upstream = self._handle_http(
+                    client, method, target, version, headers,
+                    leftover)
+                if upstream is not None:
+                    self._count("forwarded_http")
+            if upstream is not None:
+                with self._lock:
+                    self._live.add(upstream)
+                self._relay(client, upstream)
+        except Exception:
+            # A proxy worker must never take the app down;
+            # the connection simply dies (fail closed).
+            pass
+        finally:
+            for sock in (upstream, client):
+                if sock is None:
+                    continue
+                with self._lock:
+                    self._live.discard(sock)
+                try:
+                    sock.close()
+                except OSError:
+                    pass
+            self._slots.release()
+
+    def _refuse_destination(self, client, exc):
+        if "does not resolve" in str(exc):
+            self._count("refused_connect")
+            _proxy_error(client, 502, "destination does not resolve")
+        else:
+            self._count("refused_policy")
+            _proxy_error(
+                client, 403,
+                "destination refused by egress pin policy")
+        return None
+
+    def _handle_connect(self, client, target, leftover):
+        parsed = _parse_authority(target)
+        if parsed is None:
+            self._count("refused_malformed")
+            _proxy_error(client, 400, "malformed CONNECT authority")
+            return None
+        host, port = parsed
+        try:
+            # CONNECT from Chromium carries https/wss (TLS
+            # end-to-end, identity checked by the browser
+            # against the original hostname), so the fake-IP
+            # consent shape is the https one.
+            upstream = self._connect_validated(
+                host, port, scheme="https")
+        except PinnedEgressRefused as exc:
+            return self._refuse_destination(client, exc)
+        except OSError:
+            self._count("refused_connect")
+            _proxy_error(client, 502, "connect failed")
+            return None
+        try:
+            client.sendall(
+                b"HTTP/1.1 200 Connection Established\r\n"
+                b"Proxy-Agent: mothership-connect-proxy\r\n"
+                b"\r\n")
+            if leftover:
+                upstream.sendall(leftover)
+        except OSError:
+            upstream.close()
+            return None
+        return upstream
+
+    def _handle_http(self, client, method, target, version,
+                     headers, leftover):
+        parsed = urllib.parse.urlparse(target)
+        if parsed.scheme.lower() != "http" \
+                or not parsed.hostname \
+                or parsed.username or parsed.password:
+            # Origin-form (direct-to-proxy) and https
+            # absolute-form are not proxy requests Chromium
+            # makes; refuse rather than guess.
+            self._count("refused_malformed")
+            _proxy_error(
+                client, 400,
+                "only absolute http:// proxy requests or "
+                "CONNECT are accepted")
+            return None
+        try:
+            port = parsed.port or 80
+        except ValueError:
+            self._count("refused_malformed")
+            _proxy_error(client, 400, "malformed port")
+            return None
+        host = parsed.hostname
+        host_values = [v for n, v in headers
+                       if n.lower() == "host"]
+        if len(host_values) > 1:
+            self._count("refused_malformed")
+            _proxy_error(client, 400, "duplicate Host header")
+            return None
+        if host_values:
+            host_parsed = _parse_authority(
+                host_values[0], default_port=80)
+            if host_parsed is None \
+                    or _normalise_host(host_parsed[0]) \
+                    != _normalise_host(host) \
+                    or host_parsed[1] != port:
+                # Host/URI disagreement is a smuggling shape;
+                # the pinned destination and the named host
+                # must be the same origin.
+                self._count("refused_malformed")
+                _proxy_error(
+                    client, 400,
+                    "Host header does not match request URI")
+                return None
+        try:
+            upstream = self._connect_validated(
+                host, port, scheme="http")
+        except PinnedEgressRefused as exc:
+            return self._refuse_destination(client, exc)
+        except OSError:
+            self._count("refused_connect")
+            _proxy_error(client, 502, "connect failed")
+            return None
+        path = parsed.path or "/"
+        if parsed.query:
+            path += "?" + parsed.query
+        upgrade = any(n.lower() == "upgrade"
+                      for n, _v in headers)
+        out_lines = [f"{method} {path} {version}"]
+        if not host_values:
+            authority = host if port == 80 \
+                else f"{host}:{port}"
+            if ":" in host and not host.startswith("["):
+                authority = f"[{host}]" + (
+                    "" if port == 80 else f":{port}")
+            out_lines.append(f"Host: {authority}")
+        for name, value in headers:
+            lowered = name.lower()
+            if lowered in _PROXY_HOP_HEADERS and not (
+                    upgrade and lowered == "connection"):
+                continue
+            out_lines.append(f"{name}: {value}")
+        if not upgrade:
+            out_lines.append("Connection: close")
+        try:
+            upstream.sendall(
+                ("\r\n".join(out_lines) + "\r\n\r\n")
+                .encode("latin-1") + leftover)
+        except OSError:
+            upstream.close()
+            return None
+        return upstream
+
+    def _relay(self, client, upstream):
+        """Raw bidirectional relay with an idle bound. TLS
+        bytes are opaque here by design."""
+        def pump(source, sink):
+            try:
+                source.settimeout(self._idle_timeout)
+                while True:
+                    data = source.recv(65536)
+                    if not data:
+                        break
+                    sink.sendall(data)
+            except OSError:
+                pass
+            finally:
+                try:
+                    sink.shutdown(socket.SHUT_WR)
+                except OSError:
+                    pass
+        threads = [
+            threading.Thread(
+                target=pump, args=(client, upstream),
+                daemon=True),
+            threading.Thread(
+                target=pump, args=(upstream, client),
+                daemon=True)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()

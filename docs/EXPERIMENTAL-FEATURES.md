@@ -19,9 +19,11 @@ is what the code does today and this page is the bug.
 
 Setting: `experimental_computer_use` (default OFF).
 
-Let the agent see the screen and act with mouse/keyboard. Warning: experimental, not for production; risky actions still ask.
+Let the agent act with mouse/keyboard on the desktop outside the browser. Warning: experimental, not for production; every action needs its own exact-call approval and the kill switch stops it immediately. Browser actions stay in browser control; screen capture is not included.
 
-Wiring today: opt-in recorded; no computer-use provider is bundled, so effective state stays OFF with the reason shown in Settings
+Wiring today: wired behind exact-call approval: a real desktop backend is detected on this machine (xdotool on Linux/X11, ydotool subset on Linux/Wayland, cliclick on macOS; no Windows desktop backend in this build) or effective state stays OFF with the reason shown; PARTIAL, unproven on a physical desktop
+
+How it works: `POST /api/computer-use/action` only mints an exact-call approval card (move/click/type/key/scroll, typed text shown in full on the card); approving that one card runs that one action once through the detected backend and records a hash-bound Proof receipt. There is no always-allow. `POST /api/computer-use/kill` engages the latched kill switch (pending cards burn, in-flight work stops) or re-arms it; turning the opt-in OFF also stops it immediately. Disclaimer: desktop actions run as your user on your real session through the detected tool named in Settings; the agent could act on the wrong element. No backend is proven on a physical desktop in this build.
 
 ## Experimental: voice control
 
@@ -45,7 +47,7 @@ Setting: `experimental_browser_control` (default OFF).
 
 Agent drives a browser via DevTools (CDP). Warning: experimental; navigation/click/type still need approval per category.
 
-Wiring today: wired: with this ON, starting the browser drawer launches a local Chromium headless over loopback CDP when no NEUGI_BROWSER_CDP_URL is configured, or attaches to that loopback CDP endpoint when it is; navigate/click/type/screenshot and human takeover run on that one session, external actions ask approval. OFF means no browser tools are offered in chat and the drawer does not start
+Wiring today: wired: with this ON, starting the browser drawer launches a local Chromium headless over loopback CDP when no NEUGI_BROWSER_CDP_URL is configured, or attaches to that loopback CDP endpoint when it is; navigate/click/type/screenshot and human takeover run on that one session, external actions ask approval. OFF means no browser tools are offered in chat and the drawer does not start. Page-egress checking (Settings, browser egress card) is a separate opt-in that starts OFF: deny_list blocks page-initiated requests matching deny rules or resolving to private/metadata addresses (resolve-and-block, not DNS pinning), and pinned additionally launches Chromium behind a loopback CONNECT proxy that resolves each destination once and connects only to the validated address (DNS pinning, TLS naming the original host, no direct fallback if the proxy dies); pinned needs a MotherShip-launched browser (attach is refused, toggling it on while the browser runs needs a restart, local pages do not load, QUIC and non-proxied WebRTC UDP are disabled). Warning: experimental; physical Windows/macOS Chromium launch-flag behaviour is unproven.
 
 ## Experimental: memory provenance
 

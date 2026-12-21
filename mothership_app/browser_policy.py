@@ -53,7 +53,8 @@ Page-initiated egress can be intercepted without a network
 proxy, via the CDP Fetch domain in BrowserController (the
 existing CDP owner; this module stays the only policy
 owner). That interception is opt-in and born OFF
-(page_egress="off" in the egress file). In "deny_list" mode
+(page_egress="off" in the egress file). In "deny_list" and
+"pinned" mode
 every paused page request is judged here: a matching deny
 rule blocks it before it reaches the network, and a
 page-initiated request to a private/link-local/reserved
@@ -74,7 +75,7 @@ paused requests (fail-open), so a dead app cannot lock a
 tab, but also cannot claim enforcement while dead.
 
 DNS stage A (resolve-and-block, NOT pinning): in
-deny_list mode a paused hostname request is resolved here
+deny_list/pinned mode a paused hostname request is resolved here
 (reusing check_egress_host's poison rule: one non-global
 answer blocks) before it continues, so a hostname that
 consistently rebinds to a private/metadata address is
@@ -93,12 +94,40 @@ routes the connect to the real public address, so
 blocking them would break all browsing in deny_list mode
 while stopping no private connect; a fake-IP answer
 mixed with a genuinely private one still blocks.
-Real pinning needs a local CONNECT proxy (launched mode
-only); that is a documented next-dev design, not shipped
-here. (The Python HTTP legs are pinned in
-mothership_http_transport; that pin does not cover Chromium
-page egress and must not be described as doing so.) Numeric
-address spellings can never match an allow rule.
+DNS stage B ("pinned" mode, opt-in, born OFF): everything
+deny_list does, plus the launched Chromium is pointed at a
+loopback CONNECT proxy (mothership_http_transport.ConnectProxy,
+the same egress owner as the Python pin) that resolves each
+destination exactly once through pinned_addresses, refuses
+the whole lookup on any private/metadata/non-public answer
+before connecting, connects to a validated address, and
+relays raw bytes, so TLS SNI/Host/certificate keep naming
+the original hostname end-to-end and a TTL-0 flip or a
+differing Chromium DoH answer cannot move the connect: the
+browser sends the hostname, the proxy alone resolves it.
+Launch flags also force loopback through the proxy
+(--proxy-bypass-list=<-loopback>; loopback destinations are
+refused there, so local-dev pages do not load in pinned
+mode), disable QUIC/HTTP3 UDP (--disable-quic, which would
+bypass a TCP proxy) and disable non-proxied WebRTC UDP.
+WebSocket and service-worker egress, which Fetch cannot
+pause, still traverse the proxy and are pinned, though deny
+rules still judge only what Fetch pauses. Fail closed: a
+dead proxy has no direct fallback in Chromium, the
+controller refuses to launch in pinned mode without a live
+proxy, refuses pinned mode in attach mode (a browser
+MotherShip did not launch cannot be re-pointed), and
+refuses toggling into pinned while a browser launched
+without the proxy is running (restart the browser); the
+persisted mode is rolled back on that refusal. Toggling
+out of pinned while running disables Fetch interception
+immediately but the proxy keeps pinning until the browser
+closes, and status says so. Fake-IP TUN answers keep the
+stage A treatment. (The Python HTTP legs are pinned in
+mothership_http_transport; that pin alone does not cover
+Chromium page egress and must not be described as doing
+so: only pinned mode does.) Numeric address spellings can
+never match an allow rule.
 
 M5 skills are declarative step lists over the one existing
 BROWSER_TOOL_SCHEMA. A skill descriptor is pinned by hash;
@@ -153,7 +182,10 @@ MAX_DESCRIPTION = 500
 RUN_QUOTA = 10    # skill runs per skill per RUN_WINDOW
 RUN_WINDOW = 60
 METHODS = ("GET", "INTERACT")
-PAGE_EGRESS_MODES = ("off", "deny_list")
+PAGE_EGRESS_MODES = ("off", "deny_list", "pinned")
+# Modes that enable Fetch interception; "pinned" adds the
+# CONNECT-proxy DNS pin at launch (stage B, see docstring).
+PAGE_EGRESS_ENFORCING_MODES = ("deny_list", "pinned")
 # Resolve-and-block cache: long enough to cover a page's
 # subresource burst to one host, short enough that a
 # flipped answer is re-judged within seconds. Unresolved
@@ -470,18 +502,30 @@ class BrowserPolicy:
                     "(pre-M4 behaviour). Human takeover is "
                     "recorded, never blocked. Page egress "
                     "interception is opt-in (born off): in "
-                    "deny_list mode deny rules and the "
-                    "private-literal guard also block "
-                    "page-initiated requests (subresources, "
-                    "fetch/XHR, form posts, redirect hops, "
-                    "worker fetches) before they reach the "
-                    "network, and a hostname resolving to a "
-                    "private/metadata address is blocked "
-                    "(resolve-and-block, not DNS pinning: "
-                    "Chromium re-resolves at connect). The "
+                    "deny_list and pinned mode deny rules "
+                    "and the private-literal guard also "
+                    "block page-initiated requests "
+                    "(subresources, fetch/XHR, form posts, "
+                    "redirect hops, worker fetches) before "
+                    "they reach the network, and a hostname "
+                    "resolving to a private/metadata "
+                    "address is blocked. deny_list is "
+                    "resolve-and-block, not DNS pinning "
+                    "(Chromium re-resolves at connect); "
+                    "pinned additionally launches Chromium "
+                    "behind a loopback CONNECT proxy that "
+                    "resolves once, refuses any "
+                    "private/metadata answer before "
+                    "connecting, and connects to the "
+                    "validated address with TLS naming the "
+                    "original host (launched mode only, "
+                    "loopback pages refused, QUIC and "
+                    "non-proxied WebRTC UDP disabled). The "
                     "default is not applied to subresources. "
-                    "WebSocket, service-worker and WebRTC "
-                    "egress are not intercepted.",
+                    "WebSocket and service-worker egress "
+                    "are not Fetch-intercepted (in pinned "
+                    "mode they still traverse the proxy "
+                    "and are pinned).",
             "audit_tail": self.audit_tail(20),
         }
 
@@ -578,9 +622,11 @@ class BrowserPolicy:
 
     def set_page_egress_mode(self, body):
         """Opt-in page-egress interception mode. Born OFF;
-        "deny_list" is the only enforcing mode (see module
-        docstring for why the default is not applied to
-        page subresources)."""
+        "deny_list" enforces via Fetch resolve-and-block,
+        "pinned" adds the launch-time CONNECT-proxy DNS pin
+        (see module docstring for why the default is not
+        applied to page subresources, and why pinned refuses
+        attach mode / a running unproxied browser)."""
         if not isinstance(body, dict) \
                 or set(body) != {"mode"}:
             raise BrowserPolicyError(
@@ -588,7 +634,8 @@ class BrowserPolicy:
         mode = body["mode"]
         if mode not in PAGE_EGRESS_MODES:
             raise BrowserPolicyError(
-                "mode must be 'off' or 'deny_list'")
+                "mode must be 'off', 'deny_list' or "
+                "'pinned'")
 
         def fn(data):
             data["page_egress"] = mode
@@ -747,7 +794,8 @@ class BrowserPolicy:
             resource_type == "Document" and not redirected)
         decision, rule_id, reason = "continue", None, \
             "no_deny_rule"
-        if data.get("page_egress", "off") != "deny_list":
+        if data.get("page_egress", "off") not in \
+                PAGE_EGRESS_ENFORCING_MODES:
             reason = "page_egress_off"
         elif host is None:
             decision, reason = "block", "unparseable_host"
@@ -777,8 +825,13 @@ class BrowserPolicy:
                     # Stage A resolve-and-block: a public
                     # spelling that resolves to a private/
                     # metadata address (naive rebinding)
-                    # blocks before connect. Not a pin:
-                    # Chromium re-resolves at connect.
+                    # blocks before connect. In deny_list
+                    # this is not a pin (Chromium
+                    # re-resolves at connect); in pinned
+                    # mode the CONNECT proxy re-resolves
+                    # once and pins, and an "unresolved"
+                    # verdict that continues here fails
+                    # closed at the proxy instead.
                     decision, reason = \
                         "block", "dns_private"
         if source == "manual":

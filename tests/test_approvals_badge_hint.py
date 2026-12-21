@@ -24,8 +24,10 @@ class ApprovalsBadgeHintTest(unittest.TestCase):
     def test_card_and_empty_markup_contract(self):
         self.assertIn('data-decision="${esc(d.id)}"', APP)
         self.assertIn(
-            '`<p class="hint">No pending approval cards.</p>`',
-            APP)
+            '`<p class="hint">${esc(uiText("noPendingCards"))}'
+            '</p>`', APP)
+        self.assertIn(
+            'noPendingCards:"No pending approval cards."', APP)
 
     def test_one_badge_source(self):
         # Publisher: setProofBadge emits the review count.

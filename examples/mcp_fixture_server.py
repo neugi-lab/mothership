@@ -22,6 +22,12 @@ Usage:
 ``call:<tool>`` for tools/call and ``auth:ok``/``auth:reject``
 for HTTP), so a test can prove exactly what ran. The token
 value never enters the log.
+
+HTTP mode prints ``READY <port>`` on stdout once listening
+(pass ``--http 0`` for an ephemeral port): the caller learns
+the real port from the server itself instead of racing a
+free-port probe whose throwaway connection could abort the
+first real request on Windows (reaudit v0.10.14).
 """
 import argparse
 import hmac
@@ -94,15 +100,53 @@ def serve_stdio(log):
 
 
 def serve_http(port, token_env, log):
-    from http.server import BaseHTTPRequestHandler, HTTPServer
+    import socket
+    import socketserver
+    from http.server import (
+        BaseHTTPRequestHandler, ThreadingHTTPServer)
 
     expected = os.environ.get(token_env, "") if token_env else ""
 
     class Handler(BaseHTTPRequestHandler):
+        # One request per connection, closed cleanly after
+        # the response: no keep-alive handler thread parked
+        # on a client that already left.
+        protocol_version = "HTTP/1.1"
+
         def log_message(self, *args):
             pass
 
+        def _reply(self, code, raw, session=False):
+            self.send_response(code)
+            self.send_header("Content-Type",
+                             "application/json")
+            if session:
+                self.send_header("Mcp-Session-Id",
+                                 "fixture-session-1")
+            self.send_header("Content-Length",
+                             str(len(raw)))
+            self.send_header("Connection", "close")
+            self.end_headers()
+            if raw:
+                self.wfile.write(raw)
+            self.close_connection = True
+
         def do_POST(self):
+            # Drain the request body BEFORE any reply,
+            # including 401: closing a socket with unread
+            # body in the receive buffer makes Windows send
+            # RST, and the client sees ConnectionAbortedError
+            # instead of the 401 it was owed (reaudit
+            # v0.10.14 wrong-bearer flake).
+            try:
+                length = int(
+                    self.headers.get("Content-Length") or 0)
+            except ValueError:
+                length = -1
+            if length < 0 or length > 1024 * 1024:
+                self._reply(400, b'{"error":"bad length"}')
+                return
+            raw_body = self.rfile.read(length) if length else b""
             if expected:
                 presented = self.headers.get(
                     "Authorization", "")
@@ -110,45 +154,52 @@ def serve_http(port, token_env, log):
                     presented, "Bearer " + expected)
                 log("auth:ok" if ok else "auth:reject")
                 if not ok:
-                    raw = b'{"error":"unauthorized"}'
-                    self.send_response(401)
-                    self.send_header("Content-Type",
-                                     "application/json")
-                    self.send_header("Content-Length",
-                                     str(len(raw)))
-                    self.end_headers()
-                    self.wfile.write(raw)
+                    self._reply(
+                        401, b'{"error":"unauthorized"}')
                     return
-            body = json.loads(self.rfile.read(
-                int(self.headers["Content-Length"])))
+            body = json.loads(raw_body)
             reply = handle(body, log)
             if reply is None:
-                self.send_response(202)
-                self.send_header("Content-Length", "0")
-                self.end_headers()
+                self._reply(202, b"")
                 return
-            raw = json.dumps(reply).encode()
-            self.send_response(200)
-            self.send_header("Content-Type",
-                             "application/json")
-            if body.get("method") == "initialize":
-                self.send_header("Mcp-Session-Id",
-                                 "fixture-session-1")
-            self.send_header("Content-Length", str(len(raw)))
-            self.end_headers()
-            self.wfile.write(raw)
+            self._reply(
+                200, json.dumps(reply).encode(),
+                session=body.get("method") == "initialize")
 
-    class Server(HTTPServer):
+    class Server(ThreadingHTTPServer):
+        # Threaded: a stalled/aborted connection can never
+        # head-of-line block the real request behind it
+        # (the old single-threaded HTTPServer did exactly
+        # that with the readiness probe connection).
+        daemon_threads = True
+        # Windows SO_REUSEADDR lets a second process bind
+        # a live port and steal/reset connections.
+        allow_reuse_address = os.name != "nt"
+
         def server_bind(self):
-            # HTTPServer.server_bind calls socket.getfqdn,
-            # whose reverse-DNS lookup hangs >10 s on macOS
-            # runners before the socket ever listens.
-            import socketserver
+            if os.name == "nt":
+                exclusive = getattr(
+                    socket, "SO_EXCLUSIVEADDRUSE", None)
+                if exclusive is not None:
+                    self.socket.setsockopt(
+                        socket.SOL_SOCKET, exclusive, 1)
+            # Skip HTTPServer.server_bind's getfqdn(): a
+            # reverse-DNS stall on a slow Windows box delays
+            # listen() for zero benefit on loopback.
             socketserver.TCPServer.server_bind(self)
             self.server_name = "127.0.0.1"
             self.server_port = self.server_address[1]
 
-    Server(("127.0.0.1", port), Handler).serve_forever()
+        def handle_error(self, request, client_address):
+            exc = sys.exc_info()[1]
+            if isinstance(exc, (TimeoutError,
+                                ConnectionError)):
+                return  # client went away; not a fault
+            super().handle_error(request, client_address)
+
+    server = Server(("127.0.0.1", port), Handler)
+    print(f"READY {server.server_address[1]}", flush=True)
+    server.serve_forever()
 
 
 def main(argv=None):

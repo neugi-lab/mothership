@@ -412,19 +412,27 @@ class StdioTransport:
     def close(self):
         if self.process is None:
             return
+        process, self.process = self.process, None
         try:
-            if self.process.stdin:
-                self.process.stdin.close()
-            self.process.wait(timeout=3)
-            if self.process.stdout:
-                self.process.stdout.close()
+            if process.stdin:
+                process.stdin.close()
+            process.wait(timeout=3)
         except (OSError, subprocess.TimeoutExpired):
-            self.process.kill()
+            process.kill()
             try:
-                self.process.wait(timeout=3)
+                process.wait(timeout=3)
             except subprocess.TimeoutExpired:
                 pass
-        self.process = None
+        finally:
+            # Both pipes close on EVERY path: the kill path
+            # used to leak stdout (ResourceWarning, and on
+            # Windows an open pipe handle into teardown).
+            for stream in (process.stdin, process.stdout):
+                if stream is not None:
+                    try:
+                        stream.close()
+                    except OSError:  # already gone; close is done
+                        pass
 
 
 class HttpTransport:
@@ -576,29 +584,52 @@ class HttpTransport:
         return addresses
 
     def _connect_pinned(self, addresses, remaining):
-        """Socket connected to a validated address (DNS pin)."""
+        """Socket connected to a validated address (DNS pin).
+
+        A connect-stage abort/reset (Windows
+        ConnectionAbortedError, reaudit v0.10.14) happens
+        before a single request byte is sent, so retrying
+        the CONNECT inside the same deadline cannot replay
+        a tools/call: nothing was transmitted. Only that
+        pre-send transient retries, at most twice, with a
+        short backoff; refused/other errors fail at once
+        and a post-send failure never retries here.
+        """
         import socket
         import ssl
         last_error = None
-        for family, sockaddr in addresses:
-            raw = socket.socket(family, socket.SOCK_STREAM)
-            try:
-                raw.settimeout(remaining())
-                raw.connect(sockaddr)
-                if self._scheme == "https":
-                    context = ssl.create_default_context()
-                    raw = context.wrap_socket(
-                        raw, server_hostname=self._host)
-                    raw.settimeout(remaining())
-                return raw
-            except (OSError, McpError) as exc:
-                last_error = exc
+        for attempt in range(3):
+            if attempt:
+                backoff = 0.1 * attempt
+                if remaining() <= backoff:
+                    break
+                time.sleep(backoff)
+            transient = False
+            for family, sockaddr in addresses:
+                raw = socket.socket(
+                    family, socket.SOCK_STREAM)
                 try:
-                    raw.close()
-                except OSError:
-                    pass
-                if isinstance(exc, McpError):
-                    raise
+                    raw.settimeout(remaining())
+                    raw.connect(sockaddr)
+                    if self._scheme == "https":
+                        context = ssl.create_default_context()
+                        raw = context.wrap_socket(
+                            raw, server_hostname=self._host)
+                        raw.settimeout(remaining())
+                    return raw
+                except (OSError, McpError) as exc:
+                    last_error = exc
+                    try:
+                        raw.close()
+                    except OSError:
+                        pass
+                    if isinstance(exc, McpError):
+                        raise
+                    if isinstance(exc, (ConnectionAbortedError,
+                                        ConnectionResetError)):
+                        transient = True
+            if not transient:
+                break
         raise McpError(
             "MCP HTTP unreachable: "
             f"{type(last_error).__name__ if last_error else 'no address'}")

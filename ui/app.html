@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' data: blob:; connect-src 'self'; frame-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
 <title>NeuGI MotherShip</title>
-<meta name="description" content="NeuGI MotherShip app: opened as a file it is a labelled preview; launch MotherShip and it connects automatically to settings, vault, connector consent, live state/events, blackboard evidence, and single-use approval cards on this machine (loopback-proven, live held). Chat transport is wired (dummy labelled until your SubQ key is connected); real files, editor and terminal live in the Workspace IDE inside this app; artifacts are a real hash-pinned registry once connected; Telegram channel is wired and starts OFF (allowlist plus bot token required); WhatsApp and Slack are not built yet.">
+<meta name="description" content="NeuGI MotherShip app: opened as a file it is a labelled preview; launch MotherShip and it connects automatically to settings, vault, connector consent, live state/events, blackboard evidence, and single-use approval cards on this machine (loopback-proven, live held). Chat transport is wired (dummy labelled until your SubQ key is connected); real files, editor and terminal live in the Workspace IDE inside this app; artifacts are a real hash-pinned registry once connected; Chat channels are wired and start OFF (Telegram polling; Slack/WhatsApp signed webhooks; allowlist plus secrets required for each).">
 <link rel="icon" href="favicon.ico" sizes="any">
 <link rel="apple-touch-icon" href="neugi-mothership-icon-180.png">
 <link rel="manifest" href="manifest.webmanifest">
@@ -24,7 +24,7 @@
   <h1 class="sr-only">NeuGI MotherShip</h1>
   <div class="hdr-meta">
     <span class="hdr-state" id="hdr-state" role="status">Preview</span>
-    <span class="hdr-version" id="hdr-version">v0.10.14</span>
+    <span class="hdr-version" id="hdr-version">v0.10.15</span>
   </div>
   <div class="header-actions">
     <div class="project-switcher" id="project-switcher-wrap">
@@ -73,7 +73,7 @@
       </button>
     </div>
     <p class="about-tagline">A proof-carrying mothership powered by
-    SubQ Savant + Snap reflex · <span id="about-version">v0.10.14</span></p>
+    SubQ Savant + Snap reflex · <span id="about-version">v0.10.15</span></p>
     <div class="status-line" id="status-line">
       <p class="about-status"><span class="status-dot" aria-hidden="true"></span><span id="demo-badge">Not connected, nothing here is stored, connected, or sent.</span></p>
       <p id="demo-detail">Opened as a file this page is a labelled preview. Run
@@ -84,8 +84,8 @@
       until your SubQ key is connected); real files, editor and
       terminal live in the Workspace IDE inside this app, and
       artifacts are a real hash-pinned registry once connected.
-      Telegram channel is wired and starts OFF; WhatsApp
-      and Slack are not built yet.</p>
+      Chat channels are wired and start OFF (allowlist
+      plus secrets required for each).</p>
     </div>
   </div>
   <div class="project-popover" id="project-popover" role="dialog"
@@ -172,7 +172,7 @@
       payload, never guessed from the offered scopes.</p>
       <div id="wizard-granted" aria-live="polite"></div>
       <h3 data-i18n="wizardChannelsTitle">Chat channels</h3>
-      <p class="hint" data-i18n="wizardChannelsHint">Telegram is wired and starts OFF (allowlist plus bot token required). WhatsApp and Slack are not built yet: controls disabled, cannot be saved, connects nothing.</p>
+      <p class="hint" data-i18n="wizardChannelsHint">Chat channels are wired and start OFF: each needs its allowlist plus secrets before anything connects (Telegram polling; Slack/WhatsApp signed webhooks via your HTTPS tunnel or proxy).</p>
       <div class="conn-list" id="channel-cards"></div>
       <div class="row">
         <button data-wizard="2">Back</button>
@@ -267,7 +267,7 @@
         <button type="button" class="icon-btn ghost-btn danger" id="composer-stop" aria-label="Stop" data-tip="Stop" hidden data-i18n-aria="stop" data-i18n-tip="stop"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1"/></svg><span class="sr-only" data-i18n="stop">Stop</span></button>
       </span>
     </form>
-    <div class="composer-controls" id="composer-controls"><select class="ctl-select ctl-model" id="composer-model" aria-label="Model" data-tip="Model from connected key" data-i18n-aria="modelLabel" data-i18n-tip="modelTip"><option value="">Default</option></select><select class="ctl-select" id="composer-effort" aria-label="Effort" data-tip="Thinking budget" data-i18n-aria="effortLabel" data-i18n-tip="effortTip"><option>default</option><option>low</option><option>high</option><option>max</option></select><select class="ctl-select" id="composer-mode" aria-label="Mode" data-tip="Enter discuss, Ctrl+Enter build with approval" data-i18n-aria="modeLabel" data-i18n-tip="modeTip"><option>hybrid</option><option>plan</option><option>build</option><option>discuss</option></select><span class="ctl-spacer"></span><span class="ctl-lane" id="composer-lane">HYBRID</span></div>
+    <div class="composer-controls" id="composer-controls"><select class="ctl-select ctl-model" id="composer-model" aria-label="Model" data-tip="Model from connected key" data-i18n-aria="modelLabel" data-i18n-tip="modelTip"><option value="" data-i18n="modelDefault">Default</option></select><select class="ctl-select" id="composer-effort" aria-label="Effort" data-tip="Thinking budget" data-i18n-aria="effortLabel" data-i18n-tip="effortTip"><option>default</option><option>low</option><option>high</option><option>max</option></select><select class="ctl-select" id="composer-mode" aria-label="Mode" data-tip="Enter discuss, Ctrl+Enter build with approval" data-i18n-aria="modeLabel" data-i18n-tip="modeTip"><option>hybrid</option><option>plan</option><option>build</option><option>discuss</option></select><span class="ctl-spacer"></span><span class="ctl-lane" id="composer-lane">HYBRID</span></div>
     </div>
     <p class="hint sr-only" id="chat-hint">Preview: replies here are
     local previews and nothing is sent. Connect the local app and
@@ -442,20 +442,18 @@ Commands: help · status · roles · clear
     <p class="hint" id="run-state">Run: idle. No run is in progress; role status below only changes from real server
     events, or from the labelled local simulation.</p>
     <div class="rollup" id="run-rollup" role="status">
-<span data-rollup="events"><b>0</b> recorded events</span>
-<span data-rollup="pending"><b>0</b> approval cards pending</span>
-<span data-rollup="last">last activity, </span>
-<span data-rollup="cost">cost: not reported</span>
-<span data-rollup="time">span time: not reported</span>
+<span data-rollup="events"><b>0</b> <span data-i18n="rollupEvents">recorded events</span></span>
+<span data-rollup="pending"><b>0</b> <span data-i18n="rollupPending">approval cards pending</span></span>
+<span data-rollup="last" data-i18n="rollupLastStatic">last activity,</span>
+<span data-rollup="cost" data-i18n="rollupCostStatic">cost: not reported</span>
+<span data-rollup="time" data-i18n="rollupTimeStatic">span time: not reported</span>
 </div>
 <p class="hint" data-i18n="recordedNotSteps">Recorded, not steps.</p>
   </div>
   <div class="grid" id="role-cards"></div>
   <div class="card" id="proactive-card">
     <h2 data-i18n="proactiveTitle">Proactive daemon</h2>
-    <p class="hint" id="proactive-status" role="status">Connect
-    the local app for daemon status. The daemon ticks locally,
-    delta-only, anti-spam; it sends nothing anywhere.</p>
+    <p class="hint" id="proactive-status" role="status" data-i18n="proactiveStatusStatic">Connect the local app for daemon status. The daemon ticks locally, delta-only, anti-spam; it sends nothing anywhere.</p>
     <div class="row"><button type="button" class="icon-btn " id="proactive-tick" aria-label="Tick now" data-tip="Tick proactive daemon now" data-i18n-aria="tickNow" data-i18n-tip="tickNowTip"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2L4 14h6l-1 8 9-12h-6z"/></svg><span class="sr-only" data-i18n="tickNow">Tick now</span></button>
     <button type="button" class="icon-btn " id="surfaces-refresh" aria-label="Refresh surfaces" data-tip="Refresh surfaces" data-i18n-aria="refreshSurfaces" data-i18n-tip="refreshSurfaces"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg><span class="sr-only" data-i18n="refreshSurfaces">Refresh surfaces</span></button></div>
   </div>
@@ -491,10 +489,7 @@ Commands: help · status · roles · clear
   </div>
   <div class="card" id="feed-card">
     <h2 data-i18n="feedTitle">Feed</h2>
-    <p class="hint" id="feed-status" role="status">Connect the
-    local app: real FeedStore. Units enter only with verbatim
-    citations against a source you pin; no edition is
-    fabricated.</p>
+    <p class="hint" id="feed-status" role="status" data-i18n="feedStatusStatic">Connect the local app: real FeedStore. Units enter only with verbatim citations against a source you pin; no edition is fabricated.</p>
     <div id="feed-list" aria-live="polite"></div>
     <form class="decision-form" id="feed-prompt-form">
       <label><span data-i18n="feedPromptLabel">Feed prompt </span><input id="feed-prompt" type="text"
@@ -524,7 +519,7 @@ Commands: help · status · roles · clear
     verbatim evidence.</p>
     <div id="blackboard"></div>
     <h3 data-i18n="verbatimEvidenceTitle">Verbatim evidence</h3>
-    <div class="evidence" id="evidence-panel" aria-live="polite">Tap a blackboard entry and its exact evidence line appears here.</div>
+    <div class="evidence" id="evidence-panel" aria-live="polite" data-i18n="evidencePlaceholder">Tap a blackboard entry and its exact evidence line appears here.</div>
   </div>
   <div class="card" data-panel="events">
     <h2 data-i18n="eventStreamTitle">Event stream</h2>
@@ -550,8 +545,8 @@ Commands: help · status · roles · clear
     locked key store (the encrypted vault), where they are
     never shown again. Each card below says plainly what it
     does today: works now, only a safety switch (gate-only),
-    or <strong>not built yet</strong> (WhatsApp and Slack
-    channels; Telegram is wired and starts OFF).
+    or <strong>not built yet</strong> (media generation;
+    chat channels are wired and start OFF).
     Experimental switches
     start OFF with warnings; whether each one is actually
     running is shown below.</p>
@@ -731,17 +726,25 @@ Commands: help · status · roles · clear
       background worker calls: subresources, fetch, form
       posts, redirects, worker fetches) before they reach the
       network. The default above is not applied to those page
-      requests (subresources). Honest limits:
-      WebSocket, service-worker and WebRTC traffic is not
-      intercepted (egress), and DNS answers are not pinned
-      to the address
-      first checked, so a hostname that later points to a
-      private address (rebinding) is judged by its name
-      only.</div></div>
-      <label class="toggle"><input type="checkbox"
-        id="egress-page-mode" disabled
-        aria-label="Also check requests the page itself makes (page egress interception)" data-i18n-aria="pageEgressTitle"><span></span>
-      </label></div>
+      requests (subresources). Honest limits: in deny-list
+      mode WebSocket, service-worker and WebRTC traffic is
+      not intercepted (egress), and DNS answers are not
+      pinned to the address first checked, so a hostname
+      that later points to a private address (rebinding) is
+      judged by its name only. Pinned mode additionally
+      launches the browser behind a local proxy that checks
+      the address once and connects only to that checked
+      address (DNS pinning), so rebinding cannot move the
+      connection; it needs a browser MotherShip launches
+      (not an attached one), local pages will not load, and
+      switching it on while the browser runs needs a
+      browser restart.</div></div>
+      <select id="egress-page-mode" disabled
+        aria-label="Also check requests the page itself makes (page egress interception)" data-i18n-aria="pageEgressTitle">
+        <option value="off" data-i18n="pageEgressOffOption">off</option>
+        <option value="deny_list" data-i18n="pageEgressDenyOption">check page requests (deny list)</option>
+        <option value="pinned" data-i18n="pageEgressPinnedOption">check and pin addresses (pinned, restart browser)</option>
+      </select></div>
     <p class="hint" id="egress-status" role="status">Preview:
     open MotherShip on this computer to see these website
     rules (egress rules). Nothing is listed or stored
@@ -817,11 +820,11 @@ Commands: help · status · roles · clear
   </div>
   <div class="card">
     <h2 id="settings-channels-title" data-i18n="settingsChannels">Chat channels</h2>
-    <p class="hint" id="channels-hint"><span class="demo-badge" data-i18n="notBuiltYet">Telegram starts OFF; WhatsApp/Slack not built</span>
-    Telegram is wired and starts OFF: enable it, store the
-    bot token (telegram connector), and put your numeric
-    chat id in the allowlist. WhatsApp and Slack are not
-    built yet: controls switched off, saving refused.</p>
+    <p class="hint" id="channels-hint"><span class="demo-badge" data-i18n="notBuiltYet">Chat channels start OFF; allowlist + secrets required</span>
+    All three channels are wired and start OFF: enable one,
+    store its secrets (its connector card), and put yourself
+    in its allowlist. Slack and WhatsApp also need your
+    HTTPS tunnel or proxy pointing at the webhook path.</p>
     <div class="conn-list" id="settings-channels"></div>
   </div>
   <div class="card" id="sense-chain-card">
@@ -866,31 +869,16 @@ Commands: help · status · roles · clear
     is a separate opt-in with your own key and is never
     entered after a slow-down (429) stop.</span></p>
     <details><summary data-i18n="techDetails">Technical details: exact model chain</summary>
-    <p class="hint">Savant takes text+image input natively;
-    Kilo keyless is only a fallback sense, never a silent
-    switch, never a paid model. The model that actually
-    answered is shown exactly as the response reported it
-    (<code>served_model</code>); when a fallback served, the
-    result carries <code>fallback_used: true</code> plus
-    every attempt. Usage cost must be 0 or the chain aborts.
-    HTTP 429 hard-stops the provider, no retry, no cascade.
-    Real/human audio accuracy is unverified (synthetic TTS
-    probe only). NIM opt-in flag:
+    <p class="hint"><span data-i18n="techChainA">Savant takes text+image input natively; Kilo keyless is only a fallback sense, never a silent switch, never a paid model. The model that actually answered is shown exactly as the response reported it (</span><code>served_model</code><span data-i18n="techChainB">); when a fallback served, the result carries</span> <code>fallback_used: true</code> <span data-i18n="techChainC">plus every attempt. Usage cost must be 0 or the chain aborts. HTTP 429 hard-stops the provider, no retry, no cascade. Real/human audio accuracy is unverified (synthetic TTS probe only). NIM opt-in flag:</span>
     <code>fallback_opt_in</code>.</p>
     <p class="hint"><strong data-i18n="visionChainTitle">Vision chain:</strong>
     <code>nvidia/nemotron-3.5-super-vl:free</code> →
     <code>nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free</code>
-    (durable fallback; no time-limited opportunistic model is
-    registered) →
-    <code>openrouter/free</code> (router; served model labelled
-    from the response). The durable chain
-    super-vl → nano-omni → openrouter/free is the whole chain,
-    fail-closed. Kilo free lineups rotate, so any free model
-    may become unavailable, that switch is recorded too,
-    never a silent rename.</p>
+    <span data-i18n="techVisionA">(durable fallback; no time-limited opportunistic model is registered) →</span>
+    <code>openrouter/free</code> <span data-i18n="techVisionB">(router; served model labelled from the response). The durable chain super-vl → nano-omni → openrouter/free is the whole chain, fail-closed. Kilo free lineups rotate, so any free model may become unavailable, that switch is recorded too, never a silent rename.</span></p>
     <p class="hint"><strong data-i18n="audioChainTitle">Audio chain:</strong>
     <code>nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free</code>
-    alone, fail-closed.</p>
+    <span data-i18n="techAudioA">alone, fail-closed.</span></p>
     </details>
   </div>
   <details class="card">

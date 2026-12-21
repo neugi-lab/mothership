@@ -1,5 +1,50 @@
 # Changelog
 
+## v0.10.15 (totalitas residual fix-all, PARTIAL)
+
+- Windows reaudit v0.10.14 follow-ups fixed at the root: MCP
+  probe timeout 5 s -> 10 s with the real server status in the
+  unknown-tool message (no more masked 'unknown tool echo'),
+  and python/python3/python.exe/python3.exe aliases resolve to
+  the running interpreter after validation, so the Microsoft
+  Store stub can no longer eat executor runs.
+- Test hygiene: symlink privilege (WinError 1314) skips
+  cleanly, sqlite handles close across five owners
+  (WinError 32), MCP fixture abort root-caused
+  (drain/threading/port-0/READY), Chromium navigation commit
+  gets a fresh budget instead of the starved remainder.
+- i18n: 100% of eligible static strings (444/461, 17 proper
+  nouns/examples pinned), literal toasts 83 -> 0, iframe
+  chrome and server-render key parity, Indonesian switch
+  without reload proven in Chromium.
+- Browser DNS pin via local CONNECT proxy (pinned mode,
+  opt-in, born OFF): resolve once, poison rule refuses any
+  private/metadata answer before connect, raw relay keeps
+  SNI/cert/Host naming the real host, fail closed with no
+  direct fallback, attach mode refused while pinned.
+- R3 connect-code race narrowed: auto-open TTL 30 s -> 20 s
+  minted at handoff, supersede per purpose, brute-force
+  lockout without burning valid codes, Origin required,
+  audit/Proof without code or digest; 16-thread race has
+  exactly one winner. Same-uid fundamental window remains.
+- WhatsApp and Slack channels wired born disabled under the
+  Telegram contract: HMAC signature + allowlist mandatory,
+  secrets via vault/env never leak, inbound untrusted, file
+  proposals still approval cards (fixture-proven, live
+  provider accounts not yet).
+- computer_use experimental, default OFF with warning:
+  exact-call approval per action, latched kill switch burns
+  pending cards, hash-bound Proof, honest backend detection;
+  AppContainer mode fail-closed in the existing isolation
+  owner. No screen perception.
+- Measured for this release: 1108 tests OK (9 skipped),
+  package exact and secret scan in the release notes, SBOM
+  attached. Residuals: physical Windows/macOS reaudit of
+  this build, mic/ear gate, signing/Gatekeeper/SmartScreen
+  (unsigned), live key/token/hardware proof (MCP provider,
+  Telegram/Slack/WhatsApp live, Ollama), R3 same-uid window,
+  Windows desktop backend. Label PARTIAL, not stable.
+
 ## v0.10.14 (residual fix-all, PARTIAL)
 
 - DNS pinning for the Python/urllib egress leg: the shared

@@ -1,6 +1,6 @@
 # Threat Model
 
-Status: written against v0.10.14. This document states what MotherShip defends, what it
+Status: written against v0.10.15. This document states what MotherShip defends, what it
 does not, and where the residual risk sits. A control is only
 listed as present if it exists in the code at that version;
 anything planned is labelled planned. If this document and the
@@ -131,13 +131,41 @@ the home directory at rest. The sections below walk each one.
   downgrades. Nothing on those legs re-resolves between check
   and connect, so a rebinding flip cannot move the connection.
   Fake-IP TUN answers (198.18.0.0/15) fail closed without
-  explicit consent on every pinned leg. Residual, stated
-  plainly: browser page-egress (M4 stage A) is resolve-and-block,
-  not pinning -- Chromium re-resolves at connect, so a TTL-0
-  flip or a differing Chromium DoH answer can still rebind a
-  page request; real browser pinning needs a local CONNECT
-  proxy that is not shipped. The Python pin must not be
-  described as covering Chromium page egress.
+  explicit consent on every pinned Python leg. Browser
+  page-egress (M4, opt-in, born OFF) has two enforcing
+  modes. `deny_list` (stage A) is resolve-and-block, not
+  pinning: Chromium re-resolves at connect, so a TTL-0 flip
+  or a differing Chromium DoH answer can still rebind a
+  page request. `pinned` (stage B) launches Chromium behind
+  a loopback CONNECT proxy owned by the same transport
+  module: the browser sends the original hostname, the
+  proxy resolves it exactly once through the same poison
+  rule (any private/metadata/non-public answer refuses the
+  lookup before any connect), connects to a validated
+  address, and relays raw bytes so TLS SNI/Host/certificate
+  keep naming the original host end-to-end. Plain-http
+  absolute-URI requests are forwarded in origin form with
+  the original Host and Proxy-* headers stripped; loopback
+  destinations are refused at the proxy and forced through
+  it (`--proxy-bypass-list=<-loopback>`), QUIC/HTTP3 and
+  non-proxied WebRTC UDP are disabled at launch, and
+  WebSocket/service-worker egress traverses the proxy (and
+  is pinned) even though Fetch cannot pause it for deny
+  rules. Fake-IP TUN answers keep the stage A treatment in
+  the browser modes (synthesized-public; mixed with a
+  private answer they still poison). Fail closed: a dead
+  proxy has no direct fallback in Chromium, pinned refuses
+  attach mode and toggling into pinned on a browser
+  launched without the proxy, and a proxy that cannot start
+  refuses the launch. Residuals, stated plainly: pinned is
+  opt-in and launch-only (local-dev pages do not load in
+  it), deny rules still judge only what Fetch pauses, the
+  proxy is reachable by same-user local processes (A5;
+  through it they reach strictly less than directly), and
+  physical Windows/macOS Chromium behaviour of the launch
+  flags is unproven. The Python pin alone must not be
+  described as covering Chromium page egress; only pinned
+  mode does.
 - Scope inference has a deterministic floor from operation
   name/path (delete/send/pay and friends). Untrusted hints such
   as `readOnlyHint` or a GET method can raise the floor, never
@@ -230,19 +258,36 @@ the home directory at rest. The sections below walk each one.
   (`secrets.token_urlsafe(32)`, compared in constant time); the
   token is never written to disk.
 - Handoff: the launcher passes a single-use connect code
-  (30 s on the auto-open desktop path, 120 s on printed
-  manual links, `secrets.token_urlsafe(24)`, only its sha256 kept
-  server-side) once in the URL fragment (`#connect=...`).
-  Fragments are not sent to the server or written to server
-  logs; the UI exchanges the code for the token over loopback
-  (`POST /api/connect/exchange`, Host/Origin guard still
-  applied), moves the token to tab `sessionStorage`, and
-  scrubs the address bar with `history.replaceState`
-  immediately. A matching code is burned on first exchange,
-  so replay and expired codes are refused identically. The
-  token itself never enters a browser command line and is
-  never printed to the launcher terminal; the manual paste
-  field in Settings still accepts a token a human holds.
+  (20 s on the auto-open desktop path, minted only at
+  handoff after the server answers and a browser is found;
+  120 s on printed manual links, `secrets.token_urlsafe(24)`,
+  only its sha256 kept server-side) once in the URL fragment
+  (`#connect=...`). Fragments are not sent to the server or
+  written to server logs; the UI scrubs the address bar with
+  `history.replaceState` at parse time, before exchanging
+  the code for the token over loopback
+  (`POST /api/connect/exchange`), and moves the token to tab
+  `sessionStorage`. A matching code is burned on first
+  exchange, so replay and expired codes are refused with
+  one identical message. Minting supersedes the previous
+  unused code for the same purpose (app/editor), so a
+  relaunch kills the code sitting in an old terminal
+  scrollback or browser argv; the auto-open path mints no
+  editor code at all. Failed exchanges are budgeted
+  (10 failures in 60 s arm a 10 s lockout that burns
+  nothing, does not extend under hammering, and that the
+  UI retries after), and mint / exchange / replay /
+  refusal land in the audit event ring and Proof
+  (`connect_audit`) with purpose, ttl, age and outcome
+  only, never the code or its digest. The exchange also
+  requires a same-origin loopback `Origin` header: that
+  stops drive-by web pages and header-less local scripts
+  using it as an oracle, and it is explicitly not same-uid
+  protection, because a local process can forge any Origin
+  or User-Agent. The token itself never enters a browser
+  command line and is never printed to the launcher
+  terminal; the manual paste field in Settings still
+  accepts a token a human holds.
 - **Residual (argv, narrowed)**: in app-mode launch the
   fragment URL is part of the browser command line
   (`--app=http://127.0.0.1:<port>/app.html#connect=...`).
@@ -252,20 +297,30 @@ the home directory at rest. The sections below walk each one.
   users' arguments, and on Windows the command line is
   readable by same-user and elevated processes. What leaks
   now is only the connect code: a local attacker who reads
-  it inside its window (30 s auto-open, 120 s manual) and
-  wins the race to exchange
-  it before the real UI holds the full local API token
-  until the app exits, and the real UI then fails to
-  connect (its code is already burned), which makes the
-  theft visible. After exchange or expiry the argv value
-  is worthless. This narrows R3 from "token readable for
-  the whole run" to a short race window; it does not close
-  it against a same-uid attacker already watching process
-  creation. Passing the URL via stdin/pipe where the
-  browser supports it, or the Tauri shell injecting without
-  a command line, remain possible further narrowings (the
-  Tauri shell today navigates to the same connect-code URL
-  it reads from the server child's stdout pipe).
+  it inside its window (20 s auto-open, 120 s manual) and
+  wins the race to exchange it before the real UI holds
+  the full local API token until the app exits, and the
+  real UI then fails to connect (its code is already
+  burned), which makes the theft visible, as does the
+  `connect.exchanged` audit event with the code's age at
+  exchange. Other same-uid reads of the same value exist:
+  the printed manual link in terminal scrollback, and
+  browser session-restore/profile files under the desktop
+  profile if the browser persists the fragment URL before
+  the UI scrubs it. Guessing is not a path (192-bit code,
+  failure lockout on top). After exchange, supersede or
+  expiry the copied value is worthless. This narrows R3
+  from "token readable for the whole run" to a short race
+  window; it does not close it against a same-uid attacker
+  already watching process creation, and fundamentally
+  cannot while the code travels through argv, a terminal,
+  or a browser profile that the same uid can read. Closing
+  it needs a protected OS IPC channel (for example a
+  per-user named pipe / unix socket with peer-credential
+  checks feeding the webview without a URL), which is not
+  shipped; the Tauri shell today navigates to the same
+  connect-code URL it reads from the server child's stdout
+  pipe.
 - `sessionStorage` is per-tab and cleared with the tab, but any
   script running in the app origin can read it; the CSP on app
   pages is the control that keeps foreign script out of that
@@ -307,14 +362,15 @@ still runs as somebody. Honest per-OS state:
 | Linux with bubblewrap + userns | user/pid/net/ipc/uts/cgroup namespaces, uid 65534 inside, caps dropped, only sandbox dirs bind-mounted, empty `/proc`, cleared env, no network | `bwrap` (probed, not assumed) |
 | Linux without bubblewrap | network namespace via `unshare` when that probe passes; otherwise env scrub + rlimits + argv policy only | `policy-only` (same-uid residual in full) |
 | macOS | `sandbox-exec` deny-default profile (sandbox dirs read-write, system dirs read-only, network denied), gated by a runtime probe that must allow a write inside and refuse one outside; env scrub + rlimits + argv policy also apply | `sandbox-exec (deny-default profile, no network; same user)` when the probe passes, else `policy-only` |
-| Windows | Job Object via ctypes (kill-on-close, active-process and per-process memory limits; timeout terminates the whole tree). NOT AppContainer: same Windows user, host filesystem open, assignment just after spawn | `job-object (not AppContainer; same-user filesystem residual)` when the probe passes, else `policy-only` |
+| Windows (`auto`) | Job Object via ctypes (kill-on-close, active-process and per-process memory limits; timeout terminates the whole tree). NOT AppContainer: same Windows user, host filesystem open, assignment just after spawn | `job-object (not AppContainer; same-user filesystem residual)` when the probe passes, else `policy-only` |
+| Windows (`isolation="appcontainer"`, explicit only) | AppContainer profile/SID + SECURITY_CAPABILITIES with no network capability, CreateProcessW/STARTUPINFOEX, sandbox dirs ACL-granted to the container SID via icacls, plus Job Object; any step failing refuses the launch | `appcontainer (...; PARTIAL, unproven on physical Windows)` when the probe passes, else refused (fail closed) |
 
 - The bubblewrap probe runs a real minimal sandbox and checks the
   uid inside; a present binary is not treated as proof. The
   sandbox-exec and Job Object backends are likewise probe-gated.
   Where isolation is unavailable the run is labelled policy-only
   or refused per policy, never silently claimed isolated. A
-  required backend (`isolation=bwrap|sandbox-exec|job-object`)
+  required backend (`isolation=bwrap|sandbox-exec|job-object|appcontainer`)
   on the wrong platform or with a failing probe refuses to run
   (fail closed); it never substitutes another backend silently.
 - **PARTIAL, split by OS**: macOS `sandbox-exec` and Windows
@@ -327,7 +383,13 @@ still runs as somebody. Honest per-OS state:
   run is recorded at all. Treat both as unproven until a
   named physical run passes; Windows additionally stays
   same-user with the filesystem open even when the probe
-  passes (containment, not AppContainer).
+  passes (containment, not AppContainer). AppContainer is
+  implemented as an explicit mode only (profile/SID/
+  capabilities/attribute-list/CreateProcessW sequence and
+  quoting unit-tested on Linux with injected fake DLLs,
+  which proves logic, not containment); `auto` stays Job
+  Object until a named physical Windows run proves the
+  container actually refuses home reads and network.
 - **Residuals**: policy-only execution is same-uid execution: the
   command can read mode-0600 files (vault key on POSIX, authority
   key), write outside the repo, and signal same-uid processes.
@@ -337,8 +399,12 @@ still runs as somebody. Honest per-OS state:
   refusal outside the profile, not a separate uid). On Windows
   a Job Object is resource/process-tree containment only:
   approving a test command there is still approving same-user
-  code execution with the filesystem open; AppContainer remains
-  planned, not present. Egress from sandboxed code is denied by
+  code execution with the filesystem open in `auto` mode;
+  the explicit AppContainer mode is present but PARTIAL
+  (unproven on physical Windows, ACL grants persist for
+  the stable per-sandbox profile SID, inheritable-handle
+  surface beyond the std handles is not yet audited
+  physically). Egress from sandboxed code is denied by
   the backends above; where a caller explicitly allows egress,
   `check_egress_host` is the fail-closed allowlist decision
   (private/loopback answers refused unless explicitly allowed
@@ -414,10 +480,9 @@ still runs as somebody. Honest per-OS state:
 |---|---|---|---|
 | R1 | POSIX `vault.key` plaintext 0600; home-dir copy opens vault | A4 | documented; Keychain/libsecret planned |
 | R2 | DPAPI roundtrip: CI-run on Windows, physical-hardware run not explicitly recorded | n/a | implemented; do not claim physical proof without a named run |
-| R3 | Single-use connect code in browser argv (30 s auto-open /
-120 s manual race window); token never in argv/terminal | A3/A5 local | narrowed by one-time-code exchange; same-uid race residual documented |
+| R3 | Single-use connect code in browser argv (20 s auto-open, minted at handoff / 120 s manual race window); token never in argv/terminal | A3/A5 local | narrowed by one-time exchange, supersede-on-relaunch, failure lockout, Origin-required exchange and mint/exchange/replay audit; same-uid race residual documented, needs protected OS IPC to close |
 | R4a | macOS sandbox-exec implemented, probe-gated, no physical Mac run recorded | A1 via approved commands | PARTIAL, documented |
-| R4b | Windows Job Object implemented, probe-gated, physical proof not claimed from the app reaudit; stays same-user filesystem | A1 via approved commands | PARTIAL, documented; AppContainer planned |
+| R4b | Windows Job Object (`auto`) probe-gated, same-user filesystem; AppContainer explicit mode implemented, logic-tested with fake DLLs, no physical Windows containment run | A1 via approved commands | PARTIAL, documented; physical Windows proof outstanding |
 | R5 | Image pixels sent unredacted to provider | A1/A2 | procedural mitigation only |
 | R6 | Redaction is pattern-based; novel secret formats pass | A1 | accepted, layered with vault gating |
 | R7 | Echo-check cannot catch arbitrary secret transforms | A2 | accepted, handle removes raw secret |

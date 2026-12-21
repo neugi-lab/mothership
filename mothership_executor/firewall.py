@@ -131,7 +131,9 @@ _GIT_WRITE = frozenset(
     {"add", "checkout", "switch", "branch", "reset", "clean",
      "restore", "rm", "mv", "tag", "stash", "cherry-pick", "revert",
      "merge", "rebase", "init", "apply", "am", "notes", "worktree"})
-_CODE_PROGRAMS = frozenset({"python3", "node", "pytest"})
+_CODE_PROGRAMS = frozenset(
+    {"python", "python3", "python.exe", "python3.exe",
+     "node", "pytest"})
 _NETWORK_PROGRAMS = frozenset(
     {"curl", "wget", "ssh", "scp", "sftp", "rsync", "nc", "ncat",
      "netcat", "telnet", "ftp"})

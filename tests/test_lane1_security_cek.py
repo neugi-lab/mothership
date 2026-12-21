@@ -30,6 +30,8 @@ from mothership_workspace.confined_fs import (  # noqa: E402
     ConfinedWorkspace, WorkspaceError, is_secret_name)
 from mothership_workspace.terminal import (  # noqa: E402
     WorkspaceTerminal, redact as terminal_redact)
+from mothership_organism.evolution import (  # noqa: E402
+    _restore_symlink)
 
 
 class BrowserUrl(unittest.TestCase):
@@ -191,17 +193,32 @@ class TerminalSafeTier(unittest.TestCase):
         self.assertIn("init", out["output"])
 
     def test_builtin_confinement(self):
-        (self.root / "link.txt").symlink_to(self.root / ".env")
-        for cmd in ("head .git/config", "head .GIT/config",
-                    "head link.txt", "head .env",
-                    "wc .git/config", "ls .git", "ls .GIT"):
+        # Windows without symlink privilege (WinError 1314,
+        # reaudit v0.10.14) cannot build the link fixture.
+        # That must not error the whole test NOR skip the
+        # confinement checks that need no link: run those
+        # always, and the link checks only where a link
+        # could actually be planted.
+        try:
+            (self.root / "link.txt").symlink_to(
+                self.root / ".env")
+            linked = True
+        except OSError:
+            linked = False
+        cmds = ["head .git/config", "head .GIT/config",
+                "head .env", "wc .git/config",
+                "ls .git", "ls .GIT"]
+        if linked:
+            cmds.append("head link.txt")
+        for cmd in cmds:
             with self.assertRaises(WorkspaceError, msg=cmd):
                 self.term.run(cmd)
         out = self.term.run("ls -a")
         self.assertIn("notes.txt", out["output"])
         self.assertNotIn(".env", out["output"])
         self.assertNotIn(".git", out["output"])
-        self.assertNotIn("link.txt", out["output"])
+        if linked:
+            self.assertNotIn("link.txt", out["output"])
 
     def test_git_resolved_absolute_outside_workspace(self):
         tier, _reason, exec_argv = self.term.classify(
@@ -435,6 +452,43 @@ class McpCardAndAlways(unittest.TestCase):
         self.assertEqual(policy.egress_decide(
             "https://a.example/", "click")["decision"],
             "approval")
+
+
+class SymlinkRestorePrivilege(unittest.TestCase):
+    """WinError 1314: rollback must not delete the live
+    target before discovering it cannot recreate a link."""
+
+    def test_privilege_refusal_leaves_target_untouched(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = pathlib.Path(tmp) / "link.txt"
+            dest.write_text("live state\n", encoding="utf-8")
+            refused = OSError(
+                1314, "A required privilege is not held")
+            with mock.patch.object(
+                    pathlib.Path, "symlink_to",
+                    side_effect=refused):
+                with self.assertRaises(ValueError) as ctx:
+                    _restore_symlink(dest, "elsewhere.txt")
+            self.assertIn("left untouched", str(ctx.exception))
+            self.assertEqual(
+                dest.read_text(encoding="utf-8"),
+                "live state\n")
+            self.assertFalse(dest.is_symlink())
+
+    def test_restore_replaces_file_with_link(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            (root / "real.txt").write_text(
+                "real\n", encoding="utf-8")
+            dest = root / "link.txt"
+            dest.write_text("stale\n", encoding="utf-8")
+            try:
+                _restore_symlink(dest, "real.txt")
+            except ValueError as exc:
+                self.skipTest(str(exc))
+            self.assertTrue(dest.is_symlink())
+            self.assertEqual(
+                dest.read_text(encoding="utf-8"), "real\n")
 
 
 if __name__ == "__main__":
