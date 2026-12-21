@@ -1712,13 +1712,16 @@ document.addEventListener("keydown", function (e) {
         m.addedNodes.forEach(function (n) {
           pending.push(n);
         });
+        if (m.type === "characterData") pending.push(m.target);
+        if (m.type === "attributes") pending.push(m.target);
       });
       if (pending.length && !scheduled) {
         scheduled = true;
         setTimeout(flush, 60);
       }
     }).observe(document.body,
-      {childList: true, subtree: true});
+      {childList: true, subtree: true, characterData: true,
+       attributes: true, attributeFilter: ATTRS});
   }
   if (document.readyState === "loading")
     document.addEventListener("DOMContentLoaded", observe);

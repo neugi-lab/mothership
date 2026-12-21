@@ -196,6 +196,22 @@ _ERRORS = {
                        "budget). Send the message again, or "
                        "split the request into smaller "
                        "pieces.",
+        # Mode-honest variants (lane B P2, 21 Dec 2026):
+        # mock has no Savant and no automatic retry, and
+        # BYOK/local are not Savant either; the live copy
+        # above claimed both.
+        "empty_reply_mock": "The mock transport (test "
+                       "double) returned an empty reply; no "
+                       "real model ran, no tokens were "
+                       "spent, and no automatic retry ran. "
+                       "This is a test-seam result, not a "
+                       "model answer.",
+        "empty_reply_model": "The model returned an empty "
+                       "reply twice (the second try ran "
+                       "automatically with a bigger output "
+                       "budget). Send the message again, or "
+                       "split the request into smaller "
+                       "pieces.",
         "unreadable": "Savant's reply could not be read. "
                       "Send the message again.",
         "secret_refused": "That text looks like it contains "
@@ -282,6 +298,18 @@ _ERRORS = {
                        "besar). Kirim lagi pesannya, atau "
                        "pecah permintaannya jadi bagian "
                        "lebih kecil.",
+        "empty_reply_mock": "Transport mock (test double) "
+                       "mengembalikan jawaban kosong; tidak "
+                       "ada model asli yang jalan, tidak ada "
+                       "token terpakai, dan tidak ada "
+                       "percobaan ulang otomatis. Ini hasil "
+                       "test seam, bukan jawaban model.",
+        "empty_reply_model": "Model mengembalikan jawaban "
+                       "kosong dua kali (percobaan kedua "
+                       "jalan otomatis dengan budget output "
+                       "lebih besar). Kirim lagi pesannya, "
+                       "atau pecah permintaannya jadi "
+                       "bagian lebih kecil.",
         "unreadable": "Jawaban Savant tidak bisa dibaca. "
                       "Kirim lagi pesannya.",
         "secret_refused": "Teks itu kelihatan mengandung "
@@ -563,6 +591,15 @@ class MemoryFTS:
                 "CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts "
                 "USING fts5(text, scope, tokenize="
                 "'unicode61 remove_diacritics 2')")
+            self._conn.execute(
+                "CREATE TABLE IF NOT EXISTS memory_revocations ("
+                "memory_id TEXT PRIMARY KEY, cause TEXT NOT NULL, "
+                "actor TEXT NOT NULL, reason TEXT NOT NULL, "
+                "revoked_at REAL NOT NULL)")
+            self._conn.execute(
+                "CREATE TABLE IF NOT EXISTS revoked_sources ("
+                "source TEXT PRIMARY KEY, actor TEXT NOT NULL, "
+                "reason TEXT NOT NULL, revoked_at REAL NOT NULL)")
 
     _PROVENANCE_COLUMNS = ("version", "valid_from",
                            "valid_until", "relation",
@@ -615,6 +652,11 @@ class MemoryFTS:
             raise ChatError("generic", persona)
         source = source if isinstance(source, str) \
             and source.strip() else "user"
+        with self._lock:
+            if self._conn.execute(
+                    "SELECT 1 FROM revoked_sources WHERE source=?",
+                    (source.strip(),)).fetchone():
+                raise ChatError("generic", persona)
         if idempotency_key is not None and (
                 not isinstance(idempotency_key, str)
                 or not idempotency_key.strip()
@@ -782,6 +824,119 @@ class MemoryFTS:
                               provenance))
         return result
 
+    @staticmethod
+    def _check_revoke(actor, reason):
+        if not isinstance(actor, str) or not actor.strip() \
+                or len(actor) > 120:
+            raise ChatError("generic")
+        if not isinstance(reason, str) or len(reason) > 500:
+            raise ChatError("generic")
+        return actor.strip(), reason.strip()
+
+    def _revoke_ids_locked(self, seed_ids, cause, actor, reason):
+        """Revoke seeds + derived descendants; purge FTS rows.
+
+        A successor that merely supersedes a revoked memory is
+        not killed: only explicit derived_from/derived/supports
+        relations propagate. Recall already serves status=current
+        only; deleting the FTS row makes the index itself clean,
+        so no stale index entry can resurrect revoked text.
+        """
+        rows = {r["id"]: dict(r) for r in self._conn.execute(
+            "SELECT id, status, relation, related_id "
+            "FROM memories")}
+        targets = {mid for mid in seed_ids if mid in rows}
+        changed = True
+        while changed:
+            changed = False
+            for mid, row in rows.items():
+                if mid in targets:
+                    continue
+                if row.get("related_id") in targets and \
+                        (row.get("relation") or "") in (
+                            "derived_from", "derived",
+                            "supports"):
+                    targets.add(mid); changed = True
+        now, revoked = time.time(), []
+        with self._conn:
+            for mid in sorted(targets):
+                if rows[mid]["status"] == "revoked":
+                    continue
+                self._conn.execute(
+                    "UPDATE memories SET status='revoked', "
+                    "valid_until=COALESCE(valid_until, ?) "
+                    "WHERE id=?", (now, mid))
+                self._conn.execute(
+                    "INSERT OR REPLACE INTO memory_revocations "
+                    "VALUES (?,?,?,?,?)",
+                    (mid, cause, actor, reason, now))
+                self._conn.execute(
+                    "DELETE FROM memories_fts WHERE rowid="
+                    "(SELECT rowid FROM memories WHERE id=?)",
+                    (mid,))
+                revoked.append(mid)
+        return revoked
+
+    def revoke_memory(self, memory_id, actor=None, reason=""):
+        actor, reason = self._check_revoke(actor, reason)
+        if not isinstance(memory_id, str) \
+                or not memory_id.strip():
+            raise ChatError("generic")
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT status FROM memories WHERE id=?",
+                (memory_id.strip(),)).fetchone()
+            if row is None:
+                raise ChatError("generic")
+            if row["status"] == "revoked":
+                return {"memory_id": memory_id.strip(),
+                        "already_revoked": True, "revoked": []}
+            revoked = self._revoke_ids_locked(
+                [memory_id.strip()], "direct", actor, reason)
+        return {"memory_id": memory_id.strip(),
+                "already_revoked": False, "revoked": revoked}
+
+    def revoke_source(self, source, actor=None, reason=""):
+        actor, reason = self._check_revoke(actor, reason)
+        if not isinstance(source, str) or not source.strip() \
+                or len(source) > 500:
+            raise ChatError("generic")
+        source = source.strip()
+        if source in ("user", "user-supersede"):
+            raise ChatError("generic")
+        with self._lock:
+            already = self._conn.execute(
+                "SELECT 1 FROM revoked_sources WHERE source=?",
+                (source,)).fetchone()
+            if already:
+                return {"source": source,
+                        "already_revoked": True, "revoked": []}
+            with self._conn:
+                self._conn.execute(
+                    "INSERT INTO revoked_sources VALUES (?,?,?,?)",
+                    (source, actor, reason, time.time()))
+            seeds = [r[0] for r in self._conn.execute(
+                "SELECT id FROM memories WHERE source=? "
+                "AND status != 'revoked'", (source,))]
+            revoked = self._revoke_ids_locked(
+                seeds, f"source_revoked:{source}", actor, reason)
+        return {"source": source, "already_revoked": False,
+                "revoked": revoked}
+
+    def revocation_audit(self):
+        """Index/status agreement: revoked text must not sit in FTS."""
+        with self._lock:
+            stale = [r[0] for r in self._conn.execute(
+                "SELECT m.id FROM memories m JOIN memories_fts f "
+                "ON f.rowid=m.rowid WHERE m.status='revoked'")]
+            missing = [r[0] for r in self._conn.execute(
+                "SELECT m.id FROM memories m LEFT JOIN "
+                "memory_revocations r ON r.memory_id=m.id "
+                "WHERE m.status='revoked' AND r.memory_id IS NULL")]
+        return {"ok": not stale and not missing,
+                "revoked_in_fts": stale,
+                "revoked_without_record": missing}
+
     def recall(self, query, scope="personal", limit=RECALL_LIMIT):
         """BM25-ranked current memories for one scope.
 
@@ -859,7 +1014,13 @@ class MemoryFTS:
                 chain.append(nxt)
                 seen.add(nxt["id"])
                 cursor = nxt
+        with self._lock:
+            rev = self._conn.execute(
+                "SELECT cause, actor, reason, revoked_at FROM "
+                "memory_revocations WHERE memory_id=?",
+                (head["id"],)).fetchone()
         return {
+            "revocation": dict(rev) if rev else None,
             "id": head["id"], "scope": head["scope"],
             "text": head["text"], "source": head["source"],
             "status": head["status"],
@@ -2486,8 +2647,16 @@ def stream_chat_events(user_text, history=None, persona=None,
                 thought_parts[attempt_thought_start:]
             ).strip() or "".join(thought_parts).strip()
             if not thought:
-                raise ChatError("empty_reply", persona,
-                                retryable=True)
+                # Copy must match the mode that actually
+                # ran: mock never called Savant and never
+                # retried; BYOK/local retried but are not
+                # Savant. Only live keeps the Savant copy.
+                raise ChatError(
+                    "empty_reply_mock" if mode == "mock"
+                    else "empty_reply_model"
+                    if mode in ("byok", "local")
+                    else "empty_reply",
+                    persona, retryable=True)
             surfaced_reasoning = True
             yield from emit_segments([(
                 "text",

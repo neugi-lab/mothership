@@ -11,8 +11,12 @@ memory and skills obey the same verbatim-proof rule as plan steps.
 from .memory import MemoryStore, MemoryGateError
 from .skills import SkillStore, SkillGateError
 from .sessions import SessionStore, SessionError
-from .evolution import EvolutionGate, checkpoint_tree, heartbeat
+from .evolution import (EvolutionGate, OrganismKillSwitch,
+                        OrganismKilledError, checkpoint_tree,
+                        heartbeat, run_feedback_cycle)
 
 __all__ = ["MemoryStore", "MemoryGateError", "SkillStore",
            "SkillGateError", "SessionStore", "SessionError",
-           "EvolutionGate", "checkpoint_tree", "heartbeat"]
+           "EvolutionGate", "checkpoint_tree", "heartbeat",
+           "OrganismKillSwitch", "OrganismKilledError",
+           "run_feedback_cycle"]

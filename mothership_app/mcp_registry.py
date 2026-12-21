@@ -1094,8 +1094,28 @@ class McpRegistry:
         pins = PinStore(self.pin_path)
         provenance = None
         if entry.get("kind") == "default":
+            # Experimental lane-E tools are born absent: they
+            # register only when the human turned the setting
+            # ON and configured a root/address. An unreadable
+            # settings store fails closed to absent, never to
+            # offered.
+            code_graph_root = searxng_local_url = None
+            try:
+                from mothership_gateway.settings import (
+                    SettingsStore)
+                settings = SettingsStore(self.home)
+                if settings.get("experimental_code_graph"):
+                    code_graph_root = settings.get(
+                        "code_graph_root") or None
+                if settings.get("experimental_searxng_local"):
+                    searxng_local_url = settings.get(
+                        "searxng_local_url") or None
+            except Exception:
+                code_graph_root = searxng_local_url = None
             server = build_evidence_server(
-                **evidence_paths_from_home(self.home))
+                **evidence_paths_from_home(self.home),
+                code_graph_root=code_graph_root,
+                searxng_local_url=searxng_local_url)
             transport = _InProcessTransport(server)
         elif entry.get("transport") == "http":
             # Auth rides the existing HttpTransport bearer_env

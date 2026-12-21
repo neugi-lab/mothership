@@ -474,8 +474,12 @@ class StaticCoverageCount(unittest.TestCase):
         # (lane C), all data-i18n covered: 444/461 raw; the
         # 17 uncovered are proper/sample/command/protocol/theme
         # strings, pinned exactly so new English fails here.
-        self.assertEqual(len(candidates), 461)
-        self.assertEqual(len(hit), 444)
+        # Update arrow adds 9 covered strings: 453/470 raw.
+        # Chat sessions panel adds 6 covered strings and
+        # checkpoint timeline adds 7 covered strings:
+        # 466/483 raw, uncovered set unchanged (17 pinned).
+        self.assertEqual(len(candidates), 483)
+        self.assertEqual(len(hit), 466)
         uncovered = {r[2] for r in candidates
                      if not covered(r[0], r[1])}
         self.assertEqual(uncovered, {

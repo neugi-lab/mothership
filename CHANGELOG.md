@@ -1,6 +1,39 @@
 # Changelog
 
+## Unreleased (fix-all v9, PARTIAL, not pushed)
+
+- Approval reconciliation: `/api/state` carries
+  `pending_count` and newest-first pending cards;
+  `decision.created` events carry the structured card id;
+  the UI reconciles the approval list and badge from
+  `/api/state` on every poll, so a missed event cannot leave
+  a live card invisible.
+- Browser `tab_open` always returns the created `tab_id`;
+  when the first navigation fails after the tab was created,
+  the error payload carries that tab id instead of losing it.
+- Memory revocation has one owner across chat memory
+  (`chat-memory.sqlite3`) and organism memory (`memory.db`).
+  CLI `memory revoke` / `revoke-source` and API
+  `POST /api/memory/revoke` / `revoke-source` require a named
+  actor, use a human stamp, purge chat FTS, and exclude
+  revoked records from recall/search.
+
 ## v0.10.15 (totalitas residual fix-all, PARTIAL)
+
+- Lane D residual: discuss turns, background/fleet handoffs
+  and voice-originated turns now land in the persistent
+  chat session (source-tagged, one owner), restore after
+  reload, and never double-append on replay; a saved
+  handoff no longer renders twice after reload.
+- Checkpoints are automatic before an editor save and
+  after a chat turn when the tree moved (tree dedupe,
+  throttle, prune cap), and ignored plus secret-shaped
+  files (.env, keys, credential files) never enter a
+  snapshot or get overwritten/deleted by restore-all.
+- Service worker proven in real Chromium
+  (tools/sw_browser_probe.py): register/activate, shell
+  cache, API never cached, updated shell replaces the old
+  cache, offline navigation serves the new shell.
 
 - Windows reaudit v0.10.14 follow-ups fixed at the root: MCP
   probe timeout 5 s -> 10 s with the real server status in the

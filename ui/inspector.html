@@ -8,7 +8,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#f97002">
 
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-CBPY7v2DeKgZHeGFEtSShidQ8FggBcuA+C2m6xEVyns='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'"><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-lynupRxQNQkF5Kv1cvuDU5pKM46HgTJYtEY5jyGkhOM='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="description" content="Evidence inspector and counterfactual replay audit: click any claim or pivotal fact to see its exact verbatim quote. Recorded run data.">
 <title>NeuGI MotherShip, Evidence Inspector</title>
@@ -22,7 +22,7 @@ header{padding:16px 20px;border-bottom:1px solid var(--line)}
 h1{font-size:22px;margin:0}.sub{color:var(--muted);margin:2px 0 10px;font-style:italic}
 .badge{display:inline-block;border:1px solid var(--line);border-radius:999px;padding:2px 10px;color:var(--muted);font-size:13px;margin-right:6px}
 .b-approved{color:var(--ok);border-color:var(--ok)}.b-not{color:var(--bad);border-color:var(--bad)}
-.b-applied{color:#7cc4ff;border-color:#7cc4ff}.b-quarantined{color:var(--quar);border-color:var(--quar)}
+.b-applied{color:var(--applied);border-color:var(--applied)}.b-quarantined{color:var(--quar);border-color:var(--quar)}
 main{display:grid;grid-template-columns:1fr 1fr;gap:14px;padding:14px}
 @media(max-width:900px){main{grid-template-columns:1fr}}
 section{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px}
@@ -35,8 +35,8 @@ section{background:var(--panel);border:1px solid var(--line);border-radius:12px;
 .row{width:100%;text-align:left;background:none;border:1px solid var(--line);color:var(--text);border-radius:10px;padding:10px;margin-bottom:8px}
 .row[aria-pressed="true"]{border-color:var(--hl)}
 button:focus-visible{outline:2px solid var(--accent,var(--hl));outline-offset:2px}
-.evidence{white-space:pre-wrap;font-family:ui-monospace,monospace;font-size:13px;line-height:1.7}
-mark{background:var(--hl);color:#111;padding:0 2px;border-radius:3px}
+.evidence{white-space:pre-wrap;font-family:var(--font-mono);font-size:13px;line-height:1.7}
+mark{background:var(--hl);color:var(--on-highlight);padding:0 2px;border-radius:3px}
 small{color:var(--muted)}.diff{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 @media(max-width:700px){.diff{grid-template-columns:1fr}}
 pre{white-space:pre-wrap;font-size:13px;border:1px solid var(--line);border-radius:10px;padding:10px;margin:0}
@@ -45,7 +45,7 @@ svg{max-width:100%;height:auto;border:1px solid var(--line);border-radius:10px}
 .audit-panel{border-top:4px solid var(--accent)}
 .audit-panel h3{font-size:13px;margin:14px 0 8px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
 .b-accent{color:var(--accent);border-color:var(--accent);font-weight:700}
-.b-hindsight{color:#111;background:var(--warn);border-color:var(--warn);font-weight:700}
+.b-hindsight{color:var(--on-highlight);background:var(--warn);border-color:var(--warn);font-weight:700}
 .b-no-hindsight{color:var(--ok);border-color:var(--ok)}
 .audit-verdicts{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;margin:10px 0}
 .verdict-card{border:1px solid var(--line);border-radius:10px;padding:10px}
@@ -54,13 +54,13 @@ svg{max-width:100%;height:auto;border:1px solid var(--line);border-radius:10px}
 .audit-fact[aria-pressed="true"]{border-color:var(--accent)}
 .audit-evidence{border:1px solid var(--accent);border-radius:10px;padding:10px;margin-top:10px}
 .skip-link{position:absolute;left:-9999px;top:0;z-index:30;background:var(--accent);
-color:#2a1503;font-weight:700;padding:12px 18px;border-radius:0 0 12px 0}
+color:var(--accent-ink);font-weight:700;padding:12px 18px;border-radius:0 0 12px 0}
 .skip-link:focus{left:0}
 .surfaces{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
 .surfaces a{color:var(--muted);border:1px solid var(--line);border-radius:999px;
 padding:10px 16px;text-decoration:none;min-height:44px;display:inline-flex;align-items:center}
 .surfaces a:hover{color:var(--accent);border-color:var(--accent)}
-.surfaces a[aria-current="page"]{background:var(--accent);color:#2a1503;
+.surfaces a[aria-current="page"]{background:var(--accent);color:var(--accent-ink);
 border-color:var(--accent);font-weight:700}
 .row{min-height:44px}.audit-fact{min-height:44px}
 footer.site-footer{max-width:1180px;margin:0 auto;
@@ -239,9 +239,9 @@ function showEvidence(c){
    imgEl.innerHTML=`<div style="position:relative;max-width:640px"><img src="${esc(c.image_region.image)}" alt="Evidence image with cited region highlighted" style="width:100%;display:block;border:1px solid var(--line);border-radius:10px"><div aria-hidden="true" style="position:absolute;left:${r.x*100}%;top:${r.y*100}%;width:${r.w*100}%;height:${r.h*100}%;border:3px solid var(--hl);box-sizing:border-box"></div></div>`;
   }else{
    imgEl.innerHTML=`<svg viewBox="0 0 400 240" role="img" aria-label="Demo image with highlighted evidence region">
-   <rect width="400" height="240" fill="#22304d"/><rect x="30" y="30" width="150" height="180" fill="#2e4066"/>
-   <rect x="${r.x*400}" y="${r.y*240}" width="${r.w*400}" height="${r.h*240}" fill="none" stroke="#ffe08a" stroke-width="4"/>
-   <text x="${r.x*400+8}" y="${r.y*240+22}" fill="#ffe08a" font-size="14">evidence region</text></svg>`;
+   <rect width="400" height="240" style="fill:var(--evidence-bg)"/><rect x="30" y="30" width="150" height="180" style="fill:var(--evidence-panel)"/>
+   <rect x="${r.x*400}" y="${r.y*240}" width="${r.w*400}" height="${r.h*240}" fill="none" style="stroke:var(--hl)" stroke-width="4"/>
+   <text x="${r.x*400+8}" y="${r.y*240+22}" style="fill:var(--hl)" font-size="14">evidence region</text></svg>`;
   }
  }else if(typeof c.span==="string"&&c.span&&typeof c.source_text==="string"&&c.source_text.includes(c.span)){
   const at=c.source_text.indexOf(c.span);

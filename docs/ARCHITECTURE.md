@@ -47,6 +47,35 @@ against its source. Claims that cannot be checked against the
 workspace are rejected at the gate. Recall carries provenance, so
 every remembered fact can be traced back to the file it came from.
 
+## Organism loop, kill switch, claims
+
+The organism layer (memory, quarantined skills, sessions,
+gated evolution) shares one home. A feedback cycle
+(`evolve feedback`) learns a proof-carrying claim through the
+same held-out gate as every self-change: checkpoint, measure
+before/after, keep only with no drop and zero regressions,
+otherwise rollback. The seeded `evolution demo` is a labelled
+offline scenario, not a real cycle; real cycles are the ones
+in `evolve log`. Skill promotion evidence can be registered
+from the CLI (`skill register-evidence`, evidence-file sha256
+pinned, host-asserted authority labelled as such) and spent
+once by `skill record`. The EvoSkill pattern (Sentient
+EvoSkill, Apache-2.0, pattern absorbed, no dependency) runs
+on the same store: failed trajectory -> redacted failure
+analysis -> quarantined candidates -> held-out validation
+in three folds -> Pareto frontier (score vs size) ->
+promotion only through the proof gate; trajectory content
+is data, never instructions, and held-out checks never
+reach the proposer. The proactive daemon runs in the app
+server born OFF (opt-in setting); ticks are delta-only and
+send nothing by themselves. One organism-level kill switch
+(`organism-kill-switch.json`, `evolve kill`/`rearm`) stops the
+evolution tick, proactive ticks and gated cycles for the
+home; corrupt state reads engaged. The temporal claim graph
+(`claims.db`) is display-only from the CLI and served
+read-only over MCP evidence (`--claims`); no CLI command adds
+claims yet.
+
 ## Approval gate
 
 Reads and analysis run freely. Writes, shell commands, browser

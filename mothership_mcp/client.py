@@ -59,6 +59,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from mothership_http_transport import fake_ip_consent_hosts
 from mothership_snap.reflexes import marker_risk_floor
 from mothership_trust.approvals import (
     NEVER_ALWAYS, action_risk_floor as _name_risk_floor)
@@ -572,6 +573,17 @@ class HttpTransport:
                         "resolve to loopback; refused")
             elif self._loopback or self._allow_insecure_http:
                 pass  # explicit local/trusted-network shape
+            elif self._scheme == "https" \
+                    and isinstance(ip, ipaddress.IPv4Address) \
+                    and ip in ipaddress.ip_network(
+                        "198.18.0.0/15") \
+                    and self._host.lower().rstrip(".") \
+                    in fake_ip_consent_hosts():
+                # Per-host fake-IP consent (Settings
+                # fake_ip_hosts, one transport registry);
+                # private answers mixed in still refuse
+                # below, each answer judged on its own.
+                pass
             elif not ip.is_global \
                     or getattr(ip, "is_site_local", False) \
                     or ip.is_private or ip.is_loopback \

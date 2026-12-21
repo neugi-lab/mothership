@@ -93,7 +93,13 @@ class DiscussFlow:
     """One discuss session + persisted options/choices/tasks."""
 
     def __init__(self, home, run_turn, engine, pin_citation,
-                 emit=None, lang="en"):
+                 emit=None, lang="en", record_turn=None,
+                 record_handoff=None):
+        # record_turn(session_id, user, assistant) and
+        # record_handoff(session_id, text) write into the
+        # persistent chat session owner (chat_sessions.py)
+        # when the discuss call carried a session_id; both
+        # are optional so lane/unit use stays session-free.
         # run_turn(prompt, composer_mode) -> dict with answer,
         # mode, model, usage (raises ValueError with a human
         # message on failure). engine: ProactiveEngine.
@@ -105,6 +111,8 @@ class DiscussFlow:
         self._engine = engine
         self._pin = pin_citation
         self._emit = emit or (lambda kind, summary: None)
+        self._record_turn = record_turn
+        self._record_handoff = record_handoff
         self.lang = lang
         self.session = CoreSession(mode="hybrid")
         self._lock = threading.Lock()
@@ -147,18 +155,19 @@ class DiscussFlow:
         tmp.replace(self.path)
 
     # -- discuss ------------------------------------------------------
-    def discuss(self, message, request_id=None):
+    def discuss(self, message, request_id=None,
+                session_id=None):
         message = " ".join(str(message or "").split())
         if not isinstance(request_id, str) \
                 or not request_id.strip() \
                 or len(request_id) > 128:
             request_id = None
         if request_id is None:
-            return self._discuss_once(message)
+            return self._discuss_once(message, session_id)
         with self._discuss_requests_lock:
             entry = self._discuss_requests.get(request_id)
             if entry is None:
-                entry = {"message": message,
+                entry = {"message": (message, session_id),
                          "event": threading.Event(),
                          "result": None, "error": None}
                 self._discuss_requests[request_id] = entry
@@ -172,7 +181,7 @@ class DiscussFlow:
                 owner = True
             else:
                 owner = False
-        if entry["message"] != message:
+        if entry["message"] != (message, session_id):
             raise ValueError(
                 "request_id already used for a different "
                 "discuss topic; send a fresh request")
@@ -190,7 +199,7 @@ class DiscussFlow:
                 raise entry["error"]
             return copy.deepcopy(entry["result"])
         try:
-            result = self._discuss_once(message)
+            result = self._discuss_once(message, session_id)
         except BaseException as exc:
             entry["error"] = exc
             entry["event"].set()
@@ -203,7 +212,7 @@ class DiscussFlow:
         entry["event"].set()
         return copy.deepcopy(result)
 
-    def _discuss_once(self, message):
+    def _discuss_once(self, message, session_id=None):
         if not message:
             raise ValueError("type a discussion topic first")
         if len(message) > MAX_TOPIC_CHARS:
@@ -239,6 +248,7 @@ class DiscussFlow:
                           "label": opt.label, "lane": "discuss",
                           "scope_hash": scope_hash,
                           "kind": "discuss", "source": source,
+                          "session_id": session_id,
                           "consumed": False, "preference": False,
                           "created_at": time.time()}
                 self._store["options"][opt.option_id] = record
@@ -246,6 +256,17 @@ class DiscussFlow:
             self._store["current_scope"] = scope_hash
             self._store["current_topic"] = message
             self._save()
+        session_saved, session_error = None, None
+        if session_id and self._record_turn is not None:
+            try:
+                self._record_turn(session_id, message, answer)
+                session_saved = True
+            except Exception as exc:
+                # The answer already happened; a save
+                # failure is reported on the result, never
+                # hidden and never a second model run.
+                session_saved = False
+                session_error = str(exc)[:300]
         self._emit("discuss.answered",
                    f"Discuss answered ({result['mode']}), "
                    f"{len(options)} options offered ({source})")
@@ -255,6 +276,9 @@ class DiscussFlow:
                 "lane": "discuss", "executed": False,
                 "lane_readonly": lane_readonly,
                 "scope_hash": scope_hash,
+                "session_id": session_id,
+                "session_saved": session_saved,
+                "session_error": session_error,
                 "options": options, "options_source": source,
                 "label": "Discussed only; nothing ran. "
                          "Prefer this records your choice. "
@@ -314,6 +338,9 @@ class DiscussFlow:
                     "stage": "queued", "steps": [
                         {"at": time.time(), "step": "queued"}],
                     "created_at": time.time(),
+                    "session_id": record.get("session_id"),
+                    "session_saved": None,
+                    "session_error": None,
                     "result": None, "error": None,
                     "handoff_id": None, "follow": None}
             self._store["tasks"][task_id] = task
@@ -392,8 +419,21 @@ class DiscussFlow:
             engine.handoffs.complete(job["id"], answer,
                                      [citation])
             follow = self._offer_follow(task, answer)
+            session_saved, session_error = None, None
+            if task.get("session_id") and \
+                    self._record_handoff is not None:
+                try:
+                    self._record_handoff(
+                        task["session_id"],
+                        f"Handoff: {task['label']}\n{answer}")
+                    session_saved = True
+                except Exception as exc:
+                    session_saved = False
+                    session_error = str(exc)[:300]
             self._set_task(
                 task_id, status="done", progress=100,
+                session_saved=session_saved,
+                session_error=session_error,
                 stage="done", finished_at=time.time(),
                 result={"answer": answer,
                         "mode": result["mode"],
@@ -434,6 +474,7 @@ class DiscussFlow:
                           "scope_hash": scope_hash,
                           "kind": "followthrough",
                           "source": "template",
+                          "session_id": task.get("session_id"),
                           "consumed": False, "preference": False,
                           "created_at": time.time()}
                 self._store["options"][opt.option_id] = record
@@ -456,6 +497,7 @@ class DiscussFlow:
             "id", "option_id", "label", "topic", "status",
             "progress", "stage", "steps", "created_at",
             "finished_at", "result", "error", "handoff_id",
+            "session_id", "session_saved", "session_error",
             "follow")}
 
     def state(self):

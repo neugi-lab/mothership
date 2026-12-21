@@ -39,6 +39,7 @@ token itself never enters the browser command line, is never printed
 to this terminal, and is never written to disk by this module.
 """
 import argparse
+import contextlib
 import json
 import os
 import pathlib
@@ -186,6 +187,22 @@ def launch(home=None, workspace=None, port=0, seconds=None,
                               kwargs={"poll_interval": 0.1},
                               daemon=True)
     thread.start()
+    # SIGTERM stops the server gracefully (finally below
+    # closes app state), same as Ctrl-C; shutdown() runs
+    # off the serve_forever thread.
+    from mothership_process import sigterm_graceful
+
+    def _on_sigterm(signum=None):
+        import signal as _signal
+        os.write(1, (_signal.Signals(signum).name
+                    if signum is not None else "SIGTERM")
+                    .encode() + b" received; shutting down "
+                    b"gracefully (state is saved).\n")
+        threading.Thread(target=server.shutdown,
+                         daemon=True).start()
+
+    _sigterm_stack = contextlib.ExitStack()
+    _sigterm_stack.enter_context(sigterm_graceful(_on_sigterm))
     try:
         _wait_ready(url)
         ready_s = time.monotonic() - started
@@ -199,30 +216,48 @@ def launch(home=None, workspace=None, port=0, seconds=None,
         open_url = (
             f"{url}#connect="
             f"{app.mint_connect_code(ttl=CONNECT_CODE_AUTO_TTL_SECONDS, purpose='app')}")
+        # Handoff is not connection (lane B P2, 21 Dec
+        # 2026: this printed "Connected automatically"
+        # even with no browser found). The launcher can
+        # only prove it handed the single-use code to a
+        # window/opener; the exchange happens in the page
+        # and is not verified here, so neither the copy
+        # nor the report may claim connected.
+        handed_off = False
         if browser:
             command = window_command(browser, open_url, profile)
             if opener is not None:
                 opener(command, "app-mode")
+                handed_off = True
             else:
                 profile.mkdir(parents=True, exist_ok=True)
                 subprocess.Popen(command,
                                  stdout=subprocess.DEVNULL,
                                  stderr=subprocess.DEVNULL)
+                handed_off = True
             window = "app-mode"
         else:
             if opener is not None:
                 opener(open_url, "default-browser-fallback")
+                handed_off = True
             else:
-                webbrowser.open(open_url)
+                handed_off = bool(webbrowser.open(open_url))
             window = "default-browser-fallback"
         print(f"{APP_NAME} desktop shell: {url}", flush=True)
         print(f"Window: {window}"
               + (f" ({browser})" if browser else
                  " (no Chromium-family browser found)"), flush=True)
-        print("Connected automatically in the app window "
-              "(single-use connect code exchanged over "
-              "loopback; the token is never printed).",
-              flush=True)
+        if handed_off:
+            print("Connect code handed to the window; the "
+                  "page exchanges it over loopback when it "
+                  "loads (connection not verified by this "
+                  "launcher; the token is never printed).",
+                  flush=True)
+        else:
+            print("No browser window opened, so nothing "
+                  "connected. Install a Chromium-family "
+                  "browser or run the app command and open "
+                  "its printed link instead.", flush=True)
         print("Loopback only, unsigned desktop shell, not a native "
               "IDE. Ctrl-C stops.", flush=True)
         if seconds:
@@ -233,16 +268,19 @@ def launch(home=None, workspace=None, port=0, seconds=None,
         return {"url": url, "port": bound, "window": window,
                 "browser": browser, "ready_s": round(ready_s, 3),
                 "bind": "127.0.0.1", "native_ide": False,
-                "signed": False}
+                "signed": False, "connected": False,
+                "connect_code_handed_off": handed_off}
     except KeyboardInterrupt:
         return {"url": url, "port": bound, "window": "interrupted",
                 "browser": None, "ready_s": None,
                 "bind": "127.0.0.1", "native_ide": False,
-                "signed": False}
+                "signed": False, "connected": False,
+                "connect_code_handed_off": False}
     finally:
         server.shutdown()
         server.server_close()
         app.close()
+        _sigterm_stack.close()
 
 
 def check(home=None, system=None, which=shutil.which, exists=None):
@@ -458,6 +496,17 @@ def _write_mac_bundle(app, package, python, shell_py, force):
     return written
 
 
+def _valid_lnk(path):
+    """True for a real Windows .lnk (header size + CLSID)."""
+    try:
+        data = pathlib.Path(path).read_bytes()[:20]
+    except OSError:
+        return False
+    return len(data) == 20 and data[:4] == b"L\x00\x00\x00" \
+        and data[4:20] == bytes.fromhex(
+            "0114020000000000c000000000000046")
+
+
 def install_shortcut(package_dir=None, python=None, system=None,
                      home=None, environ=None, which=shutil.which,
                      runner=None):
@@ -532,17 +581,30 @@ def install_shortcut(package_dir=None, python=None, system=None,
         run = runner or (lambda argv, env: subprocess.run(
             argv, env=env, capture_output=True, text=True,
             timeout=60, encoding="utf-8", errors="replace"))
-        try:
-            proc = run([powershell, "-NoProfile",
-                        "-NonInteractive", "-Command", script],
-                       env)
-            if proc.returncode == 0 and link.is_file():
+        # Auditor flaky: COM access violation once, standalone
+        # PASS. One retry in a fresh PowerShell -STA process,
+        # partial .lnk removed between attempts, and success
+        # requires the real .lnk header (4C 00 00 00 + CLSID),
+        # not merely a file existing.
+        for _attempt in range(2):
+            try:
+                proc = run([powershell, "-NoProfile",
+                            "-NonInteractive", "-STA",
+                            "-Command", script], env)
+            except (OSError, subprocess.TimeoutExpired):
+                proc = None
+            if proc is not None and proc.returncode == 0 \
+                    and _valid_lnk(link):
                 return {"path": str(link),
                         "kind": "start-menu-lnk",
                         "system": system, "signed": False,
                         "written": [str(link)]}
-        except (OSError, subprocess.TimeoutExpired):
-            pass  # fall through to the .bat fallback below
+            try:
+                if link.is_file() and not _valid_lnk(link):
+                    link.unlink()
+            except OSError:
+                pass
+        # fall through to the .bat fallback below
     bat = _write_new(link.with_suffix(".bat"),
                      _windows_bat(python, shell_py), force=True)
     return {"path": str(bat), "kind": "start-menu-bat-fallback",

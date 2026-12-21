@@ -12,6 +12,15 @@ CLI `mcp register` / `test` / `toggle` / `remove`: custom
 servers are reviewed, tested, scoped and enabled in Settings
 only, and the CLI never auto-pins them.
 
+The evidence server (`serve-evidence` stdio,
+`serve-evidence-http` loopback) serves the organism stores
+read-only. `--claims <path>` selects the temporal claim
+graph database (default `<organism-home>/claims.db` when
+present); `--memory` and `--ledger` do the same for
+`memory.db` and `outcome-ledger.jsonl`. Claims are
+display-only: serving never writes claims, and no CLI
+command adds them yet.
+
 What Test does: it connects once and runs `tools/list` only,
 so you see exactly which tools a server offers. Tool
 descriptions are hash-pinned at approval time; a changed
@@ -88,3 +97,19 @@ first live provider as unproven until it is measured.
 
 See docs/USAGE.md for the step-by-step card flow and
 docs/THREAT-MODEL.md for the trust bounds.
+
+## Experimental lane-E tools on the evidence server
+
+Two tools are born absent from the built-in evidence server and
+register only while their experimental setting is ON and
+configured in Settings (see docs/EXPERIMENTAL-FEATURES.md):
+`mothership_code_explore` (local code graph subgraph with
+file:line citations, hash staleness sync, token-budgeted) and
+`mothership_local_search` (private local search through your
+own SearXNG on loopback; no bundled server, no public
+instance). With either toggle OFF, or its root/address empty,
+the tool is not listed at all. Calls still run through the
+same registry gates as every MCP tool: enabled, scoped,
+descriptor-pinned, approval card, Proof receipt. PARTIAL:
+fixture-proven locally; a real user SearXNG instance and a
+physical Windows/macOS code-graph run are still outstanding.

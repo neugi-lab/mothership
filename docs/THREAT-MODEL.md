@@ -131,7 +131,17 @@ the home directory at rest. The sections below walk each one.
   downgrades. Nothing on those legs re-resolves between check
   and connect, so a rebinding flip cannot move the connection.
   Fake-IP TUN answers (198.18.0.0/15) fail closed without
-  explicit consent on every pinned Python leg. Browser
+  explicit consent on every pinned Python leg. Consent is
+  per host, never global: the `fake_ip_hosts` setting or a
+  one-run `--allow-fake-ip-host HOST` CLI flag registers an
+  exact-hostname allowlist with the transport owner, and
+  chat/discuss/fix/Frigate/BYOK/channel/MCP-OAuth/connector/
+  MCP-HTTP/update/download legs all consult that one list,
+  https only. A consented host whose resolution mixes in a
+  private/loopback/metadata answer is still refused whole
+  (rebinding shape), and TLS hostname verification still
+  pins identity, so a credential cannot land on a server
+  that is not the consented host. Browser
   page-egress (M4, opt-in, born OFF) has two enforcing
   modes. `deny_list` (stage A) is resolve-and-block, not
   pinning: Chromium re-resolves at connect, so a TTL-0 flip

@@ -105,7 +105,8 @@ def call_stamp_payload(connector, operation, method, url, body):
             "body_sha256": _payload_hash(body)}
 
 
-def _resolve_validated(host, port, allow_insecure, timeout=None):
+def _resolve_validated(host, port, allow_insecure, timeout=None,
+                       scheme="https"):
     """Resolve host; every answer must be acceptable, or refuse.
 
     Under the recorded insecure override loopback/private answers
@@ -137,6 +138,20 @@ def _resolve_validated(host, port, allow_insecure, timeout=None):
         # site-local fec0::/10 (is_global=True, is_site_local).
         # Require genuinely global, keep the classic flags as a
         # superset (NAT64 64:ff9b::/96 is is_reserved).
+        # Fake-IP TUN answer: accepted only for an https
+        # hostname the user named in the per-host fake_ip_hosts
+        # consent (one transport owner registry); every other
+        # non-public answer, and any private answer mixed in,
+        # still poisons the resolution.
+        if not allow_insecure and scheme == "https" \
+                and isinstance(ip, ipaddress.IPv4Address) \
+                and ip in ipaddress.ip_network("198.18.0.0/15"):
+            from mothership_http_transport import (
+                fake_ip_consent_hosts)
+            if host.lower().rstrip(".") \
+                    in fake_ip_consent_hosts():
+                out.append((family, sockaddr))
+                continue
         if not allow_insecure and (
                 not ip.is_global
                 or getattr(ip, "is_site_local", False)
@@ -469,7 +484,8 @@ class ConnectorRuntime:
             raise RuntimeRefused(
                 "operation method is not a valid HTTP method")
         addresses = _resolve_validated(
-            host, port, allow_insecure, timeout=remaining())
+            host, port, allow_insecure, timeout=remaining(),
+            scheme=parsed.scheme)
         family, sockaddr = addresses[0]
         raw = socket.socket(family, socket.SOCK_STREAM)
         raw.settimeout(remaining())

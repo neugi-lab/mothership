@@ -18,10 +18,116 @@ import math
 import os
 import pathlib
 import re
+import secrets
 import shutil
 import time
 
 from ._log import HashChainLog
+
+
+class OrganismKilledError(ValueError):
+    """The organism-level kill switch is engaged (fail-closed)."""
+
+
+class OrganismKillSwitch:
+    """Latched organism-level kill switch (lane C fix-all).
+
+    One owner, one file: ``<home>/organism-kill-switch.json``.
+    Engaging it stops the organism loop (evolution tick),
+    proactive ticks and gated evolution cycles that share the
+    home; it is not the computer-use switch and does not stop
+    ordinary chat/fix runs. A corrupt or symlinked state file
+    reads as ENGAGED: a switch whose state cannot be proven
+    clear must never read clear. Re-arming is a named human act
+    recorded with a bumped generation, so a stale clear state
+    can never silently override a later engage.
+    """
+
+    FILENAME = "organism-kill-switch.json"
+
+    def __init__(self, home):
+        self.home = pathlib.Path(home)
+        self.path = self.home / self.FILENAME
+
+    def status(self):
+        base = {"engaged": False, "generation": 0, "by": None,
+                "reason": "", "ts": None,
+                "label": "organism kill switch: stops evolution "
+                         "tick, proactive tick and gated "
+                         "evolution cycles for this home"}
+        if self.path.is_symlink():
+            return {**base, "engaged": True,
+                    "reason": "kill-switch state is a symlink; "
+                              "refusing to read it as clear"}
+        if not self.path.exists():
+            return base
+        try:
+            doc = json.loads(self.path.read_text(encoding="utf-8"))
+            if not isinstance(doc, dict) \
+                    or not isinstance(doc.get("engaged"), bool) \
+                    or not isinstance(doc.get("generation"), int):
+                raise ValueError("malformed kill-switch state")
+        except (OSError, ValueError):
+            return {**base, "engaged": True,
+                    "reason": "kill-switch state unreadable/"
+                              "corrupt; fail-closed engaged"}
+        return {**base, "engaged": doc["engaged"],
+                "generation": doc["generation"],
+                "by": doc.get("by"),
+                "reason": str(doc.get("reason") or ""),
+                "ts": doc.get("ts")}
+
+    def _write(self, engaged, by, reason):
+        by = str(by or "").strip()
+        if not by:
+            raise OrganismKilledError(
+                "kill switch engage/re-arm needs a named human "
+                "(--by <your-name>); anonymous state changes "
+                "are refused")
+        current = self.status()
+        doc = {"engaged": bool(engaged),
+               "generation": int(current["generation"]) + 1,
+               "by": by, "reason": str(reason or "")[:300],
+               "ts": time.time()}
+        self.home.mkdir(parents=True, exist_ok=True)
+        if self.path.is_symlink():
+            raise OrganismKilledError(
+                "kill-switch state path is a symlink; refusing "
+                "to write through it")
+        tmp = self.home / f".kill-switch-{secrets.token_hex(6)}.tmp"
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL,
+                     0o600)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8",
+                           newline="\n") as handle:
+                handle.write(json.dumps(doc, indent=1))
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(tmp, self.path)
+        except BaseException:
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+            raise
+        return self.status()
+
+    def engage(self, by, reason=""):
+        return self._write(True, by, reason)
+
+    def rearm(self, by, reason=""):
+        return self._write(False, by, reason)
+
+    def require_clear(self, action="organism action"):
+        status = self.status()
+        if status["engaged"]:
+            raise OrganismKilledError(
+                f"organism kill switch engaged"
+                f"{' by ' + str(status['by']) if status['by'] else ''}"
+                f" (generation {status['generation']}); "
+                f"{action} refused. Re-arm with a named human: "
+                "neugi-mothership evolve rearm --by <your-name>")
+        return status
 
 
 def _sha256(path):
@@ -232,7 +338,12 @@ class EvolutionGate:
     to write through a symlink component in the target.
     """
 
-    def __init__(self, workdir, max_checkpoints=20):
+    def __init__(self, workdir, max_checkpoints=20,
+                 kill_switch=None):
+        # Organism-level kill switch: when supplied, an engaged
+        # switch refuses the cycle up front and rolls back a
+        # cycle that was engaged mid-apply (checked before keep).
+        self.kill_switch = kill_switch
         self.workdir = pathlib.Path(workdir)
         self.workdir.mkdir(parents=True, exist_ok=True)
         if isinstance(max_checkpoints, bool) \
@@ -353,6 +464,9 @@ class EvolutionGate:
 
     def run_cycle(self, name, apply_fn, measure_fn, target_paths,
                   containment_root=None):
+        if self.kill_switch is not None:
+            self.kill_switch.require_clear(
+                "gated evolution cycle")
         slug = _slug(name)
         cycle_id = time.strftime("%Y%m%dT%H%M%S", time.gmtime()) \
             + "-" + slug
@@ -482,6 +596,28 @@ class EvolutionGate:
                 "reason": report["reason"],
                 "outside_changes": outside_changes[:50],
                 "secret_mutated": secret_mutated,
+                "baseline_score": baseline["score"],
+                "after_score": after["score"], "regressions": 1})
+            (self.workdir / f"cycle-{cycle_id}.json").write_text(
+                json.dumps(report, indent=1, default=str), encoding="utf-8", newline="\n")
+            self._prune_checkpoints(checkpoint_dir)
+            return report
+        # Engaged mid-cycle: the human stop wins over a good
+        # score. Roll back and record it; never keep.
+        if self.kill_switch is not None \
+                and self.kill_switch.status()["engaged"]:
+            self._rollback(targets, checkpoint_dir, manifest)
+            report = {
+                "cycle": cycle_id, "name": name,
+                "verdict": "rolled_back",
+                "reason": "organism_kill_switch",
+                "kill_switch": self.kill_switch.status(),
+                "baseline": baseline, "after": after,
+                "checkpoint": f"checkpoints/{cycle_id}",
+                "checkpoint_files": len(manifest["files"])}
+            self.log.append("evolution_cycle", {
+                "cycle": cycle_id, "verdict": "rolled_back",
+                "reason": "organism_kill_switch",
                 "baseline_score": baseline["score"],
                 "after_score": after["score"], "regressions": 1})
             (self.workdir / f"cycle-{cycle_id}.json").write_text(
@@ -685,7 +821,7 @@ class EvolutionGate:
 
 
 def heartbeat(memory_store=None, skill_store=None, session_store=None,
-              evolution_gate=None, version=""):
+              evolution_gate=None, version="", kill_switch=None):
     """Organism health in one dict: store audits, counts, last cycle.
     Degraded means an audit chain or proof check failed — never a
     silent green."""
@@ -719,4 +855,115 @@ def heartbeat(memory_store=None, skill_store=None, session_store=None,
             "last": entries[-1]["detail"] if entries else None}
         if not status["evolution"]["log_verified"]:
             status["health"] = "degraded"
+    if kill_switch is not None:
+        status["kill_switch"] = kill_switch.status()
+        if status["kill_switch"]["engaged"]:
+            # Killed is its own honest state, never "ok".
+            status["health"] = "killed"
     return status
+
+
+def run_feedback_cycle(home, claim, kind, session_id, citations,
+                       trusted_registry=None, supersedes=None):
+    """One real evolution cycle from recorded user feedback.
+
+    The feedback is a proof-carrying memory claim (verbatim
+    citation from a human-pinned source, same gate as
+    ``memory add``). It is applied through the existing
+    EvolutionGate over the memory files: checkpoint first,
+    held-out measure before/after (feedback claim present and
+    audit-verified + memory audit ok), keep only on no drop
+    and zero regressions, otherwise byte-for-byte rollback.
+    Feedback already learned (identical active audit-verified
+    claim) is refused instead of minting a fake cycle, and an
+    engaged organism kill switch refuses before anything runs.
+    Returns the gate report plus ``learning_proof`` when kept.
+    """
+    from .memory import MemoryStore
+    home = pathlib.Path(home)
+    home.mkdir(parents=True, exist_ok=True)
+    kill_switch = OrganismKillSwitch(home)
+    kill_switch.require_clear("feedback evolution cycle")
+    claim = str(claim or "").strip()
+    memory_path = home / "memory.db"
+    audit_path = memory_path.with_suffix(".audit.jsonl")
+
+    def present_and_audit():
+        store = MemoryStore(memory_path,
+                            trusted_registry=trusted_registry)
+        try:
+            audit_ok = bool(store.audit()["ok"])
+            present = any(
+                mem["claim"] == claim
+                and mem["status"] == "active"
+                and mem.get("audit_verified")
+                for mem in store.list(status="active"))
+            return present, audit_ok
+        finally:
+            store.close()
+
+    present, _audit_ok = present_and_audit()
+    if present and not supersedes:
+        raise ValueError(
+            "feedback already learned: an identical active "
+            "audit-verified memory exists; no cycle was run "
+            "(a repeat is not a new evolution cycle)")
+    heldout_sha = hashlib.sha256(json.dumps(
+        {"claim": claim, "kind": kind},
+        sort_keys=True).encode()).hexdigest()
+
+    def measure_fn():
+        is_present, audit_ok = present_and_audit()
+        detail = [
+            {"task": "feedback-claim-present-audit-verified",
+             "passed": bool(is_present)},
+            {"task": "memory-audit-ok", "passed": bool(audit_ok)},
+        ]
+        passed = sum(1 for row in detail if row["passed"])
+        return {"score": passed / len(detail),
+                "total": len(detail), "passed": passed,
+                "regressions": 0 if audit_ok else 1,
+                "detail": detail, "heldout_sha256": heldout_sha}
+
+    captured = {}
+
+    def apply_fn():
+        store = MemoryStore(memory_path,
+                            trusted_registry=trusted_registry)
+        try:
+            captured["memory_id"] = store.add(
+                claim, kind, session_id, citations,
+                supersedes=supersedes)
+        finally:
+            store.close()
+
+    gate = EvolutionGate(home / "evolution",
+                         kill_switch=kill_switch)
+    report = gate.run_cycle(
+        "feedback-learning", apply_fn, measure_fn,
+        [memory_path, audit_path])
+    report["feedback"] = {"claim": claim, "kind": kind,
+                          "session_id": session_id,
+                          "supersedes": supersedes}
+    report["kill_switch"] = kill_switch.status()
+    if report["verdict"] == "kept":
+        store = MemoryStore(memory_path,
+                            trusted_registry=trusted_registry)
+        try:
+            mem = store.get(captured.get("memory_id"))
+        finally:
+            store.close()
+        report["learning_proof"] = {
+            "memory_id": captured.get("memory_id"),
+            "claim": mem["claim"] if mem else None,
+            "status": mem["status"] if mem else None,
+            "audit_verified": bool(
+                mem and mem.get("audit_verified")),
+            "citations": [
+                {"source_ref": c["source_ref"],
+                 "quote_sha256": c["quote_sha256"]}
+                for c in (mem or {}).get("citations") or []],
+        }
+    else:
+        report["learning_proof"] = None
+    return report

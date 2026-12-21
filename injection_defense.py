@@ -1676,6 +1676,7 @@ def _duplicate_region_hits(files, per_file_hits):
 def _build_findings(indexed_files, per_file_hits):
     """[(file_index, finding)] in file order, line order."""
     out = []
+    excerpt_cache = {}
     for file_index, name, lines in indexed_files:
         for i in sorted(per_file_hits.get(name, {})):
             line = lines[i - 1]
@@ -1689,7 +1690,9 @@ def _build_findings(indexed_files, per_file_hits):
                 "severity": "high" if any(
                     s == "high" for _c, s in hits)
                 else "medium",
-                "excerpt": redact_secrets(line.strip())[:160],
+                "excerpt": excerpt_cache.setdefault(
+                    line.strip(),
+                    redact_secrets(line.strip()[:1024])[:160]),
                 "sha256": hashlib.sha256(
                     line.encode()).hexdigest()[:16],
             }))
@@ -2277,22 +2280,32 @@ def workspace_trust_scan(repo):
     """
     repo = pathlib.Path(repo)
     found = []
-    for path in sorted(repo.rglob("*")):
-        if not path.is_file() or path.is_symlink():
-            continue
-        rel = path.relative_to(repo)
-        if ".git" in rel.parts or "__pycache__" in rel.parts:
-            continue
-        kind = _CONFIG_NAMES.get(path.name)
-        if kind is None and any(part in _CONFIG_DIRS
-                                for part in rel.parts[:-1]):
-            kind = "agent-config"
-        if kind is None:
-            continue
-        found.append({
-            "path": rel.as_posix(), "kind": kind,
-            "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
-        })
+    skip = {".git", "__pycache__", "node_modules", ".venv",
+            "vendor", "target", "dist", "build"}
+    for dirpath, dirnames, filenames in os.walk(repo):
+        dirnames[:] = [d for d in dirnames if d not in skip
+                       and not pathlib.Path(
+                           dirpath, d).is_symlink()]
+        base = pathlib.Path(dirpath)
+        rel_dir = base.relative_to(repo)
+        in_config = any(part in _CONFIG_DIRS
+                        for part in rel_dir.parts)
+        for name in filenames:
+            kind = _CONFIG_NAMES.get(name)
+            if kind is None and in_config:
+                kind = "agent-config"
+            if kind is None:
+                continue
+            path = base / name
+            if path.is_symlink() or not path.is_file():
+                continue
+            rel = path.relative_to(repo)
+            found.append({
+                "path": rel.as_posix(), "kind": kind,
+                "sha256": hashlib.sha256(
+                    path.read_bytes()).hexdigest(),
+            })
+    found.sort(key=lambda item: item["path"])
     return found
 
 

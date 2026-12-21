@@ -191,8 +191,12 @@ class AttachmentRaceAndMic(unittest.TestCase):
         self.assertIn(
             "const sentAttachments=composerAttachments.slice()",
             submit)
-        self.assertIn("await streamChat(text,sentAttachments,mode)",
-                      submit)
+        # Lane D voice source rides as the 4th argument; the
+        # snapshot still clears only on ok below.
+        self.assertRegex(
+            submit,
+            r"await streamChat\(text,sentAttachments,mode,\s*"
+            r"turnSource\)")
         self.assertIn("if(ok){", submit)
         self.assertIn(
             "composerAttachments=composerAttachments.filter(",

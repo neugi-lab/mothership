@@ -12,8 +12,12 @@ What goes in:
     version.py, falling back to "unknown")
   - one "file" component per tracked-looking file in the tree,
     with its SHA-256 hash and size, excluding .git, __pycache__,
-    build output (target/, node_modules/, dist/) and the SBOM
-    output file itself
+    virtualenvs, build output (target/, node_modules/, dist/
+    at the repo root or under src-tauri/ only; a nested
+    directory with the same name is shipped source) and the
+    SBOM output file itself. SHA256SUMS is a file component
+    like any other shipped file, so on an auditor package the
+    file count equals the zip entry count.
   - one "library" component per declared third-party dependency
     found in src-tauri/Cargo.toml and src-tauri/package.json
     (the Python package declares no third-party dependencies;
@@ -38,8 +42,15 @@ import sys
 import uuid
 from pathlib import Path
 
-EXCLUDE_DIRS = {".git", "__pycache__", "target", "node_modules",
-                "dist", ".venv", "venv"}
+# Never shipped source, at any depth.
+EXCLUDE_DIRS = {".git", "__pycache__", ".venv", "venv"}
+# Build output only where a build actually writes it: the repo
+# root or src-tauri/. A nested directory that merely shares the
+# name is shipped source (examples/self-audit/target/ is the
+# audit fixture), and excluding it silently dropped two files
+# from the SBOM (auditor reaudit v7.1: 402 vs claimed 400).
+BUILD_DIRS = {"target", "node_modules", "dist"}
+BUILD_PARENTS = {(), ("src-tauri",)}
 EXCLUDE_SUFFIXES = {".pyc", ".pyo"}
 
 
@@ -109,6 +120,9 @@ def file_components(root, out_path):
             continue
         relative = path.relative_to(root)
         if any(part in EXCLUDE_DIRS for part in relative.parts):
+            continue
+        if any(relative.parts[:len(parent) + 1] == parent + (name,)
+               for parent in BUILD_PARENTS for name in BUILD_DIRS):
             continue
         if path.suffix in EXCLUDE_SUFFIXES:
             continue

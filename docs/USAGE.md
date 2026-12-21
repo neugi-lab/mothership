@@ -373,6 +373,94 @@ neugi-mothership memory search "release checklist"
 Run `neugi-mothership --help` for the full command list and
 `neugi-mothership <command> --help` for each command's flags.
 
+## Organism: feedback, skills, kill switch, claims
+
+State lives in the organism home (`~/.neugi-mothership` by
+default, `--organism-home` or `NEUGI_MOTHERSHIP_HOME` to move
+it): `memory.db`, `claims.db`, the skill store, the evolution
+log under `evolution/`, and `organism-kill-switch.json`.
+
+One real evolution cycle from your feedback: pin the source
+file (your explicit human act), then learn a claim quoted
+verbatim from it through the held-out gate (checkpoint first,
+measure before/after, automatic rollback on regression).
+Repeating feedback that is already learned is refused, not
+counted as a new cycle.
+
+```sh
+neugi-mothership memory pin-source --source-file notes.md --by <your-name>
+neugi-mothership evolve feedback --claim "report_channel = telegram" \
+  --kind preference --session ses1 --source-file notes.md \
+  --quote "report channel is telegram for weekly reports"
+neugi-mothership evolve log        # hash-chained cycle record
+neugi-mothership evolve heartbeat  # health, incl. kill switch
+```
+
+Skill promotion from the terminal: register measured evidence
+(the evidence file's sha256 is pinned in the sealed registry,
+bound to the skill and its exact content; authority is
+labelled host-asserted, meaning you at this terminal assert
+the measured outcome), then record the outcome. Three
+successes in distinct sessions promote a quarantined skill;
+evidence is single-use.
+
+```sh
+neugi-mothership skill register-evidence <skill> --session ses1 \
+  --evidence run-1 --evidence-file run1.log --by <your-name> --success
+neugi-mothership skill record <skill> --session ses1 \
+  --evidence run-1 --success
+```
+
+Skill evolution from a failure (pattern absorbed from
+Sentient EvoSkill, Apache-2.0; no external toolchain, the
+proposer is a deterministic local rule table, with an optional
+model proposer that sees only the redacted analysis, never the
+raw trajectory or held-out checks, and whose sanitized steps
+enter quarantine like every candidate): a recorded
+failed trajectory is redacted (secrets/PII out,
+instruction-like lines dropped, trajectory treated as data)
+and analysed, candidate variants enter quarantine,
+held-out checks you supply (never shown to the proposer)
+validate them in three folds, a Pareto frontier over
+held-out score vs body size picks the winner, and promotion
+happens only through the normal proof gate (single-use
+registered evidence + recorded outcomes in distinct
+sessions). Losers stay quarantined; nothing is auto-active.
+
+```sh
+neugi-mothership skill evolve-from-failure --name api-retry \
+  --session ses1 --trajectory-file failed-run.log \
+  --heldout-file heldout.json
+# heldout.json: [{"must_contain": ["timeout"]},
+#                {"must_not_contain": ["secret"]}, ...] (>=3)
+```
+
+The organism kill switch stops the evolution tick, proactive
+ticks and gated evolution cycles for this home. It is separate
+from the computer-use kill switch and does not stop ordinary
+chat or fix runs. Engage and re-arm are named human acts; a
+corrupt switch file reads as engaged (fail-closed).
+
+```sh
+neugi-mothership evolve kill --by <your-name> --reason "stop organism"
+neugi-mothership evolve rearm --by <your-name>
+```
+
+The proactive daemon is born OFF. Opt in with the
+`proactive_daemon` setting in the app; the app server then
+ticks locally (delta-only, anti-spam budgets, sends nothing
+anywhere by itself). The kill switch above stops ticks even
+while opted in.
+
+Claims are display-only today: `claims list`, `claims
+contested` and `claims as-of` read `<organism-home>/claims.db`
+(temporal claim graph: active/contested, bi-temporal as-of).
+No CLI command adds claims yet: a host/library populates this
+store, and contested claims are shown, never hidden. The MCP
+evidence server serves the same file read-only: `--claims
+<path>` on `mcp serve-evidence` / `mcp serve-evidence-http`
+overrides the default `<organism-home>/claims.db`.
+
 ## Fix a repo, with approval
 
 `fix` is the coding lane: plan, show the exact change, wait for
@@ -661,15 +749,39 @@ unsigned Tauri shell.
 
 Some networks synthesize 198.18.0.0/15 answers for public
 hostnames (fake-IP TUN mode). MotherShip refuses those
-answers by default everywhere, including the sandboxed-code
-egress check (`check_egress_host(..., allow_fake_ip=False)`).
-Only explicit human consent changes that:
-`neugi-mothership research --allow-fake-ip search "..."`
-(the flag sits on `research`, before the subcommand), or `allow_fake_ip=True` for an allowlisted
-egress host. Consent covers allowlisted hostnames only; a
-literal 198.18.x.x address, loopback, cloud metadata
-(169.254.169.254) and other private answers stay refused
-either way. If egress or research fails on such a network,
-that refusal is the safe default, not a bug: opt in only on
-a network you trust, since the TUN proxy then sees the
-connection metadata.
+answers by default everywhere: chat, discuss, fix, Frigate,
+BYOK, Telegram/Slack/WhatsApp replies, MCP, connector calls,
+update checks, downloads, research, and the sandboxed-code
+egress check. That refusal is the safe default, not a bug.
+
+Consent is explicit and per host, never a global toggle.
+Name the exact provider hostnames you consent to, either
+persistently in Settings ("Fake-IP hosts (TUN proxy
+consent)", or `neugi-mothership settings set fake_ip_hosts
+api.subq.ai`) or for one CLI run with repeatable
+`--allow-fake-ip-host HOST` flags on `fix`, `assist`,
+`models` and `research`. Only a named hostname, over https,
+may then resolve into 198.18.0.0/15; every other host stays
+refused, a literal 198.18.x.x address stays refused, and
+loopback, cloud metadata (169.254.169.254) or any other
+private answer mixed into the same resolution still poisons
+it, consented host or not. Wildcards and IP addresses cannot
+be consented. Research also keeps its older per-run
+`research --allow-fake-ip` flag as explicit consent for that
+one keyless run; prefer the per-host shape.
+
+Risk you accept per consented host: the TUN operator sees
+the connection metadata, and if there is no real TUN, a
+hostile DNS answer in 198.18.0.0/15 would be connected to
+as-is. TLS certificate verification for the named hostname
+must still pass, so a credential can only reach a server
+that proves it is that host; DNS rebinding to a private or
+metadata address remains refused. Opt in only on a network
+you trust, and only for hosts you actually use.
+
+Browser pinned page-egress mode is the one labelled
+exception: choosing pinned mode is itself the opt-in consent
+for fake-IP answers inside the browser proxy, because
+browsing hosts are arbitrary and cannot be listed in
+advance. TLS stays end-to-end and private/metadata answers
+still refuse the lookup there.

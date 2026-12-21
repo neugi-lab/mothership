@@ -134,6 +134,17 @@ and a why button only when the saved memory carries fields.
 Warning: experimental. Provenance is a local bookkeeping aid,
 not proof that a remembered fact is true.
 
+Revocation is not experimental and has one owner across both
+memory stores in the app home: chat memory
+(`chat-memory.sqlite3`) and organism memory (`memory.db`).
+`memory revoke <id> --by <name>`,
+`memory revoke-source <source> --by <name>`,
+`POST /api/memory/revoke {"id": ..., "by": ...}`, and
+`POST /api/memory/revoke-source {"source": ..., "by": ...}`
+all require a named actor and a human stamp. The revocation
+propagates through each store's derived/support rules, purges
+chat FTS rows, and revoked records leave recall/search.
+
 ## Plan annotation (experimental, default OFF)
 
 Setting: `experimental_plan_annotation`. When on, an approval

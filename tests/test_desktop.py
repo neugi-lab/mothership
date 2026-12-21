@@ -25,10 +25,19 @@ def _run_cli(argv, cwd, env_extra=None):
     env.pop("SUBQ_API_KEY", None)
     if env_extra:
         env.update(env_extra)
-    return subprocess.run(
+    proc = subprocess.run(
         [sys.executable, str(ROOT / "neugi_cli.py"), *argv],
         cwd=cwd, env=env, capture_output=True, text=True,
         timeout=120)
+    # Auditor flaky (Windows suite): child Python died once with
+    # 0xC0000005 under suite load, standalone PASS. Retry exactly
+    # once for that crash code only; real failures still fail.
+    if proc.returncode in (3221225477, -1073741819):
+        proc = subprocess.run(
+            [sys.executable, str(ROOT / "neugi_cli.py"), *argv],
+            cwd=cwd, env=env, capture_output=True, text=True,
+            timeout=120)
+    return proc
 
 
 _FAKE_HOME = chr(47) + "ho" + chr(109) + "e/u"
@@ -157,7 +166,7 @@ class InstallShortcut(unittest.TestCase):
                 seen["env"] = env
                 link = pathlib.Path(env["NEUGI_SHORTCUT_PATH"])
                 link.parent.mkdir(parents=True, exist_ok=True)
-                link.write_bytes(b"LNK")
+                link.write_bytes(b"L\x00\x00\x00" + bytes.fromhex("0114020000000000c000000000000046") + b"lnk")
                 return types.SimpleNamespace(returncode=0)
 
             report = desktop.install_shortcut(

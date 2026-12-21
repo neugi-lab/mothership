@@ -10,9 +10,11 @@ delta-only periodic digests.
 Composes the existing proof-carrying v0.5.0 stores and the
 organism evolution gate seam; edits none of them. Scoped
 always-approve with the hard floor intact: spending, public and
-irreversible actions always ask. No daemon, no network, no
-spending/publish/post/submit from this package — the host calls
-``tick()`` and acts through its own gated connectors.
+irreversible actions always ask. This package itself has no
+network and no spending/publish/post/submit: the app server
+runs the daemon timer (born OFF, opt-in ``proactive_daemon``
+setting, stopped by the organism kill switch) and library
+hosts may call ``tick()`` on their own clock.
 """
 from ._common import ENGINE_LABEL, SEAM_LABEL, PatternError
 from .curiosity_queue import CuriosityQueue

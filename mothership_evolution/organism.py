@@ -44,7 +44,8 @@ import pathlib
 import shutil
 import time
 
-from mothership_organism import MemoryStore, SkillStore, heartbeat
+from mothership_organism import (MemoryStore, OrganismKillSwitch,
+                               SkillStore, heartbeat)
 from mothership_organism._log import HashChainLog
 from mothership_proactive import CuriosityQueue
 from mothership_trust.self_heal import SelfHealingEvolution
@@ -111,8 +112,11 @@ class OrganismEvolution:
             self.state_dir / "curiosity", budget=curiosity_budget,
             trusted_registry=trusted_registry,
             allow_unpinned_sources=allow_unpinned_sources)
+        self.kill_switch = OrganismKillSwitch(self.root)
         self.healer = SelfHealingEvolution(
             self.root / "gate", max_retries=0, failure_threshold=3)
+        # Same switch object guards every gated change in tick().
+        self.healer.gate.kill_switch = self.kill_switch
         self.log = HashChainLog(self.root / "evolution-log.jsonl")
 
     # -- state access ---------------------------------------------------
@@ -174,6 +178,7 @@ class OrganismEvolution:
         status = heartbeat(memory_store=self.memory,
                            skill_store=self.skills,
                            evolution_gate=self.healer.gate)
+        status["kill_switch"] = self.kill_switch.status()
         status["evolution_log_verified"] = self.log.verify()
         status["safe_mode"] = self.healer.safe_mode
         status["profile_ok"] = self.profile() is not None
@@ -501,6 +506,16 @@ class OrganismEvolution:
                   "heldout_source": self.heldout_source,
                   "health_before": health_before["health"],
                   "heldout_before": before, "cycles": []}
+        if self.kill_switch.status()["engaged"]:
+            report.update(verdict="aborted_kill_switch",
+                          kill_switch=self.kill_switch.status(),
+                          heldout_after=self.measure(),
+                          log_verified=self.log.verify())
+            self.log.append("tick_aborted_kill_switch",
+                            {"kill_switch":
+                             self.kill_switch.status()})
+            report["log_verified"] = self.log.verify()
+            return report
         if health_before["health"] != "ok":
             # Fail-closed: a degraded/tampered organism (or one in
             # safe mode) does not evolve itself. Human inspection

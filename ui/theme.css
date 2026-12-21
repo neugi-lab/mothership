@@ -15,8 +15,26 @@
   --line:#38332c;--line2:#4c463c;--border:#38332c;
   --text:#f2f0ec;--muted:#c9c6c0;--faint:#a8a49c;
   --accent:#f97002;--on-accent:#1a0e02;--accent-ink:#1a0e02;
-  --ok:#43d69a;--warn:#ffb454;--bad:#ff7a7a;--radius:10px;
+  --ok:#43d69a;--warn:#ffb454;--bad:#ff7a7a;--radius:10px;--radius-sm:6px;--radius-md:8px;--radius-lg:12px;--font-mono:ui-monospace,SFMono-Regular,Menlo,monospace;--sw_hull-1:#141311;--sw_hull-2:#d7d8d9;--sw_hull-3:#f97002;--sw_graphite-1:#101214;--sw_graphite-2:#eceff1;--sw_graphite-3:#d7d8d9;--sw_daylight-1:#f4f1ea;--sw_daylight-2:#1d1a16;--sw_daylight-3:#b34a00;--sw_beacon-1:#000000;--sw_beacon-2:#ffffff;--sw_beacon-3:#ffd400;--sw_monogram-1:#050505;--sw_monogram-2:#f5f5f5;--sw_monogram-3:#8a8a8a;
   --shadow:0 14px 34px rgba(0,0,0,.42);
+  --shadow-lg:0 16px 40px rgba(0,0,0,.45);
+  --shadow-pop:0 24px 60px rgba(0,0,0,.5);
+  --shadow-side:-18px 0 44px rgba(0,0,0,.45);
+  --shadow-up:0 -8px 24px rgba(0,0,0,.45);
+  --shadow-sm:0 1px 0 rgba(0,0,0,.35);
+  --scrim:rgba(6,5,4,.55);--scrim-strong:rgba(10,9,8,.72);
+  --scrim-soft:rgba(10,9,8,.30);
+  --warn-tint:color-mix(in srgb,var(--warn) 14%,transparent);
+  --bad-tint:color-mix(in srgb,var(--bad) 8%,transparent);
+  --ok-tint:color-mix(in srgb,var(--ok) 8%,transparent);
+  --drop-bg:color-mix(in srgb,var(--bg) 88%,transparent);
+  --shadow-side-r:8px 0 24px rgba(0,0,0,.45);
+  --shadow-side-l:-8px 0 24px rgba(0,0,0,.45);
+  --code-bg:#0d0c0a;--terminal-bg:#0a0908;
+  --on-highlight:#111111;--preview-bg:#ffffff;
+  --placeholder:#b3a58d;--placeholder-strong:#c2b299;
+  --placeholder-code:#8f8271;--applied:#7cc4ff;
+  --evidence-bg:#22304d;--evidence-panel:#2e4066;
   --ctl-h:38px;--ctl-h-sm:32px;--ctl-radius:8px;
   --icon:19px;--nav-h:40px;--touch-h:42px;
   --header-h:53px;
@@ -110,7 +128,7 @@ body.ms-reduced-motion .settings-panel{transition:none}
 .theme-menu{position:absolute;right:0;top:calc(100% + 6px);z-index:60;
   width:252px;max-width:calc(100vw - 44px);padding:4px;
   background:var(--panel2);border:1px solid var(--line2);
-  border-radius:8px;box-shadow:0 14px 34px rgba(0,0,0,.42);
+  border-radius:8px;box-shadow:var(--shadow);
   opacity:0;visibility:hidden;pointer-events:none;
   transform:translateY(-4px) scale(.98);transform-origin:top right;
   transition:opacity 160ms ease-out,transform 160ms ease-out,
@@ -142,11 +160,11 @@ body.ms-reduced-motion .settings-panel{transition:none}
   .theme-menu button{transition:none}}
 body.ms-reduced-motion .theme-menu,body.ms-reduced-motion .theme-trigger,
 body.ms-reduced-motion .theme-menu button{transition:none}
-.sw-hull i:nth-child(1){background:#141311}.sw-hull i:nth-child(2){background:#d7d8d9}.sw-hull i:nth-child(3){background:#f97002}
-.sw-graphite i:nth-child(1){background:#101214}.sw-graphite i:nth-child(2){background:#eceff1}.sw-graphite i:nth-child(3){background:#d7d8d9}
-.sw-daylight i:nth-child(1){background:#f4f1ea}.sw-daylight i:nth-child(2){background:#1d1a16}.sw-daylight i:nth-child(3){background:#b34a00}
-.sw-beacon i:nth-child(1){background:#000000}.sw-beacon i:nth-child(2){background:#ffffff}.sw-beacon i:nth-child(3){background:#ffd400}
-.sw-monogram i:nth-child(1){background:#050505}.sw-monogram i:nth-child(2){background:#f5f5f5}.sw-monogram i:nth-child(3){background:#8a8a8a}
+.sw-hull i:nth-child(1){background:var(--sw_hull-1)}.sw-hull i:nth-child(2){background:var(--sw_hull-2)}.sw-hull i:nth-child(3){background:var(--sw_hull-3)}
+.sw-graphite i:nth-child(1){background:var(--sw_graphite-1)}.sw-graphite i:nth-child(2){background:var(--sw_graphite-2)}.sw-graphite i:nth-child(3){background:var(--sw_graphite-3)}
+.sw-daylight i:nth-child(1){background:var(--sw_daylight-1)}.sw-daylight i:nth-child(2){background:var(--sw_daylight-2)}.sw-daylight i:nth-child(3){background:var(--sw_daylight-3)}
+.sw-beacon i:nth-child(1){background:var(--sw_beacon-1)}.sw-beacon i:nth-child(2){background:var(--sw_beacon-2)}.sw-beacon i:nth-child(3){background:var(--sw_beacon-3)}
+.sw-monogram i:nth-child(1){background:var(--sw_monogram-1)}.sw-monogram i:nth-child(2){background:var(--sw_monogram-2)}.sw-monogram i:nth-child(3){background:var(--sw_monogram-3)}
 
 /* NeuGI web type, bundled locally (OFL 1.1, licences in
    assets/fonts/): Archivo Black display + Space Grotesk body,
@@ -160,15 +178,17 @@ body.ms-reduced-motion .theme-menu button{transition:none}
   --font:var(--font-body);
 }
 body{font-family:var(--font-body)}
+select,input,textarea,button{font-family:inherit;font-size:inherit;line-height:inherit}
+#theme-picker{font-family:var(--font-body)}
 h1,h2,h3,.display{font-family:var(--font-display);font-weight:400;letter-spacing:-.01em}
 /* Custom scrollbar, coloured only by theme tokens so it follows
    the selected (persisted) theme on every surface. */
-*{scrollbar-width:thin;scrollbar-color:var(--line2,var(--border,#4c463c)) var(--panel,var(--surface,#1c1a17))}
+*{scrollbar-width:thin;scrollbar-color:var(--line2) var(--panel)}
 *::-webkit-scrollbar{width:10px;height:10px}
-*::-webkit-scrollbar-track{background:var(--panel,var(--surface,#1c1a17))}
-*::-webkit-scrollbar-thumb{background:var(--line2,var(--border,#4c463c));border:2px solid var(--panel,var(--surface,#1c1a17));border-radius:6px}
-*::-webkit-scrollbar-thumb:hover{background:var(--accent,#f97002)}
-*::-webkit-scrollbar-corner{background:var(--panel,var(--surface,#1c1a17))}
+*::-webkit-scrollbar-track{background:var(--panel)}
+*::-webkit-scrollbar-thumb{background:var(--line2);border:2px solid var(--panel);border-radius:6px}
+*::-webkit-scrollbar-thumb:hover{background:var(--accent)}
+*::-webkit-scrollbar-corner{background:var(--panel)}
 
 .card .big,.drawer-empty p,.state-empty p{font-family:var(--font-display)}
 
@@ -226,7 +246,7 @@ h1,h2,h3,.display{font-family:var(--font-display);font-weight:400;letter-spacing
 .ms-rail.open .ms-rail-group{opacity:1}
 .ms-rail .ms-rail-toggle{margin-bottom:6px;padding-bottom:10px;
   border-bottom:1px solid var(--line,var(--border));
-  border-radius:9px 9px 0 0}
+  border-radius:9px}
 .ms-rail .ms-rail-toggle svg{transition:transform 230ms
   cubic-bezier(.2,.7,.2,1)}
 .ms-rail:not(.open) .ms-rail-toggle svg{transform:rotate(180deg)}
@@ -252,11 +272,11 @@ h1,h2,h3,.display{font-family:var(--font-display);font-weight:400;letter-spacing
    2026). Fixed layer, never clipped by rail overflow. */
 .ms-tooltip{position:fixed;z-index:200;max-width:260px;
   padding:5px 9px;border-radius:6px;pointer-events:none;
-  background:var(--panel3,var(--panel2,#25221d));
-  color:var(--text,#f3efe8);
-  border:1px solid var(--line2,var(--line,#3b362e));
+  background:var(--panel3);
+  color:var(--text);
+  border:1px solid var(--line2);
   font-size:.78rem;font-weight:500;line-height:1.35;
-  box-shadow:0 10px 28px rgba(0,0,0,.45);
+  box-shadow:var(--shadow-lg);
   opacity:0;transform:translateY(2px);
   transition:opacity 130ms ease-out,transform 130ms ease-out}
 .ms-tooltip.on{opacity:1;transform:none}
@@ -292,7 +312,7 @@ body{font-size:.94rem;line-height:1.45}
   border-radius:999px;color:var(--muted);font-size:.74rem;
   font-weight:650;white-space:nowrap}
 .ms-proof-header .ms-version,.ms-version{
-  font-family:ui-monospace,SFMono-Regular,Menlo,monospace;
+  font-family:var(--font-mono);
   font-size:.74rem;color:var(--muted);white-space:nowrap}
 .ms-header-actions{display:flex;align-items:center;gap:8px;
   margin-left:auto;flex:none}
@@ -364,4 +384,47 @@ header.top .theme-quick select{width:100px;max-width:100px;
 @media(max-width:759px){
   .ms-proof-header{padding:6px 10px}
   .ms-proof-header .ms-status{display:none}
+}
+
+/* Deep UI consistency v6: one focus, motion, overflow contract
+   for every surface, including pages without app-shell body. */
+html,body{overflow-x:clip}
+a,button,input,select,textarea,summary,[tabindex]{-webkit-tap-highlight-color:transparent}
+a:focus-visible,button:focus-visible,input:focus-visible,
+select:focus-visible,textarea:focus-visible,summary:focus-visible,
+[tabindex]:focus-visible{outline:2px solid var(--accent);
+  outline-offset:2px}
+@media(prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation-duration:.01ms!important;
+    animation-iteration-count:1!important;
+    scroll-behavior:auto!important;transition-duration:.01ms!important}
+}
+
+/* Residual contract (21 Dec 2026 UI lane): every outline:none
+   text surface gets a visible focus replacement on its frame,
+   and coarse pointers get 44px on the controls the app-shell
+   coarse block does not reach (theme/header/rail/tab chrome
+   defined after or outside it). Fine-pointer density intact. */
+.drawer-url-row:focus-within{border-color:var(--accent)}
+.ms-palette-card:focus-within{border-color:var(--accent)}
+.search:focus-within{border-color:var(--accent)}
+.composer .box:focus-within{border-color:var(--accent)}
+.term .inrow:focus-within{box-shadow:inset 0 0 0 1px var(--accent)}
+#code:focus-visible{outline:2px solid var(--accent);
+  outline-offset:-2px}
+@media(pointer:coarse){
+  html body .theme-trigger,html body .theme-menu button,
+  html body .theme-quick select,html body .ms-rail button,
+  html body .ms-rail a,html body .seg button,
+  html body .payload summary,html body .statusbar button,
+  html body .hdr-more>summary{min-height:44px}
+  html body .ms-about-open,html body .ms-about-close,
+  html body.app-shell .hdr-update,
+  html body .project-tab-close,html body .project-tabs-add,
+  html body .project-tabs-nav,html body .settings-close,
+  html body .head-btn{min-width:44px;width:44px;height:44px;
+    min-height:44px}
+  html body.app-shell button.hdr-version{min-height:44px}
+  html body .switch::before{content:"";position:absolute;
+    inset:-10px -2px}
 }

@@ -58,6 +58,7 @@ vault key (BYOK, see frigate_agent.py); without that key and
 connector consent it calls nothing and says so.
 """
 import collections
+import gzip
 import hashlib
 import hmac
 import json
@@ -106,8 +107,12 @@ from .browser_policy import (
     BrowserPolicy, BrowserPolicyError)
 from .mcp_registry import (
     McpRegistry, McpRegistryError, arguments_hash)
+from .update_check import UpdateChecker
 from .project_registry import (
     ProjectRegistry, ProjectRegistryError)
+from .chat_sessions import (
+    ChatSessionError, ChatSessionStore)
+from .memory_owner import UnifiedMemoryRevoker
 from .computer_use import (
     ComputerUseError, ComputerUseService, action_hash,
     action_summary, validate_action)
@@ -255,6 +260,8 @@ _EVENT_ROLE = {
     "chat.answered": "Executor",
     "chat.failed": "Critic",
     "memory.saved": "Planner",
+    "memory.revoked": "Critic",
+    "memory.source_revoked": "Critic",
     "persona.updated": "Planner",
     "proactive.tick": "Planner",
     "discuss.answered": "Planner",
@@ -353,6 +360,117 @@ def _static_mime(name):
     return _STATIC_MIME.get(suffix) or \
         mimetypes.guess_type(name)[0] or \
         "application/octet-stream"
+
+
+# Static shell caching/compression (lane B performa,
+# 21 Dec 2026). Before: every response -- shell assets
+# included -- was Cache-Control: no-store with no ETag and
+# no gzip, so first load shipped ~787 KB raw and ui/sw.js
+# cacheable() refused to store/refresh shell responses at
+# runtime (precache only worked via install cache.add).
+# Now shell assets are cacheable and revalidatable, API
+# responses stay no-store (the _send default):
+# - HTML pages and sw.js: "no-cache" (store, but always
+#   revalidate; a matching ETag answers 304, no body), so
+#   an update can never serve a stale page/worker pair.
+# - Other shell assets (JS/CSS/images/fonts/manifest):
+#   "max-age=3600, must-revalidate" + ETag. Assets are not
+#   fingerprinted, so the lifetime stays short; the SW
+#   fetches with cache:"reload" and its cache name carries
+#   the product version, so updates still land at once.
+# Text assets >= 1 KiB are gzipped when the client accepts
+# it; compressed bytes + ETag are cached in memory keyed
+# by (path, mtime_ns, size), so a changed file re-keys.
+_STATIC_GZIP_EXT = {".html", ".js", ".css", ".svg",
+                    ".webmanifest"}
+_STATIC_GZIP_MIN = 1024
+_STATIC_CACHE = {}
+_STATIC_CACHE_LOCK = threading.Lock()
+_STATIC_CACHE_MAX = 128
+
+
+def _static_cache_control(name):
+    if name == "sw.js" or name.lower().endswith(".html"):
+        return "no-cache"
+    return "max-age=3600, must-revalidate"
+
+
+def _accepts_gzip(header):
+    """True iff Accept-Encoding allows gzip (q > 0);
+    an explicit gzip entry beats the * wildcard."""
+    if not header:
+        return False
+    quality = {}
+    for part in header.split(","):
+        token, _, params = part.strip().partition(";")
+        token = token.strip().lower()
+        if not token:
+            continue
+        q = 1.0
+        for param in params.split(";"):
+            param = param.strip().lower()
+            if param.startswith("q="):
+                try:
+                    q = float(param[2:])
+                except ValueError:
+                    q = 0.0
+        quality[token] = q
+    if "gzip" in quality:
+        return quality["gzip"] > 0
+    return quality.get("*", 0.0) > 0
+
+
+def _static_repr(target, raw, want_gzip):
+    """(body, etag, content_encoding) for one static file.
+    ETag is the strong sha256 of the raw bytes, suffixed
+    -gz for the gzip representation (representations must
+    not share a strong ETag)."""
+    suffix = target.suffix.lower()
+    gzip_ok = (want_gzip and suffix in _STATIC_GZIP_EXT
+               and len(raw) >= _STATIC_GZIP_MIN)
+    try:
+        stat = target.stat()
+        key = (str(target), stat.st_mtime_ns, stat.st_size)
+    except OSError:
+        key = None
+    if key is not None:
+        with _STATIC_CACHE_LOCK:
+            hit = _STATIC_CACHE.get(key)
+        if hit is not None:
+            etag, gz = hit
+            if gzip_ok and gz is not None:
+                return gz, f'"{etag}-gz"', "gzip"
+            if not gzip_ok:
+                return raw, f'"{etag}"', None
+            # Cached before gzip was wanted: fall through
+            # to compress and refresh the entry.
+    etag = hashlib.sha256(raw).hexdigest()
+    gz = gzip.compress(raw, compresslevel=6, mtime=0) \
+        if gzip_ok else None
+    if key is not None:
+        with _STATIC_CACHE_LOCK:
+            if len(_STATIC_CACHE) >= _STATIC_CACHE_MAX:
+                _STATIC_CACHE.clear()
+            _STATIC_CACHE[key] = (etag, gz)
+    if gz is not None:
+        return gz, f'"{etag}-gz"', "gzip"
+    return raw, f'"{etag}"', None
+
+
+def _etag_matches(header, etag):
+    """If-None-Match: * or a comma list, weak validators
+    compare equal for GET/HEAD revalidation."""
+    if not header:
+        return False
+    for candidate in header.split(","):
+        candidate = candidate.strip()
+        if candidate == "*":
+            return True
+        if candidate.startswith("W/"):
+            candidate = candidate[2:].strip()
+        if candidate == etag:
+            return True
+    return False
 _LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 
 
@@ -537,6 +655,8 @@ class MotherShipApp:
         root = pathlib.Path(__file__).resolve().parent.parent
         self.ui_dir = pathlib.Path(ui_dir) if ui_dir else root / "ui"
         self.settings = SettingsStore(self.home)
+        self._sync_fake_ip_consent()
+        self.update_checker = UpdateChecker()
         self.vault = Vault(self.home)
         self.catalog = ConnectorCatalog(self.home, vault=self.vault)
         # Chat transport state: human-owned persona store +
@@ -617,7 +737,18 @@ class MotherShipApp:
         # overwritten. With no project at all every
         # /api/ws/* call refuses honestly.
         self.projects = ProjectRegistry(self.home)
+        # Persistent chat sessions (chat_sessions.py, one
+        # owner): saved conversations in the home, so a
+        # reload or restart resumes instead of amnesia.
+        # Lazy file: nothing is written until a session is
+        # created or a turn lands in one.
+        self.chat_sessions = ChatSessionStore(self.home)
         self._project_lock = threading.RLock()
+        # Shadow-git checkpoints (rewind timeline): one
+        # lock serialises snapshot/list/restore per app so
+        # two git processes never race one shadow repo.
+        self._checkpoint_lock = threading.RLock()
+        self._auto_checkpoint_at = {}
         self._project_bundles = {}
         self._active_project = None
         self._projects_error = None
@@ -1023,6 +1154,29 @@ class MotherShipApp:
                           "signed webhooks; allowlist + "
                           "vault/env secrets each)"}
 
+    def update_status(self, force=False):
+        return self.update_checker.status(
+            __version__,
+            enabled=bool(self.settings.get("update_check")),
+            force=force)
+
+    def _sync_fake_ip_consent(self):
+        """Register the fake_ip_hosts setting with the one
+        transport owner. Empty/unreadable = no consent
+        (fail closed); every credential leg then refuses
+        198.18.0.0/15 answers exactly as before this
+        setting existed."""
+        from mothership_http_transport import (
+            set_fake_ip_consent_hosts)
+        try:
+            hosts = self.settings.get("fake_ip_hosts")
+        except Exception:
+            hosts = ""
+        try:
+            set_fake_ip_consent_hosts(hosts)
+        except ValueError:
+            set_fake_ip_consent_hosts("")
+
     def get_settings(self):
         connectors = self.catalog.cards()
         for card in connectors:
@@ -1048,6 +1202,8 @@ class MotherShipApp:
                 "settings", target=key,
                 payload={"key": key, "value": value})
             saved = self.settings.set(key, value, provenance=stamp)
+        if key == "fake_ip_hosts":
+            self._sync_fake_ip_consent()
         self._emit("settings.saved", f"Setting saved: {key}")
         if key in ("channels_enabled",
                    "telegram_chat_allowlist",
@@ -1176,7 +1332,7 @@ class MotherShipApp:
         raise SettingsError("action must be enable or revoke")
 
     # -- dynamic state / events / decisions (v0.7.1) --------
-    def _emit(self, kind, summary):
+    def _emit(self, kind, summary, decision_id=None):
         """Append one real-action event to the bounded ring.
 
         Summary is truncated and must never carry a secret:
@@ -1189,6 +1345,8 @@ class MotherShipApp:
                      "role": _EVENT_ROLE.get(kind, "Planner"),
                      "summary": text,
                      "at": int(time.time())}
+            if decision_id is not None:
+                event["decision_id"] = str(decision_id)
             self._events.append(event)
             return dict(event)
 
@@ -1359,6 +1517,84 @@ class MotherShipApp:
         return {"memory": explained,
                 "provenance_enabled": bool(self.settings.get(
                     "experimental_memory_provenance"))}
+
+    def revoke_memory(self, body):
+        """Human-stamped revoke across chat + organism stores.
+
+        The token-authenticated local API is the human act;
+        the stamp is minted server-side and never leaves the
+        process.  ``by`` is required so the audit record names
+        who revoked it, exactly like the CLI.
+        """
+        if not isinstance(body, dict):
+            raise SettingsError("memory revoke body must be an object")
+        memory_id = body.get("id") or body.get("memory_id")
+        actor = body.get("by") or body.get("actor")
+        reason = body.get("reason") or ""
+        if not isinstance(memory_id, str) or not memory_id.strip():
+            raise SettingsError("memory id is required")
+        if not isinstance(actor, str) or not actor.strip():
+            raise SettingsError(
+                "memory revoke needs your name in 'by'")
+        if not isinstance(reason, str):
+            raise SettingsError("memory revoke reason must be text")
+        memory_id = memory_id.strip()
+        actor = actor.strip()
+        stamp = mint_human_stamp(
+            "memory_revoke", target=memory_id, actor=actor,
+            payload={"action": "revoke_memory",
+                     "memory_id": memory_id, "actor": actor})
+        try:
+            with UnifiedMemoryRevoker(
+                    self.home,
+                    chat_memory=self.chat_memory) as revoker:
+                result = revoker.revoke_memory(
+                    memory_id, actor=actor,
+                    provenance=stamp, reason=reason)
+        except Exception as exc:
+            raise SettingsError(str(exc)) from None
+        self._emit(
+            "memory.revoked",
+            f"Memory revoked: {memory_id} by {actor} "
+            f"({len(result['revoked'])} record(s))")
+        return {"revoked": True, **result,
+                "memories": self.chat_memory.count()}
+
+    def revoke_memory_source(self, body):
+        if not isinstance(body, dict):
+            raise SettingsError(
+                "memory revoke-source body must be an object")
+        source = body.get("source") or body.get("source_ref")
+        actor = body.get("by") or body.get("actor")
+        reason = body.get("reason") or ""
+        if not isinstance(source, str) or not source.strip():
+            raise SettingsError("memory source is required")
+        if not isinstance(actor, str) or not actor.strip():
+            raise SettingsError(
+                "memory revoke-source needs your name in 'by'")
+        if not isinstance(reason, str):
+            raise SettingsError("memory revoke reason must be text")
+        source = source.strip()
+        actor = actor.strip()
+        stamp = mint_human_stamp(
+            "memory_revoke", target=source, actor=actor,
+            payload={"action": "revoke_source",
+                     "source_ref": source, "actor": actor})
+        try:
+            with UnifiedMemoryRevoker(
+                    self.home,
+                    chat_memory=self.chat_memory) as revoker:
+                result = revoker.revoke_source(
+                    source, actor=actor,
+                    provenance=stamp, reason=reason)
+        except Exception as exc:
+            raise SettingsError(str(exc)) from None
+        self._emit(
+            "memory.source_revoked",
+            f"Memory source revoked: {source} by {actor} "
+            f"({len(result['revoked'])} record(s))")
+        return {"revoked": True, **result,
+                "memories": self.chat_memory.count()}
 
     # -- chat companion actions (v0.10.5 lane B) -------------
     def _chat_drone_events(self, task_prompt, persona,
@@ -1686,6 +1922,8 @@ class MotherShipApp:
                            exc, "status", 400)}
             if getattr(exc, "code", None):
                 payload["code"] = exc.code
+            if getattr(exc, "details", None):
+                payload.update(exc.details)
             events = [
                 {"type": "tool", "tool": name,
                  "action": action, "status": "error",
@@ -1742,6 +1980,46 @@ class MotherShipApp:
                 + ".")}]
         return events, payload
 
+    # -- persistent chat sessions (chat_sessions.py owner) --
+    def chat_sessions_list(self):
+        return self.chat_sessions.list_sessions()
+
+    def chat_session_create(self, body):
+        title = body.get("title") if isinstance(
+            body, dict) else None
+        return self.chat_sessions.create(title)
+
+    def chat_session_get(self, session_id):
+        return self.chat_sessions.get(session_id)
+
+    def chat_session_delete(self, session_id):
+        return self.chat_sessions.delete(session_id)
+
+    def _persist_chat_turn(self, session_id, user_text,
+                           assistant_text, source="chat"):
+        """Record a completed turn; failure is reported, not
+        hidden: the answer already streamed, so the done
+        event carries session_saved/session_error honestly
+        instead of failing the turn after the fact."""
+        if not session_id or not assistant_text.strip():
+            return {}
+        try:
+            summary = self.chat_sessions.append_turn(
+                session_id, user_text, assistant_text,
+                source=source)
+        except ChatSessionError as exc:
+            self._emit(
+                "chat.session_save_failed",
+                f"Chat turn not saved to session: {exc}")
+            return {"session_id": session_id,
+                    "session_saved": False,
+                    "session_error": str(exc)}
+        return {"session_id": session_id,
+                "session_saved": True,
+                "session_title": summary["title"],
+                "session_message_count":
+                    summary["message_count"]}
+
     def chat_events(self, body, brain_override=None,
                     memory_scope=None,
                     allow_browser_tools=True, channel=None):
@@ -1758,6 +2036,35 @@ class MotherShipApp:
             chat_transport.validate_chat_input(body, persona)
         if memory_scope:
             scope = memory_scope
+        # Persistent session (optional): with a session_id
+        # the server owns history -- the saved messages are
+        # the context and the completed turn is appended to
+        # the same session, so the page cannot rewrite the
+        # past by sending a doctored history. Without one,
+        # the legacy client-history path is unchanged.
+        # Direct chat only: channel/lane turns never write
+        # into a human's saved session.
+        session_id = body.get("session_id") if isinstance(
+            body, dict) else None
+        if session_id is not None:
+            if channel is not None \
+                    or brain_override is not None \
+                    or memory_scope is not None:
+                raise ChatSessionError(
+                    "chat sessions belong to direct app "
+                    "chat; channel and lane turns cannot "
+                    "write into a saved session")
+            history = self.chat_sessions.history(session_id)
+        # Voice-originated turns (transcript inserted into
+        # the composer, then sent) tag their saved messages
+        # source=voice in the same session; anything else
+        # claiming a source is refused, never guessed.
+        turn_source = body.get("source") if isinstance(
+            body, dict) else None
+        if turn_source not in (None, "chat", "voice"):
+            raise ChatSessionError(
+                "chat turn source must be chat or voice")
+        turn_source = turn_source or "chat"
         # Idempotency (race probe 18 Dec 2026: 8 concurrent
         # submits of one send ran the transport 8 times; on
         # live that is 8 billed calls). The UI mints one
@@ -1814,6 +2121,16 @@ class MotherShipApp:
                 events = self._chat_drone_events(
                     task_prompt, persona, composer,
                     request_id)
+                if session_id is not None:
+                    drone_text = "".join(
+                        e.get("text") or "" for e in events
+                        if e.get("type") == "token")
+                    saved = self._persist_chat_turn(
+                        session_id, user_text, drone_text,
+                        source=turn_source)
+                    for event in events:
+                        if event.get("type") == "done":
+                            event.update(saved)
                 if request_id is not None:
                     with self._chat_requests_lock:
                         self._chat_requests[request_id] = {
@@ -2075,7 +2392,22 @@ class MotherShipApp:
                             and len(collected) < 2000:
                         collected.append(extra)
                     yield extra
+                if session_id is not None:
+                    final_text = answer + "".join(
+                        e.get("text") or "" for e in extras
+                        if e.get("type") == "token")
+                    done_event.update(
+                        self._persist_chat_turn(
+                            session_id, user_text,
+                            final_text,
+                            source=turn_source))
                 done_event["tool_rounds"] = tool_rounds
+                # Turn finished: auto-checkpoint the open
+                # project when its tree moved (throttled +
+                # tree-deduped in _auto_checkpoint, so a
+                # chat-only turn mints nothing).
+                done_event["auto_checkpoint"] = \
+                    self._auto_checkpoint("after chat turn")
                 self._emit(
                     "chat.answered",
                     f"Chat answered ({done_event['mode']}, "
@@ -2276,7 +2608,16 @@ class MotherShipApp:
                         self.home, self._discuss_run_turn,
                         lambda: self._surface_stores()["proactive"],
                         self._pin_citation, emit=self._emit,
-                        lang=lang)
+                        lang=lang,
+                        record_turn=lambda sid, user, ans:
+                            self.chat_sessions.append_turn(
+                                sid, user, ans,
+                                source="discuss"),
+                        record_handoff=lambda sid, text:
+                            self.chat_sessions
+                            .append_assistant(
+                                sid, text,
+                                source="handoff"))
         return self._discuss_flow
 
     def _discuss_run_turn(self, prompt, composer_mode,
@@ -2314,10 +2655,17 @@ class MotherShipApp:
     def discuss_turn(self, body):
         if not isinstance(body, dict):
             raise SettingsError("discuss body must be an object")
+        session_id = body.get("session_id")
+        if session_id is not None:
+            # Fail before the model runs: an unknown or
+            # malformed session never spends a turn whose
+            # answer then has nowhere honest to land.
+            self.chat_sessions.get(session_id)
         try:
             return self._flow().discuss(
                 body.get("message"),
-                request_id=body.get("request_id"))
+                request_id=body.get("request_id"),
+                session_id=session_id)
         except ValueError as exc:
             raise SettingsError(str(exc)) from None
 
@@ -2402,7 +2750,12 @@ class MotherShipApp:
                 if self._fleet is None:
                     self._fleet = Fleet(
                         self.home, self._fleet_run_turn,
-                        emit=self._emit)
+                        emit=self._emit,
+                        record_handoff=lambda sid, text:
+                            self.chat_sessions
+                            .append_assistant(
+                                sid, text,
+                                source="handoff"))
         return self._fleet
 
     def _fleet_run_turn(self, prompt, provider_pin,
@@ -2447,12 +2800,16 @@ class MotherShipApp:
                 return fleet.kill_wingman(
                     body.get("wingman_id"))
             if action == "dispatch":
+                session_id = body.get("session_id")
+                if session_id is not None:
+                    self.chat_sessions.get(session_id)
                 return fleet.dispatch(
                     body.get("prompt"),
                     wingman_id=body.get("wingman_id"),
                     idempotency_key=body.get(
                         "idempotency_key"),
-                    provider_pin=body.get("provider_pin"))
+                    provider_pin=body.get("provider_pin"),
+                    session_id=session_id)
             if action == "global_stop":
                 return fleet.global_stop()
             if action == "resume":
@@ -2773,6 +3130,27 @@ class MotherShipApp:
                 "is recorded in Proof; rejecting calls "
                 "nothing. It cannot approve a different "
                 "tool or different arguments.")
+        elif record["scope"] == \
+                "workspace:checkpoint-restore":
+            proposal = record.get(
+                "_checkpoint_restore") or {}
+            effect = (
+                "approving rewinds the whole project"
+                + (" " + str(record.get("project_name"))
+                   if record.get("project_name") else "")
+                + " to checkpoint "
+                + str(proposal.get("checkpoint_id")
+                      or "")[:12]
+                + " ("
+                + str(proposal.get("label") or "checkpoint")
+                + "): a safety checkpoint of the current "
+                "state is taken first, so the restore is "
+                "itself undoable, then the card is consumed "
+                "and the result is recorded in Proof; "
+                "rejecting restores nothing. It cannot "
+                "approve a different checkpoint or a "
+                "different project, and there is no "
+                "always-allow.")
         elif record["scope"] == "workspace:file-write":
             proposal = record.get("_file_write") or {}
             effect = (
@@ -2836,6 +3214,14 @@ class MotherShipApp:
                 "action": payload.get("action"),
                 "action_sha256": payload.get("action_sha256"),
                 "backend": payload.get("backend")}
+        if record.get("_checkpoint_restore") is not None:
+            # Id + label only; both are what the human
+            # approves, neither is secret.
+            proposal = record["_checkpoint_restore"]
+            view["checkpoint_restore"] = {
+                "checkpoint_id":
+                    proposal.get("checkpoint_id"),
+                "label": proposal.get("label")}
         if record.get("_file_write") is not None:
             # Diff summary only: the proposed content stays
             # server-side on the card record, never in a view
@@ -2984,6 +3370,10 @@ class MotherShipApp:
                 "experimental_memory_provenance")),
             "plan_annotation": bool(self.settings.get(
                 "experimental_plan_annotation")),
+            "code_graph": bool(self.settings.get(
+                "experimental_code_graph")),
+            "searxng_local": bool(self.settings.get(
+                "experimental_searxng_local")),
             "media_generation": bool(
                 self.settings.get("media_generation"))}
         state["byok"] = self.byok_status()
@@ -3289,6 +3679,16 @@ class MotherShipApp:
                 "descriptor_hash":
                     mcp.get("descriptor_hash"),
                 "risk": mcp.get("risk")}
+        checkpoint = record.get("_checkpoint_restore") or {}
+        checkpoint_restore = None
+        if record.get("_checkpoint_restore") is not None:
+            # The exact checkpoint id + label the human saw
+            # are part of the exact call; swapping either
+            # after minting burns the card at resolve.
+            checkpoint_restore = {
+                "checkpoint_id":
+                    checkpoint.get("checkpoint_id"),
+                "label": checkpoint.get("label")}
         computer = record.get("_computer_action") or {}
         computer_action = None
         if record.get("_computer_action") is not None:
@@ -3320,6 +3720,12 @@ class MotherShipApp:
             # cards persisted before the switcher (no stamp)
             # keep the hash they were minted with.
             payload["project_id"] = record["project_id"]
+        if checkpoint_restore is not None:
+            # Conditional key, same legacy-hash reason as
+            # project_id above: cards minted before the
+            # checkpoint timeline keep their minted hash.
+            payload["checkpoint_restore"] = \
+                checkpoint_restore
         return payload
 
     @classmethod
@@ -3347,6 +3753,19 @@ class MotherShipApp:
                 {"id": "written_sha256_matches",
                  "label": "Written file sha256 matches "
                           "the approved proposal",
+                 "evidence": None}]
+        elif record.get("scope") == \
+                "workspace:checkpoint-restore":
+            reqs += [
+                {"id": "safety_checkpoint_taken",
+                 "label": "Safety checkpoint of the "
+                          "pre-restore state was taken "
+                          "first, so the restore is "
+                          "itself undoable",
+                 "evidence": None},
+                {"id": "checkpoint_restored",
+                 "label": "Workspace restored from the "
+                          "exact approved checkpoint id",
                  "evidence": None}]
         elif record.get("scope") == "frigate:agent-run":
             reqs.append(
@@ -3440,7 +3859,8 @@ class MotherShipApp:
                         connector=None, policy_action=None,
                         risk=None, binding=None, plan=None,
                         file_write=None, browser_action=None,
-                        mcp_call=None, computer_action=None):
+                        mcp_call=None, computer_action=None,
+                        checkpoint_restore=None):
         self._require_decision_store()
         for label, value, cap in (("action", action, 120),
                                   ("detail", detail, 400),
@@ -3461,10 +3881,13 @@ class MotherShipApp:
         if scope.strip() in ("workspace:file-write",
                              "browser:external",
                              "mcp:tool-call",
-                             "computer:desktop") and \
-                file_write is None and binding is None and \
+                             "computer:desktop",
+                             "workspace:checkpoint-restore") \
+                and file_write is None and \
+                binding is None and \
                 mcp_call is None and \
-                computer_action is None:
+                computer_action is None and \
+                checkpoint_restore is None:
             raise SettingsError(
                 f"scope {scope.strip()!r} is internal; "
                 "generic decision cards cannot mint it")
@@ -3659,6 +4082,39 @@ class MotherShipApp:
                 normalised, action_sha256=digest,
                 backend=backend, generation=generation)
             record["always_allowable"] = False
+        if checkpoint_restore is not None:
+            # Internal only (the checkpoint timeline mints
+            # it; the HTTP decisions route never passes
+            # it): the exact shadow-git checkpoint id one
+            # approval rewinds to. The id is resolved
+            # against the shadow repo at mint time by the
+            # timeline owner, so the card binds a full
+            # commit id, never a short prefix the human
+            # could be tricked into re-pointing. Restore
+            # is irreversible-looking work: no
+            # always-allow, ever.
+            if scope.strip() != \
+                    "workspace:checkpoint-restore" or \
+                    not isinstance(checkpoint_restore, dict) \
+                    or not isinstance(
+                        checkpoint_restore.get(
+                            "checkpoint_id"), str) or \
+                    not re.fullmatch(
+                        r"[0-9a-f]{40}|[0-9a-f]{64}",
+                        checkpoint_restore["checkpoint_id"]) \
+                    or not isinstance(
+                        checkpoint_restore.get("label"), str) \
+                    or not checkpoint_restore["label"].strip() \
+                    or len(checkpoint_restore["label"]) > 200:
+                raise SettingsError(
+                    "checkpoint_restore proposal is "
+                    "malformed")
+            record["_checkpoint_restore"] = {
+                "checkpoint_id":
+                    checkpoint_restore["checkpoint_id"],
+                "label":
+                    checkpoint_restore["label"].strip()}
+            record["always_allowable"] = False
         if connector is not None or policy_action is not None \
                 or risk is not None:
             from mothership_trust.approvals import (
@@ -3737,6 +4193,7 @@ class MotherShipApp:
                 "approved" if record["scope"] in (
                     "browser:external",
                     "workspace:file-write",
+                    "workspace:checkpoint-restore",
                     "mcp:tool-call",
                     "computer:desktop",
                     "frigate:agent-run") else "succeeded")
@@ -3769,12 +4226,16 @@ class MotherShipApp:
         if record["status"] == "pending":
             self._emit("decision.created",
                        f"Approval requested: {record['action']} "
-                       f"(scope: {record['scope']})")
+                       f"(scope: {record['scope']}, "
+                       f"card: {record['id']})",
+                       decision_id=record["id"])
         else:
             self._emit("decision.auto",
                        f"Remembered approval {record['status']}: "
                        f"{record['action']} "
-                       f"(scope: {record['scope']})")
+                       f"(scope: {record['scope']}, "
+                       f"card: {record['id']})",
+                       decision_id=record["id"])
         return self._decision_view(record)
 
     def annotate_decision(self, decision_id, annotations):
@@ -4041,6 +4502,7 @@ class MotherShipApp:
                     record,
                     "executing" if record["scope"] in (
                         "workspace:file-write",
+                        "workspace:checkpoint-restore",
                         "mcp:tool-call",
                         "computer:desktop",
                         "frigate:agent-run")
@@ -4272,6 +4734,15 @@ class MotherShipApp:
         if verdict == "approve" \
                 and view["scope"] == "computer:desktop":
             view = self._run_approved_computer_card(
+                decision_id, view)
+        if verdict == "approve" \
+                and view["scope"] == \
+                "workspace:checkpoint-restore":
+            # Approve only, never "always": restore is
+            # never always-allowable, and the resolve gate
+            # above already refused verdict "always" for
+            # this card.
+            view = self._run_approved_checkpoint_card(
                 decision_id, view)
         return view
 
@@ -4604,6 +5075,18 @@ class MotherShipApp:
             "Warning: experimental, default OFF. Approval "
             "cards carrying a plan freeze its lines and hash "
             "for per-line comments before you approve."),
+        "code_graph": (
+            "experimental_code_graph",
+            "Warning: experimental, default OFF. A local "
+            "code graph indexes the folder you configured "
+            "and answers explore queries with file:line "
+            "citations; it is an index, not proof."),
+        "searxng_local": (
+            "experimental_searxng_local",
+            "Warning: experimental, default OFF. Search "
+            "goes to your own SearXNG on loopback; that "
+            "instance does its own upstream fetching. "
+            "MotherShip bundles no search server."),
         "browser_control": (
             "experimental_browser_control",
             "Warning: experimental. The drawer drives a "
@@ -5130,6 +5613,14 @@ class MotherShipApp:
                 result = browser.open_tab(
                     url=body.get("url"), source=source,
                     activate=body.get("activate") is not False)
+                if isinstance(result, dict) and not result.get(
+                        "tab_id"):
+                    tab = result.get("tab") or {}
+                    result["tab_id"] = (
+                        tab.get("tab_id") or tab.get("tabId")
+                        or result.get("active_tab_id")
+                        or self.browser_status().get(
+                            "active_tab_id"))
             elif action == "tab_close":
                 result = browser.close_tab(
                     tab_id=tab_id, source=source)
@@ -5744,20 +6235,41 @@ class MotherShipApp:
                 "available": True, "provider": "local",
                 "reason": "plan freeze on the existing "
                           "approval-card record"},
+            "code_graph": {
+                "available": bool(self.settings.get(
+                    "code_graph_root")),
+                "provider": "local",
+                "reason": "stdlib census/index/sync in the "
+                          "repo-map owner"
+                          if self.settings.get("code_graph_root")
+                          else "no code graph root folder "
+                               "configured in Settings"},
+            "searxng_local": {
+                "available": bool(self.settings.get(
+                    "searxng_local_url")),
+                "provider": "user-searxng-loopback",
+                "reason": "your own SearXNG on loopback; "
+                          "not probed until a search runs"
+                          if self.settings.get("searxng_local_url")
+                          else "no local SearXNG address "
+                               "configured in Settings"},
         }
         features = {}
         for name, (key, warning) in self._EXPERIMENTAL.items():
             opt_in = bool(self.settings.get(key))
             provider = providers[name]
-            # Voice is effective through the browser client
-            # even without a server provider; the UI confirms
-            # speechSynthesis presence before speaking.
-            client_voice = name == "voice_control"
+            # Effective means a real provider/backend is
+            # ready, for voice too (lane B P2, 21 Dec 2026:
+            # voice reported effective=true while
+            # provider_available=false on the theory that the
+            # browser client might speak; a maybe-fallback
+            # the server cannot verify is not effective
+            # state, and the reason below says so plainly).
             killed = bool(
                 (provider.get("kill_switch") or {})
                 .get("engaged"))
-            effective = opt_in and not killed and (
-                provider["available"] or client_voice)
+            effective = opt_in and not killed and \
+                provider["available"]
             features[name] = {
                 "setting": key, "opt_in": opt_in,
                 "default": False, "warning": warning,
@@ -5783,6 +6295,8 @@ class MotherShipApp:
         if self._surfaces is None:
             with self._surfaces_lock:
                 if self._surfaces is None:
+                    from mothership_organism import (
+                        OrganismKillSwitch)
                     from mothership_proactive import (
                         ProactiveEngine)
                     from mothership_trust.citations import (
@@ -5804,7 +6318,9 @@ class MotherShipApp:
                             self.home / "ideas.json"),
                         "proactive": ProactiveEngine(
                             self.home / "proactive",
-                            trusted_registry=registry),
+                            trusted_registry=registry,
+                            kill_switch=OrganismKillSwitch(
+                                self.home)),
                     }
         return self._surfaces
 
@@ -6110,8 +6626,14 @@ class MotherShipApp:
 
     # -- proactive daemon (tick loop, anti-spam) ----------------
     def proactive_status(self):
+        from mothership_organism import OrganismKillSwitch
         state = dict(self._proactive_state)
+        state["kill_switch"] = OrganismKillSwitch(
+            self.home).status()
         state["enabled"] = bool(
+            self.settings.get("proactive_daemon")) \
+            and not state["kill_switch"]["engaged"]
+        state["opted_in"] = bool(
             self.settings.get("proactive_daemon"))
         state["daemon_running"] = bool(
             self._proactive_thread
@@ -6128,6 +6650,16 @@ class MotherShipApp:
         report lands in the UI event stream only."""
         engine = self._surface_stores()["proactive"]
         report = engine.tick(notify_goal_signals=True)
+        if report.get("verdict") == "killed":
+            self._proactive_state["last_error"] = (
+                "organism kill switch engaged; proactive "
+                "tick refused")
+            return {"report": {"ts": report.get("ts"),
+                               "verdict": "killed",
+                               "goal_signals": [], "deltas": 0,
+                               "digest_due": None,
+                               "errors": {}},
+                    "status": self.proactive_status()}
         signals = report.get("goal_signals") or []
         deltas = sum(len(report.get(key) or []) for key in (
             "heartbeat_deltas", "cron_records", "file_deltas",
@@ -6205,9 +6737,16 @@ class MotherShipApp:
         with self._event_lock:
             events = [dict(e) for e in self._events]
             seq = self._seq
-            decisions = [self._decision_view(r) for r in
-                         self._decisions.values()
-                         if r["status"] == "pending"]
+            pending_records = [
+                r for _, r in sorted(
+                    ((index, r) for index, r in enumerate(
+                        self._decisions.values())
+                     if r["status"] == "pending"),
+                    key=lambda pair: (
+                        pair[1]["created_at"], pair[0]),
+                    reverse=True)]
+            decisions = [self._decision_view(r)
+                         for r in pending_records]
             approval_history = [self._decision_view(r) for r in
                                 sorted(self._decisions.values(),
                                        key=lambda r: r["created_at"],
@@ -6261,6 +6800,7 @@ class MotherShipApp:
                 "roles": roles,
                 "blackboard": board[:50],
                 "decisions": decisions[:20],
+                "pending_count": len(pending_records),
                 "approval_history": approval_history,
                 "active_project": dict(
                     self._active_project)
@@ -6455,9 +6995,22 @@ class MotherShipApp:
 
     def ws_write(self, relpath, text, base_sha256=None,
                  bom=False, create_parents=True):
+        # Risky moment, one owner: snapshot the project
+        # before the overwrite (editor save and approved
+        # file-write cards both land here), so the save is
+        # rewindable. Best-effort and tree-deduped; a
+        # checkpoint failure is emitted and reported on
+        # the result, it never blocks the human's save.
+        auto = None
+        if isinstance(relpath, str) and relpath and \
+                ".." not in pathlib.PurePosixPath(
+                    relpath.replace("\\", "/")).parts:
+            auto = self._auto_checkpoint(
+                "before editor save", force=True)
         result = self._require_workspace().write_file(
             relpath, text, base_sha256=base_sha256, bom=bom,
             create_parents=create_parents)
+        result["auto_checkpoint"] = auto
         self._emit("workspace.saved",
                    f"Editor saved {result['path']} "
                    f"({result['size']} bytes)")
@@ -6492,14 +7045,407 @@ class MotherShipApp:
                     "switcher; nothing was written",
                     status=409)
             bundle = self._project_bundle(entry)
+            auto = self._auto_checkpoint(
+                "before editor save",
+                project_id=project_id, force=True)
             result = bundle["workspace"].write_file(
                 relpath, text, base_sha256=base_sha256,
                 create_parents=True)
+            result["auto_checkpoint"] = auto
         self._emit("workspace.saved",
                    f"Editor saved {result['path']} "
                    f"({result['size']} bytes) in project "
                    f"{entry['name']}")
         return result
+
+    # -- shadow-git checkpoints (rewind timeline) -------------
+    # One owner for the timeline: ShadowCheckpoints
+    # (mothership_coding/checkpoint.py) snapshots the active
+    # project into a shadow git repo under the app home,
+    # per project, outside the workspace, so rewind never
+    # touches the project's own .git. Snapshot/list are
+    # read-or-additive and run directly; restore rewrites
+    # the workspace, so it only ever runs through the
+    # exact-call approval card (create_decision ->
+    # resolve_decision -> _run_approved_checkpoint_card),
+    # with the human stamp checkpoint.py requires minted
+    # at approve time and its safety checkpoint first.
+    # There is no direct restore path.
+    def _checkpoint_store(self, project_id=None,
+                          create=False):
+        """(project, ShadowCheckpoints|None) for one project.
+
+        project_id None means the active project. With
+        create=False a project that never snapshotted
+        returns None instead of initialising a shadow repo
+        on a read. Fail-closed: no/removed project, a
+        shadow dir that would live inside the workspace
+        (app home inside the project folder), or no git
+        binary all refuse with the reason."""
+        if project_id is None:
+            if self._active_project is None or \
+                    self.workspace is None:
+                raise WorkspaceError(
+                    self._projects_error or (
+                        "no project is open; add or switch "
+                        "to a project in the header project "
+                        "switcher before using checkpoints"),
+                    status=409)
+            project = dict(self._active_project)
+            root = self.workspace.root
+        else:
+            with self._project_lock:
+                entry = self.projects.get(project_id)
+            if entry is None:
+                raise WorkspaceError(
+                    "the project this approval card was "
+                    "minted in was removed from the "
+                    "switcher; nothing was restored",
+                    status=409)
+            project = {"id": entry["id"],
+                       "name": entry["name"],
+                       "path": entry["path"]}
+            root = pathlib.Path(entry["path"])
+            if not root.is_dir():
+                raise WorkspaceError(
+                    "project folder no longer exists: "
+                    + entry["path"]
+                    + "; nothing was restored", status=409)
+        if not re.fullmatch(r"proj_[0-9a-f]+",
+                            str(project["id"])):
+            raise AppServerError(
+                "project id is not usable for a checkpoint "
+                "store; refusing", 409)
+        shadow = (self.home / "checkpoints"
+                  / project["id"]).resolve()
+        root = pathlib.Path(root).resolve()
+        if shadow == root or root in shadow.parents or \
+                shadow in root.parents:
+            raise AppServerError(
+                "checkpoint shadow store would live inside "
+                "the workspace (the MotherShip home is "
+                "inside this project folder); checkpoints "
+                "refuse rather than snapshot themselves",
+                409)
+        if not create and not (shadow / "HEAD").exists():
+            return project, None
+        from mothership_coding import ShadowCheckpoints
+        from mothership_coding._common import CodingError
+        try:
+            store = ShadowCheckpoints(root, shadow)
+        except CodingError as exc:
+            raise AppServerError(str(exc), 409) from None
+        return project, store
+
+    def _auto_checkpoint(self, reason, project_id=None,
+                         force=False):
+        """Automatic checkpoint at a sensible moment.
+
+        Before a workspace overwrite (force=True) and after
+        a chat turn (throttled to one attempt per project
+        per minute). ShadowCheckpoints.auto_snapshot
+        dedupes an unchanged tree and the prune cap bounds
+        the timeline, so auto rows cannot flood it. No
+        project open, no git, or any failure returns None
+        with the reason emitted; it never raises into the
+        action it was protecting."""
+        key = project_id or (
+            self._active_project or {}).get("id")
+        if key is None or self.workspace is None \
+                and project_id is None:
+            return None
+        now = time.time()
+        if not force and now - self._auto_checkpoint_at.get(
+                key, 0) < 60:
+            return None
+        self._auto_checkpoint_at[key] = now
+        try:
+            with self._checkpoint_lock:
+                project, store = self._checkpoint_store(
+                    project_id, create=True)
+                cid = store.auto_snapshot(
+                    f"Auto: {reason}")
+        except Exception as exc:
+            self._emit(
+                "checkpoint.auto_failed",
+                f"Auto checkpoint ({reason}) not taken: "
+                f"{str(exc)[:160]}")
+            return None
+        if cid:
+            self._emit(
+                "checkpoint.snapshot",
+                f"Auto checkpoint {cid[:12]} ({reason}) "
+                f"for project {project['name']}")
+        return cid
+
+    def checkpoints_list(self):
+        """Timeline for the active project, newest first."""
+        if self._active_project is None or \
+                self.workspace is None:
+            return {"open": False, "project": None,
+                    "checkpoints": [],
+                    "label": self._projects_error or (
+                        "No project open. Add a project "
+                        "in the header project switcher "
+                        "to use checkpoints.")}
+        with self._checkpoint_lock:
+            project, store = self._checkpoint_store()
+            rows = store.list(limit=50) \
+                if store is not None else []
+        return {"open": True, "project": project,
+                "checkpoints": rows,
+                "label": "Shadow-git checkpoints of this "
+                         "project, stored in the MotherShip "
+                         "home outside the workspace; the "
+                         "project's own git history is "
+                         "never touched."}
+
+    def checkpoint_snapshot(self, body):
+        """Manual snapshot of the active project."""
+        if body is None:
+            body = {}
+        if not isinstance(body, dict) or \
+                not set(body) <= {"label"}:
+            raise SettingsError(
+                "snapshot needs exactly {label} "
+                "(label optional)")
+        label = body.get("label")
+        if label is None or (isinstance(label, str)
+                             and not label.strip()):
+            label = "Manual snapshot"
+        if not isinstance(label, str):
+            raise SettingsError(
+                "checkpoint label must be text")
+        label = " ".join(label.split())
+        if len(label) > 200:
+            raise SettingsError(
+                "checkpoint label is too long (max 200)")
+        if chat_transport.scrub_chunk(label) != label:
+            raise SettingsError(
+                "checkpoint label refused: it looks like "
+                "it contains a secret")
+        from mothership_coding._common import CodingError
+        with self._checkpoint_lock:
+            project, store = self._checkpoint_store(
+                create=True)
+            try:
+                cid = store.snapshot(label)
+            except CodingError as exc:
+                raise AppServerError(
+                    str(exc), 409) from None
+            rows = store.list(limit=50)
+        created = next(
+            (r for r in rows if r["id"] == cid),
+            {"id": cid, "ts": int(time.time()),
+             "label": label})
+        self._emit(
+            "checkpoint.snapshot",
+            f"Checkpoint snapshot {cid[:12]} ({label}) "
+            f"for project {project['name']}")
+        return {"checkpoint": created, "project": project,
+                "checkpoints": rows}
+
+    def checkpoint_restore_card(self, checkpoint_id, body):
+        """Mint the approval card for ONE restore.
+
+        Executes nothing: the checkpoint id must resolve
+        in the active project's shadow repo right now, and
+        the exact id + label are bound into a single-use
+        card. Approving that card is the only path that
+        restores (resolve_decision ->
+        _run_approved_checkpoint_card)."""
+        if body is None:
+            body = {}
+        if not isinstance(body, dict) or body:
+            raise SettingsError(
+                "restore takes no body; the checkpoint id "
+                "in the path is the exact call")
+        if not isinstance(checkpoint_id, str) or \
+                not re.fullmatch(
+                    r"[0-9a-f]{40}|[0-9a-f]{64}",
+                    checkpoint_id or ""):
+            raise SettingsError(
+                "checkpoint id must be the full id from "
+                "the timeline")
+        with self._checkpoint_lock:
+            project, store = self._checkpoint_store()
+            rows = store.list(limit=50) \
+                if store is not None else []
+            match = next(
+                (r for r in rows
+                 if r["id"] == checkpoint_id), None)
+            if match is None:
+                raise AppServerError(
+                    "checkpoint does not exist in this "
+                    "project's shadow repo (it may have "
+                    "been pruned); nothing was restored",
+                    404)
+            card = self.create_decision(
+                "Restore checkpoint "
+                + checkpoint_id[:12],
+                "Rewind project " + project["name"]
+                + " to checkpoint " + checkpoint_id[:12]
+                + " (" + match["label"] + ", "
+                + time.strftime(
+                    "%Y-%m-%d %H:%M:%S",
+                    time.localtime(match["ts"]))
+                + "). A safety checkpoint of the current "
+                "state is taken first, so the restore is "
+                "itself undoable. Files added since the "
+                "checkpoint are removed; the project's "
+                "own git history is never touched.",
+                "workspace:checkpoint-restore",
+                checkpoint_restore={
+                    "checkpoint_id": checkpoint_id,
+                    "label": match["label"]})
+        self._emit(
+            "checkpoint.restore_proposed",
+            "Checkpoint restore proposed: "
+            + checkpoint_id[:12] + " (" + match["label"]
+            + ") for project " + project["name"]
+            + f" (card {card['id']}); nothing restored yet")
+        return {"needs_approval": True, "card": card,
+                "project": project,
+                "label": "nothing restored; approve the "
+                         "exact card to rewind this "
+                         "project once"}
+
+    def _run_approved_checkpoint_card(self, decision_id,
+                                      view):
+        """Run the exact stored restore once.
+
+        The card is already spent before the workspace is
+        touched, so a failure can never replay into a
+        second rewind on one approval. The restore runs
+        in the project the card was minted in, even after
+        a switch; the human stamp checkpoint.py requires
+        (scope coding:restore, bound to the exact
+        checkpoint id) is minted here, at approve time,
+        and checkpoint.py takes its safety checkpoint
+        before rewriting anything. A refusal before the
+        safety checkpoint is a clean failure (nothing
+        changed); a failure after it is uncertain (the
+        workspace may be partly rewound), spent and
+        awaiting reconciliation, never a success claim."""
+        with self._event_lock:
+            record = self._decisions.get(decision_id)
+            proposal = dict(
+                (record or {}).get(
+                    "_checkpoint_restore") or {})
+            card_project_id = (record or {}).get(
+                "project_id")
+        result = None
+        uncertain = False
+        try:
+            if not proposal:
+                raise AppServerError(
+                    "approval card carries no checkpoint "
+                    "restore; nothing was restored", 409)
+            if card_project_id is None:
+                raise AppServerError(
+                    "approval card is not bound to a "
+                    "project; nothing was restored", 409)
+            cid = proposal["checkpoint_id"]
+            from mothership_coding._common import (
+                CodingError)
+            with self._checkpoint_lock:
+                project, store = self._checkpoint_store(
+                    card_project_id)
+                rows = store.list(limit=50) \
+                    if store is not None else []
+                if not any(r["id"] == cid for r in rows):
+                    raise AppServerError(
+                        "checkpoint no longer exists in "
+                        "the shadow repo (pruned after "
+                        "the card was minted); nothing "
+                        "was restored", 409)
+                stamp = mint_human_stamp(
+                    "coding:restore", target=cid,
+                    payload={"checkpoint": cid,
+                             "files": None})
+                try:
+                    restored = store.restore(cid, stamp)
+                except CodingError as exc:
+                    # Safety checkpoint present means the
+                    # rewrite phase was reached; absent
+                    # means the refusal happened before
+                    # the workspace was touched.
+                    after = store.list(limit=50)
+                    safety_seen = any(
+                        r["label"].startswith(
+                            "pre-restore safety (before "
+                            + cid[:12] + ")")
+                        for r in after)
+                    if safety_seen:
+                        uncertain = True
+                    raise AppServerError(
+                        str(exc), 409) from None
+            result = {
+                "restored_from":
+                    restored["restored_from"],
+                "safety_checkpoint":
+                    restored["safety_checkpoint"],
+                "project_id": project["id"],
+                "project_name": project["name"],
+                "proof": "restored via shadow-git "
+                         "checkpoint after approval card "
+                         + decision_id}
+            self._emit(
+                "proof.checkpoint_restore",
+                "Proof: project " + project["name"]
+                + " rewound to checkpoint " + cid[:12]
+                + " (" + str(proposal.get("label"))
+                + "); safety checkpoint "
+                + str(restored["safety_checkpoint"])[:12]
+                + " taken first")
+        except (AppServerError, WorkspaceError) as exc:
+            result = {"error": str(exc), "saved": False}
+            if uncertain:
+                result["saved"] = None
+                self._emit(
+                    "decision.uncertain",
+                    "Checkpoint restore outcome "
+                    "uncertain: " + str(exc)[:160])
+            else:
+                self._emit(
+                    "checkpoint.restore_failed",
+                    "Checkpoint restore failed: "
+                    + str(exc)[:160])
+        except Exception as exc:
+            uncertain = True
+            result = {
+                "error": "restore outcome uncertain: "
+                         + str(exc)[:160],
+                "saved": None}
+            self._emit(
+                "decision.uncertain",
+                "Checkpoint restore outcome uncertain: "
+                + str(exc)[:160])
+        with self._event_lock:
+            stored = self._decisions.get(decision_id)
+            if stored is not None:
+                stored["agent_result"] = result
+                if uncertain:
+                    stored["outcome_state"] = "uncertain"
+                elif result.get("saved") is False:
+                    stored["outcome_state"] = "failed"
+                else:
+                    self._add_evidence(
+                        stored, "safety_checkpoint_taken",
+                        "safety checkpoint "
+                        + str(result[
+                            "safety_checkpoint"])[:16]
+                        + " of the pre-restore state")
+                    self._add_evidence(
+                        stored, "checkpoint_restored",
+                        "workspace restored from "
+                        "checkpoint "
+                        + str(result[
+                            "restored_from"])[:16])
+                    self._set_outcome(stored, "succeeded")
+                view = self._decision_view(stored)
+                self._persist_decisions()
+        return view
 
     def ws_terminal_run(self, command, approval_id=None):
         self._require_workspace()
@@ -6597,8 +7543,12 @@ class MotherShipApp:
                 "egress happened", status=403)
         from web_research import WebResearch, WebResearchError
         try:
+            from mothership_http_transport import (
+                fake_ip_consent_hosts)
             result = WebResearch(
-                transport=self._research_transport).search(
+                transport=self._research_transport,
+                fake_ip_consent=fake_ip_consent_hosts(),
+                ).search(
                     query.strip(), limit=8)
         except WebResearchError as exc:
             raise WorkspaceError(str(exc))
@@ -6661,7 +7611,12 @@ def make_server(app, port=0):
             drain_refused_body(self)
 
         def _send(self, code, body, ctype="application/json",
-                  head_only=False, csp=_CSP_API):
+                  head_only=False, csp=_CSP_API,
+                  cache_control="no-store", etag=None,
+                  content_encoding=None, vary=None):
+            # Default cache_control stays no-store: every API
+            # reply keeps it. Only static shell assets pass a
+            # cacheable value (see _static_cache_control).
             if isinstance(body, (dict, list)):
                 raw = json.dumps(body).encode()
             else:
@@ -6669,10 +7624,22 @@ def make_server(app, port=0):
             self.close_connection = True
             try:
                 self.send_response(code)
-                self.send_header("Content-Type", ctype)
-                self.send_header("Content-Length", str(len(raw)))
+                if code != 304:
+                    # 304 carries no body and no length of
+                    # its own; ETag/Cache-Control below are
+                    # the revalidation answer.
+                    self.send_header("Content-Type", ctype)
+                    self.send_header("Content-Length",
+                                     str(len(raw)))
                 self.send_header("Connection", "close")
-                self.send_header("Cache-Control", "no-store")
+                self.send_header("Cache-Control", cache_control)
+                if etag is not None:
+                    self.send_header("ETag", etag)
+                if content_encoding is not None:
+                    self.send_header("Content-Encoding",
+                                     content_encoding)
+                if vary is not None:
+                    self.send_header("Vary", vary)
                 self.send_header("X-Content-Type-Options", "nosniff")
                 self.send_header("Referrer-Policy", "no-referrer")
                 self.send_header("X-Frame-Options", "SAMEORIGIN")
@@ -6879,6 +7846,11 @@ def make_server(app, port=0):
                     return self._send(200, app.health())
                 if path == "/api/settings":
                     return self._send(200, app.get_settings())
+                if path == "/api/update/status":
+                    query = parse_qs(parsed.query)
+                    force = query.get("force", ["0"])[0] == "1"
+                    return self._send(
+                        200, app.update_status(force=force))
                 if path == "/api/channels":
                     return self._send(200, app.channels_status())
                 if path == "/api/approvals/rules":
@@ -6943,6 +7915,35 @@ def make_server(app, port=0):
                     except ProjectRegistryError as exc:
                         return self._send(
                             exc.status, {"error": str(exc)})
+                if path == "/api/chat/sessions":
+                    try:
+                        return self._send(
+                            200, app.chat_sessions_list())
+                    except ChatSessionError as exc:
+                        return self._send(
+                            exc.status, {"error": str(exc)})
+                if path.startswith("/api/chat/sessions/"):
+                    session_id = unquote(
+                        path[len("/api/chat/sessions/"):])
+                    if "/" in session_id:
+                        return self._send(
+                            404, {"error": "unknown api"})
+                    try:
+                        return self._send(
+                            200,
+                            app.chat_session_get(session_id))
+                    except ChatSessionError as exc:
+                        return self._send(
+                            exc.status, {"error": str(exc)})
+                if path == "/api/checkpoints":
+                    try:
+                        return self._send(
+                            200, app.checkpoints_list())
+                    except (AppServerError,
+                            WorkspaceError) as exc:
+                        return self._send(
+                            getattr(exc, "status", 409),
+                            {"error": str(exc)})
                 if path in ("/api/browser/egress",
                             "/api/browser/skills"):
                     try:
@@ -7001,10 +8002,58 @@ def make_server(app, port=0):
             target = app.static_path(path)
             if target is None:
                 return self._send(404, {"error": "not found"})
+            return self._send_static(target)
+
+        def _send_static(self, target, head_only=False):
             ctype = _static_mime(target.name)
             raw = target.read_bytes()
             csp = _static_csp(target, raw)
-            return self._send(200, raw, ctype, csp=csp)
+            body, etag, encoding = _static_repr(
+                target, raw,
+                _accepts_gzip(
+                    self.headers.get("Accept-Encoding")))
+            vary = ("Accept-Encoding"
+                    if target.suffix.lower()
+                    in _STATIC_GZIP_EXT else None)
+            cache_control = _static_cache_control(target.name)
+            if _etag_matches(
+                    self.headers.get("If-None-Match"), etag):
+                return self._send(
+                    304, b"", ctype, head_only=True, csp=csp,
+                    cache_control=cache_control, etag=etag,
+                    content_encoding=encoding, vary=vary)
+            return self._send(
+                200, body, ctype, head_only=head_only, csp=csp,
+                cache_control=cache_control, etag=etag,
+                content_encoding=encoding, vary=vary)
+
+        def do_DELETE(self):
+            # Same guard + token auth as every API call.
+            # Only saved chat sessions are deletable this
+            # way; every other path is an unknown api.
+            if not self._guard():
+                return
+            path = urlparse(self.path).path
+            if not path.startswith("/api/"):
+                return self._send_refused(
+                    404, {"error": "not found"})
+            if not self._authed():
+                return self._send_refused(
+                    401, {"error": "token required"})
+            if path.startswith("/api/chat/sessions/"):
+                session_id = unquote(
+                    path[len("/api/chat/sessions/"):])
+                if "/" in session_id:
+                    return self._send(
+                        404, {"error": "unknown api"})
+                try:
+                    return self._send(
+                        200,
+                        app.chat_session_delete(session_id))
+                except ChatSessionError as exc:
+                    return self._send(
+                        exc.status, {"error": str(exc)})
+            return self._send(404, {"error": "unknown api"})
 
         def do_HEAD(self):
             # Same guard + static confinement as GET, headers
@@ -7022,11 +8071,7 @@ def make_server(app, port=0):
             if target is None:
                 return self._send(404, {"error": "not found"},
                                   head_only=True)
-            ctype = _static_mime(target.name)
-            raw = target.read_bytes()
-            csp = _static_csp(target, raw)
-            return self._send(200, raw, ctype, head_only=True,
-                              csp=csp)
+            return self._send_static(target, head_only=True)
 
         def do_POST(self):
             path = urlparse(self.path).path
@@ -7147,6 +8192,14 @@ def make_server(app, port=0):
                                      "MotherShip to get a "
                                      "fresh code"})
                     return self._send(200, {"token": token})
+                if path == "/api/chat/sessions":
+                    try:
+                        return self._send(
+                            201,
+                            app.chat_session_create(body))
+                    except ChatSessionError as exc:
+                        return self._send(
+                            exc.status, {"error": str(exc)})
                 if path == "/api/chat":
                     try:
                         events = app.chat_events(body)
@@ -7154,6 +8207,10 @@ def make_server(app, port=0):
                         # validation error is a clean 400 JSON,
                         # not a half-open stream.
                         first = next(events)
+                    except ChatSessionError as exc:
+                        return self._send(exc.status, {
+                            "error": str(exc),
+                            "code": "chat_session"})
                     except chat_transport.ChatError as exc:
                         return self._send(400, {
                             "error": str(exc),
@@ -7180,12 +8237,21 @@ def make_server(app, port=0):
                     return self._send(
                         200, app.proactive_tick(manual=True))
                 if path == "/api/discuss":
-                    return self._send(
-                        200, app.discuss_turn(body))
+                    try:
+                        return self._send(
+                            200, app.discuss_turn(body))
+                    except ChatSessionError as exc:
+                        return self._send(exc.status, {
+                            "error": str(exc),
+                            "code": "chat_session"})
                 if path == "/api/fleet":
                     try:
                         return self._send(
                             200, app.fleet_action(body))
+                    except ChatSessionError as exc:
+                        return self._send(exc.status, {
+                            "error": str(exc),
+                            "code": "chat_session"})
                     except AppServerError as exc:
                         return self._send(
                             409, {"error": str(exc)})
@@ -7222,6 +8288,8 @@ def make_server(app, port=0):
                         payload = {"error": str(exc)}
                         if getattr(exc, "code", None):
                             payload["code"] = exc.code
+                        if getattr(exc, "details", None):
+                            payload.update(exc.details)
                         return self._send(
                             getattr(exc, "status", 400),
                             payload)
@@ -7292,6 +8360,8 @@ def make_server(app, port=0):
                         payload = {"error": str(exc)}
                         if getattr(exc, "code", None):
                             payload["code"] = exc.code
+                        if getattr(exc, "details", None):
+                            payload.update(exc.details)
                         return self._send(
                             getattr(exc, "status", 400),
                             payload)
@@ -7314,6 +8384,33 @@ def make_server(app, port=0):
                     except WorkspaceError as exc:
                         return self._send(
                             exc.status, {"error": str(exc)})
+                if path == "/api/checkpoints" or \
+                        path.startswith("/api/checkpoints/"):
+                    try:
+                        if path == "/api/checkpoints":
+                            return self._send(
+                                201,
+                                app.checkpoint_snapshot(
+                                    body))
+                        parts = path.split("/")
+                        if len(parts) != 5 or \
+                                parts[4] != "restore":
+                            return self._send(
+                                404,
+                                {"error": "unknown api"})
+                        # Mint only: the approval card is
+                        # the execution gate, so this
+                        # returns 201 + card and restores
+                        # nothing by itself.
+                        return self._send(
+                            201,
+                            app.checkpoint_restore_card(
+                                unquote(parts[3]), body))
+                    except (AppServerError,
+                            WorkspaceError) as exc:
+                        return self._send(
+                            getattr(exc, "status", 409),
+                            {"error": str(exc)})
                 if path == "/api/memory":
                     return self._send(200, app.remember_memory(
                         body))
@@ -7325,6 +8422,21 @@ def make_server(app, port=0):
                     except SettingsError as exc:
                         return self._send(
                             404, {"error": str(exc)})
+                if path == "/api/memory/revoke":
+                    try:
+                        return self._send(
+                            200, app.revoke_memory(body))
+                    except SettingsError as exc:
+                        return self._send(
+                            400, {"error": str(exc)})
+                if path == "/api/memory/revoke-source":
+                    try:
+                        return self._send(
+                            200,
+                            app.revoke_memory_source(body))
+                    except SettingsError as exc:
+                        return self._send(
+                            400, {"error": str(exc)})
                 if path == "/api/settings":
                     return self._send(200, app.set_setting(
                         body.get("key"), body.get("value")))
@@ -7478,6 +8590,28 @@ def serve(home, port=8766, seconds=None, workspace_root=None,
             f"port {port} is already in use on this machine "
             f"({exc.strerror or exc}); another MotherShip may "
             "already be running there") from None
+    # SIGTERM (service manager / kill) shuts down the
+    # same way Ctrl-C does: serve_forever returns and
+    # the finally below stops the proactive daemon,
+    # channels, browser and voice and closes state,
+    # instead of dying mid-write with exit -15.
+    # shutdown() must run off the serve_forever thread.
+    # Installed before the banner prints: a stop signal
+    # racing startup must not find the default handler.
+    import contextlib
+    from mothership_process import sigterm_graceful
+
+    def _on_sigterm(signum=None):
+        import signal as _signal
+        os.write(1, (_signal.Signals(signum).name
+                    if signum is not None else "SIGTERM")
+                    .encode() + b" received; shutting down "
+                    b"gracefully (state is saved).\n")
+        threading.Thread(target=server.shutdown,
+                         daemon=True).start()
+
+    _sigterm_stack = contextlib.ExitStack()
+    _sigterm_stack.enter_context(sigterm_graceful(_on_sigterm))
     try:
         bound = server.server_address[1]
         print(f"NeuGI MotherShip v{__version__} app: "
@@ -7525,4 +8659,5 @@ def serve(home, port=8766, seconds=None, workspace_root=None,
             # Even if a stop above faults, chat-memory
             # closes (WinError 32 hygiene).
             app.close()
+            _sigterm_stack.close()
     return 0

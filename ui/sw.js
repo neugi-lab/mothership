@@ -5,6 +5,13 @@
  * Everything else — /api/, gateway, any future live endpoint —
  * goes straight to the network and is never cached. Responses
  * with Cache-Control: no-store/private are never stored either.
+ * Server contract (lane B performa, 21 Dec 2026): shell
+ * assets are served cacheable -- HTML/sw.js "no-cache",
+ * other assets "max-age=3600, must-revalidate", both with a
+ * strong ETag (304 on revalidate) and gzip for text -- so
+ * cacheable() below accepts shell refreshes and the runtime
+ * cache really updates. API responses stay no-store and are
+ * never intercepted. A 304 is never stored (status !== 200).
  *
  * Shell files (HTML, JS data, CSS, manifest) are network-first so
  * a page and its data.js can never skew versions within one load;

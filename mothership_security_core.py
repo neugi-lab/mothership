@@ -1480,6 +1480,18 @@ def _shadow_pass(text):
             continue  # auth pass + base own the header
         span = _structural_value_span(shadow, match)
         if span:
+            # "password for postgres16 was rotated": the
+            # introducer makes the word+version token the
+            # owner/object, not the label's value (lane B
+            # P2 precision). An anchor/copula between label
+            # and token (password: X, password is X) does
+            # not match this shape and still redacts.
+            _val = shadow[span[0]:span[1]].strip(
+                "\"'`.,;()[]{}<>")
+            _between = shadow[match.end():span[0]]
+            if _is_word_version_token(_val) and re.fullmatch(
+                    r"\s+(?:for|untuk)\s+", _between):
+                continue
             spans.append((starts[span[0]], ends[span[1] - 1]))
     if not spans:
         return text, 0
@@ -2026,6 +2038,7 @@ _V081_PLACEHOLDER = frozenset([
     "", "empty", "kosong", "none", "null", "redacted",
     "masked", "hidden", "placeholder", "dummy", "required",
     "wrong", "incorrect", "expired", "invalid", "changed",
+    "rotated", "updated",
     "reset", "forgotten", "unknown", "missing", "needed",
     "wajib", "salah", "kedaluwarsa", "tidak", "belum",
     "patience", "ingredient", "ingredients", "policy",
@@ -2801,6 +2814,43 @@ _V083_QUAL = frozenset(
     "please tolong dong ya nih sih lah kan deh uh um er erm "
     "anu masuk verifikasi akses sandi kunci kata frasa kode".split())
 
+# Word+version token (lane B P2 precision, 21 Dec 2026):
+# one lowercase or Capitalized word with a short digit
+# tail -- kubernetes128, production16, postgres16,
+# ubuntu2204. Standalone, and beside a secret label that
+# does not bind it as the label's value ("postgres16
+# password rotation done"), this is product/version prose,
+# not a secret; the bare-token entropy scans below used to
+# eat it at length >=12, and the discussion pass at
+# length 10-11 when a label merely shared the line. The
+# exemption is deliberately narrow: internal capitals
+# (MotherShip123456), interleaved digits, separators, a
+# longer digit tail, CSV fields and repeated bare tokens
+# keep the old behaviour, and every label-bound pass
+# (password: X, password X, X is the password) is
+# untouched, so a word+digits value in value position
+# still dies.
+_WORD_VERSION_RE = re.compile(
+    r"(?:[a-z]{4,}|[A-Z][a-z]{3,})[0-9]{1,4}\Z")
+
+
+def _is_word_version_token(tok):
+    return bool(_WORD_VERSION_RE.fullmatch(tok or ""))
+
+
+def _introducer_skipped(skipped_lows):
+    """True when the qualifier chain between a secret
+    label and a candidate token ends in an owner
+    introducer (for/untuk), optionally behind meta words
+    ("password rotation for postgres16"): the token is
+    the owner/object, not the label's value."""
+    return bool(skipped_lows) and \
+        skipped_lows[-1] in ("for", "untuk") and all(
+            w in ("rotation", "rotasi", "policy",
+                  "kebijakan", "change", "pergantian")
+            for w in skipped_lows[:-1])
+
+
 def _v083_secret_shaped(tok):
     t = tok.strip("\"'`,;()[]{}<>|")
     if len(t) < 6 or t.lower() in _V083_STOP:
@@ -2876,6 +2926,7 @@ def _v083_label_pass(text):
                 continue
         tokens = list(re.finditer(r"[^\s,;]+", rest))
         skipped = 0
+        skipped_lows = []
         for tm in tokens[:14]:
             raw = tm.group(0)
             tok = raw.strip("\"'`,;()[]{}<>|:=.-")
@@ -2903,6 +2954,14 @@ def _v083_label_pass(text):
                     any(c.isdigit() for c in tok) and \
                     any(c.isalpha() for c in tok):
                 val = True
+            if val and _is_word_version_token(tok) and \
+                    _introducer_skipped(skipped_lows):
+                # "password for postgres16 ...": introducer
+                # owner/object, not the value. Keep scanning
+                # so a later real value ("... is X") dies.
+                skipped += 1
+                skipped_lows.append(low)
+                continue
             if val:
                 s = m.end() + tm.start()
                 e = m.end() + tm.end()
@@ -2924,6 +2983,7 @@ def _v083_label_pass(text):
                 break
             if low in _V083_QUAL or tok.isalpha():
                 skipped += 1
+                skipped_lows.append(low)
                 if skipped > 10:
                     break
                 continue
@@ -2966,6 +3026,32 @@ def _v083_post(text):
             return tok  # UUID/hash/order-id allowlist
         in_csv = ("," in before or "," in after or
                   '"' in before or '"' in after)
+        # Standalone word+version prose survives the bare
+        # length>=12 scan; CSV/repeat carriers do not, and
+        # neither does value position the label passes may
+        # have missed ("sunshine2024 is the password",
+        # "password sunshine2024"): a copula+label after
+        # the token, or a label directly before it, binds
+        # it as a value again.
+        if _is_word_version_token(tok) and not in_csv \
+                and counts[tok] < 2:
+            _after = text[m.end():m.end() + 48]
+            _before = text[max(0, m.start() - 48):m.start()]
+            if re.match(
+                    r"(?i)\s+(?:is|was|adalah|ialah|"
+                    r"merupakan|yaitu)\s+(?:the\s+|a\s+)?"
+                    r"(?:password|passwd|passphrase|secret|"
+                    r"token|sandi|kunci|rahasia|credential|"
+                    r"kredensial|api[ _-]?key)\b", _after):
+                pass
+            elif re.search(
+                    r"(?i)\b(?:password|passwd|passphrase|"
+                    r"secret|token|sandi|kunci|rahasia|"
+                    r"credential|kredensial|api[ _-]?key)"
+                    r"[\s:=]*(?:is\s+|adalah\s+)?$", _before):
+                pass
+            else:
+                return tok
         if in_csv or counts[tok] >= 2 or len(tok) >= 12:
             hits += 1
             return "[REDACTED]"
@@ -3076,7 +3162,7 @@ def _v084_label_pass(text):
         anchor=bool(re.match(r"\s*[:=|>]\s*|\s+(?:is|adalah|ialah|yaitu|equals)\b",rest[:24])) or bool(re.search(r"\b(?:is|adalah|ialah|yaitu|equals)\b\s*\S+\s*$",head[:80]))
         if chr(0) in rest[:24]:continue
         tokens=list(re.finditer(r"[^\s,;|]+",rest))
-        skipped=0;started=None;end=None;words=0
+        skipped=0;started=None;end=None;words=0;skipped_lows=[]
         for tm in tokens[:24]:
             raw=tm.group(0);tok=raw.strip(chr(34)+chr(39)+"` ,;()[]{}<>|:=.-".replace(" ",""))
             low=tok.lower()
@@ -3093,7 +3179,12 @@ def _v084_label_pass(text):
                     if anchor and skipped>=1 and low not in _V084_QUAL:
                         pass
                     else:
-                        skipped+=1;continue
+                        skipped+=1;skipped_lows.append(low);continue
+                # "password for postgres16 ...": introducer
+                # owner/object, not the value (lane B P2).
+                if _is_word_version_token(tok) and \
+                        _introducer_skipped(skipped_lows):
+                    skipped+=1;skipped_lows.append(low);continue
                 # value start criteria
                 is_pin=("pin" in label or "otp" in label or "kode" in label or "cvv" in label)
                 shaped=_v083_secret_shaped(tok)
@@ -3606,7 +3697,7 @@ _V088_VERB = frozenset(
     "menjaga memastikan membutuhkan memerlukan terdiri "
     "berasal berarti merupakan menjadi adalah ialah yaitu "
     "protects requires contains consists rotate rotates "
-    "expires changed stored opened bought discussed "
+    "rotated updated expires changed stored opened bought discussed "
     "protecting accessing opening closing entered berlaku sampai " "dibagikan tersimpan dipakai digunakan login documented " "interactively stored".split())
 _V088_TAIL = frozenset(
     "dan and untuk for yang the di ke pada dengan selesai "
@@ -3909,6 +4000,28 @@ def _v088_label_pass(text):
                     _end = toks[cand_idx+1].end()
             spans.append((rest_start + toks[cand_idx].start(),
                           rest_start + _end))
+    # Lane B P2 precision: drop spans that are not values
+    # -- a word+version token after a label introducer
+    # ("sandi untuk postgres16 ...") is the owner/object,
+    # and a lone status word after a copula ("rotation
+    # ... is done") is prose, not a passphrase.
+    spans = [
+        (s, e) for s, e in spans
+        if not (
+            _is_word_version_token(
+                text[s:e].strip("\"'`.,;()[]{}<>"))
+            and re.search(
+                r"(?i)\b(?:password|passwd|passphrase|"
+                r"secret|token|sandi|kunci|rahasia|"
+                r"credential|kredensial)\s+"
+                r"(?:for|untuk)\s+$", text[max(0, s - 48):s]))
+        and not (
+            text[s:e].strip("\"'`.,;()[]{}<>").lower()
+            in ("done", "selesai", "finished", "complete",
+                "beres", "rampung")
+            and re.search(
+                r"(?i)\b(?:is|was|adalah|sudah)\s+$",
+                text[max(0, s - 24):s]))]
     return _v088_merge_spans(text, spans)
 
 def _v088_csv_pass(text):
@@ -4928,7 +5041,7 @@ def _v090_label_value_pass(text):
         am=re.search(r"(?:\.\s\.\s\.|\.\.\.\.|===|---|>>>|->|›|—|--|–|··|\[tersembunyi\]|\{\{[^}]+\}\}|\bialah\b|\badalah\b|\bmerupakan\b|\byaitu\b|\bis\b|»|___|;|/|[:=])",line[_lm.end():])
         am_end=_lm.end()+am.end() if am else None
         tail_idx=len(words)
-        if lows and lows[-1] in ("selesai","ok","ya"): tail_idx=len(words)-1
+        if lows and lows[-1] in ("selesai","ok","ya","done","finished","complete","beres","rampung"): tail_idx=len(words)-1
         if am:
             # value tokens after anchor, before tail
             vt=[w for w in words if w.start()>=am.end() and words.index(w)<tail_idx] if False else [words[k] for k in range(len(words)) if words[k].start()>=am_end and k<tail_idx]
@@ -4943,7 +5056,10 @@ def _v090_label_value_pass(text):
         digit_toks=[w for w in words if w.start()>=label_end and re.fullmatch(r"\d{4,10}",w.group(0))]
         if digit_toks:
             for w in digit_toks: spans.append((base+w.start(),base+w.end()))
-        shaped=[w for w in words if w.start()>=label_end and any(c.isdigit() for c in w.group(0)) and any(c.isalpha() for c in w.group(0)) and len(w.group(0))>=6]
+        # Word+version prose beside a label is not a shaped
+        # value here either (lane B P2); label-bound forms
+        # died in the inner passes already.
+        shaped=[w for w in words if w.start()>=label_end and any(c.isdigit() for c in w.group(0)) and any(c.isalpha() for c in w.group(0)) and len(w.group(0))>=6 and not _is_word_version_token(w.group(0))]
         if shaped:
             for w in shaped: spans.append((base+w.start(),base+w.end()))
             segs=set()
@@ -7401,6 +7517,13 @@ def _v093_prefix_cookie_pass(text):
             return _tok
         def _shaped_repl(_sm):
             _tok = _sm.group(0)
+            # A label sharing the line is not a label
+            # binding this token as its value: word+version
+            # prose (postgres16 beside "password rotation")
+            # survives. Value-position forms were already
+            # redacted by the inner label passes.
+            if _is_word_version_token(_tok):
+                return _tok
             for _seg in re.findall(r"[A-Za-z]{8,}", _tok):
                 if _tok_repl(type("M", (), {
                         "group": lambda s, i=0, _s=_seg: _s})()

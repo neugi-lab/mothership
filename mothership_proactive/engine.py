@@ -52,7 +52,11 @@ class ProactiveEngine:
                  hook_handlers=None, board_poll_fn=None,
                  curiosity_budget=10,
                  trusted_registry=None,
-                 allow_unpinned_sources=False, clock=None):
+                 allow_unpinned_sources=False, clock=None,
+                 kill_switch=None):
+        # Organism-level kill switch (shared home): engaged =
+        # tick runs no section at all, honestly reported.
+        self.kill_switch = kill_switch
         root = pathlib.Path(directory)
         root.mkdir(parents=True, exist_ok=True)
         self.root = root
@@ -146,6 +150,12 @@ class ProactiveEngine:
                 _TICK_HELD.discard(key)
 
     def tick(self, states=None, ts=None, notify_goal_signals=False):
+        if self.kill_switch is not None \
+                and self.kill_switch.status()["engaged"]:
+            return {"ts": now(ts), "label": self.label,
+                    "verdict": "killed",
+                    "kill_switch": self.kill_switch.status(),
+                    "errors": {}}
         with self._tick_lock():
             return self._tick_locked(
                 states=states, ts=ts,
@@ -287,6 +297,9 @@ class ProactiveEngine:
             "open_decisions": len(
                 self.followthrough.open_decisions(ts=ts)),
             "audit_ok": self.verify_audit(),
+            "kill_switch": (self.kill_switch.status()
+                            if self.kill_switch is not None
+                            else None),
         }
 
     def verify_audit(self):
@@ -332,5 +345,9 @@ def proactive_status():
         "scoped_always_approve": "implemented (composes "
                                  "ApprovalPolicy; spending/public/"
                                  "irreversible always ask)",
-        "daemon": "seam — host calls tick() on its own clock",
+        "daemon": "implemented in the app server (timer tick, "
+                  "born OFF: proactive_daemon default false, "
+                  "opt-in in Settings; organism kill switch "
+                  "stops ticks); library hosts may also call "
+                  "tick() on their own clock",
     }

@@ -39,12 +39,17 @@ class HeaderDesignTest(unittest.TestCase):
         self.assertNotIn("Connected locally", visible)
         self.assertNotIn('class="subtitle"', html)
         for token in ('class="hdr-state" id="hdr-state"',
-                      'id="hdr-version">v0.10.15<',
                       'id="about-open"',
                       'aria-haspopup="dialog"',
                       'aria-controls="about-popover"',
                       'data-tip="About"'):
             self.assertIn(token, visible)
+        # Version is a check-for-updates button (21 Dec update
+        # arrow): id and exact version text, attributes between.
+        self.assertRegex(
+            visible,
+            r'<button[^>]*id="hdr-version"[^>]*>v0\.10\.15'
+            r'</button>')
         # Info icon is a custom svg with a tooltip, not text.
         btn = re.search(r'<button[^>]*id="about-open"[^>]*>(.*?)'
                         r"</button>", head, re.S)

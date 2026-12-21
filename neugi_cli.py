@@ -36,58 +36,130 @@ import tempfile
 import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
-import git_executor
-import harness
-import injection_defense as defense
-import real_workflow
-from mothership_efficiency import (BudgetExceeded, ContentCache, Meter,
-                                 ProviderError, core_request,
-                                 RoutingConfigError, SmallTaskRefused,
-                                 corpus_key, decide as route_decide,
-                                 load_config as load_routing_config,
-                                 run_small_task,
-                                 validate_config as validate_routing_config)
-from mothership_organism import (EvolutionGate, MemoryGateError,
-                               MemoryStore, SessionError, SessionStore,
-                               SkillGateError, SkillStore, heartbeat)
-from mothership_trust import budget as v050_budget
-from mothership_trust import ledger as v050_ledger
-from mothership_trust import citations as v050_citations
-from mothership_trust import temporal as v050_temporal
-from mothership_trust import (connectors as v050_connectors,
-                          decisions as v050_decisions,
-                          goals as v050_goals,
-                          handoff as v050_handoff,
-                          surfaces as v050_surfaces,
-                          threads as v050_threads)
-from mothership_mcp import (build_evidence_server,
-                          evidence_paths_from_home, generate as
-                          mcp_generate, promote as mcp_promote)
-from mothership_snap import (SnapClient, approval_risk,
-                           heartbeat_triage, route_task)
-from mothership_counterfactual import (ReplayError, audit_decision,
-                             counterfactual as cf_counterfactual,
-                             pivotal_facts, replay as cf_replay,
-                             verify_pin_stamp, verify_report)
-from mothership_capsule import (CapsuleError, audit_with_capsule,
-                             counterfactual_with_capsule,
-                             seal_capsule, stamp_pin,
-                             verify_capsule)
-from mothership_coding import (SpecialistRegistry, build_repo_map,
-                               review_diff)
-from mothership_domains import describe as domain_describe
-from mothership_domains import domains_status
-from mothership_evolution import LABEL as EVOLUTION_LABEL
-from mothership_evolution import run_seeded_adaptation
-from mothership_proactive import (ANTICIPATION_RULES, FollowThrough,
-                                proactive_status)
-from mothership_surfaces import pattern_status as v057_pattern_status
-from mothership_organism._log import redact as _log_redact
-from mothership_product_wiring import (
-    AttachmentError, effort_budget, fetch_models,
-    load_attachments, session_context_block,
-    snap_route_decision)
 from version import __version__
+
+# Lazy heavy imports (lane B performa, 21 Dec 2026): the
+# subcommand handlers below pull in git_executor, harness,
+# injection_defense (-> mothership_security_core, ~49% of
+# CLI import time) and a dozen mothership_* packages.
+# Importing them at module top made even `--version` /
+# `--help` pay ~0.5 s. They are now loaded exactly once,
+# on first real use: _main_impl() calls
+# _ensure_heavy_imports() after argparse has handled
+# --version/--help (argparse exits during parse_args,
+# before any handler runs), and every handler/helper that
+# references a heavy name calls it first, so direct
+# importers (tests calling cmd_*/routing_config/...) keep
+# the same semantics. Module __getattr__ preserves
+# attribute access (neugi_cli.defense, neugi_cli.Meter).
+_HEAVY_NAMES = frozenset({
+    "git_executor", "harness", "defense", "real_workflow",
+    "BudgetExceeded", "ContentCache", "Meter",
+    "ProviderError", "core_request", "RoutingConfigError",
+    "SmallTaskRefused", "corpus_key", "route_decide",
+    "load_routing_config", "run_small_task",
+    "validate_routing_config", "EvolutionGate",
+    "MemoryGateError", "MemoryStore", "SessionError",
+    "SessionStore", "SkillGateError", "SkillStore",
+    "heartbeat", "OrganismKillSwitch", "OrganismKilledError",
+    "run_feedback_cycle", "v050_budget", "v050_ledger",
+    "v050_citations", "v050_temporal", "v050_connectors",
+    "v050_decisions", "v050_goals", "v050_handoff",
+    "v050_surfaces", "v050_threads", "build_evidence_server",
+    "evidence_paths_from_home", "mcp_generate",
+    "mcp_promote", "SnapClient", "approval_risk",
+    "heartbeat_triage", "route_task", "ReplayError",
+    "audit_decision", "cf_counterfactual", "pivotal_facts",
+    "cf_replay", "verify_pin_stamp", "verify_report",
+    "CapsuleError", "audit_with_capsule",
+    "counterfactual_with_capsule", "seal_capsule",
+    "stamp_pin", "verify_capsule", "SpecialistRegistry",
+    "build_repo_map", "review_diff", "domain_describe",
+    "domains_status", "EVOLUTION_LABEL",
+    "run_seeded_adaptation", "ANTICIPATION_RULES",
+    "FollowThrough", "proactive_status",
+    "v057_pattern_status", "_log_redact", "AttachmentError",
+    "effort_budget", "fetch_models", "load_attachments",
+    "session_context_block", "snap_route_decision"})
+_heavy_loaded = False
+
+
+def _ensure_heavy_imports():
+    """Import the heavy handler dependencies once and
+    publish them as module globals (same names the old
+    top-level imports bound). Idempotent; a failed import
+    leaves the flag clear so a retry re-attempts."""
+    global _heavy_loaded
+    if _heavy_loaded:
+        return
+    import git_executor
+    import harness
+    import injection_defense as defense
+    import real_workflow
+    from mothership_efficiency import (
+        BudgetExceeded, ContentCache, Meter, ProviderError,
+        core_request, RoutingConfigError, SmallTaskRefused,
+        corpus_key, decide as route_decide,
+        load_config as load_routing_config, run_small_task,
+        validate_config as validate_routing_config)
+    from mothership_organism import (
+        EvolutionGate, MemoryGateError, MemoryStore,
+        OrganismKillSwitch, OrganismKilledError,
+        SessionError, SessionStore, SkillGateError,
+        SkillStore, heartbeat, run_feedback_cycle)
+    from mothership_trust import budget as v050_budget
+    from mothership_trust import ledger as v050_ledger
+    from mothership_trust import citations as v050_citations
+    from mothership_trust import temporal as v050_temporal
+    from mothership_trust import (
+        connectors as v050_connectors,
+        decisions as v050_decisions, goals as v050_goals,
+        handoff as v050_handoff, surfaces as v050_surfaces,
+        threads as v050_threads)
+    from mothership_mcp import (
+        build_evidence_server, evidence_paths_from_home,
+        generate as mcp_generate, promote as mcp_promote)
+    from mothership_snap import (
+        SnapClient, approval_risk, heartbeat_triage,
+        route_task)
+    from mothership_counterfactual import (
+        ReplayError, audit_decision,
+        counterfactual as cf_counterfactual, pivotal_facts,
+        replay as cf_replay, verify_pin_stamp, verify_report)
+    from mothership_capsule import (
+        CapsuleError, audit_with_capsule,
+        counterfactual_with_capsule, seal_capsule, stamp_pin,
+        verify_capsule)
+    from mothership_coding import (
+        SpecialistRegistry, build_repo_map, review_diff)
+    from mothership_domains import describe as domain_describe
+    from mothership_domains import domains_status
+    from mothership_evolution import LABEL as EVOLUTION_LABEL
+    from mothership_evolution import run_seeded_adaptation
+    from mothership_proactive import (
+        ANTICIPATION_RULES, FollowThrough, proactive_status)
+    from mothership_surfaces import (
+        pattern_status as v057_pattern_status)
+    from mothership_organism._log import redact as _log_redact
+    from mothership_product_wiring import (
+        AttachmentError, effort_budget, fetch_models,
+        load_attachments, session_context_block,
+        snap_route_decision)
+    globals().update({
+        name: value for name, value in locals().items()
+        if name in _HEAVY_NAMES})
+    _heavy_loaded = True
+
+
+def __getattr__(name):
+    # PEP 562: neugi_cli.<heavy name> loads on first access,
+    # exactly like the old top-level binding, without making
+    # `import neugi_cli` itself pay for it.
+    if name in _HEAVY_NAMES:
+        _ensure_heavy_imports()
+        return globals()[name]
+    raise AttributeError(
+        f"module {__name__!r} has no attribute {name!r}")
 
 
 def organism_home(args):
@@ -243,6 +315,7 @@ def routing_config(args):
     budget), an explicit --routing-config file, then
     --budget-tokens/--budget-cost flags. Explicit always wins.
     """
+    _ensure_heavy_imports()
     starter, _path = _load_starter_config(args)
     layer = _starter_routing_layer(starter)
     try:
@@ -269,6 +342,7 @@ def routing_config(args):
 
 
 def make_meter(cfg):
+    _ensure_heavy_imports()
     return Meter(budget_tokens=cfg.get("budget_tokens"),
                  budget_cost_usd=cfg.get("budget_cost_usd"),
                  price_per_1k_tokens_usd=cfg.get(
@@ -373,22 +447,33 @@ def _ingest_candidates(repo):
     credential-shaped names.
     """
     candidates = []
-    for path in sorted(repo.rglob("*")):
-        rel = path.relative_to(repo)
-        if any(part in SKIP_DIRS or part.startswith(".")
-               for part in rel.parts):
-            continue
-        if path.is_symlink() or not path.is_file():
-            continue
-        if path.suffix.lower() not in TEXT_SUFFIXES:
-            continue
-        if _is_credential_file(path):
-            continue
-        try:
-            size = path.stat().st_size
-        except OSError:
-            size = 0
-        candidates.append((path, rel, size))
+    # Prune skipped/dot trees during the walk instead of
+    # enumerating every file under node_modules/.venv/.git
+    # and filtering afterwards (large-repo scan cost).
+    for dirpath, dirnames, filenames in os.walk(repo):
+        dirnames[:] = [d for d in dirnames
+                       if d not in SKIP_DIRS
+                       and not d.startswith(".")
+                       and not pathlib.Path(
+                           dirpath, d).is_symlink()]
+        base = pathlib.Path(dirpath)
+        for name in filenames:
+            if name.startswith("."):
+                continue
+            path = base / name
+            if path.suffix.lower() not in TEXT_SUFFIXES:
+                continue
+            if path.is_symlink() or not path.is_file():
+                continue
+            if _is_credential_file(path):
+                continue
+            try:
+                size = path.stat().st_size
+            except OSError:
+                size = 0
+            candidates.append(
+                (path, path.relative_to(repo), size))
+    candidates.sort(key=lambda item: item[1].parts)
     return candidates
 
 
@@ -708,6 +793,52 @@ def _setting(args, key, default):
         return default, exc
 
 
+def _apply_fake_ip_consent(args):
+    """Register per-host fake-IP consent for this CLI run.
+
+    Sources, both explicit user acts: the ``fake_ip_hosts``
+    setting (Settings UI / settings set) and repeatable
+    ``--allow-fake-ip-host HOST`` flags for this run only.
+    Registered with the one transport owner, so every
+    credential leg this process opens (Savant/Snap/BYOK/
+    Frigate/connector/MCP) consults the same per-host
+    allowlist. No setting and no flag = empty = fail
+    closed, exactly the old behaviour. A malformed flag
+    host or unreadable setting refuses the run before any
+    model call instead of silently widening or narrowing
+    consent. Returns an exit code to stop with, or None."""
+    flag_hosts = getattr(args, "allow_fake_ip_host", None) or []
+    value, error = _setting(args, "fake_ip_hosts", "")
+    if error is not None and flag_hosts:
+        say(f"Sorry: your settings could not be read "
+            f"({error}), so MotherShip cannot tell which "
+            "fake-IP hosts you consented to and made no "
+            "model call (fail closed).")
+        return 2
+    if error is not None:
+        value = ""
+    try:
+        from mothership_http_transport import (
+            normalise_fake_ip_hosts,
+            set_fake_ip_consent_hosts)
+        hosts = normalise_fake_ip_hosts(value) | \
+            normalise_fake_ip_hosts(flag_hosts)
+    except ValueError as exc:
+        say(f"Sorry: {exc}. No model call was made.")
+        say("What to try: name exact provider hostnames, "
+            "for example --allow-fake-ip-host api.subq.ai, "
+            "or save them in Settings fake-IP hosts.")
+        return 2
+    set_fake_ip_consent_hosts(hosts)
+    if hosts:
+        say("Fake-IP consent (per host, https only): "
+            + ", ".join(sorted(hosts))
+            + ". Only these hostnames may resolve into "
+              "198.18.0.0/15 on this run; every other host "
+              "stays refused.")
+    return None
+
+
 def _model_provider_gate(args, live):
     """model_provider setting, wired as a safety gate.
 
@@ -814,6 +945,10 @@ def _fix_test_evidence(last_iteration):
 
 
 def cmd_fix(args):
+    _consent = _apply_fake_ip_consent(args)
+    if _consent is not None:
+        return _consent
+    _ensure_heavy_imports()
     if getattr(args, "max_iterations", 1) < 1:
         say("Sorry: --max-iterations must be at least 1. "
             "Nothing was changed.")
@@ -1809,11 +1944,13 @@ def cmd_fix(args):
 
 
 def _trusted_registry(home):
+    _ensure_heavy_imports()
     return v050_citations.TrustedSourceRegistry(
         home / "trusted-sources.json")
 
 
 def cmd_memory(args):
+    _ensure_heavy_imports()
     home = organism_home(args)
     if args.action == "pin-source":
         # Lane D: without this, memory add / fix --remember could
@@ -1847,6 +1984,49 @@ def cmd_memory(args):
             f"(sha256 {item['source_sha256'][:16]}...) by "
             f"{args.by}. Quotes from this exact file can now be "
             "stored; changed content needs a re-pin.")
+        return 0
+    if args.action in ("revoke", "revoke-source"):
+        # One revocation owner for chat-memory.sqlite3 and
+        # organism memory.db.  Opening only memory.db here made
+        # CLI revoke report "not found" for memories created
+        # through /api/memory while chat recall still served
+        # them (reaudit v8.1 section 7e).
+        from mothership_app.memory_owner import \
+            UnifiedMemoryRevoker
+        from mothership_trust.authority import \
+            mint_human_stamp
+        try:
+            with UnifiedMemoryRevoker(
+                    home,
+                    trusted_registry=_trusted_registry(
+                        home)) as revoker:
+                if args.action == "revoke":
+                    result = revoker.revoke_memory(
+                        args.id, actor=args.by,
+                        reason=args.reason,
+                        provenance=mint_human_stamp(
+                            "memory_revoke", target=args.id,
+                            actor=args.by,
+                            payload={
+                                "action": "revoke_memory",
+                                "memory_id": args.id,
+                                "actor": args.by}))
+                else:
+                    result = revoker.revoke_source(
+                        args.source_ref, actor=args.by,
+                        reason=args.reason,
+                        provenance=mint_human_stamp(
+                            "memory_revoke",
+                            target=args.source_ref,
+                            actor=args.by,
+                            payload={
+                                "action": "revoke_source",
+                                "source_ref": args.source_ref,
+                                "actor": args.by}))
+        except MemoryGateError as exc:
+            say(f"Memory gate: {exc}")
+            return 2
+        say(json.dumps(result, indent=1))
         return 0
     store = MemoryStore(home / "memory.db",
                         trusted_registry=_trusted_registry(home))
@@ -1944,6 +2124,7 @@ def cmd_memory(args):
 
 
 def cmd_skill(args):
+    _ensure_heavy_imports()
     store = SkillStore(organism_home(args))
     try:
         if args.action == "list":
@@ -1974,6 +2155,91 @@ def cmd_skill(args):
             say(f"Skill {meta['name']} proposed into quarantine. "
                 "It promotes after 3 measured successes in "
                 "distinct sessions.")
+        elif args.action == "register-evidence":
+            # User-surface evidence registration (lane C): the
+            # human at the terminal asserts a measured outcome
+            # and pins the evidence file's exact sha256 into the
+            # sealed registry, bound to this skill + its current
+            # content hash. Authority stays honestly labelled
+            # host-asserted: the file hash is proof of what was
+            # presented, not independent session verification.
+            meta = store.get(args.name)
+            if meta is None:
+                say(f"Skill gate: skill not found: {args.name}")
+                return 2
+            evidence_path = pathlib.Path(
+                args.evidence_file).expanduser()
+            try:
+                raw = evidence_path.read_bytes()
+            except OSError as exc:
+                say(f"Sorry: I cannot read the evidence file "
+                    f"{args.evidence_file} ({exc}). Nothing "
+                    "was registered.")
+                say("What to try: pass --evidence-file <file> "
+                    "holding the measured run output/log.")
+                return 2
+            if not raw:
+                say("Sorry: the evidence file is empty; empty "
+                    "evidence earns no promotion. Nothing was "
+                    "registered.")
+                return 2
+            import hashlib as _hashlib
+            digest = _hashlib.sha256(raw).hexdigest()
+            binding = store.register_evidence(
+                args.session, args.evidence, args.success,
+                detail=(f"cli register-evidence by {args.by}; "
+                        f"evidence_file={evidence_path.name} "
+                        f"sha256={digest} bytes={len(raw)}"),
+                skill_name=meta["name"],
+                content_sha256=meta.get("content_sha256"))
+            say(f"Evidence {args.evidence} registered for "
+                f"{meta['name']} session={args.session} "
+                f"success={args.success} "
+                f"authority={binding['authority']} "
+                f"evidence_file_sha256={digest[:16]}...")
+            say("Authority is host-asserted (you at this "
+                "terminal); the pinned file hash is what was "
+                "presented, not independent session proof. "
+                "Spend it with: skill record "
+                f"{meta['name']} --session {args.session} "
+                f"--evidence {args.evidence} "
+                + ("--success" if args.success else "--failure"))
+        elif args.action == "evolve-from-failure":
+            # EvoSkill pattern on the existing store: failed
+            # trajectory -> quarantined candidates -> held-out
+            # validation -> Pareto -> proof gate only.
+            OrganismKillSwitch(
+                organism_home(args)).require_clear(
+                    "skill evolution cycle")
+            try:
+                trajectory = pathlib.Path(
+                    args.trajectory_file).expanduser().read_text(
+                        encoding="utf-8", errors="replace")
+                heldout = json.loads(pathlib.Path(
+                    args.heldout_file).expanduser().read_text(
+                        encoding="utf-8"))
+            except (OSError, ValueError) as exc:
+                say(f"Sorry: I cannot read the trajectory/"
+                    f"held-out files ({exc}). Nothing ran.")
+                say("What to try: --trajectory-file <failed "
+                    "run log> --heldout-file <JSON list of "
+                    "{must_contain, must_not_contain} checks; "
+                    "held-out is never shown to the proposer>.")
+                return 2
+            try:
+                report = store.evolve_from_failure(
+                    args.name, trajectory, args.session, heldout)
+            except OrganismKilledError as exc:
+                say(f"Skill gate: {exc}")
+                return 2
+            say(json.dumps(report, indent=1, default=str))
+            say(f"EvoSkill-pattern cycle: winner "
+                f"{report['winner']} "
+                f"state={report['winner_state']} "
+                f"verdict={report['verdict']} "
+                f"(Pareto: {', '.join(report['pareto_frontier'])}; "
+                "losers stay quarantined, nothing auto-active).")
+            return 0 if report["verdict"] == "promoted" else 1
         elif args.action == "record":
             meta = store.record_outcome(
                 args.name, args.success, args.session,
@@ -1988,12 +2254,13 @@ def cmd_skill(args):
             for entry in rows:
                 say(json.dumps(entry))
         return 0
-    except SkillGateError as exc:
+    except (SkillGateError, OrganismKilledError) as exc:
         say(f"Skill gate: {exc}")
         return 2
 
 
 def cmd_session(args):
+    _ensure_heavy_imports()
     store = SessionStore(organism_home(args))
     try:
         if args.action == "list":
@@ -2026,13 +2293,66 @@ def cmd_session(args):
 
 
 def cmd_evolve(args):
+    _ensure_heavy_imports()
     home = organism_home(args)
+    if args.action in ("kill", "rearm"):
+        switch = OrganismKillSwitch(home)
+        try:
+            status = (switch.engage(args.by, args.reason or "")
+                      if args.action == "kill"
+                      else switch.rearm(args.by,
+                                        args.reason or ""))
+        except OrganismKilledError as exc:
+            say(f"Kill switch: {exc}")
+            return 2
+        say(json.dumps(status, indent=1, default=str))
+        say("Organism kill switch "
+            + ("ENGAGED: evolution tick, proactive tick and "
+               "gated evolution cycles for this home are "
+               "stopped until re-armed by a named human."
+               if status["engaged"] else
+               "re-armed: organism loops may run again "
+               "(proactive daemon still needs its opt-in)."))
+        return 0
+    if args.action == "feedback":
+        try:
+            report = run_feedback_cycle(
+                home, args.claim, args.kind, args.session,
+                [{"source_ref": args.source_file,
+                  "quote": args.quote,
+                  "source_path": args.source_file}],
+                trusted_registry=_trusted_registry(home),
+                supersedes=args.supersedes)
+        except (ValueError, MemoryGateError) as exc:
+            say(f"Feedback cycle refused: {exc}")
+            say("What to try: pin the exact source first "
+                "(memory pin-source --source-file <file> "
+                "--by <your-name>), quote it verbatim, and "
+                "check the organism kill switch "
+                "(evolve heartbeat).")
+            return 2
+        say(json.dumps(report, indent=1, default=str))
+        if report["verdict"] == "kept":
+            proof = report.get("learning_proof") or {}
+            say(f"One real evolution cycle kept: feedback "
+                f"learned as {proof.get('memory_id')} "
+                f"(audit_verified={proof.get('audit_verified')}, "
+                f"held-out {report['baseline']['passed']}/"
+                f"{report['baseline']['total']} -> "
+                f"{report['after']['passed']}/"
+                f"{report['after']['total']}).")
+            return 0
+        say(f"Feedback cycle {report['verdict']} "
+            f"({report.get('reason', 'gate decision')}); "
+            "memory was rolled back, nothing learned.")
+        return 1
     if args.action == "heartbeat":
         memory = MemoryStore(home / "memory.db")
         status = heartbeat(memory, SkillStore(home),
                            SessionStore(home),
                            EvolutionGate(home / "evolution"),
-                           version=__version__)
+                           version=__version__,
+                           kill_switch=OrganismKillSwitch(home))
         memory.close()
         say(json.dumps(status, indent=1, default=str))
         return 0 if status["health"] == "ok" else 1
@@ -2050,6 +2370,7 @@ def cmd_evolve(args):
 
 def cmd_claims(args):
     """Temporal claim graph: active/contested claims, as-of queries."""
+    _ensure_heavy_imports()
     home = organism_home(args)
     trusted_path = home / "trusted-sources.json"
     registry = v050_citations.TrustedSourceRegistry(trusted_path) \
@@ -2081,6 +2402,11 @@ def cmd_claims(args):
             say(f"[{c['status']}] {c['subject']}.{c['predicate']} = "
                 f"{c['value']} (valid from {c['valid_from_iso']}, "
                 f"learned {c['learned_at_iso']}): {c['claim_text']}")
+        say("Display-only: claims list/contested/as-of read "
+            f"{home / 'claims.db'}; no CLI command adds claims "
+            "yet: a host/library populates this store. MCP "
+            "evidence serving reads the same file via "
+            "--claims (default <organism-home>/claims.db).")
         blocked = graph.consensus_view()["blocked_keys"]
         if blocked:
             say("Consensus blocked (contested): " +
@@ -2092,6 +2418,7 @@ def cmd_claims(args):
 
 def cmd_ledger(args):
     """Outcome ledger report (append-only evidence, derived views)."""
+    _ensure_heavy_imports()
     led = v050_ledger.OutcomeLedger(
         organism_home(args) / "outcome-ledger.jsonl")
     say(led.report_markdown().rstrip())
@@ -2104,6 +2431,7 @@ def cmd_ledger(args):
 
 def cmd_budget(args):
     """Evidence-pinned packing of a recorded run directory."""
+    _ensure_heavy_imports()
     packer = v050_budget.packer_from_run(args.run_dir)
     if not packer.segments:
         return _human_fail(
@@ -2314,6 +2642,7 @@ def _audit_number(bundle, field, required=False):
 
 
 def _validate_audit_pin(pinned, at_time=None):
+    _ensure_heavy_imports()
     if pinned is None:
         return None
     hint = ("stamp the pin as the human operator first: "
@@ -2712,6 +3041,7 @@ def cmd_decision_audit(args):
     stamp-pin and seal-capsule are operator (human) actions, never
     something bundle data can do to itself.
     """
+    _ensure_heavy_imports()
     action = {"what-if": "counterfactual"}.get(args.action,
                                                args.action)
     if action == "example":
@@ -2984,6 +3314,7 @@ def cmd_decision_audit(args):
 
 def cmd_patterns(args):
     """personal-agent-pattern stores: what is implemented, what is honestly not."""
+    _ensure_heavy_imports()
     home = organism_home(args) / "patterns"
     if args.action == "demo":
         say("Patterns demo (offline, throwaway): scoped grants, "
@@ -3060,6 +3391,7 @@ def _print_status(title, rows, detail, as_json):
 
 def cmd_coding(args):
     """Coding harness lane: status map + safe offline demo."""
+    _ensure_heavy_imports()
     if args.action == "status":
         rows = [
             ("precision patch", "implemented (exact replace, diff "
@@ -3132,14 +3464,18 @@ def cmd_coding(args):
 
 def cmd_proactive(args):
     """Proactive engine: status map + safe offline demo."""
+    _ensure_heavy_imports()
     if args.action == "status":
         rows = [(k.replace("_", " "), v)
                 for k, v in proactive_status().items()]
         return _print_status(
             "Proactive engine: it prepares, you decide:", rows,
-            "User surface today: status/demo only: no daemon, "
-            "cron or hook can be registered from the CLI/UI yet; "
-            "a host calls tick() via the library. Spending/"
+            "User surface today: the app server runs the "
+            "daemon timer born OFF (opt in via the "
+            "proactive_daemon setting in the app); the "
+            "organism kill switch (evolve kill) stops ticks. "
+            "Cron/hook registration is library/host API. "
+            "Spending/"
             "public/irreversible actions always ask. Detail: "
             "docs/ARCHITECTURE.md. Safe demo: "
             "neugi-mothership proactive demo",
@@ -3199,6 +3535,7 @@ def cmd_proactive(args):
 
 def cmd_domains(args):
     """Domain expansion: status map + safe offline demo."""
+    _ensure_heavy_imports()
     status = domains_status()
     if args.action == "status":
         rows = [(name.replace("_", " "),
@@ -3240,6 +3577,7 @@ def cmd_domains(args):
 
 def cmd_evolution(args):
     """Evolving organism loop: status + seeded offline demo."""
+    _ensure_heavy_imports()
     if args.action == "status":
         rows = [
             ("heartbeat + curiosity", "implemented (budgeted, "
@@ -3260,9 +3598,12 @@ def cmd_evolution(args):
         ]
         return _print_status(
             f"Evolving organism: {EVOLUTION_LABEL}:", rows,
-            "User surface today: status/demo only, plus skill/"
-            "memory/session commands; the evolution loop itself "
-            "is library/host API. Detail: "
+            "User surface today: status/demo, skill/memory/"
+            "session commands, one real feedback cycle "
+            "(evolve feedback: pinned-quote feedback learned "
+            "through the held-out gate) and the organism "
+            "kill switch (evolve kill/rearm). The full "
+            "organism tick remains library/host API. Detail: "
             "docs/ARCHITECTURE.md. Safe demo: "
             "neugi-mothership evolution demo",
             getattr(args, "json", False))
@@ -3291,6 +3632,7 @@ def cmd_evolution(args):
 
 def cmd_mcp(args):
     """MCP layer: use servers, serve evidence, generate scaffolds."""
+    _ensure_heavy_imports()
     if args.action == "status":
         say("MCP layer (Model Context Protocol, stdlib JSON-RPC):")
         say("  client: stdio + Streamable HTTP, scoped approval "
@@ -3346,14 +3688,31 @@ def cmd_mcp(args):
                "and Origin checked")
             + "). Ctrl-C to stop. Do not expose this port "
               "publicly; there is no --host flag on purpose.")
+        # SIGTERM graceful like Ctrl-C (lane B P2).
+        from mothership_process import sigterm_graceful
+        import threading as _threading
+        _stop = _threading.Event()
+
+        def _on_sigterm(signum=None):
+            import signal as _signal
+            os.write(1, (_signal.Signals(signum).name
+                        if signum is not None else "SIGTERM")
+                        .encode() + b" received; shutting "
+                        b"down gracefully.\n")
+            _stop.set()
+            _threading.Thread(target=httpd.shutdown,
+                              daemon=True).start()
+
         try:
-            if args.seconds:
-                httpd.timeout = 0.2
-                deadline = time.monotonic() + args.seconds
-                while time.monotonic() < deadline:
-                    httpd.handle_request()
-            else:
-                httpd.serve_forever(poll_interval=0.2)
+            with sigterm_graceful(_on_sigterm):
+                if args.seconds:
+                    httpd.timeout = 0.2
+                    deadline = time.monotonic() + args.seconds
+                    while time.monotonic() < deadline \
+                            and not _stop.is_set():
+                        httpd.handle_request()
+                else:
+                    httpd.serve_forever(poll_interval=0.2)
         except KeyboardInterrupt:
             pass
         finally:
@@ -3549,12 +3908,29 @@ def cmd_wiring(args):
         say(f"Webhook receiver on http://127.0.0.1:{receiver.port}"
             "/webhook/<channel> (loopback only; expose through "
             "your own TLS reverse proxy). Ctrl-C to stop.")
+        # SIGTERM graceful like Ctrl-C: receiver.stop()
+        # in the finally runs either way (lane B P2).
+        from mothership_process import sigterm_graceful
+        import threading as _threading
+        _stop = _threading.Event()
+
+        def _on_sigterm(signum=None):
+            import signal as _signal
+            os.write(1, (_signal.Signals(signum).name
+                        if signum is not None else "SIGTERM")
+                        .encode() + b" received; shutting "
+                        b"down gracefully.\n")
+            _stop.set()
+
         try:
             import time as _time
             deadline = (_time.time() + args.seconds
                         if args.seconds else None)
-            while deadline is None or _time.time() < deadline:
-                _time.sleep(0.2)
+            with sigterm_graceful(_on_sigterm):
+                while not _stop.is_set() and (
+                        deadline is None
+                        or _time.time() < deadline):
+                    _time.sleep(0.2)
         except KeyboardInterrupt:
             pass
         finally:
@@ -3625,6 +4001,7 @@ def cmd_snap(args):
     is advanced opt-in: SubQ Snap 1.3 with your own SUBQ_API_KEY
     or --key-file; a probability never authorizes anything.
     """
+    _ensure_heavy_imports()
     if args.action == "status":
         say("Snap reflex layer (SubQ Snap 1.3, decision model):")
         say("  frugal routing, approval-risk scoring, contested "
@@ -3804,6 +4181,10 @@ def cmd_models(args):
     """Model selector: fetch the provider model list with the
     user's own key (keyless providers need none), then switch
     per run with `fix --model NAME`."""
+    _consent = _apply_fake_ip_consent(args)
+    if _consent is not None:
+        return _consent
+    _ensure_heavy_imports()
     provider = args.provider
     key = None
     if provider == "savant":
@@ -3835,6 +4216,7 @@ def cmd_models(args):
 
 def cmd_route(args):
     """Explain a routing decision without calling any model."""
+    _ensure_heavy_imports()
     cfg = routing_config(args)
     text = args.text or ""
     if args.file:
@@ -3871,6 +4253,10 @@ def cmd_route(args):
 
 def cmd_assist(args):
     """Run one small read-only helper task through the router."""
+    _consent = _apply_fake_ip_consent(args)
+    if _consent is not None:
+        return _consent
+    _ensure_heavy_imports()
     cfg = routing_config(args)
     meter = make_meter(cfg)
     cache = ContentCache(efficiency_home(args) / "cache")
@@ -3948,6 +4334,7 @@ def cmd_assist(args):
 
 
 def cmd_cache(args):
+    _ensure_heavy_imports()
     cache = ContentCache(efficiency_home(args) / "cache")
     if args.action == "stats":
         say(json.dumps(cache.summary(), indent=1))
@@ -4033,6 +4420,7 @@ def cmd_ingest(args):
     their claimed format (magic-byte check), or without a sidecar,
     is quarantined: listed, hashed, never guessed. Each sense
     record binds the media SHA-256 to the sidecar SHA-256."""
+    _ensure_heavy_imports()
     max_files = getattr(args, "max_files", 2000)
     max_chars = getattr(args, "max_chars", None) \
         or DEFAULT_MAX_CONTEXT_CHARS
@@ -4637,8 +5025,14 @@ def cmd_research(args):
             "turn it on: neugi-mothership settings set "
             "web_search true")
     import os as _os
+    _consent = _apply_fake_ip_consent(args)
+    if _consent is not None:
+        return _consent
+    from mothership_http_transport import fake_ip_consent_hosts
     research = WebResearch(
-        fake_ip_consent=getattr(args, "allow_fake_ip", False),
+        fake_ip_consent=True
+        if getattr(args, "allow_fake_ip", False)
+        else fake_ip_consent_hosts(),
         searxng_url=getattr(args, "searxng_url", None),
         firecrawl_key=_os.environ.get("FIRECRAWL_API_KEY"))
     try:
@@ -4999,26 +5393,37 @@ def main():
     whichever subcommand opened the store. Fail-closed is
     unchanged: nothing loads from an unverified store."""
     _reconfigure_stdio_utf8()
-    from mothership_trust._patterns import (
-        SealedStoreError, describe_sealed_store_failure)
+    # Fast path: a bare --version never touches the heavy
+    # imports (or the sealed-store machinery). Every other
+    # --help/--version shape is handled by argparse inside
+    # _main_impl(), which also runs before heavy imports.
+    if sys.argv[1:] == ["--version"]:
+        print(f"neugi-mothership {__version__}")
+        return 0
     try:
         return _main_impl()
-    except SealedStoreError as exc:
+    except Exception as exc:
+        # Resolve SealedStoreError without importing it:
+        # importing mothership_trust here would tax the
+        # --help fast path. If a handler raised it, the
+        # module is necessarily already loaded.
+        patterns = sys.modules.get("mothership_trust._patterns")
+        sealed = getattr(patterns, "SealedStoreError", None)
+        if sealed is None or not isinstance(exc, sealed):
+            raise
         return _human_fail(
-            describe_sealed_store_failure(exc),
+            patterns.describe_sealed_store_failure(exc),
             "restore the named store from backup, or move it "
             "aside and start again for a fresh store")
 
 
 def _main_impl():
-    # Same-uid fence for keys held in env/memory: non-dumpable
-    # process (Linux prctl), core dumps off. Best-effort and
-    # recorded nowhere as a guarantee; see process_hardening.
-    try:
-        from mothership_trust.process_hardening import harden_process
-        harden_process()
-    except Exception:
-        pass
+    # Parser construction + parse_args run before any heavy
+    # import, so --help/--version (argparse exits inside
+    # parse_args) stay on the fast path. Process hardening
+    # and the heavy handler imports happen right after a
+    # real subcommand is known, before dispatch touches
+    # keys or stores.
     parser = argparse.ArgumentParser(
         prog="neugi-mothership",
         description="NeuGI MotherShip: a proof-carrying mothership. "
@@ -5120,6 +5525,19 @@ def _main_impl():
     fix.add_argument("--allow-host", action="append", default=[],
                      help="extra egress host the plan may propose "
                           "(repeatable; default-deny otherwise)")
+    fix.add_argument(
+        "--allow-fake-ip-host", action="append", default=[],
+        metavar="HOST",
+        help="consent for this run only: HOST (exact "
+             "hostname, repeatable) may resolve into the "
+             "fake-IP TUN range 198.18.0.0/15 over https; "
+             "for networks whose TUN proxy synthesizes "
+             "those answers (for example api.subq.ai). "
+             "Default: only hosts saved in Settings "
+             "fake-IP hosts, otherwise refused. Warning: "
+             "the TUN operator sees connection metadata "
+             "for consented hosts; TLS verification for "
+             "HOST must still pass")
     fix.add_argument("--rollback-after", action="store_true",
                      help="roll back to base after exporting evidence")
     fix.add_argument("--session", default=None,
@@ -5199,6 +5617,19 @@ def _main_impl():
                             choices=["savant", "kilo", "nim"])
     models_cmd.add_argument("--key-file", default=None)
     models_cmd.add_argument("--organism-home", default=None)
+    models_cmd.add_argument(
+        "--allow-fake-ip-host", action="append", default=[],
+        metavar="HOST",
+        help="consent for this run only: HOST (exact "
+             "hostname, repeatable) may resolve into the "
+             "fake-IP TUN range 198.18.0.0/15 over https; "
+             "for networks whose TUN proxy synthesizes "
+             "those answers (for example api.subq.ai). "
+             "Default: only hosts saved in Settings "
+             "fake-IP hosts, otherwise refused. Warning: "
+             "the TUN operator sees connection metadata "
+             "for consented hosts; TLS verification for "
+             "HOST must still pass")
     assist_cmd = sub.add_parser(
         "assist", help="Run one small read-only helper task "
                        "through the router (default Savant on "
@@ -5223,6 +5654,19 @@ def _main_impl():
     assist_cmd.add_argument("--budget-tokens", type=int, default=None)
     assist_cmd.add_argument("--budget-cost", type=float, default=None)
     assist_cmd.add_argument("--organism-home", default=None)
+    assist_cmd.add_argument(
+        "--allow-fake-ip-host", action="append", default=[],
+        metavar="HOST",
+        help="consent for this run only: HOST (exact "
+             "hostname, repeatable) may resolve into the "
+             "fake-IP TUN range 198.18.0.0/15 over https; "
+             "for networks whose TUN proxy synthesizes "
+             "those answers (for example api.subq.ai). "
+             "Default: only hosts saved in Settings "
+             "fake-IP hosts, otherwise refused. Warning: "
+             "the TUN operator sees connection metadata "
+             "for consented hosts; TLS verification for "
+             "HOST must still pass")
     cache_cmd = sub.add_parser(
         "cache", help="Local content-hash cache: stats or clear")
     cache_sub = cache_cmd.add_subparsers(dest="action", required=True)
@@ -5324,6 +5768,17 @@ def _main_impl():
         "--by", default=None,
         help="your name; required, recorded with the "
              "deletion")
+    m_revoke = memory_sub.add_parser(
+        "revoke", help="revoke one memory and derived children")
+    m_revoke.add_argument("id")
+    m_revoke.add_argument("--by", required=True)
+    m_revoke.add_argument("--reason", default="")
+    m_revoke_source = memory_sub.add_parser(
+        "revoke-source",
+        help="revoke a citation source; unsupported claims retire")
+    m_revoke_source.add_argument("source_ref")
+    m_revoke_source.add_argument("--by", required=True)
+    m_revoke_source.add_argument("--reason", default="")
     memory_sub.add_parser("archive-decayed")
     m_export = memory_sub.add_parser("export")
     m_export.add_argument("--out", required=True)
@@ -5352,6 +5807,42 @@ def _main_impl():
     outcome.add_argument("--failure", dest="success",
                          action="store_false")
     skill_sub.add_parser("log")
+    s_evolve = skill_sub.add_parser(
+        "evolve-from-failure",
+        help="EvoSkill pattern: failed trajectory -> "
+             "quarantined candidates -> held-out validation "
+             "-> Pareto -> proof gate")
+    s_evolve.add_argument("--name", required=True)
+    s_evolve.add_argument("--session", required=True)
+    s_evolve.add_argument("--trajectory-file", required=True,
+                          help="recorded failed run log "
+                               "(redacted before analysis)")
+    s_evolve.add_argument("--heldout-file", required=True,
+                          help="JSON list of >=3 checks "
+                               "{must_contain, "
+                               "must_not_contain}; never "
+                               "shown to the proposer")
+    s_evidence = skill_sub.add_parser(
+        "register-evidence",
+        help="register measured outcome evidence (pins the "
+             "evidence file sha256; host-asserted authority)")
+    s_evidence.add_argument("name")
+    s_evidence.add_argument("--session", required=True)
+    s_evidence.add_argument("--evidence", required=True,
+                            help="evidence reference id, spent "
+                                 "once by skill record")
+    s_evidence.add_argument("--evidence-file", required=True,
+                            help="file holding the measured run "
+                                 "output/log; its sha256 is "
+                                 "pinned in the registry")
+    s_evidence.add_argument("--by", required=True,
+                            help="your name, recorded with the "
+                                 "registration")
+    ev_outcome = s_evidence.add_mutually_exclusive_group(
+        required=True)
+    ev_outcome.add_argument("--success", action="store_true")
+    ev_outcome.add_argument("--failure", dest="success",
+                            action="store_false")
 
     session_cmd = organism_parser(
         "session", "Persistent sessions: list, resume, fork")
@@ -5373,10 +5864,40 @@ def _main_impl():
                                            required=True)
     evolve_sub.add_parser("heartbeat")
     evolve_sub.add_parser("log")
+    e_feedback = evolve_sub.add_parser(
+        "feedback",
+        help="one real evolution cycle: learn pinned-quote "
+             "feedback through the held-out gate")
+    e_feedback.add_argument("--claim", required=True,
+                            help="e.g. 'preferred_channel = "
+                                 "telegram'")
+    e_feedback.add_argument("--kind", default="preference",
+                            choices=["decision", "fact",
+                                     "preference", "lesson",
+                                     "task"])
+    e_feedback.add_argument("--session", required=True)
+    e_feedback.add_argument("--source-file", required=True,
+                            help="human-pinned file the quote "
+                                 "must appear in verbatim "
+                                 "(memory pin-source first)")
+    e_feedback.add_argument("--quote", required=True)
+    e_feedback.add_argument("--supersedes", default=None)
+    for _action, _help in (
+            ("kill", "engage the organism kill switch: stops "
+                     "evolution/proactive/gated cycles"),
+            ("rearm", "re-arm the organism kill switch "
+                      "(named human)")):
+        _p = evolve_sub.add_parser(_action, help=_help)
+        _p.add_argument("--by", required=True,
+                        help="your name, recorded with the "
+                             "switch change")
+        _p.add_argument("--reason", default=None)
 
 
     claims_cmd = organism_parser(
-        "claims", "Temporal claim graph: active/contested, as-of")
+        "claims", "Temporal claim graph (display-only): "
+                  "active/contested, as-of; reads "
+                  "<organism-home>/claims.db")
     claims_sub = claims_cmd.add_subparsers(dest="action", required=True)
     claims_sub.add_parser("list")
     claims_sub.add_parser("contested")
@@ -5425,14 +5946,20 @@ def _main_impl():
     _serve = mcp_sub.add_parser(
         "serve-evidence",
         help="Serve read-only evidence over MCP stdio")
-    _serve.add_argument("--claims", default=None)
+    _serve.add_argument(
+        "--claims", default=None,
+        help="claims.db to serve read-only (default "
+             "<organism-home>/claims.db if present)")
     _serve.add_argument("--memory", default=None)
     _serve.add_argument("--ledger", default=None)
     _serve_http = mcp_sub.add_parser(
         "serve-evidence-http",
         help="Serve read-only evidence over MCP HTTP, "
              "loopback only (127.0.0.1, no --host flag)")
-    _serve_http.add_argument("--claims", default=None)
+    _serve_http.add_argument(
+        "--claims", default=None,
+        help="claims.db to serve read-only (default "
+             "<organism-home>/claims.db if present)")
     _serve_http.add_argument("--memory", default=None)
     _serve_http.add_argument("--ledger", default=None)
     _serve_http.add_argument("--port", type=int, default=8767)
@@ -5788,7 +6315,16 @@ def _main_impl():
     research_cmd.add_argument(
         "--allow-fake-ip", action="store_true",
         help="consent to fake-IP TUN DNS (198.18.0.0/15) on "
-             "this network; TLS identity still verified")
+             "this network for this research run; TLS "
+             "identity still verified. Prefer the per-host "
+             "shape below or Settings fake-IP hosts")
+    research_cmd.add_argument(
+        "--allow-fake-ip-host", action="append", default=[],
+        metavar="HOST",
+        help="consent for this run only: exact HOST "
+             "(repeatable) may resolve into 198.18.0.0/15; "
+             "hosts saved in Settings fake-IP hosts are "
+             "consented too")
     research_cmd.add_argument(
         "--searxng-url", default=None,
         help="your own SearXNG instance URL (connector); "
@@ -5804,6 +6340,15 @@ def _main_impl():
                        default=[])
     _deep.add_argument("--max-sources", type=int, default=6)
     args = parser.parse_args()
+    # Same-uid fence for keys held in env/memory: non-dumpable
+    # process (Linux prctl), core dumps off. Best-effort and
+    # recorded nowhere as a guarantee; see process_hardening.
+    try:
+        from mothership_trust.process_hardening import harden_process
+        harden_process()
+    except Exception:
+        pass
+    _ensure_heavy_imports()
     if args.command == "memory":
         return cmd_memory(args)
     if args.command == "skill":

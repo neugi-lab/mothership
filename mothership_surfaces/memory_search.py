@@ -129,6 +129,8 @@ class MemoryIndex(HostClock):
                 continue
             if memory["status"] == "pending":
                 continue
+            if memory["status"] == "revoked":
+                continue
             if memory["status"] != "current" \
                     and not include_superseded:
                 continue
@@ -163,6 +165,56 @@ class MemoryIndex(HostClock):
         return {"id": memory["id"], "text": memory["text"],
                 "scope": memory["scope"],
                 "provenance": self._provenance(memory)}
+
+    def revoke_memory(self, memory_id, provenance=None, ts=None):
+        audit_ts = self._audit_ts(ts)
+        memory = self.store.get(memory_id)
+        payload = {"action": "revoke_memory",
+                   "memory_id": memory_id}
+        check_human(provenance, "memory", "revoke a memory",
+                    target=memory_id, payload=payload)
+        def txn(store):
+            items = {i["id"]: i for i in txn_items(store)}
+            cur = items.get(memory_id)
+            if cur is None:
+                raise PatternError(f"memory {memory_id} not found")
+            if cur["status"] == "revoked":
+                return cur
+            require_human(provenance, "memory",
+                          "revoke a memory", target=memory_id,
+                          payload=payload)
+            cur.update(status="revoked")
+            return txn_put(store, cur, "memory_revoked",
+                           ts=audit_ts)
+        return store_transaction(self.store, txn)
+
+    def revoke_source(self, source_ref, provenance=None, ts=None):
+        audit_ts = self._audit_ts(ts)
+        payload = {"action": "revoke_source",
+                   "source_ref": source_ref}
+        check_human(provenance, "memory", "revoke a source",
+                    target=source_ref, payload=payload)
+        revoked, degraded = [], []
+        def txn(store):
+            require_human(provenance, "memory",
+                          "revoke a source", target=source_ref,
+                          payload=payload)
+            for item in txn_items(store):
+                if item["status"] == "revoked":
+                    continue
+                refs = {c["source_ref"]
+                        for c in item.get("citations", [])}
+                if refs and refs <= {source_ref}:
+                    item.update(status="revoked")
+                    txn_put(store, item, "memory_revoked",
+                            ts=audit_ts)
+                    revoked.append(item["id"])
+                elif source_ref in refs:
+                    degraded.append(item["id"])
+            return {"source_ref": source_ref,
+                    "revoked": sorted(revoked),
+                    "degraded": sorted(degraded)}
+        return store_transaction(self.store, txn)
 
     def verify_audit(self):
         return self.store.verify_audit()

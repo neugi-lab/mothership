@@ -12,9 +12,72 @@ memory stays bounded no matter how much the child writes.
 The child is never blocked on a full pipe: the readers drain
 continuously and discard past the cap.
 """
+import contextlib
+import signal
 import subprocess
 import threading
 import time
+
+
+@contextlib.contextmanager
+def sigterm_graceful(on_sigterm):
+    """Run ``on_sigterm`` on SIGTERM instead of dying by it.
+
+    One owner for graceful shutdown (lane B P2, 21 Dec
+    2026: the app server/daemon had no SIGTERM handler, so
+    a service manager stop killed it mid-state with exit
+    -15 and none of the finally-block cleanup ran).
+    ``on_sigterm`` runs in the main thread from the signal
+    handler: it must be quick and non-blocking (for an
+    HTTP server, spawn a thread calling ``shutdown()``;
+    calling it inline deadlocks against serve_forever),
+    and it must not print() -- the main thread may be
+    inside a print and BufferedWriter raises a reentrant
+    call error; use os.write(1, ...) for the notice.
+    The previous handlers are restored on exit. Yields
+    True when at least one handler was installed, False
+    when none can be (not the main thread, or no usable
+    termination signal on platform).
+
+    Windows note: another process cannot deliver SIGTERM
+    to a Python handler there; Popen.send_signal(SIGTERM)
+    is TerminateProcess. The graceful console path is
+    CTRL_BREAK_EVENT, delivered as SIGBREAK to a process
+    group, so install SIGBREAK too when the platform has
+    it. ``on_sigterm`` receives the signal number.
+    """
+    if threading.current_thread() is not \
+            threading.main_thread():
+        yield False
+        return
+    signals = [getattr(signal, name) for name in
+               ("SIGTERM", "SIGBREAK")
+               if hasattr(signal, name)]
+    if not signals:
+        yield False
+        return
+    previous = {}
+
+    def _handler(signum, frame):
+        on_sigterm(signum)
+
+    for sig in signals:
+        try:
+            previous[sig] = signal.getsignal(sig)
+            signal.signal(sig, _handler)
+        except (OSError, ValueError):
+            previous.pop(sig, None)
+    if not previous:
+        yield False
+        return
+    try:
+        yield True
+    finally:
+        for sig, handler in previous.items():
+            try:
+                signal.signal(sig, handler)
+            except (OSError, ValueError):
+                pass
 
 
 class _TailSpool:

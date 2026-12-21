@@ -14,6 +14,22 @@ auditable, excluded from default search). Memories decay with age
 unless reinforced; decayed non-decision memories are archived, not
 deleted. Deletion is a user action and leaves a hash tombstone in the
 audit log. Search is local SQLite FTS5 — no embeddings, no egress.
+
+Revocation propagation (lane E, Graphiti-style invalidation): a
+memory may declare ``derived_from`` parent memories at write time,
+so its support set is its citation sources plus its parents. When
+a human revokes a source (or a memory), every active memory whose
+supports are ALL dead becomes ``revoked`` transitively (chains and
+diamonds included); a memory with only some supports dead stays
+active but is flagged ``degraded`` in every view, never silently
+presented as fully supported. Revoked memories are excluded from
+default search/recall and stay readable for audit. Each transition
+is a hash-chained audit-log event (the Proof record), and audit()
+re-derives the expected state, so a planted status edit or a
+missed propagation is detectable. A new memory citing an already
+revoked source, or deriving from a non-active parent, is refused
+at the gate: nothing is born revoked or laundered through a dead
+parent.
 """
 # Indonesian semantic vocabulary (ID+EN): adverse and
 # negation markers below are vocabulary data, not prose.
@@ -32,7 +48,8 @@ from ._log import HashChainLog
 from mothership_trust.authority import is_human
 
 KINDS = ("decision", "fact", "preference", "lesson", "task")
-STATUSES = ("active", "superseded", "archived")
+STATUSES = ("active", "superseded", "archived", "revoked")
+MAX_DERIVED_FROM = 20
 
 
 class MemoryGateError(ValueError):
@@ -100,6 +117,7 @@ class MemoryStore:
         self.db = sqlite3.connect(str(self.path))
         self.db.row_factory = sqlite3.Row
         self._closed = False
+        self._support_cache = None
         # WinError 32 hygiene (reaudit v0.10.14): an open
         # sqlite handle blocks deleting/moving the file on
         # Windows. Explicit close() is the contract; this
@@ -131,6 +149,19 @@ class MemoryStore:
                 source_sha256 TEXT NOT NULL);
             CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts USING fts5(
                 memory_id UNINDEXED, claim, quote);
+            CREATE TABLE IF NOT EXISTS derivations (
+                memory_id TEXT NOT NULL,
+                derived_from_id TEXT NOT NULL,
+                PRIMARY KEY (memory_id, derived_from_id));
+            CREATE TABLE IF NOT EXISTS revoked_sources (
+                source_ref TEXT PRIMARY KEY, actor TEXT NOT NULL,
+                reason TEXT NOT NULL DEFAULT '',
+                revoked_at REAL NOT NULL);
+            CREATE TABLE IF NOT EXISTS memory_revocations (
+                memory_id TEXT PRIMARY KEY, cause TEXT NOT NULL,
+                actor TEXT NOT NULL,
+                reason TEXT NOT NULL DEFAULT '',
+                revoked_at REAL NOT NULL);
         """)
         self.db.commit()
         try:
@@ -600,7 +631,8 @@ class MemoryStore:
             "citation laundering refused)")
 
     def add(self, claim, kind, session_id, citations, supersedes=None,
-            created_at=None, halflife_days=90, provenance=None):
+            created_at=None, halflife_days=90, provenance=None,
+            derived_from=None):
         if not isinstance(claim, str) or not claim.strip():
             raise MemoryGateError("empty claim")
         if kind not in KINDS:
@@ -618,6 +650,39 @@ class MemoryStore:
             raise MemoryGateError("halflife_days must be finite > 0")
         verified = [self._verify_citation(c) for c in citations]
         self._check_claim_binding(claim.strip(), verified)
+        # Revocation gate: nothing is born supported by a dead
+        # source or a dead parent.
+        revoked_refs = self._revoked_source_refs()
+        dead = sorted({c["source_ref"] for c in verified}
+                      & revoked_refs)
+        if dead and len(dead) == len(
+                {c["source_ref"] for c in verified}):
+            raise MemoryGateError(
+                "every citation source is revoked "
+                f"({', '.join(dead)}); memory refused")
+        parents = []
+        if derived_from is not None:
+            if not isinstance(derived_from, (list, tuple)) \
+                    or len(derived_from) > MAX_DERIVED_FROM \
+                    or not all(isinstance(p, str) and p.strip()
+                               for p in derived_from):
+                raise MemoryGateError(
+                    "derived_from must be a list of at most "
+                    f"{MAX_DERIVED_FROM} memory ids")
+            parents = list(dict.fromkeys(derived_from))
+            for parent_id in parents:
+                parent = self.get(parent_id)
+                if parent is None:
+                    raise MemoryGateError(
+                        f"derived_from parent not found: {parent_id}")
+                if parent["status"] != "active" \
+                        or not parent.get("audit_verified", True):
+                    raise MemoryGateError(
+                        f"derived_from parent {parent_id} is "
+                        f"{parent['status']}"
+                        + ("" if parent.get("audit_verified", True)
+                           else " and not audit-verified")
+                        + "; deriving from a dead parent is refused")
         ts = created_at if created_at is not None else time.time()
         if isinstance(ts, bool) or not isinstance(ts, (int, float)) \
                 or not math.isfinite(ts) or ts < 0 \
@@ -683,6 +748,10 @@ class MemoryStore:
                 self.db.execute(
                     "INSERT INTO memory_fts VALUES (?,?,?)",
                     (memory_id, claim.strip(), cit["quote"]))
+            for parent_id in parents:
+                self.db.execute(
+                    "INSERT INTO derivations VALUES (?,?)",
+                    (memory_id, parent_id))
             self.db.commit()
         except BaseException:
             self.db.rollback()
@@ -694,10 +763,70 @@ class MemoryStore:
             "claim_sha256": hashlib.sha256(
                 claim.strip().encode()).hexdigest(),
             "supersedes": supersedes,
+            "derived_from": parents,
             "citations": [{"source_ref": c["source_ref"],
                            "quote_sha256": c["quote_sha256"]}
                           for c in verified]}, ts=ts)
+        self._support_cache = None
         return memory_id
+
+    # -- revocation support graph -------------------------------------
+    def _revoked_source_refs(self):
+        return {r[0] for r in self.db.execute(
+            "SELECT source_ref FROM revoked_sources")}
+
+    def _support_state(self):
+        """Per-memory (dead, total) support counts, fixpoint.
+
+        Supports are citation sources (dead when the source is
+        revoked) plus derived_from parents (dead when the parent
+        is revoked, deleted, or itself fully unsupported). The
+        fixpoint makes chains and diamonds order-independent; a
+        planted derivation cycle resolves to fully dead rather
+        than looping (fail-closed).
+        """
+        revoked_refs = self._revoked_source_refs()
+        statuses = {r["id"]: r["status"] for r in self.db.execute(
+            "SELECT id, status FROM memories")}
+        sources = {}
+        for r in self.db.execute(
+                "SELECT memory_id, source_ref FROM citations"):
+            sources.setdefault(r[0], set()).add(r[1])
+        parents = {}
+        for r in self.db.execute(
+                "SELECT memory_id, derived_from_id FROM derivations"):
+            parents.setdefault(r[0], []).append(r[1])
+        fully_dead = {mid for mid, status in statuses.items()
+                      if status == "revoked"}
+        changed = True
+        while changed:
+            changed = False
+            for mid in statuses:
+                if mid in fully_dead:
+                    continue
+                supports = [ref in revoked_refs
+                            for ref in sources.get(mid, ())]
+                supports += [pid in fully_dead
+                             or pid not in statuses
+                             for pid in parents.get(mid, ())]
+                if supports and all(supports):
+                    fully_dead.add(mid)
+                    changed = True
+        state = {}
+        for mid in statuses:
+            supports = [ref in revoked_refs
+                        for ref in sources.get(mid, ())]
+            supports += [pid in fully_dead or pid not in statuses
+                         for pid in parents.get(mid, ())]
+            state[mid] = (sum(supports), len(supports),
+                          mid in fully_dead)
+        self._support_cache = state
+        return state
+
+    def _support_state_cached(self):
+        if self._support_cache is None:
+            return self._support_state()
+        return self._support_cache
 
     # -- read ---------------------------------------------------------
     def _row(self, row):
@@ -708,6 +837,24 @@ class MemoryStore:
         mem["citations"] = [dict(r) for r in self.db.execute(
             "SELECT source_ref, quote, quote_sha256, source_sha256 "
             "FROM citations WHERE memory_id=?", (mem["id"],))]
+        mem["derived_from"] = [r[0] for r in self.db.execute(
+            "SELECT derived_from_id FROM derivations "
+            "WHERE memory_id=? ORDER BY derived_from_id",
+            (mem["id"],))]
+        revocation = self.db.execute(
+            "SELECT cause, actor, reason, revoked_at FROM "
+            "memory_revocations WHERE memory_id=?",
+            (mem["id"],)).fetchone()
+        mem["revocation"] = dict(revocation) if revocation else None
+        revoked_refs = self._revoked_source_refs()
+        mem["revoked_citation_sources"] = sorted(
+            {c["source_ref"] for c in mem["citations"]}
+            & revoked_refs)
+        dead, total, _fully = self._support_state_cached().get(
+            mem["id"], (0, 0, False))
+        mem["support"] = {"dead": dead, "total": total}
+        mem["degraded"] = bool(
+            mem["status"] == "active" and 0 < dead < total)
         mem["decay_score"] = round(self.decay_score(mem), 4)
         return mem
 
@@ -739,6 +886,11 @@ class MemoryStore:
                   for c in detail.get("citations") or []}
         live = {c["quote_sha256"] for c in mem["citations"]}
         if logged != live or not live:
+            return False
+        # A derivation planted directly in SQLite (not pinned in
+        # the memory_added entry) is not served as fact either.
+        if sorted(detail.get("derived_from") or []) != \
+                sorted(mem.get("derived_from") or []):
             return False
         return all(hashlib.sha256(c["quote"].encode()).hexdigest()
                    == c["quote_sha256"]
@@ -774,7 +926,7 @@ class MemoryStore:
         return out
 
     def search(self, query, limit=10, include_superseded=False,
-               include_archived=False):
+               include_archived=False, include_revoked=False):
         """FTS5 search. Query terms are quoted literals (prefix match);
         FTS syntax in user input can never broaden the search."""
         if isinstance(limit, bool) or not isinstance(limit, int) \
@@ -791,6 +943,10 @@ class MemoryStore:
             statuses.append("superseded")
         if include_archived:
             statuses.append("archived")
+        if include_revoked:
+            # Audit view only: default recall never serves a
+            # revoked claim.
+            statuses.append("revoked")
         marks = ",".join("?" * len(statuses))
         rows = self.db.execute(
             f"SELECT m.*, bm25(memory_fts) AS rank FROM memory_fts "
@@ -930,12 +1086,163 @@ class MemoryStore:
                         (memory_id,))
         self.db.execute("DELETE FROM memories WHERE id=?",
                         (memory_id,))
+        self.db.execute(
+            "DELETE FROM derivations WHERE memory_id=?",
+            (memory_id,))
+        self.db.execute(
+            "DELETE FROM memory_revocations WHERE memory_id=?",
+            (memory_id,))
         self.db.commit()
         self.log.append("memory_deleted", {
             "id": memory_id, "actor": actor,
             "claim_sha256": hashlib.sha256(
                 mem["claim"].encode()).hexdigest()})
+        self._support_cache = None
+        # Children derived from the deleted memory lose that
+        # support; propagate exactly like a revocation.
+        self._propagate_revocation(
+            cause=f"parent_deleted:{memory_id}", actor=actor,
+            reason="derived-from parent deleted by user")
         return True
+
+    # -- revocation -----------------------------------------------------
+    def _propagate_revocation(self, cause, actor, reason):
+        """Revoke every active memory whose supports are all dead.
+
+        Returns (revoked_ids, degraded_ids). Each transition is
+        a hash-chained Proof event naming its cause, so the audit
+        trail answers why a claim disappeared from recall.
+        Superseded/archived rows keep their historical status;
+        their dead support still propagates to active children.
+        """
+        self._support_cache = None
+        state = self._support_state()
+        revoked, degraded = [], []
+        now = time.time()
+        for mem in self._list_raw(status="active"):
+            dead, total, fully_dead = state.get(
+                mem["id"], (0, 0, False))
+            if fully_dead and total:
+                self.db.execute(
+                    "UPDATE memories SET status='revoked' "
+                    "WHERE id=? AND status='active'", (mem["id"],))
+                self.db.execute(
+                    "INSERT OR REPLACE INTO memory_revocations "
+                    "VALUES (?,?,?,?,?)",
+                    (mem["id"], cause, actor, reason, now))
+                revoked.append(mem["id"])
+            elif 0 < dead < total:
+                degraded.append(mem["id"])
+        self.db.commit()
+        self._support_cache = None
+        for memory_id in revoked:
+            self.log.append("memory_revoked", {
+                "id": memory_id, "cause": cause, "actor": actor,
+                "reason": reason})
+        if degraded:
+            self.log.append("memories_degraded", {
+                "ids": degraded, "cause": cause, "actor": actor})
+        return revoked, degraded
+
+    @staticmethod
+    def _check_revoke_actor(actor, reason):
+        if not isinstance(actor, str) or not actor.strip() \
+                or len(actor) > 120:
+            raise MemoryGateError(
+                "revocation needs a named actor")
+        if not isinstance(reason, str) or len(reason) > 500:
+            raise MemoryGateError(
+                "revocation reason must be text of at most "
+                "500 characters")
+        return actor.strip(), reason.strip()
+
+    def revoke_source(self, source_ref, actor=None,
+                      provenance=None, reason=""):
+        """Revoke one citation source; propagate transitively.
+
+        Human-stamped like deletion: revoking a source retires
+        every claim that stood only on it. Idempotent: revoking
+        an already revoked source reports the current state and
+        appends no second event.
+        """
+        actor, reason = self._check_revoke_actor(actor, reason)
+        if not isinstance(source_ref, str) \
+                or not source_ref.strip() \
+                or len(source_ref) > 500:
+            raise MemoryGateError("source_ref is required")
+        source_ref = source_ref.strip()
+        if not is_human(
+                provenance, "memory_revoke", target=source_ref,
+                payload={"action": "revoke_source",
+                         "source_ref": source_ref,
+                         "actor": actor}):
+            raise MemoryGateError(
+                "human authority stamp + named actor required "
+                "to revoke a source")
+        if source_ref in self._revoked_source_refs():
+            return {"source_ref": source_ref,
+                    "already_revoked": True,
+                    "revoked": [], "degraded": []}
+        self.db.execute(
+            "INSERT INTO revoked_sources VALUES (?,?,?,?)",
+            (source_ref, actor, reason, time.time()))
+        self.db.commit()
+        self.log.append("source_revoked", {
+            "source_ref": source_ref, "actor": actor,
+            "reason": reason})
+        revoked, degraded = self._propagate_revocation(
+            cause=f"source_revoked:{source_ref}", actor=actor,
+            reason=reason)
+        return {"source_ref": source_ref,
+                "already_revoked": False,
+                "revoked": revoked, "degraded": degraded}
+
+    def revoke_memory(self, memory_id, actor=None,
+                      provenance=None, reason=""):
+        """Hard-revoke one memory regardless of other supports,
+        then propagate to derived children by support rules."""
+        actor, reason = self._check_revoke_actor(actor, reason)
+        if not is_human(
+                provenance, "memory_revoke", target=str(memory_id),
+                payload={"action": "revoke_memory",
+                         "memory_id": memory_id, "actor": actor}):
+            raise MemoryGateError(
+                "human authority stamp + named actor required "
+                "to revoke a memory")
+        mem = self.get(memory_id)
+        if mem is None:
+            raise MemoryGateError(f"memory not found: {memory_id}")
+        if mem["status"] == "revoked":
+            return {"memory_id": memory_id,
+                    "already_revoked": True,
+                    "revoked": [], "degraded": []}
+        if mem["status"] != "active":
+            raise MemoryGateError(
+                f"only an active memory can be revoked "
+                f"(this one is {mem['status']})")
+        now = time.time()
+        self.db.execute(
+            "UPDATE memories SET status='revoked' WHERE id=?",
+            (memory_id,))
+        self.db.execute(
+            "INSERT OR REPLACE INTO memory_revocations "
+            "VALUES (?,?,?,?,?)",
+            (memory_id, "direct", actor, reason, now))
+        self.db.commit()
+        self.log.append("memory_revoked", {
+            "id": memory_id, "cause": "direct", "actor": actor,
+            "reason": reason})
+        revoked, degraded = self._propagate_revocation(
+            cause=f"parent_revoked:{memory_id}", actor=actor,
+            reason=reason)
+        return {"memory_id": memory_id, "already_revoked": False,
+                "revoked": [memory_id, *revoked],
+                "degraded": degraded}
+
+    def revoked_sources(self):
+        return [dict(r) for r in self.db.execute(
+            "SELECT source_ref, actor, reason, revoked_at FROM "
+            "revoked_sources ORDER BY revoked_at")]
 
     # -- audit / export -------------------------------------------------
     def audit(self):
@@ -984,6 +1291,37 @@ class MemoryStore:
                     not mem["superseded_by"]:
                 problems.append(f"{mem['id']}: superseded without "
                                 "successor label")
+        # Revocation audit: status must agree with the Proof
+        # log and with the re-derived support graph. A revoked
+        # row with no memory_revoked event is planted; an active
+        # row whose supports are all dead means propagation was
+        # skipped or the status was edited back.
+        revoked_events, source_events = set(), set()
+        for entry in self.log.entries():
+            detail = entry.get("detail") or {}
+            if entry.get("event") == "memory_revoked":
+                revoked_events.add(detail.get("id"))
+            elif entry.get("event") == "source_revoked":
+                source_events.add(detail.get("source_ref"))
+        for ref in sorted(self._revoked_source_refs()):
+            if ref not in source_events:
+                problems.append(
+                    f"source {ref}: revoked without a "
+                    "source_revoked audit event")
+        state = self._support_state()
+        for mem in self._list_raw():
+            if mem["status"] == "revoked" \
+                    and mem["id"] not in revoked_events:
+                problems.append(
+                    f"{mem['id']}: revoked without a "
+                    "memory_revoked audit event")
+            dead, total, fully_dead = state.get(
+                mem["id"], (0, 0, False))
+            if mem["status"] == "active" and fully_dead and total:
+                problems.append(
+                    f"{mem['id']}: active but every support is "
+                    "dead (revocation propagation missed or "
+                    "status edited)")
         counts = {s: len(self._list_raw(status=s))
                   for s in STATUSES}
         return {"ok": not problems and self.log.verify(),
@@ -994,7 +1332,9 @@ class MemoryStore:
     def export(self):
         return {"schema": "neugi-memory-export/v1",
                 "exported_at": _now_iso(),
-                "memories": self.list(), "audit": self.audit()}
+                "memories": self.list(),
+                "revoked_sources": self.revoked_sources(),
+                "audit": self.audit()}
 
     def close(self):
         """Idempotent; safe to call from any teardown."""

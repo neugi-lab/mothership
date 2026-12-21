@@ -127,7 +127,7 @@ body.app-shell.sidebar-collapsed .sidebar-toggle svg{
 .surfaces-menu .surfaces{position:absolute;right:0;top:calc(100% + 6px);z-index:50;
   display:flex;flex-direction:column;gap:2px;min-width:210px;padding:6px;
   background:var(--panel2,var(--surface2));border:1px solid var(--line2,var(--border));
-  border-radius:10px;box-shadow:0 14px 34px rgba(0,0,0,.42)}
+  border-radius:10px;box-shadow:var(--shadow)}
 .surfaces-menu .surfaces a{padding:7px 10px;border-radius:6px;min-height:34px}
 @media(min-width:760px){
   body.app-shell nav.thumb button{min-height:40px;padding:8px 12px}
@@ -235,7 +235,7 @@ body.app-shell .hdr-meta{display:inline-flex;align-items:center;
   gap:8px;flex:none;min-width:0}
 body.app-shell .hdr-state{display:inline-flex}
 body.app-shell .hdr-version{
-  font-family:ui-monospace,SFMono-Regular,Menlo,monospace;
+  font-family:var(--font-mono);
   font-size:.74rem;color:var(--muted);white-space:nowrap}
 body.app-shell .header-actions{
   margin-left:auto;gap:6px;flex-wrap:nowrap;order:initial;
@@ -247,7 +247,7 @@ body.app-shell .header-actions{
   background:var(--panel2,var(--surface2));color:var(--text);
   border:1px solid var(--line2,var(--border));
   border-radius:var(--radius);
-  box-shadow:0 16px 40px rgba(0,0,0,.45)}
+  box-shadow:var(--shadow-lg)}
 .about-popover[hidden]{display:none}
 .about-head{display:flex;align-items:center;
   justify-content:space-between;gap:10px}
@@ -277,7 +277,7 @@ body.app-shell #project-switcher:disabled{opacity:.55}
   background:var(--panel2,var(--surface2));color:var(--text);
   border:1px solid var(--line2,var(--border));
   border-radius:var(--radius);
-  box-shadow:0 16px 40px rgba(0,0,0,.45)}
+  box-shadow:var(--shadow-lg)}
 .project-popover[hidden]{display:none}
 .project-popover h2{font-size:1rem;margin:0}
 .project-popover .hint{color:var(--muted);font-size:.88rem}
@@ -296,7 +296,7 @@ body.app-shell #project-switcher:disabled{opacity:.55}
 body.app-shell nav.thumb .sidebar-toggle{
   margin-bottom:6px;padding-bottom:10px;
   border-bottom:1px solid var(--line,var(--border));
-  border-radius:var(--ctl-radius) var(--ctl-radius) 0 0}
+  border-radius:var(--ctl-radius)}
 body.app-shell.sidebar-collapsed nav.thumb .sidebar-toggle{
   padding:10px 0}
 /* Animated WebM logo: ONE owner for every surface
@@ -515,6 +515,26 @@ body.app-shell .chat-log{flex:1 1 auto;min-height:0;
   overflow-y:auto;overscroll-behavior:contain;
   scrollbar-gutter:stable;padding-right:2px}
 body.app-shell .composer-shell{flex:none}
+/* Persistent chat sessions: compact saved-conversation list
+   above the log; the log still owns the flexible height. */
+body.app-shell .chat-sessions{flex:none;border-bottom:1px solid var(--border);
+  padding-bottom:8px;margin-bottom:8px}
+body.app-shell .chat-sessions-head{display:flex;align-items:center;
+  justify-content:space-between;gap:10px}
+body.app-shell .chat-sessions-head h3{margin:0;font-size:.95rem}
+body.app-shell .chat-sessions .hint{margin:2px 0 6px}
+body.app-shell #chat-session-list{display:flex;flex-direction:column;gap:4px;
+  max-height:96px;overflow-y:auto;overscroll-behavior:contain}
+body.app-shell .chat-session-row{display:flex;align-items:center;gap:6px}
+body.app-shell .chat-session-resume{flex:1 1 auto;min-width:0;text-align:left;
+  display:flex;flex-direction:column;gap:1px;padding:7px 10px}
+body.app-shell .chat-session-row.active .chat-session-resume{
+  border-color:var(--accent)}
+body.app-shell .chat-session-title{overflow:hidden;text-overflow:ellipsis;
+  white-space:nowrap;font-weight:600}
+body.app-shell .chat-session-meta{color:var(--muted);font-size:.78rem;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+body.app-shell .chat-session-delete{flex:none;padding:7px 10px}
 @media(max-width:759px){
   /* Header + thumb nav + safe area own the rest. */
   body.app-shell .chat-card{
@@ -554,7 +574,7 @@ body.app-shell .md a{color:var(--accent);
   text-decoration:underline;text-underline-offset:2px;
   overflow-wrap:anywhere}
 body.app-shell .md-inline-code{
-  font-family:ui-monospace,SFMono-Regular,Menlo,monospace;
+  font-family:var(--font-mono);
   font-size:.86em;padding:1px 5px;border-radius:5px;
   background:var(--panel3,var(--surface2));
   border:1px solid var(--line,var(--border));
@@ -568,14 +588,14 @@ body.app-shell .md-code-head{display:flex;align-items:center;
   background:var(--panel2,var(--surface2));
   border-bottom:1px solid var(--line,var(--border))}
 body.app-shell .md-code-lang{flex:1;min-width:0;
-  font-family:ui-monospace,SFMono-Regular,Menlo,monospace;
+  font-family:var(--font-mono);
   font-size:.72rem;font-weight:600;letter-spacing:.04em;
   color:var(--muted);text-transform:lowercase;
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 body.app-shell .md-code pre{margin:0;padding:10px 12px;
   overflow-x:auto;max-width:100%;border-radius:0 0 8px 8px}
 body.app-shell .md-code pre code{
-  font-family:ui-monospace,SFMono-Regular,Menlo,monospace;
+  font-family:var(--font-mono);
   font-size:.84rem;line-height:1.55;color:var(--text);
   white-space:pre;background:transparent;border:0;
   padding:0;border-radius:0}
@@ -623,7 +643,7 @@ body.app-shell .thoughts[open] .thoughts-summary::after{
   transform:rotate(45deg)}
 body.app-shell .thoughts-label{font-size:.84rem;font-weight:650}
 body.app-shell .thoughts-meta{
-  font-family:ui-monospace,SFMono-Regular,Menlo,monospace;
+  font-family:var(--font-mono);
   font-size:.74rem;color:var(--faint,var(--muted));
   white-space:nowrap}
 body.app-shell .thoughts-body{margin-top:4px;max-height:260px;
@@ -852,7 +872,7 @@ body.app-shell .bp-skill-form #skill-description,
 body.app-shell .bp-skill-form #skill-hosts,
 body.app-shell .bp-skill-form #skill-steps{grid-column:1/-1}
 body.app-shell .bp-skill-form textarea{
-  font-family:ui-monospace,monospace;font-size:.84rem;
+  font-family:var(--font-mono);font-size:.84rem;
   resize:vertical}
 body.app-shell .nav-label .proof-badge{position:static;
   margin-left:7px;vertical-align:2px}
@@ -999,3 +1019,111 @@ body.app-shell .app-footer p{max-width:none;margin:0;
   html body.app-shell .composer-send-slot .icon-btn{
     width:44px;height:44px;min-height:44px}
 }
+
+/* Update arrow (21 Dec 2026, Rangga): icon only, no label,
+   tooltip carries the words. Sits right of the version in
+   normal flex flow, hidden until a newer stable release is
+   detected, accent pop so it reads at a glance. */
+body.app-shell button.hdr-version{
+  background:none;border:none;padding:2px 0;min-height:0;
+  cursor:pointer}
+body.app-shell button.hdr-version:hover{color:var(--accent)}
+body.app-shell .hdr-update{
+  display:inline-flex;align-items:center;justify-content:center;
+  flex:none;width:30px;height:30px;min-height:30px;padding:0;
+  border-radius:50%;border:1px solid var(--accent);
+  background:var(--accent);color:var(--accent-ink);
+  cursor:pointer}
+body.app-shell .hdr-update[hidden]{display:none}
+body.app-shell .hdr-update svg{
+  width:17px;height:17px;fill:none;stroke:currentColor;
+  stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
+body.app-shell .hdr-update:hover{filter:brightness(1.12)}
+.update-popover{position:absolute;top:calc(100% + 8px);left:14px;
+  z-index:70;width:min(340px,calc(100vw - 28px));
+  padding:14px 16px;background:var(--panel2,var(--surface2));
+  color:var(--text);border:1px solid var(--accent);
+  border-radius:var(--radius);
+  box-shadow:var(--shadow)}
+.update-popover[hidden]{display:none}
+.update-popover h2{font-size:1rem;margin:0}
+
+/* Settings rows: one row each, controls in one aligned
+   column (21 Dec 2026, Rangga: sejajar, satu baris row).
+   Label+help own the left column and wrap there; the
+   control never drops below or drifts: fixed 220px right
+   column, toggles right-aligned inside it. */
+body.app-shell .setting{
+  display:grid;grid-template-columns:minmax(0,1fr) 220px;
+  align-items:center;column-gap:16px}
+body.app-shell .setting>div:first-child,
+body.app-shell .setting>label:first-child{min-width:0}
+body.app-shell .setting select,
+body.app-shell .setting input[type="text"],
+body.app-shell .setting>button{
+  width:220px;max-width:220px;justify-self:end}
+body.app-shell .setting .toggle{justify-self:end}
+body.app-shell .setting>div:last-child:not(:first-child){
+  justify-self:end;text-align:right}
+@media(max-width:639px){
+  body.app-shell .setting{
+    grid-template-columns:minmax(0,1fr) 132px;column-gap:10px}
+  body.app-shell .setting select,
+  body.app-shell .setting input[type="text"],
+  body.app-shell .setting>button{width:132px;max-width:132px}
+}
+/* Persona form: each field its own aligned row, label left
+   in a fixed column, input right, all inputs same edge. */
+body.app-shell #persona-form label{
+  display:grid;grid-template-columns:96px minmax(0,1fr);
+  align-items:center;column-gap:12px}
+body.app-shell #persona-form label input{width:100%;min-width:0}
+body.app-shell #persona-form .form-actions{
+  justify-content:flex-end}
+@media(max-width:639px){
+  body.app-shell #persona-form label{
+    grid-template-columns:76px minmax(0,1fr)}
+}
+
+/* Project tab strip: browser-like tabs attached to the
+   content below (auditor mockup v3), only >1 project.
+   Select remains the narrow-screen fallback. */
+.project-tabs{display:flex;align-items:stretch;gap:2px;
+  height:36px;padding:0 6px;border-bottom:1px solid var(--line2,var(--border));
+  background:var(--panel,var(--surface))}
+.project-tabs[hidden]{display:none}
+.project-tabs-scroll{display:flex;align-items:flex-end;gap:2px;
+  overflow-x:auto;scrollbar-width:none;flex:1;min-width:0;
+  padding:0 2px}
+.project-tabs-scroll::-webkit-scrollbar{display:none}
+.project-tab{display:inline-flex;align-items:center;gap:6px;
+  height:30px;margin-top:6px;padding:0 6px 0 12px;
+  border-radius:7px 7px 0 0;white-space:nowrap;color:var(--muted)}
+.project-tab:hover{background:var(--panel2,var(--surface2));
+  color:var(--text)}
+.project-tab.active{background:var(--bg);color:var(--text);
+  margin-bottom:-1px;border-bottom:1px solid var(--bg);
+  box-shadow:inset 0 2px 0 var(--accent)}
+.project-tab button{background:none;border:0;color:inherit;
+  font-size:.84rem;cursor:pointer;min-height:30px;padding:2px}
+.project-tab.active button[role="tab"]{font-weight:700}
+.project-tab-dot{width:6px;height:6px;border-radius:50%;
+  background:var(--warn);flex:0 0 auto}
+.project-tab-close{width:18px;height:18px;display:grid;
+  place-items:center;border-radius:4px;opacity:0}
+.project-tab:hover .project-tab-close,
+.project-tab.active .project-tab-close,
+.project-tab-close:focus-visible{opacity:1}
+.project-tab-close:hover{background:var(--panel3,var(--surface2))}
+.project-tabs-add{align-self:center;width:26px;height:26px;
+  margin:0 4px;border:0;border-radius:6px;background:transparent;
+  color:var(--muted);font-size:16px;cursor:pointer;flex:none}
+.project-tabs-add:hover{background:var(--panel2,var(--surface2));
+  color:var(--text)}
+.project-tabs-nav{align-self:center;width:22px;border:0;
+  background:transparent;color:var(--muted);cursor:pointer;
+  min-height:30px;padding:2px;flex:none}
+.project-tabs-nav[hidden]{display:none}
+@media(max-width:759px){.project-tabs{display:none}}
+@media(prefers-reduced-motion:reduce){
+  .project-tabs-scroll{scroll-behavior:auto}}

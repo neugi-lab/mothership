@@ -12,7 +12,7 @@
 <meta name="theme-color" content="#f97002">
 <link rel="stylesheet" href="theme.css">
 <script src="theme.js"></script>
-<style>:root{--bg:#121110;--surface:#1b1916;--surface2:#25221d;--text:#f3efe8;--muted:#c0b6a6;--accent:#ff7a1a;--accent-ink:#2a1503;--border:#3b362e;--ok:#34d399;--warn:#fbbf24;--bad:#f87171;--radius:16px;--motion-fast:120ms;--motion-med:220ms;--motion-slow:280ms;--ease-out:cubic-bezier(.2,.7,.2,1);--ease-inout:cubic-bezier(.4,0,.2,1);--shadow:0 10px 28px rgba(2,6,17,.45);--ring:0 0 0 1px rgba(255,122,26,.0)}*{box-sizing:border-box}html,body{margin:0;padding:0}body{font-family:var(--font-body,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif);background:var(--bg);color:var(--text);line-height:1.5;padding-bottom:76px}header{display:flex;align-items:center;gap:12px;padding:14px 16px;border-bottom:1px solid var(--border);background:var(--bg)}header img{height:44px;width:auto}header h1{font-size:1.15rem;margin:0}.subtitle{color:var(--muted);font-size:.8rem;margin:0}main{max-width:1100px;margin:0 auto;padding:16px}.view{display:none}.view.active{display:block}.card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:16px;margin:0 0 14px}.card h2,.card h3{margin-top:0}.hint{color:var(--muted);font-size:.9rem}button,.btn{background:var(--surface2);color:var(--text);border:1px solid var(--border);border-radius:12px;padding:12px 16px;font-size:1rem;cursor:pointer;min-height:48px}button.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);font-weight:700}button:active{transform:scale(.98)}.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}.grid{display:grid;gap:14px;grid-template-columns:1fr}@media(min-width:760px){.grid{grid-template-columns:1fr 1fr}body{padding-bottom:0;padding-left:84px}nav.thumb{top:0;bottom:0;left:0;right:auto;width:84px;flex-direction:column;justify-content:flex-start;padding-top:18px}}nav.thumb{position:fixed;bottom:0;left:0;right:0;display:flex;background:var(--surface);border-top:1px solid var(--border);z-index:10;padding-bottom:env(safe-area-inset-bottom)}nav.thumb button{flex:1;background:none;border:none;border-radius:0;color:var(--muted);font-size:.72rem;padding:10px 2px;min-height:60px}nav.thumb button[aria-pressed="true"]{color:var(--accent);font-weight:700;box-shadow:inset 0 3px 0 var(--accent)}nav.thumb .ico{display:block;font-size:1.25rem;line-height:1.2}.chat-log{display:flex;flex-direction:column;gap:10px;margin-bottom:12px}.msg{max-width:88%;padding:12px 14px;border-radius:16px;background:var(--surface2)}.msg.me{align-self:flex-end;background:var(--accent);color:var(--accent-ink)}.msg .proof{font-size:.78rem;color:var(--ok);margin-top:6px}.msg.me .proof{color:var(--accent-ink)}.composer{display:flex;gap:8px}.composer input{flex:1;padding:14px;border-radius:12px;border:1px solid var(--border);background:var(--surface);color:var(--text);font-size:1rem;min-height:52px}.decision{border:2px solid var(--warn)}.tree{list-style:none;padding-left:18px;margin:0}.tree button{background:none;border:none;min-height:44px;padding:8px 6px;text-align:left;width:100%}.tree button:hover{color:var(--accent)}.editor{display:flex;background:#0d0c0a;border:1px solid var(--border);border-radius:12px;overflow:hidden}.editor .lines{padding:12px 8px;text-align:right;color:var(--muted);font-family:ui-monospace,monospace;font-size:.9rem;line-height:1.5;border-right:1px solid var(--border);user-select:none;overflow:hidden;white-space:pre}.editor textarea{flex:1;background:none;border:none;color:var(--text);font-family:ui-monospace,monospace;font-size:.9rem;line-height:1.5;padding:12px;min-height:280px;resize:vertical;white-space:pre;overflow:auto}.terminal{background:#0a0908;border:1px solid var(--border);border-radius:12px;padding:14px;font-family:ui-monospace,monospace;font-size:.88rem;white-space:pre-wrap;min-height:220px}.terminal .prompt{color:var(--accent)}.toggle{position:relative;width:58px;height:34px;flex:none}.toggle input{opacity:0;width:100%;height:100%;position:absolute;margin:0;cursor:pointer}.toggle span{position:absolute;inset:0;background:var(--surface2);border:1px solid var(--border);border-radius:999px;pointer-events:none}.toggle span::after{content:"";position:absolute;top:3px;left:3px;width:26px;height:26px;border-radius:50%;background:var(--muted);transition:transform 150ms ease-out,background-color 150ms ease-out}.toggle input:checked+span{background:var(--accent)}.toggle input:checked+span::after{transform:translateX(24px);background:#fff}.setting{display:flex;justify-content:space-between;gap:14px;align-items:center;padding:12px 0;border-bottom:1px solid var(--border)}.setting:last-child{border-bottom:none}select,input[type="password"]{padding:12px;border-radius:12px;border:1px solid var(--border);background:var(--surface2);color:var(--text);font-size:1rem;min-height:48px}.badge{display:inline-block;padding:2px 10px;border-radius:999px;background:var(--surface2);border:1px solid var(--border);font-size:.78rem;color:var(--muted)}.badge.on{color:var(--ok);border-color:var(--ok)}.steps{display:flex;gap:6px;margin-bottom:14px}.steps i{flex:1;height:6px;border-radius:3px;background:var(--surface2)}.steps i.done{background:var(--accent)}details{margin-top:12px}summary{cursor:pointer;color:var(--muted);padding:10px 0}pre.advanced{background:#0d0c0a;padding:12px;border-radius:12px;overflow:auto;font-size:.8rem}.role-dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--ok);margin-right:8px}.toast{position:fixed;left:16px;right:16px;bottom:88px;background:var(--surface2);border:1px solid var(--accent);border-radius:12px;padding:14px;display:none;z-index:20}@media(min-width:760px){.toast{left:auto;max-width:420px;bottom:24px}}:focus-visible{outline:2px solid var(--accent);outline-offset:2px}.toggle input:focus-visible+span{outline:2px solid var(--accent);outline-offset:2px}body.ms-connected [data-still-demo]{display:none}.demo-badge{display:inline-block;padding:2px 10px;border-radius:999px;border:1px solid var(--warn);color:var(--warn);font-size:.78rem;font-weight:700}.diff{background:#0d0c0a;padding:12px;border-radius:12px;overflow:auto;font-size:.85rem;white-space:pre-wrap}.skip-link{position:absolute;left:-9999px;top:0;z-index:30;background:var(--accent);color:var(--accent-ink);font-weight:700;padding:12px 18px;border-radius:0 0 12px 0}.skip-link:focus{left:0}.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}.surfaces{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}.surfaces a{color:var(--muted);border:1px solid var(--border);border-radius:999px;padding:8px 14px;text-decoration:none;min-height:44px;display:inline-flex;align-items:center}.surfaces a:hover{color:var(--accent);border-color:var(--accent)}.surfaces a[aria-current="page"]{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);font-weight:700}.wizard-progress{color:var(--muted);font-size:.9rem;margin:0 0 8px}@media(min-width:1100px){body{padding-left:196px}nav.thumb{width:196px;align-items:stretch;padding:18px 10px;gap:4px}nav.thumb button{flex:none;display:flex;align-items:center;gap:12px;text-align:left;font-size:.95rem;padding:12px 14px;border-radius:12px;min-height:52px}nav.thumb .ico{display:inline;font-size:1.15rem}nav.thumb button[aria-pressed="true"]{background:var(--surface2);box-shadow:inset 3px 0 0 var(--accent)}main{max-width:1280px}#view-chat.active,#view-roles.active{display:grid;gap:14px;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start}#view-chat .decision{grid-column:1/-1}#view-ide.active{display:block}.editor textarea{min-height:420px}}.live-dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--muted);margin-right:8px}.live-dot.on{background:var(--ok)}.role-status{font-weight:700;text-transform:capitalize}.role-card.flash{border-color:var(--accent)}.event-stream{list-style:none;margin:0;padding:0;max-height:320px;overflow:auto}.event-stream li{padding:8px 0;border-bottom:1px solid var(--border)}.event-stream li:last-child{border-bottom:none}.evidence{background:#0d0c0a;border:1px solid var(--ok);border-radius:12px;padding:14px;white-space:pre-wrap;word-break:break-word}.decision-form{display:grid;gap:10px}.decision-form input{padding:12px;border-radius:12px;border:1px solid var(--border);background:var(--surface2);color:var(--text);font-size:1rem;min-height:48px;width:100%}@media(max-width:759px){nav.thumb button{min-height:64px}main{padding:12px}.decision-form input{min-height:52px}}/* desktop IDE layout */@media(min-width:1100px){#view-roles.active{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}#view-settings.active{display:grid;gap:14px;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start}#view-settings .card{margin:0}}body{background:var(--bg)}.card{background:var(--surface);box-shadow:var(--shadow)}button,.btn{transition:background-color var(--motion-fast),border-color var(--motion-fast),transform var(--motion-fast)}@keyframes pulse{50%{opacity:.35}}@media(max-width:759px){.ev-summary{white-space:normal}.rollup span{flex:1 1 42%}.ev-head{min-height:52px}}@media(min-width:1100px){.card{padding:20px}}@media(forced-colors:active){.status-chip,.ttl{border-color:ButtonText}.ttl i{background:Highlight}}@media(forced-colors:active){button,a,input,select,textarea{forced-color-adjust:auto}nav.thumb button[aria-pressed="true"]{outline:2px solid Highlight}}@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}button:active{transform:none}}</style>
+<style>:root{--radius:16px;--motion-fast:120ms;--motion-med:220ms;--motion-slow:280ms;--ease-out:cubic-bezier(.2,.7,.2,1);--ease-inout:cubic-bezier(.4,0,.2,1);}*{box-sizing:border-box}html,body{margin:0;padding:0}body{font-family:var(--font-body);background:var(--bg);color:var(--text);line-height:1.5;padding-bottom:76px}header{display:flex;align-items:center;gap:12px;padding:14px 16px;border-bottom:1px solid var(--border);background:var(--bg)}header img{height:44px;width:auto}header h1{font-size:1.15rem;margin:0}.subtitle{color:var(--muted);font-size:.8rem;margin:0}main{max-width:1100px;margin:0 auto;padding:16px}.view{display:none}.view.active{display:block}.card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:16px;margin:0 0 14px}.card h2,.card h3{margin-top:0}.hint{color:var(--muted);font-size:.9rem}button,.btn{background:var(--surface2);color:var(--text);border:1px solid var(--border);border-radius:12px;padding:12px 16px;font-size:1rem;cursor:pointer;min-height:48px}button.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);font-weight:700}button:active{transform:scale(.98)}.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}.grid{display:grid;gap:14px;grid-template-columns:1fr}@media(min-width:760px){.grid{grid-template-columns:1fr 1fr}body{padding-bottom:0;padding-left:84px}nav.thumb{top:0;bottom:0;left:0;right:auto;width:84px;flex-direction:column;justify-content:flex-start;padding-top:18px}}nav.thumb{position:fixed;bottom:0;left:0;right:0;display:flex;background:var(--surface);border-top:1px solid var(--border);z-index:10;padding-bottom:env(safe-area-inset-bottom)}nav.thumb button{flex:1;background:none;border:none;border-radius:0;color:var(--muted);font-size:.72rem;padding:10px 2px;min-height:60px}nav.thumb button[aria-pressed="true"]{color:var(--accent);font-weight:700;box-shadow:inset 0 3px 0 var(--accent)}nav.thumb .ico{display:block;font-size:1.25rem;line-height:1.2}.chat-log{display:flex;flex-direction:column;gap:10px;margin-bottom:12px}.msg{max-width:88%;padding:12px 14px;border-radius:16px;background:var(--surface2)}.msg.me{align-self:flex-end;background:var(--accent);color:var(--accent-ink)}.msg .proof{font-size:.78rem;color:var(--ok);margin-top:6px}.msg.me .proof{color:var(--accent-ink)}.composer{display:flex;gap:8px}.composer input{flex:1;padding:14px;border-radius:12px;border:1px solid var(--border);background:var(--surface);color:var(--text);font-size:1rem;min-height:52px}.decision{border:2px solid var(--warn)}.tree{list-style:none;padding-left:18px;margin:0}.tree button{background:none;border:none;min-height:44px;padding:8px 6px;text-align:left;width:100%}.tree button:hover{color:var(--accent)}.editor{display:flex;background:var(--code-bg);border:1px solid var(--border);border-radius:12px;overflow:hidden}.editor .lines{padding:12px 8px;text-align:right;color:var(--muted);font-family:var(--font-mono);font-size:.9rem;line-height:1.5;border-right:1px solid var(--border);user-select:none;overflow:hidden;white-space:pre}.editor textarea{flex:1;background:none;border:none;color:var(--text);font-family:var(--font-mono);font-size:.9rem;line-height:1.5;padding:12px;min-height:280px;resize:vertical;white-space:pre;overflow:auto}.terminal{background:var(--terminal-bg);border:1px solid var(--border);border-radius:12px;padding:14px;font-family:var(--font-mono);font-size:.88rem;white-space:pre-wrap;min-height:220px}.terminal .prompt{color:var(--accent)}.toggle{position:relative;width:58px;height:34px;flex:none}.toggle input{opacity:0;width:100%;height:100%;position:absolute;margin:0;cursor:pointer}.toggle span{position:absolute;inset:0;background:var(--surface2);border:1px solid var(--border);border-radius:999px;pointer-events:none}.toggle span::after{content:"";position:absolute;top:3px;left:3px;width:26px;height:26px;border-radius:50%;background:var(--muted);transition:transform 150ms ease-out,background-color 150ms ease-out}.toggle input:checked+span{background:var(--accent)}.toggle input:checked+span::after{transform:translateX(24px);background:var(--preview-bg)}.setting{display:flex;justify-content:space-between;gap:14px;align-items:center;padding:12px 0;border-bottom:1px solid var(--border)}.setting:last-child{border-bottom:none}select,input[type="password"]{padding:12px;border-radius:12px;border:1px solid var(--border);background:var(--surface2);color:var(--text);font-size:1rem;min-height:48px}.badge{display:inline-block;padding:2px 10px;border-radius:999px;background:var(--surface2);border:1px solid var(--border);font-size:.78rem;color:var(--muted)}.badge.on{color:var(--ok);border-color:var(--ok)}.steps{display:flex;gap:6px;margin-bottom:14px}.steps i{flex:1;height:6px;border-radius:3px;background:var(--surface2)}.steps i.done{background:var(--accent)}details{margin-top:12px}summary{cursor:pointer;color:var(--muted);padding:10px 0}pre.advanced{background:var(--code-bg);padding:12px;border-radius:12px;overflow:auto;font-size:.8rem}.role-dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--ok);margin-right:8px}.toast{position:fixed;left:16px;right:16px;bottom:88px;background:var(--surface2);border:1px solid var(--accent);border-radius:12px;padding:14px;display:none;z-index:20}@media(min-width:760px){.toast{left:auto;max-width:420px;bottom:24px}}:focus-visible{outline:2px solid var(--accent);outline-offset:2px}.toggle input:focus-visible+span{outline:2px solid var(--accent);outline-offset:2px}body.ms-connected [data-still-demo]{display:none}.demo-badge{display:inline-block;padding:2px 10px;border-radius:999px;border:1px solid var(--warn);color:var(--warn);font-size:.78rem;font-weight:700}.diff{background:var(--code-bg);padding:12px;border-radius:12px;overflow:auto;font-size:.85rem;white-space:pre-wrap}.skip-link{position:absolute;left:-9999px;top:0;z-index:30;background:var(--accent);color:var(--accent-ink);font-weight:700;padding:12px 18px;border-radius:0 0 12px 0}.skip-link:focus{left:0}.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}.surfaces{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}.surfaces a{color:var(--muted);border:1px solid var(--border);border-radius:999px;padding:8px 14px;text-decoration:none;min-height:44px;display:inline-flex;align-items:center}.surfaces a:hover{color:var(--accent);border-color:var(--accent)}.surfaces a[aria-current="page"]{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);font-weight:700}.wizard-progress{color:var(--muted);font-size:.9rem;margin:0 0 8px}@media(min-width:1100px){body{padding-left:196px}nav.thumb{width:196px;align-items:stretch;padding:18px 10px;gap:4px}nav.thumb button{flex:none;display:flex;align-items:center;gap:12px;text-align:left;font-size:.95rem;padding:12px 14px;border-radius:12px;min-height:52px}nav.thumb .ico{display:inline;font-size:1.15rem}nav.thumb button[aria-pressed="true"]{background:var(--surface2);box-shadow:inset 3px 0 0 var(--accent)}main{max-width:1280px}#view-chat.active,#view-roles.active{display:grid;gap:14px;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start}#view-chat .decision{grid-column:1/-1}#view-ide.active{display:block}.editor textarea{min-height:420px}}.live-dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--muted);margin-right:8px}.live-dot.on{background:var(--ok)}.role-status{font-weight:700;text-transform:capitalize}.role-card.flash{border-color:var(--accent)}.event-stream{list-style:none;margin:0;padding:0;max-height:320px;overflow:auto}.event-stream li{padding:8px 0;border-bottom:1px solid var(--border)}.event-stream li:last-child{border-bottom:none}.evidence{background:var(--code-bg);border:1px solid var(--ok);border-radius:12px;padding:14px;white-space:pre-wrap;word-break:break-word}.decision-form{display:grid;gap:10px}.decision-form input{padding:12px;border-radius:12px;border:1px solid var(--border);background:var(--surface2);color:var(--text);font-size:1rem;min-height:48px;width:100%}@media(max-width:759px){nav.thumb button{min-height:64px}main{padding:12px}.decision-form input{min-height:52px}}/* desktop IDE layout */@media(min-width:1100px){#view-roles.active{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}#view-settings.active{display:grid;gap:14px;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start}#view-settings .card{margin:0}}body{background:var(--bg)}.card{background:var(--surface);box-shadow:var(--shadow)}button,.btn{transition:background-color var(--motion-fast),border-color var(--motion-fast),transform var(--motion-fast)}@keyframes pulse{50%{opacity:.35}}@media(max-width:759px){.ev-summary{white-space:normal}.rollup span{flex:1 1 42%}.ev-head{min-height:52px}}@media(min-width:1100px){.card{padding:20px}}@media(forced-colors:active){.status-chip,.ttl{border-color:ButtonText}.ttl i{background:Highlight}}@media(forced-colors:active){button,a,input,select,textarea{forced-color-adjust:auto}nav.thumb button[aria-pressed="true"]{outline:2px solid Highlight}}@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}button:active{transform:none}}</style>
 <link rel="stylesheet" href="styles.css">
 <link rel="stylesheet" href="app-shell.css">
 </head>
@@ -24,7 +24,16 @@
   <h1 class="sr-only">NeuGI MotherShip</h1>
   <div class="hdr-meta">
     <span class="hdr-state" id="hdr-state" role="status">Preview</span>
-    <span class="hdr-version" id="hdr-version">v0.10.15</span>
+    <button type="button" class="hdr-version" id="hdr-version"
+      aria-label="Check for updates" data-tip="Check for updates"
+      data-i18n-aria="updateCheckNow" data-i18n-tip="updateCheckNow">v0.10.15</button>
+    <button type="button" class="hdr-update" id="hdr-update" hidden
+      aria-haspopup="dialog" aria-expanded="false"
+      aria-controls="update-popover"
+      aria-label="Update available" data-tip="Update available"
+      data-i18n-aria="updateAvailableTitle" data-i18n-tip="updateAvailableTitle">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0 5-5m-5 5-5-5M5 20h14"/></svg>
+    </button>
   </div>
   <div class="header-actions">
     <div class="project-switcher" id="project-switcher-wrap">
@@ -88,6 +97,23 @@
       plus secrets required for each).</p>
     </div>
   </div>
+  <div class="update-popover" id="update-popover" role="dialog"
+    aria-modal="false" aria-labelledby="update-title" hidden>
+    <div class="about-head">
+      <h2 id="update-title" data-i18n="updateAvailableTitle">Update available</h2>
+      <button type="button" class="hdr-icon-btn" id="update-close"
+        aria-label="Close update" data-tip="Close"
+        data-i18n-aria="updateCloseAria" data-i18n-tip="closeTip">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <p class="hint" id="update-detail" role="status"></p>
+    <div class="row">
+      <a class="btn primary" id="update-open" href="#" target="_blank"
+        rel="noopener" data-i18n="updateOpenRelease">Open release</a>
+      <button type="button" id="update-later" data-i18n="updateLater">Later</button>
+    </div>
+  </div>
   <div class="project-popover" id="project-popover" role="dialog"
     aria-modal="false" aria-labelledby="project-popover-title" hidden>
     <div class="about-head">
@@ -123,6 +149,7 @@
     </div>
   </div>
 </header>
+<div id="project-tabs" class="project-tabs" hidden></div>
 
 
 <main id="main" tabindex="-1">
@@ -183,22 +210,75 @@
   </div>
 </section>
 
-<!-- Chat -->
+<!-- Chat: chat-first. The composer/chat card opens the
+     view; the checkpoint timeline (one owner: this panel)
+     follows, then live approval cards, discuss, fleet, and
+     the preview-only example approval card last. -->
 <section id="view-chat" aria-labelledby="chat-title" class="view">
   <h2 id="chat-title" class="sr-only" data-i18n="chatTitle">Chat</h2>
-  <div class="card decision" id="decision-card">
-    <h3><span data-i18n="exampleApprovalCard">Example approval card </span><span class="demo-badge" data-i18n="preview">Preview</span></h3>
-    <p data-i18n="exampleApprovalHint">You did not ask for this, it is only an example. In the
-    live app, approval cards appear only for actions you
-    requested, show the exact detail, work once, and expire.</p>
-    <p><span data-i18n="exampleAction">Action: send email</span><br><span data-i18n="exampleTo">To: team@example.com (sample detail)</span><br><span data-i18n="exampleSubject">
-    Subject: Summary</span><br>
-    <span id="decision-expiry" aria-label="This example card expires in five minutes">Expires in 5:00</span></p>
-    <div class="row">
-      <button class="primary" id="decision-approve" data-i18n="approveSample">Approve (sample)</button>
-      <button id="decision-deny" data-i18n="denySample">Deny (sample)</button>
+  <div class="card chat-card">
+    <p class="chat-status"><span class="demo-badge" id="chat-mode-badge">Preview</span></p>
+    <div class="chat-sessions" id="chat-sessions">
+      <div class="chat-sessions-head">
+        <h3 data-i18n="chatSessionsTitle">Chat sessions</h3>
+        <button type="button" id="chat-session-new" data-i18n="chatSessionNew" data-i18n-aria="chatSessionNewAria" aria-label="Start a new chat session" data-i18n-tip="chatSessionNewTip" data-tip="Start a fresh conversation; this one stays saved">New chat</button>
+      </div>
+      <p class="hint" data-i18n="chatSessionsHint">Saved on this machine. Reloading keeps the conversation; pick a session to resume it.</p>
+      <div id="chat-session-list" role="list" aria-label="Saved chat sessions" data-i18n-aria="chatSessionListAria"></div>
     </div>
-    <p class="hint" id="decision-result" aria-live="polite"></p>
+    <div class="chat-log" id="chat-log" role="log" aria-live="polite" aria-label="Conversation" data-i18n-aria="conversation">
+      <div class="msg"><span data-i18n="chatGreeting">Hello. Ask me anything, when I state a
+      fact, I show the exact line it came from.
+        </span><div class="proof" data-still-demo data-i18n="sampleProofLine">Sample line, proof-carrying memory is not live in this preview</div></div>
+    </div>
+    <div class="chat-chips" id="chat-chips" role="group"
+      aria-label="Suggested messages" data-i18n-aria="suggestedMessages"></div>
+    <div class="composer-shell">
+    <div class="row composer-attachments" id="composer-attachments" aria-live="polite"></div>
+    <form class="composer" id="composer">
+      <button type="button" class="icon-btn ghost-btn" id="composer-attach-btn" aria-label="Attach text files" aria-describedby="composer-attach-hint" data-tip="Attach text files (max 5)" data-i18n-aria="attachTextFiles" data-i18n-tip="attachTip"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12.5l-8.2 8.2a5 5 0 0 1-7-7L13 5.5a3.3 3.3 0 0 1 4.7 4.7l-8.2 8.2a1.7 1.7 0 0 1-2.4-2.4l7.4-7.4"/></svg><span class="sr-only" data-i18n="attach">Attach</span></button>
+      <input id="composer-attach" type="file" multiple hidden tabindex="-1" aria-hidden="true" aria-label="Attach text files" accept="text/*,.md,.py,.js,.json,.csv,.log,.txt" data-i18n-aria="attachTextFiles">
+      <span class="sr-only" id="composer-attach-hint" data-i18n="attachHint">Max 5 text files, sent as fenced data. PDF/image attach is not wired: raw pixels bypass the text redactor, so secret screenshots need transcript plus redaction or explicit approval.</span>
+      <textarea id="composer-text" rows="1" autocomplete="off"
+             placeholder="Type a message…" aria-label="Message"
+             aria-describedby="composer-keys-hint" data-i18n-placeholder="composerPlaceholder" data-i18n-aria="messageLabel"></textarea>
+      <span class="sr-only" id="composer-keys-hint" data-i18n="composerKeysHint">Enter sends, Ctrl+Enter builds with approval, Shift+Enter adds a new line.</span>
+      <span class="voice-pill" id="voice-pill" data-state="off"
+        role="status" aria-label="Voice state: off"><span
+        class="voice-pill-dot" aria-hidden="true"></span><span
+        id="voice-pill-text">Off</span></span>
+      <button type="button" class="icon-btn ghost-btn" id="voice-btn"
+              aria-label="Voice note" aria-pressed="false" data-tip="Voice note (tap to talk)" data-i18n-aria="voiceNote" data-i18n-tip="voiceNoteTip"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+      <span class="composer-send-slot" id="composer-send-slot">
+        <button class="primary icon-btn" type="submit" id="composer-send" aria-label="Send" aria-disabled="true" data-tip="Type a message first" data-i18n-aria="send" data-i18n-tip="typeMessageFirst"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4"/><path d="M8.5 4.2v15.6L20.8 12z"/></svg><span class="sr-only" data-i18n="send">Send</span></button>
+        <button type="button" class="icon-btn ghost-btn danger" id="composer-stop" aria-label="Stop" data-tip="Stop" hidden data-i18n-aria="stop" data-i18n-tip="stop"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1"/></svg><span class="sr-only" data-i18n="stop">Stop</span></button>
+      </span>
+    </form>
+    <div class="composer-controls" id="composer-controls"><select class="ctl-select ctl-model" id="composer-model" aria-label="Model" data-tip="Model from connected key" data-i18n-aria="modelLabel" data-i18n-tip="modelTip"><option value="" data-i18n="modelDefault">Default</option></select><select class="ctl-select" id="composer-effort" aria-label="Effort" data-tip="Thinking budget" data-i18n-aria="effortLabel" data-i18n-tip="effortTip"><option>default</option><option>low</option><option>high</option><option>max</option></select><select class="ctl-select" id="composer-mode" aria-label="Mode" data-tip="Enter discuss, Ctrl+Enter build with approval" data-i18n-aria="modeLabel" data-i18n-tip="modeTip"><option>hybrid</option><option>plan</option><option>build</option><option>discuss</option></select><span class="ctl-spacer"></span><span class="ctl-lane" id="composer-lane">HYBRID</span></div>
+    </div>
+    <p class="hint sr-only" id="chat-hint">Preview: replies here are
+    local previews and nothing is sent. Connect the local app and
+    this chat streams for real: labelled dummy until your SubQ key
+    is connected, then Savant answers on your key.</p>
+  </div>
+  <div class="card" id="checkpoint-card">
+    <h3 data-i18n="checkpointTitle">Checkpoints: rewind this project</h3>
+    <p class="hint" data-i18n="checkpointHint">Snapshot the active project into a shadow timeline outside the workspace, automatically before an editor save and after a chat turn when the tree moved. Ignored and secret files (.env, keys) never enter a snapshot. Restore rewinds the project and always asks with an approval card first; a safety checkpoint is taken before anything is rewound.</p>
+    <form class="composer" id="checkpoint-form">
+      <input id="checkpoint-label" type="text" maxlength="200"
+        autocomplete="off" placeholder="Snapshot label (optional)"
+        aria-label="Snapshot label"
+        data-i18n-placeholder="checkpointLabelPh"
+        data-i18n-aria="checkpointLabelAria">
+      <button class="primary" type="submit"
+        id="checkpoint-snapshot"
+        data-i18n="checkpointSnapshot">Snapshot</button>
+      <button type="button" id="checkpoint-refresh"
+        data-i18n="checkpointRefresh">Refresh</button>
+    </form>
+    <div id="checkpoint-list" aria-live="polite">
+      <p class="hint" data-i18n="checkpointConnect">Connect the local app and open a project to see its checkpoint timeline.</p>
+    </div>
   </div>
   <div class="card decision" id="decision-live">
     <h3><span data-i18n="approvalCards">Approval cards </span><span class="badge" id="decision-mode">Sample simulation, not connected</span></h3>
@@ -237,43 +317,6 @@
     <div id="discuss-options" aria-live="polite"></div>
     <div id="discuss-tasks" aria-live="polite"></div>
   </div>
-  <div class="card chat-card">
-    <p class="chat-status"><span class="demo-badge" id="chat-mode-badge">Preview</span></p>
-    <div class="chat-log" id="chat-log" role="log" aria-live="polite" aria-label="Conversation" data-i18n-aria="conversation">
-      <div class="msg"><span data-i18n="chatGreeting">Hello. Ask me anything, when I state a
-      fact, I show the exact line it came from.
-        </span><div class="proof" data-still-demo data-i18n="sampleProofLine">Sample line, proof-carrying memory is not live in this preview</div></div>
-    </div>
-    <div class="chat-chips" id="chat-chips" role="group"
-      aria-label="Suggested messages" data-i18n-aria="suggestedMessages"></div>
-    <div class="composer-shell">
-    <div class="row composer-attachments" id="composer-attachments" aria-live="polite"></div>
-    <form class="composer" id="composer">
-      <button type="button" class="icon-btn ghost-btn" id="composer-attach-btn" aria-label="Attach text files" aria-describedby="composer-attach-hint" data-tip="Attach text files (max 5)" data-i18n-aria="attachTextFiles" data-i18n-tip="attachTip"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12.5l-8.2 8.2a5 5 0 0 1-7-7L13 5.5a3.3 3.3 0 0 1 4.7 4.7l-8.2 8.2a1.7 1.7 0 0 1-2.4-2.4l7.4-7.4"/></svg><span class="sr-only" data-i18n="attach">Attach</span></button>
-      <input id="composer-attach" type="file" multiple hidden tabindex="-1" aria-hidden="true" aria-label="Attach text files" accept="text/*,.md,.py,.js,.json,.csv,.log,.txt" data-i18n-aria="attachTextFiles">
-      <span class="sr-only" id="composer-attach-hint" data-i18n="attachHint">Max 5 text files, sent as fenced data. PDF/image attach is not wired: raw pixels bypass the text redactor, so secret screenshots need transcript plus redaction or explicit approval.</span>
-      <textarea id="composer-text" rows="1" autocomplete="off"
-             placeholder="Type a message…" aria-label="Message"
-             aria-describedby="composer-keys-hint" data-i18n-placeholder="composerPlaceholder" data-i18n-aria="messageLabel"></textarea>
-      <span class="sr-only" id="composer-keys-hint" data-i18n="composerKeysHint">Enter sends, Ctrl+Enter builds with approval, Shift+Enter adds a new line.</span>
-      <span class="voice-pill" id="voice-pill" data-state="off"
-        role="status" aria-label="Voice state: off"><span
-        class="voice-pill-dot" aria-hidden="true"></span><span
-        id="voice-pill-text">Off</span></span>
-      <button type="button" class="icon-btn ghost-btn" id="voice-btn"
-              aria-label="Voice note" aria-pressed="false" data-tip="Voice note (tap to talk)" data-i18n-aria="voiceNote" data-i18n-tip="voiceNoteTip"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
-      <span class="composer-send-slot" id="composer-send-slot">
-        <button class="primary icon-btn" type="submit" id="composer-send" aria-label="Send" aria-disabled="true" data-tip="Type a message first" data-i18n-aria="send" data-i18n-tip="typeMessageFirst"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4"/><path d="M8.5 4.2v15.6L20.8 12z"/></svg><span class="sr-only" data-i18n="send">Send</span></button>
-        <button type="button" class="icon-btn ghost-btn danger" id="composer-stop" aria-label="Stop" data-tip="Stop" hidden data-i18n-aria="stop" data-i18n-tip="stop"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1"/></svg><span class="sr-only" data-i18n="stop">Stop</span></button>
-      </span>
-    </form>
-    <div class="composer-controls" id="composer-controls"><select class="ctl-select ctl-model" id="composer-model" aria-label="Model" data-tip="Model from connected key" data-i18n-aria="modelLabel" data-i18n-tip="modelTip"><option value="" data-i18n="modelDefault">Default</option></select><select class="ctl-select" id="composer-effort" aria-label="Effort" data-tip="Thinking budget" data-i18n-aria="effortLabel" data-i18n-tip="effortTip"><option>default</option><option>low</option><option>high</option><option>max</option></select><select class="ctl-select" id="composer-mode" aria-label="Mode" data-tip="Enter discuss, Ctrl+Enter build with approval" data-i18n-aria="modeLabel" data-i18n-tip="modeTip"><option>hybrid</option><option>plan</option><option>build</option><option>discuss</option></select><span class="ctl-spacer"></span><span class="ctl-lane" id="composer-lane">HYBRID</span></div>
-    </div>
-    <p class="hint sr-only" id="chat-hint">Preview: replies here are
-    local previews and nothing is sent. Connect the local app and
-    this chat streams for real: labelled dummy until your SubQ key
-    is connected, then Savant answers on your key.</p>
-  </div>
   <div class="card" id="fleet-card">
     <h3 data-i18n="fleetTitle">Fleet: MotherShip, Drone, Wingman</h3>
     <p class="hint"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 15l3-6h12l3 6-4 3H7z"/><path d="M9 9V5h6v4M12 18v2"/></svg>
@@ -311,6 +354,20 @@
     </form>
     <div id="fleet-list" aria-live="polite"></div>
     <div id="fleet-tasks" aria-live="polite"></div>
+  </div>
+  <div class="card decision" id="decision-card">
+    <h3><span data-i18n="exampleApprovalCard">Example approval card </span><span class="demo-badge" data-i18n="preview">Preview</span></h3>
+    <p data-i18n="exampleApprovalHint">You did not ask for this, it is only an example. In the
+    live app, approval cards appear only for actions you
+    requested, show the exact detail, work once, and expire.</p>
+    <p><span data-i18n="exampleAction">Action: send email</span><br><span data-i18n="exampleTo">To: team@example.com (sample detail)</span><br><span data-i18n="exampleSubject">
+    Subject: Summary</span><br>
+    <span id="decision-expiry" aria-label="This example card expires in five minutes">Expires in 5:00</span></p>
+    <div class="row">
+      <button class="primary" id="decision-approve" data-i18n="approveSample">Approve (sample)</button>
+      <button id="decision-deny" data-i18n="denySample">Deny (sample)</button>
+    </div>
+    <p class="hint" id="decision-result" aria-live="polite"></p>
   </div>
   <div class="card" id="approval-rules-card">
     <h3 data-i18n="alwaysAllowTitle">Always-allow rules</h3>

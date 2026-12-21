@@ -5,17 +5,17 @@
 <link rel="apple-touch-icon" href="neugi-mothership-icon-180.png">
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#f97002">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-/hz5R2DIPg6iUzSYeumIeGJDHrw5O8fq0uiesKOCiAU='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-EUy4V66S1UZDyO5UkfP551hhSyoVlMM4jg5F6Y7unEg='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="description" content="NeuGI MotherShip workspace editor: confined local files, allowlisted terminal, Python LSP, breakpoint snapshots. Loopback web workspace, not a native IDE.">
 <title>NeuGI MotherShip, Editor</title><link rel="stylesheet" href="theme.css">
 <link rel="stylesheet" href="app-shell.css">
 <script src="theme.js"></script>
 <style>
-:root{--bg:#121110;--panel:#1a1815;--panel2:#23201b;--panel3:#2b2721;--line:#332f28;--line2:#474138;--text:#f3efe8;--muted:#c0b6a6;--faint:#9c9282;--ok:#43d69a;--warn:#ffb454;--bad:#ff7a7a;--blue:#9db8a6;--accent:#ff7a1a;--on-accent:#141005;--side-w:228px;--panel-w:300px;--term-h:168px;--grip1:6px;--grip2:6px;--font:"Space Grotesk","Helvetica Neue",Arial,sans-serif;--mono:ui-monospace,SFMono-Regular,Consolas,monospace;--serif:var(--font-display)}
+:root{--side-w:228px;--panel-w:300px;--term-h:168px;--grip1:6px;--grip2:6px;--mono:ui-monospace,SFMono-Regular,Consolas,monospace}
 *{box-sizing:border-box}html{color-scheme:dark;overflow-x:clip}
 body{margin:0;height:100dvh;overflow:hidden;overflow-x:clip;display:grid;grid-template-rows:auto minmax(0,1fr) auto;background:var(--bg);color:var(--text);font:.94rem/1.45 var(--font)}
-button,input,textarea{font:inherit;color:inherit}button{cursor:pointer;background:none;border:0}
+button,input,textarea,select{font:inherit;color:inherit}button{cursor:pointer;background:none;border:0}
 button:focus-visible,input:focus-visible,textarea:focus-visible,a:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .skip{position:absolute;left:-9999px}.skip:focus{left:8px;top:8px;z-index:99;background:var(--accent);color:var(--on-accent);padding:6px 10px}
 .top{min-height:40px;display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;padding:4px 10px;border-bottom:1px solid var(--line);background:var(--panel)}
@@ -84,13 +84,13 @@ body.term-hidden .term,body.term-hidden #grip-term{display:none}
 .tab-wrap.drag-over{box-shadow:inset 2px 0 var(--accent)}
 .crumb{margin-left:auto;padding:7px 10px;color:var(--faint);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .editor-wrap{display:grid;grid-template-columns:56px minmax(0,1fr);min-height:0;position:relative}
-.gutter{overflow:hidden;background:#161410;border-right:1px solid var(--line);font:12.5px/1.6 var(--mono);color:#8a7f6d;text-align:right;padding:10px 8px 10px 0;user-select:none}
+.gutter{overflow:hidden;background:var(--code-bg);border-right:1px solid var(--line);font:12.5px/1.6 var(--mono);color:var(--faint);text-align:right;padding:10px 8px 10px 0;user-select:none}
 .gutter div{height:20px;cursor:pointer;position:relative}
 .gutter div.bp{color:var(--text)}
 .gutter div.bp::before{content:"";position:absolute;left:6px;top:6px;width:8px;height:8px;border-radius:50%;background:var(--bad)}
 .gutter div.diag{color:var(--bad);font-weight:700}
 #code{width:100%;height:100%;resize:none;border:0;outline:0;background:var(--bg);color:var(--text);font:12.5px/1.6 var(--mono);padding:10px 12px;white-space:pre;overflow:auto;tab-size:4}
-.term{border-top:1px solid var(--line);background:#100e0c;display:grid;grid-template-rows:auto minmax(0,1fr) auto;min-height:0}
+.term{border-top:1px solid var(--line);background:var(--terminal-bg);display:grid;grid-template-rows:auto minmax(0,1fr) auto;min-height:0}
 .term .head{display:flex;align-items:center;gap:12px;padding:4px 10px;border-bottom:1px solid var(--line);color:var(--faint);font-size:12px}
 .term .head strong{color:var(--text);font-size:12px}
 #term-out{margin:0;overflow:auto;min-height:0;padding:8px 10px;font:12px/1.55 var(--mono);color:var(--muted);white-space:pre-wrap;word-break:break-word}
@@ -116,7 +116,7 @@ body.term-hidden .term,body.term-hidden #grip-term{display:none}
 .statusbar button{color:var(--muted);padding:2px 4px;min-height:26px}
 .statusbar button:hover{color:var(--accent)}
 #ws-status{color:var(--muted)}
-.overlay{position:fixed;inset:0;z-index:70;background:rgba(10,9,8,.72);display:none;align-items:flex-start;justify-content:center;padding:8dvh 14px 14px}
+.overlay{position:fixed;inset:0;z-index:70;background:var(--scrim-strong);display:none;align-items:flex-start;justify-content:center;padding:8dvh 14px 14px}
 .overlay.open{display:flex}
 .modal{width:min(560px,100%);max-height:82dvh;overflow:auto;background:var(--panel);border:1px solid var(--line2);border-radius:8px;padding:18px 20px}
 .modal h2{font-family:var(--serif);font-size:20px;margin:0 0 4px;font-weight:650}
@@ -145,7 +145,7 @@ body.term-hidden .term,body.term-hidden #grip-term{display:none}
 .src a:hover{color:var(--accent)}
 .src .meta{color:var(--faint);font-size:11px;margin-top:3px}
 .vibe-prompt{width:100%;min-height:74px;resize:vertical;background:var(--bg);border:1px solid var(--line2);border-radius:6px;padding:8px 10px;font-size:12.5px}
-#vibe-preview{width:100%;height:220px;border:1px solid var(--line);border-radius:6px;background:#fff}
+#vibe-preview{width:100%;height:220px;border:1px solid var(--line);border-radius:6px;background:var(--preview-bg)}
 .iter{margin:0 10px 8px;border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:6px;padding:7px 10px;font-size:12.5px;color:var(--muted)}
 .iter b{color:var(--text)}
 .mode-switch{display:inline-flex;border:1px solid var(--line2);border-radius:6px;overflow:hidden}
@@ -180,8 +180,8 @@ body.mode-developer{font-size:12.5px}
  .shell{grid-template-columns:44px minmax(0,1fr)}
  .rail{grid-column:1}
  .side,.panel{display:none}
- body.side-open .side{display:block;position:fixed;top:0;bottom:0;left:44px;width:min(300px,84vw);z-index:45;border-right:1px solid var(--line2);box-shadow:8px 0 24px rgba(0,0,0,.45)}
- body.panel-open .panel{display:block;position:fixed;top:0;bottom:0;right:0;width:min(320px,88vw);z-index:45;border-left:1px solid var(--line2);box-shadow:-8px 0 24px rgba(0,0,0,.45)}
+ body.side-open .side{display:block;position:fixed;top:0;bottom:0;left:44px;width:min(300px,84vw);z-index:45;border-right:1px solid var(--line2);box-shadow:var(--shadow-side-r)}
+ body.panel-open .panel{display:block;position:fixed;top:0;bottom:0;right:0;width:min(320px,88vw);z-index:45;border-left:1px solid var(--line2);box-shadow:var(--shadow-side-l)}
  .center{grid-column:2;min-height:0}
  #grip-side,#grip-panel{display:none}
  .crumb{display:none}
@@ -212,7 +212,7 @@ body.mode-developer{font-size:12.5px}
  body.mode-vibe .panel{display:block;position:fixed;
   left:44px;right:0;bottom:0;height:48dvh;z-index:40;
   border-top:1px solid var(--line2);
-  box-shadow:0 -8px 24px rgba(0,0,0,.45)}
+  box-shadow:var(--shadow-up)}
  body.mode-vibe #vibe-preview{height:180px}
  body.mode-vibe .panel section:nth-of-type(1),
  body.mode-vibe .panel section:nth-of-type(2){display:none}
@@ -223,10 +223,10 @@ body.mode-vibe #vibe-preview{height:260px}
    slim and centred on desktop and mobile. Mobile keeps two slim
    rows: logo centred with Connect on row one, mode switch plus
    Palette on row two, no overlap and no horizontal overflow. */
-::placeholder{color:#b3a58d;opacity:1}
+::placeholder{color:var(--placeholder);opacity:1}
 input:focus::placeholder,textarea:focus::placeholder{opacity:.55}
-.vibe-prompt::placeholder{color:#c2b299;line-height:1.5}
-#code::placeholder{color:#8f8271}
+.vibe-prompt::placeholder{color:var(--placeholder-strong);line-height:1.5}
+#code::placeholder{color:var(--placeholder-code)}
 @media(min-width:901px){
  .brand{top:50%;transform:translate(-50%,-50%)}
 
@@ -303,7 +303,7 @@ button:disabled:active{transform:none}
  #palette-btn{display:none!important}
 }
 
-@media(max-width:1180px){#root-pill,.top a{display:none}}
+@media(max-width:1180px){#root-pill{display:none}.top a{padding:4px 6px;font-size:12px}}
 
 /* Mode UX lane 21 Des: visible mode sublabels, MotherShip
    summary card when its panel is closed, Frigate preview
@@ -793,6 +793,46 @@ gutter.addEventListener("click",e=>{
  toggleBreakpoint(Number(d.dataset.line));
 });
 code.addEventListener("scroll",()=>{gutter.scrollTop=code.scrollTop;});
+/* Project-switch guard (P1-B): the parent app asks
+   before reloading this frame for another project. */
+window.msEditorDirty=()=>tabs.some(t=>t.dirty);
+window.msEditorBuffers=()=>tabs.filter(t=>t.dirty)
+  .map(t=>({path:t.path,text:t.text}));
+window.msRestoreBuffers=async(list)=>{
+  if(!Array.isArray(list))return 0;
+  let restored=0;
+  for(const item of list){
+    if(!item||typeof item.path!=="string"
+       ||typeof item.text!=="string")continue;
+    await openFile(item.path);
+    const t=tabs.find(x=>x.path===item.path);
+    if(t){t.text=item.text;t.dirty=true;restored++;}
+  }
+  if(restored&&active>=0)activate(active,false);
+  renderTabs();return restored;};
+window.addEventListener("message",e=>{
+  if(e.origin!==location.origin||!e.data
+     ||e.data.type!=="ms-focus-panel")return;
+  const panel=e.data.panel;
+  if(panel==="explorer"){
+    document.body.classList.remove("side-hidden");
+    if(innerWidth<=900)document.body.classList.add("side-open");}
+  if(panel==="terminal")
+    document.body.classList.remove("term-hidden");
+  let target=panel==="terminal"?$("term-in")
+    :panel==="explorer"
+      ?document.querySelector("#tree button")
+      :$("code");
+  if(!target&&panel==="explorer"){
+    target=$("tree");target.setAttribute("tabindex","-1");}
+  if(target)target.focus({preventScroll:true});
+  if(panel==="explorer"&&!document.querySelector("#tree button")){
+    /* Tree loads async on first open: keep asking briefly
+       so Files deep-link lands on a file, not BODY. */
+    let tries=0;const iv=setInterval(()=>{
+      const b=document.querySelector("#tree button");
+      if(b){b.focus({preventScroll:true});clearInterval(iv);}
+      else if(++tries>20)clearInterval(iv);},150);}});
 code.addEventListener("input",()=>{
  if(active<0)return;
  const t=tabs[active];

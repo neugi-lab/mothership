@@ -101,6 +101,41 @@ class SbomCiTest(unittest.TestCase):
             self.assertIn("CycloneDX", out.read_text(
                 encoding="utf-8"))
 
+    def test_sbom_counts_nested_target_fixture_not_build_output(self):
+        # Reaudit v7.1: SBOM claimed 400, auditor regenerated
+        # 402. Root cause was excluding every directory named
+        # target at any depth, which dropped the shipped
+        # examples/self-audit/target fixture. Build output is
+        # only target/dist/node_modules at root or src-tauri.
+        import json
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "version.py").write_text(
+                '__version__ = "0.0.0"\n', encoding="utf-8")
+            for rel in ("examples/self-audit/target/ledger.py",
+                        "target/build.bin",
+                        "src-tauri/target/build.bin",
+                        "node_modules/pkg/index.js",
+                        "SHA256SUMS"):
+                path = root / rel
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("x\n", encoding="utf-8")
+            out = root / "sbom.json"
+            gen = subprocess.run(
+                [sys.executable, str(ROOT / "tools" / "sbom.py"),
+                 "--root", tmp, "--out", str(out)],
+                capture_output=True, text=True)
+            self.assertEqual(gen.returncode, 0, gen.stderr)
+            names = {c["name"] for c in
+                     json.loads(out.read_text(encoding="utf-8"))
+                     ["components"] if c["type"] == "file"}
+            self.assertIn("examples/self-audit/target/ledger.py",
+                          names)
+            self.assertIn("SHA256SUMS", names)
+            self.assertNotIn("target/build.bin", names)
+            self.assertNotIn("src-tauri/target/build.bin", names)
+            self.assertNotIn("node_modules/pkg/index.js", names)
+
 
 class SigningDocHonestyTest(unittest.TestCase):
     def test_doc_keeps_unsigned_and_origin_only_limits(self):

@@ -150,13 +150,25 @@ class ConfinedWorkspace:
     def _resolve(self, relpath, *, for_write=False):
         if not isinstance(relpath, str) or not relpath.strip():
             raise WorkspaceError("path must be non-empty text")
-        if "\x00" in relpath or "\\" in relpath:
+        if "\x00" in relpath:
             raise WorkspaceError("path contains refused characters")
+        # Absolute paths are refused, never stripped into a
+        # workspace-relative lookalike (lane B P2, 21 Dec
+        # 2026: read /etc/passwd answered a stripped 404 and
+        # write /tmp/x created ws/tmp/x with a 200, so the
+        # caller could not tell refusal from success).
+        # Backslash spellings (C:\..., UNC, a\b) are the same
+        # escape class on Windows: one 403 for every
+        # absolute/traversal/symlink refusal.
+        if relpath.startswith(("/", "\\")) or "\\" in relpath:
+            raise WorkspaceError(
+                "absolute paths are refused; use a path "
+                "relative to the workspace root", status=403)
         # No strip(): "notes.md " is an alias spelling and
         # must be refused below, not silently trimmed into
-        # notes.md. Leading "/" is the one tolerated form.
-        rel = relpath.lstrip("/")
-        parts = [p for p in rel.split("/") if p not in ("", ".")]
+        # notes.md.
+        parts = [p for p in relpath.split("/")
+                 if p not in ("", ".")]
         if not parts or any(p == ".." for p in parts):
             raise WorkspaceError(
                 "path escapes the workspace root", status=403)
@@ -222,7 +234,10 @@ class ConfinedWorkspace:
 
     # -- tree -------------------------------------------------
     def tree(self, relpath=""):
-        if relpath in ("", ".", "/"):
+        # "/" is an absolute path like any other: 403 via
+        # _resolve, not a silent alias for the root. The
+        # root itself is "" or ".".
+        if relpath in ("", "."):
             base, base_rel = self.root, ""
         else:
             base, base_rel = self._resolve(relpath)

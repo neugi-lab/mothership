@@ -65,6 +65,59 @@ Warning: experimental, default OFF. Approval cards that carry a plan freeze its 
 
 Wiring today: wired: gates plan freeze + per-line annotation on the existing approval-card record
 
+## Experimental: local code graph
+
+Setting: `experimental_code_graph` (default OFF).
+
+Warning: experimental, default OFF. A local symbol/call/dependency graph of the folder in the code graph root setting answers explore queries with file:line citations before any whole-codebase read. Off means the explore tool is not offered at all.
+
+Wiring today: wired: gates the mothership_code_explore tool on the built-in evidence MCP server; stdlib census/index/sync in the existing repo-map owner, hash staleness check, no network and no embeddings
+
+## Experimental: private local search (SearXNG)
+
+Setting: `experimental_searxng_local` (default OFF).
+
+Warning: experimental, default OFF. Search through your own SearXNG instance on this machine (loopback only). MotherShip bundles no search server; your instance does its own upstream fetching. Off means no local search tool is offered and nothing is queried.
+
+Wiring today: wired: gates the mothership_local_search tool on the built-in evidence MCP server; loopback-validated address, bounded JSON fetch, results untrusted
+
+How it works (code graph): census/index/sync in the existing
+repo-map owner (`mothership_coding/repomap.py`), stdlib only.
+Python symbols, call edges and import edges come from the
+CPython AST; a call edge is labelled ast-verified only when the
+callee resolves to one in-repo definition, otherwise it stays a
+named reference with its confidence shown. Other languages use
+conservative regex signatures, labelled regex. If a SCIP
+indexer binary is installed it is reported, never required and
+never run implicitly; run_scip_index is the explicit human act
+that runs it once and records the index hash. The one-door query is the
+`mothership_code_explore` tool on the built-in evidence MCP
+server, registered only while this toggle is ON and a code
+graph root folder is configured; every rendered line carries a
+file:line citation, content hashes detect staleness, and a
+stale graph is re-censused (sync) with the changed files named
+in the answer. Disclaimer: the graph is an index for choosing
+what to read next, never proof of behaviour; token figures are
+chars/4 estimates, not tokenizer counts. PARTIAL: proven on
+this repository's own tree and fixtures, not on a physical
+Windows/macOS install.
+
+How it works (private local search): the one-door query is the
+`mothership_local_search` tool on the built-in evidence MCP
+server, registered only while this toggle is ON and a loopback
+SearXNG address is configured. MotherShip bundles no SearXNG
+server and runs no public instance: the address must be
+canonical loopback (127.0.0.0/8, localhost, or ::1), validated
+on save and again at query time, redirects may not leave
+loopback, the JSON response is size/time bounded, and results
+are untrusted data with public-URL filtering. Your instance
+must have the json format enabled in its settings.yml and does
+its own upstream fetching, so queries reach whatever engines
+you configured there. PARTIAL: proven against a loopback
+fixture implementing the SearXNG JSON shape; a real user
+instance is verified with probe_searxng_local (loopback health
+probe reporting results, engines, latency) before it is claimed.
+
 ## Related opt-in gates (not experimental toggles)
 
 ### Voice replies

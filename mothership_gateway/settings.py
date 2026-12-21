@@ -102,6 +102,22 @@ SETTINGS_SCHEMA = {
                           "stays in English. It does not change "
                           "reply language or where live runs "
                           "send your workspace"},
+    "update_check": {"label": "Check for updates",
+                     "kind": "toggle", "default": True,
+                     "help": "Look for a newer MotherShip "
+                             "release when the app opens "
+                             "and once an hour. A down-arrow "
+                             "appears beside the version "
+                             "only when a newer stable "
+                             "release exists. Clicking the "
+                             "version checks by hand any "
+                             "time, even with this off.",
+                     "wired": "wired: the backend asks "
+                              "GitHub for the latest stable "
+                              "release metadata (no user or "
+                              "machine identifier sent); "
+                              "nothing downloads or installs "
+                              "from a check"},
     "model_provider": {"label": "Brain (model provider)",
                        "kind": "choice",
                        "choices": ["SubQ Savant",
@@ -343,6 +359,49 @@ SETTINGS_SCHEMA = {
                  "an identifier, not a secret, and the "
                  "access token itself stays in the vault "
                  "or environment"},
+    # Fake-IP TUN consent (fix-all lane A): born empty =
+    # fail closed. Per-host allowlist only, never a global
+    # toggle: naming a host here is the user's explicit
+    # consent for that exact https hostname to resolve into
+    # 198.18.0.0/15 (fake-IP TUN range). Registered with the
+    # one transport owner (mothership_http_transport) at app
+    # startup and on every save, so chat/discuss/fix/Frigate/
+    # BYOK/Telegram/webhook/MCP-OAuth/update legs all consult
+    # the same list; every other host stays refused.
+    "fake_ip_hosts": {
+        "label": "Fake-IP hosts (TUN proxy consent)",
+        "kind": "text", "default": "",
+        "help": "Only if your network uses a fake-IP TUN "
+                "proxy (public names resolve to 198.18.x.x) "
+                "and live chat/fix is refused for that "
+                "reason: name the exact provider hostnames "
+                "you consent to, comma separated (for "
+                "example api.subq.ai). Empty (the default) "
+                "means no consent and those answers stay "
+                "refused. Warning: consent is per host, "
+                "https only; the TUN operator sees "
+                "connection metadata for consented hosts, "
+                "and without a real TUN a hostile DNS "
+                "answer in that range would be connected "
+                "to as-is (TLS certificate verification "
+                "for the named host must still pass, so "
+                "your key can only reach a server proving "
+                "it is that host). Private, loopback and "
+                "metadata answers stay refused even for "
+                "consented hosts.",
+        "wired": "wired: registered with the one HTTP "
+                 "transport owner at startup and on save; "
+                 "every credential leg (chat, discuss, "
+                 "fix, Frigate, BYOK, Telegram, Slack/"
+                 "WhatsApp replies, MCP OAuth, connector "
+                 "runtime, MCP HTTP, update check, "
+                 "downloads) accepts a 198.18.0.0/15 "
+                 "answer only for a hostname named here, "
+                 "https only; CLI fix/assist also read "
+                 "this setting and accept one-run "
+                 "--allow-fake-ip-host HOST flags. Browser "
+                 "pinned mode keeps its own labelled "
+                 "opt-in and does not read this list"},
     "web_search": {"label": "Web search", "kind": "toggle",
                    "default": True,
                    "help": "Built-in keyless web search and "
@@ -528,13 +587,62 @@ SETTINGS_SCHEMA = {
         "wired": "wired: gates plan freeze + per-line "
                  "annotation on the existing approval-card "
                  "record"},
+    "experimental_code_graph": {
+        "label": "Experimental: local code graph",
+        "kind": "toggle", "default": False,
+        "help": "Warning: experimental, default OFF. A local "
+                "symbol/call/dependency graph of the folder in "
+                "the code graph root setting answers explore "
+                "queries with file:line citations before any "
+                "whole-codebase read. Off means the explore "
+                "tool is not offered at all.",
+        "wired": "wired: gates the mothership_code_explore "
+                 "tool on the built-in evidence MCP server; "
+                 "stdlib census/index/sync in the existing "
+                 "repo-map owner, hash staleness check, no "
+                 "network and no embeddings"},
+    "code_graph_root": {
+        "label": "Code graph root folder", "kind": "text",
+        "default": "",
+        "help": "Folder the experimental local code graph "
+                "indexes (absolute path on this machine). "
+                "Empty means no graph and the explore tool "
+                "stays unconfigured even when the toggle is on.",
+        "wired": "wired: read by the MCP registry when it "
+                 "builds the evidence server; never sent "
+                 "anywhere"},
+    "experimental_searxng_local": {
+        "label": "Experimental: private local search (SearXNG)",
+        "kind": "toggle", "default": False,
+        "help": "Warning: experimental, default OFF. Search "
+                "through your own SearXNG instance on this "
+                "machine (loopback only). MotherShip bundles "
+                "no search server; your instance does its own "
+                "upstream fetching. Off means no local search "
+                "tool is offered and nothing is queried.",
+        "wired": "wired: gates the mothership_local_search "
+                 "tool on the built-in evidence MCP server; "
+                 "loopback-validated address, bounded JSON "
+                 "fetch, results untrusted"},
+    "searxng_local_url": {
+        "label": "Local SearXNG address (loopback only)",
+        "kind": "text", "default": "",
+        "help": "Address of your own SearXNG on this machine, "
+                "for example http://127.0.0.1:8080. Loopback "
+                "only; enable the json format in its "
+                "settings.yml. Empty means unconfigured.",
+        "wired": "wired: validated loopback-only on save and "
+                 "again at query time; read by the MCP "
+                 "registry when it builds the evidence server"},
     "proactive_daemon": {
         "label": "Proactive daemon", "kind": "toggle",
-        "default": True,
-        "help": "Background tick: heartbeat deltas, cron, "
-                "goal signals, digest due-ness. Local only, "
-                "delta-only, anti-spam budgets apply; it "
-                "sends nothing anywhere by itself.",
+        "default": False,
+        "help": "Born OFF: opt in to background ticks "
+                "(heartbeat deltas, cron, goal signals, "
+                "digest due-ness). Local only, delta-only, "
+                "anti-spam budgets apply; it sends nothing "
+                "anywhere by itself. The organism kill switch "
+                "(evolve kill) stops ticks immediately.",
         "wired": "wired: the app server ticks the "
                  "ProactiveEngine on a timer while this is "
                  "on; status and last tick show in the app"},
@@ -629,11 +737,16 @@ class SettingsStore:
         # ticking one saves the preference, and the channel
         # stays idle until its allowlist and secrets exist.
         spec = SETTINGS_SCHEMA[key]
+        if key == "fake_ip_hosts" and isinstance(value, list):
+            # CLI `settings set` splits comma values into a
+            # list; the stored shape is the comma string.
+            value = ",".join(str(v) for v in value)
         if spec["kind"] == "choice" and value not in spec["choices"]:
             raise SettingsError(
                 f"{spec['label']}: pick one of {spec['choices']}")
         if spec["kind"] == "text":
-            if not isinstance(value, str) or len(value) > 300:
+            if not isinstance(value, str) or len(value) > (
+                    600 if key == "fake_ip_hosts" else 300):
                 raise SettingsError(
                     f"{spec['label']}: short text only")
             value = value.strip()
@@ -707,10 +820,29 @@ class SettingsStore:
                         "answer)")
             if key == "local_model_base_url" and value:
                 validate_loopback_url(value)
+            if key == "searxng_local_url" and value:
+                validate_loopback_url(value)
+            if key == "code_graph_root" and value and (
+                    "\x00" in value or len(value) > 300):
+                raise SettingsError(
+                    "Code graph root must be a plain folder path")
             if key == "local_model_model" and value and any(
                     c.isspace() for c in value):
                 raise SettingsError(
                     "Local model name must have no spaces")
+            if key == "fake_ip_hosts":
+                # One validator, owned by the transport: exact
+                # public hostnames only, no wildcards/IPs/local
+                # names, at most 20. Stored normalised (lower-
+                # case, deduped, sorted) so the consent the
+                # human approved is the consent in force.
+                from mothership_http_transport import (
+                    normalise_fake_ip_hosts)
+                try:
+                    hosts = normalise_fake_ip_hosts(value)
+                except ValueError as exc:
+                    raise SettingsError(str(exc)) from None
+                value = ",".join(sorted(hosts))
         if spec["kind"] == "toggle" and not isinstance(value, bool):
             raise SettingsError(f"{spec['label']}: on or off only")
         if spec["kind"] == "multi":

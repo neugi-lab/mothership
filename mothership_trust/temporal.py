@@ -41,7 +41,8 @@ import weakref
 from .firewall import normalize_key
 from .authority import is_human, provenance_label
 
-STATUSES = ("active", "superseded", "contested", "scheduled")
+STATUSES = ("active", "superseded", "contested", "scheduled",
+            "revoked")
 
 
 class ClaimGateError(ValueError):
@@ -165,6 +166,13 @@ class ClaimGraph:
                 source_sha256 TEXT NOT NULL);
             CREATE INDEX IF NOT EXISTS idx_claims_sp
                 ON claims(subject, predicate, status);
+            CREATE TABLE IF NOT EXISTS claim_revocations (
+                claim_id TEXT PRIMARY KEY, cause TEXT NOT NULL,
+                actor TEXT NOT NULL, reason TEXT NOT NULL,
+                revoked_at REAL NOT NULL);
+            CREATE TABLE IF NOT EXISTS revoked_claim_sources (
+                source_ref TEXT PRIMARY KEY, actor TEXT NOT NULL,
+                reason TEXT NOT NULL, revoked_at REAL NOT NULL);
         """)
         cols = {r[1] for r in self.db.execute(
             "PRAGMA table_info(claims)")}
@@ -184,8 +192,18 @@ class ClaimGraph:
             "SELECT * FROM claims ORDER BY id")]
         cites = [list(r) for r in self.db.execute(
             "SELECT * FROM claim_citations ORDER BY claim_id, quote")]
+        try:
+            revs = [list(r) for r in self.db.execute(
+                "SELECT * FROM claim_revocations "
+                "ORDER BY claim_id")]
+            rsrc = [list(r) for r in self.db.execute(
+                "SELECT * FROM revoked_claim_sources "
+                "ORDER BY source_ref")]
+        except Exception:
+            revs, rsrc = [], []
         return hashlib.sha256(json.dumps(
-            {"claims": rows, "citations": cites},
+            {"claims": rows, "citations": cites,
+             "revocations": revs, "revoked_sources": rsrc},
             sort_keys=True, default=str).encode()).hexdigest(), \
             len(rows)
 
@@ -250,11 +268,34 @@ class ClaimGraph:
                 anchor.get("anchor_hmac")):
             raise ClaimGateError("claim DB anchor tampered")
         digest, count = self._db_digest()
-        if digest != anchor.get("digest") \
-                or count != anchor.get("rows"):
+        if count != anchor.get("rows"):
             raise ClaimGateError(
                 "claim DB edited outside the harness "
                 "(anchor mismatch); refusing to load")
+        if digest != anchor.get("digest"):
+            # v5 migration: pre-revocation anchors digested only
+            # claims+citations. Accept that exact legacy digest
+            # only while both revocation tables are empty, then
+            # re-anchor in the new shape. Any other mismatch is
+            # still a tamper refusal.
+            rows = [list(r) for r in self.db.execute(
+                "SELECT * FROM claims ORDER BY id")]
+            cites = [list(r) for r in self.db.execute(
+                "SELECT * FROM claim_citations "
+                "ORDER BY claim_id, quote")]
+            legacy = hashlib.sha256(json.dumps(
+                {"claims": rows, "citations": cites},
+                sort_keys=True, default=str).encode()).hexdigest()
+            empty = not self.db.execute(
+                "SELECT 1 FROM claim_revocations LIMIT 1"
+            ).fetchone() and not self.db.execute(
+                "SELECT 1 FROM revoked_claim_sources LIMIT 1"
+            ).fetchone()
+            if not (empty and legacy == anchor.get("digest")):
+                raise ClaimGateError(
+                    "claim DB edited outside the harness "
+                    "(anchor mismatch); refusing to load")
+            self._write_db_anchor()
 
     # -- proof gate ---------------------------------------------------
     def _verify_citation(self, citation):
@@ -330,6 +371,14 @@ class ClaimGraph:
         if not citations:
             raise ClaimGateError("claim without proof is rejected")
         verified = [self._verify_citation(c) for c in citations]
+        _revoked_refs = {r[0] for r in self.db.execute(
+            "SELECT source_ref FROM revoked_claim_sources")}
+        _bad = [c.get("source_ref") for c in verified
+                if c.get("source_ref") in _revoked_refs]
+        if _bad:
+            raise ClaimGateError(
+                "citation source revoked, claim refused: "
+                + ", ".join(sorted(_bad)))
         learned = _finite_ts(
             "learned_at",
             learned_at if learned_at is not None else time.time())
@@ -531,8 +580,24 @@ class ClaimGraph:
         # as_of -- a consumer of get()/history()/active_claims()
         # must not read an unbound/contested value as fact.
         claim["blocked"] = claim["status"] in (
-            "contested", "scheduled") \
+            "contested", "scheduled", "revoked") \
             or not claim["value_in_quote"]
+        try:
+            rev = self.db.execute(
+                "SELECT cause, actor, reason, revoked_at FROM "
+                "claim_revocations WHERE claim_id=?",
+                (claim["id"],)).fetchone()
+        except Exception:
+            rev = None
+        claim["revocation"] = dict(rev) if rev else None
+        try:
+            revoked_refs = {r[0] for r in self.db.execute(
+                "SELECT source_ref FROM revoked_claim_sources")}
+        except Exception:
+            revoked_refs = set()
+        claim["revoked_citation_sources"] = sorted(
+            {c["source_ref"] for c in claim["citations"]}
+            & revoked_refs)
         # claim_text is caller prose, not bound to
         # subject/predicate/value; label it (v0.7.0 lane C).
         claim["claim_text_verified"] = False
@@ -630,7 +695,7 @@ class ClaimGraph:
                 # consumer must not read an unasserted value
                 # as fact (v0.7.0 lane C).
                 c["blocked"] = c["status"] in (
-                    "contested", "scheduled") \
+                    "contested", "scheduled", "revoked") \
                     or not c["value_in_quote"]
                 claims.append(c)
         return claims
@@ -730,6 +795,125 @@ class ClaimGraph:
                    for a in actives):
                 return False
         return True
+
+    @staticmethod
+    def _check_revoke(actor, reason):
+        if not isinstance(actor, str) or not actor.strip() \
+                or len(actor) > 120:
+            raise ClaimGateError("revocation needs a named actor")
+        if not isinstance(reason, str) or len(reason) > 500:
+            raise ClaimGateError(
+                "revocation reason must be text of at most "
+                "500 characters")
+        return actor.strip(), reason.strip()
+
+    def _revoke_claim_ids(self, seed_ids, cause, actor, reason):
+        now = self._clock()
+        revoked = []
+        for cid in sorted(set(seed_ids)):
+            row = self.db.execute(
+                "SELECT status FROM claims WHERE id=?",
+                (cid,)).fetchone()
+            if row is None or row["status"] == "revoked":
+                continue
+            self.db.execute(
+                "UPDATE claims SET status='revoked', "
+                "contest_group=NULL, "
+                "valid_to=COALESCE(valid_to, ?), "
+                "close_learned_at=COALESCE(close_learned_at, ?) "
+                "WHERE id=?", (now, now, cid))
+            self.db.execute(
+                "INSERT OR REPLACE INTO claim_revocations "
+                "VALUES (?,?,?,?,?)",
+                (cid, cause, actor, reason, now))
+            revoked.append(cid)
+        if revoked:
+            self.db.commit()
+            self._write_db_anchor()
+        return revoked
+
+    def revoke_claim(self, claim_id, actor=None, reason="",
+                     provenance=None):
+        """Human-stamped hard revocation; history stays, blocked."""
+        actor, reason = self._check_revoke(actor, reason)
+        if not is_human(
+                provenance, "temporal", target=str(claim_id),
+                payload={"action": "revoke_claim",
+                         "claim_id": claim_id, "actor": actor}):
+            raise ClaimGateError(
+                "claim revocation is human-only; "
+                f"{provenance_label(provenance)} refused")
+        claim = self.get(claim_id)
+        if claim is None:
+            raise ClaimGateError(f"claim not found: {claim_id}")
+        if claim["status"] == "revoked":
+            return {"claim_id": claim_id,
+                    "already_revoked": True, "revoked": []}
+        revoked = self._revoke_claim_ids(
+            [claim_id], "direct", actor, reason)
+        return {"claim_id": claim_id,
+                "already_revoked": False, "revoked": revoked}
+
+    def revoke_source(self, source_ref, actor=None, reason="",
+                      provenance=None):
+        """Revoke every claim whose citations are all from source.
+
+        A claim with another live citation survives (degraded is
+        reported via revoked_citation_sources on read); a claim
+        standing only on the revoked source is revoked.
+        """
+        actor, reason = self._check_revoke(actor, reason)
+        if not isinstance(source_ref, str) \
+                or not source_ref.strip() \
+                or len(source_ref) > 500:
+            raise ClaimGateError("source_ref is required")
+        source_ref = source_ref.strip()
+        if not is_human(
+                provenance, "temporal", target=source_ref,
+                payload={"action": "revoke_source",
+                         "source_ref": source_ref,
+                         "actor": actor}):
+            raise ClaimGateError(
+                "source revocation is human-only; "
+                f"{provenance_label(provenance)} refused")
+        if self.db.execute(
+                "SELECT 1 FROM revoked_claim_sources "
+                "WHERE source_ref=?", (source_ref,)).fetchone():
+            return {"source_ref": source_ref,
+                    "already_revoked": True, "revoked": [],
+                    "degraded": []}
+        self.db.execute(
+            "INSERT INTO revoked_claim_sources VALUES (?,?,?,?)",
+            (source_ref, actor, reason, self._clock()))
+        self.db.commit()
+        seeds, degraded = [], []
+        for row in self.db.execute(
+                "SELECT id, status FROM claims "
+                "WHERE status != 'revoked'"):
+            refs = {r[0] for r in self.db.execute(
+                "SELECT source_ref FROM claim_citations "
+                "WHERE claim_id=?", (row["id"],))}
+            revoked_refs = {r[0] for r in self.db.execute(
+                "SELECT source_ref FROM revoked_claim_sources")}
+            if refs and refs <= revoked_refs:
+                seeds.append(row["id"])
+            elif source_ref in refs:
+                degraded.append(row["id"])
+        revoked = self._revoke_claim_ids(
+            seeds, f"source_revoked:{source_ref}", actor, reason)
+        if not revoked:
+            self._write_db_anchor()
+        return {"source_ref": source_ref,
+                "already_revoked": False, "revoked": revoked,
+                "degraded": sorted(degraded)}
+
+    def revocation_audit(self):
+        missing = [r[0] for r in self.db.execute(
+            "SELECT c.id FROM claims c LEFT JOIN "
+            "claim_revocations r ON r.claim_id=c.id "
+            "WHERE c.status='revoked' AND r.claim_id IS NULL")]
+        return {"ok": not missing,
+                "revoked_without_record": missing}
 
     def close(self):
         """Idempotent; safe to call from any teardown."""

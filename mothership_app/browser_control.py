@@ -437,8 +437,10 @@ class BrowserError(ValueError):
                       503: "browser.not_attached",
                       504: "browser.timeout"}
 
-    def __init__(self, message, status=400, code=None):
+    def __init__(self, message, status=400, code=None,
+                 details=None):
         self.status = status
+        self.details = dict(details or {})
         self.code = code or self._DEFAULT_CODES.get(
             status, "browser.operation_failed")
         if code:
@@ -1710,8 +1712,26 @@ class BrowserController:
                       "tab_id": tab.tab_id,
                       "active_tab_id": self._active_tab_id}
             if url:
-                nav = self.navigate(url, source=source,
-                                    tab_id=tab.tab_id)
+                try:
+                    nav = self.navigate(
+                        url, source=source,
+                        tab_id=tab.tab_id)
+                except BrowserError as exc:
+                    # The tab really exists even when its first
+                    # navigation fails or times out.  Carry its
+                    # id on the error so API/tool callers never
+                    # lose the created tab (reaudit v8.1 7d).
+                    details = dict(
+                        getattr(exc, "details", {}) or {})
+                    details.update({
+                        "tab_id": tab.tab_id,
+                        "tab": self._tab_info(
+                            tab, redact=True),
+                        "active_tab_id": self._active_tab_id,
+                    })
+                    raise BrowserError(
+                        str(exc), exc.status, code=exc.code,
+                        details=details) from None
                 result.update({"url": nav.get("url"),
                                "title": nav.get("title"),
                                "ready": nav.get("ready"),
@@ -1719,6 +1739,12 @@ class BrowserController:
                                    "external")})
                 result["tab"] = self._tab_info(
                     tab, redact=True)
+            # Invariant, reasserted after navigation/sync: a
+            # successful tab_open response always names the tab
+            # it created, at top level and inside tab.
+            result["tab_id"] = tab.tab_id
+            result["tab"] = self._tab_info(tab, redact=True)
+            result["active_tab_id"] = self._active_tab_id
             return result
 
     def close_tab(self, tab_id=None, source="agent"):
@@ -2066,7 +2092,15 @@ class BrowserController:
         # _close_locked.
         proxy_args = []
         if self._page_egress_mode == "pinned":
-            proxy = ConnectProxy()
+            # Explicit, labelled risk opt-in: choosing pinned
+            # page-egress is the consent for fake-IP TUN
+            # answers inside the browser proxy (browsing hosts
+            # are arbitrary, so a per-host list cannot cover
+            # them; TLS stays end-to-end and private/metadata
+            # answers still poison the lookup). Credential
+            # legs outside the browser use the separate
+            # per-host fake_ip_hosts setting instead.
+            proxy = ConnectProxy(allow_fake_ip=True)
             try:
                 proxy_port = proxy.start()
             except OSError as exc:

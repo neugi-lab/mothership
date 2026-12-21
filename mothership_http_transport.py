@@ -134,6 +134,117 @@ def _refuse(message):
 
 
 # ------------------------------------------------------------------
+# Fake-IP consent registry (one owner, per-host allowlist)
+# ------------------------------------------------------------------
+# The user-facing consent lives in the settings store
+# (``fake_ip_hosts``) and per-run CLI flags; both register the
+# exact hostnames here, and every credential/download opener
+# built by this owner consults the registry at construction.
+# That is what wires chat/discuss/fix/Frigate/BYOK/Telegram/
+# webhook/MCP-OAuth/update/download legs through one consent
+# check instead of each leg plumbing its own flag. The
+# registry starts empty (fail closed) and only the app/CLI
+# surfaces that read the user's own settings may set it;
+# nothing here reads the environment or a file.
+
+_FAKE_IP_CONSENT_LOCK = threading.Lock()
+_FAKE_IP_CONSENT_HOSTS = frozenset()
+
+
+def normalise_fake_ip_hosts(hosts):
+    """Validate a fake-IP consent allowlist -> frozenset.
+
+    Accepts an iterable of hostnames or one comma-separated
+    string (the settings shape). Each entry must be a dotted
+    public hostname: IP literals (including 198.18.x.x),
+    wildcards, single labels, localhost and .local names are
+    refused, so consent can never be spelled as a range or a
+    blanket. Raises ValueError naming the bad entry."""
+    if hosts is None:
+        return frozenset()
+    if isinstance(hosts, str):
+        hosts = hosts.split(",")
+    out = set()
+    for entry in hosts:
+        if isinstance(entry, str) and not entry.strip():
+            continue  # empty setting = no consent
+        if not isinstance(entry, str):
+            raise ValueError(
+                f"fake-IP consent host {entry!r} is not a "
+                "hostname")
+        host = _normalise_host(entry.strip())
+        if host is None or "." not in host \
+                or host == "localhost" \
+                or host.endswith(".localhost") \
+                or host.endswith(".local"):
+            raise ValueError(
+                f"fake-IP consent host {entry!r} refused: "
+                "name exact public hostnames only, comma "
+                "separated (for example api.subq.ai); no "
+                "wildcards, IP addresses, or local names")
+        try:
+            ipaddress.ip_address(host)
+        except ValueError:
+            pass
+        else:
+            raise ValueError(
+                f"fake-IP consent host {entry!r} refused: "
+                "consent covers hostnames, never an IP "
+                "address")
+        labels = host.split(".")
+        if any(len(label) > 63
+               or not _HOST_LABEL_RE.match(label)
+               for label in labels):
+            raise ValueError(
+                f"fake-IP consent host {entry!r} refused: "
+                "malformed hostname")
+        out.add(host)
+    if len(out) > 20:
+        raise ValueError(
+            "fake-IP consent: at most 20 hostnames")
+    return frozenset(out)
+
+
+def set_fake_ip_consent_hosts(hosts):
+    """Register the user's per-host fake-IP consent.
+
+    Called by the app (from the ``fake_ip_hosts`` setting, at
+    startup and on every settings save) and by the CLI (the
+    same setting plus ``--allow-fake-ip-host`` flags for one
+    run). Returns the normalised frozenset now in force."""
+    global _FAKE_IP_CONSENT_HOSTS
+    normalised = normalise_fake_ip_hosts(hosts)
+    with _FAKE_IP_CONSENT_LOCK:
+        _FAKE_IP_CONSENT_HOSTS = normalised
+    return normalised
+
+
+def fake_ip_consent_hosts():
+    """The per-host fake-IP allowlist currently in force."""
+    with _FAKE_IP_CONSENT_LOCK:
+        return _FAKE_IP_CONSENT_HOSTS
+
+
+def _fake_ip_consented(host, allow_fake_ip):
+    """True when ``allow_fake_ip`` consents for ``host``.
+
+    ``True`` is the internal explicit-consent shape (browser
+    pinned-mode proxy, research --allow-fake-ip, tests);
+    an iterable/string is a per-host allowlist and consents
+    only for the exact normalised hostname; anything falsy
+    refuses. A malformed allowlist entry consents to
+    nothing (fail closed, never raise into a request)."""
+    if allow_fake_ip is True:
+        return True
+    if not allow_fake_ip:
+        return False
+    try:
+        return host in normalise_fake_ip_hosts(allow_fake_ip)
+    except ValueError:
+        return False
+
+
+# ------------------------------------------------------------------
 # Host / address validation (one poison rule for every hop)
 # ------------------------------------------------------------------
 
@@ -385,11 +496,13 @@ def pinned_addresses(host, port, scheme="https", resolver=None,
                         f"fake-IP address {ip}; refused for "
                         f"plaintext http (TLS identity is what "
                         f"pins a fake-IP leg)")
-            if not allow_fake_ip:
+            if not _fake_ip_consented(host, allow_fake_ip):
                 _refuse(f"egress host {host!r} resolves to "
                         f"fake-IP address {ip} (198.18.0.0/15 "
-                        f"TUN range); refused without explicit "
-                        f"allow_fake_ip consent")
+                        f"TUN range); refused without your "
+                        f"per-host fake-IP consent for "
+                        f"{host!r} (Settings: fake-IP hosts, "
+                        f"or --allow-fake-ip-host {host})")
             continue
         _refuse(f"egress host {host!r} resolves to non-public "
                 f"address {ip}; refused (rebinding shape)")
@@ -510,12 +623,17 @@ class _PinnedOpener:
     pin can never be reused across requests or hops."""
 
     def __init__(self, follow_redirects, resolver=None,
-                 ssl_context=None, allow_fake_ip=False,
+                 ssl_context=None, allow_fake_ip=None,
                  allow_private_hosts=()):
         self._follow = bool(follow_redirects)
         self._resolver = resolver
         self._ssl_context = ssl_context
-        self._allow_fake_ip = bool(allow_fake_ip)
+        # None = the user's registered per-host consent
+        # (empty/fail-closed until the app/CLI registers the
+        # fake_ip_hosts setting); True/False/an allowlist
+        # from a caller overrides it explicitly.
+        self._allow_fake_ip = fake_ip_consent_hosts() \
+            if allow_fake_ip is None else allow_fake_ip
         self._allow_private_hosts = tuple(
             allow_private_hosts or ())
         self.addheaders = []
@@ -686,12 +804,16 @@ def _origin(url):
 
 
 def credential_opener(resolver=None, ssl_context=None,
-                      allow_fake_ip=False,
+                      allow_fake_ip=None,
                       allow_private_hosts=()):
     """Pinned opener that refuses redirects and ignores proxy
-    env. ``resolver``/``ssl_context`` are test seams;
-    ``allow_fake_ip``/``allow_private_hosts`` are explicit
-    consent shapes, off/empty by default."""
+    env. ``resolver``/``ssl_context`` are test seams.
+    ``allow_fake_ip=None`` (the default every credential leg
+    gets) consults the user's registered per-host consent
+    allowlist, empty and fail-closed until the app/CLI
+    registers the ``fake_ip_hosts`` setting;
+    ``allow_private_hosts`` stays an explicit reviewed
+    allowlist, empty by default."""
     return _PinnedOpener(
         follow_redirects=False, resolver=resolver,
         ssl_context=ssl_context, allow_fake_ip=allow_fake_ip,
@@ -705,7 +827,7 @@ def open_credential(request, timeout=None, **kwargs):
 
 
 def download_opener(resolver=None, ssl_context=None,
-                    allow_fake_ip=False,
+                    allow_fake_ip=None,
                     allow_private_hosts=()):
     """Pinned opener for credential-free downloads.
 
@@ -720,6 +842,27 @@ def download_opener(resolver=None, ssl_context=None,
         follow_redirects=True, resolver=resolver,
         ssl_context=ssl_context, allow_fake_ip=allow_fake_ip,
         allow_private_hosts=allow_private_hosts)
+
+
+def loopback_opener(redirect_validator=None):
+    """Opener for the user's own loopback services only.
+
+    The one owner for outbound legs also owns this shape so
+    no module builds its own opener: proxy environment is
+    ignored, and every redirect hop must pass
+    ``redirect_validator(url)`` (raising refuses the hop)
+    before it is followed. Callers validate the first URL
+    themselves; this keeps redirects from leaving loopback.
+    """
+    class _LoopbackRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg,
+                             headers, newurl):
+            if redirect_validator is not None:
+                redirect_validator(newurl)
+            return super().redirect_request(
+                req, fp, code, msg, headers, newurl)
+    return urllib.request.build_opener(
+        urllib.request.ProxyHandler({}), _LoopbackRedirect)
 
 
 def _read_some(stream, want):
@@ -899,7 +1042,10 @@ class ConnectProxy:
                  head_timeout=10.0, connect_timeout=10.0,
                  idle_timeout=120.0):
         self._resolver = resolver
-        self._allow_fake_ip = bool(allow_fake_ip)
+        # True = the explicit pinned-mode opt-in consent
+        # (browser_control passes it deliberately, labelled
+        # risk in docs/USAGE.md); False/allowlist narrow it.
+        self._allow_fake_ip = allow_fake_ip
         self._connector = connector
         self._slots = threading.BoundedSemaphore(max_tunnels)
         self._head_timeout = float(head_timeout)
@@ -1057,6 +1203,8 @@ class ConnectProxy:
             resolver=self._resolver,
             allow_fake_ip=self._allow_fake_ip,
             timeout=self._connect_timeout)
+        # (allow_fake_ip here is True only under the explicit
+        # pinned-mode opt-in the caller made; see header.)
         deadline = time.monotonic() + self._connect_timeout
         last_error = None
         for family, sockaddr in addresses:

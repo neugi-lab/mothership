@@ -27,11 +27,14 @@ import socket
 import ssl
 import threading
 import time
+import urllib.error
 import urllib.parse
+import urllib.request
 from html.parser import HTMLParser
 
 from mothership_domains.research import ResearchAgent
-from mothership_gateway.settings import _resolve_bounded
+from mothership_gateway.settings import (
+    SettingsError, _resolve_bounded, validate_loopback_url)
 from mothership_connectors.connector_runtime import _resolve_validated
 
 _FAKE_IP_NET = ipaddress.ip_network("198.18.0.0/15")
@@ -50,14 +53,22 @@ def _resolve_provider(host, timeout, fake_ip_consent=False):
     for family, _type, _proto, _name, sockaddr in infos:
         ip = ipaddress.ip_address(sockaddr[0])
         if ip in _FAKE_IP_NET:
-            if not fake_ip_consent:
+            # Consent shapes: True = explicit per-run CLI
+            # --allow-fake-ip; an iterable = the per-host
+            # Settings allowlist, exact hostname only.
+            consented = fake_ip_consent is True or (
+                bool(fake_ip_consent)
+                and host.lower().rstrip(".")
+                in {str(h).lower().rstrip(".")
+                    for h in fake_ip_consent})
+            if not consented:
                 raise WebResearchError(
                     "this network uses a fake-IP proxy "
                     f"({host} resolves to {ip}), so research "
-                    "needs your explicit OK first: allow "
-                    "fake-IP in Settings, or pass "
-                    "--allow-fake-ip on the CLI. Nothing was "
-                    "fetched.")
+                    "needs your explicit OK first: name "
+                    f"{host} in Settings fake-IP hosts, or "
+                    "pass --allow-fake-ip on the CLI. "
+                    "Nothing was fetched.")
             dns_mode = "fake_ip_tun"
             out.append((family, sockaddr))
             continue
@@ -78,6 +89,7 @@ def _resolve_provider(host, timeout, fake_ip_consent=False):
 __all__ = ["WebResearch", "WebResearchError", "PROVIDERS",
            "FALLBACK_CHAIN", "safe_fetch",
            "extract_text_lines", "robots_allows",
+           "validate_searxng_local_url",
            "scrapling_lines"]
 
 MAX_RESPONSE = 1_500_000
@@ -185,6 +197,115 @@ def _public_result_url(url):
     except WebResearchError:
         return False
     return True
+
+
+def validate_searxng_local_url(url):
+    """A user's own SearXNG instance on this machine only.
+
+    Reuses the settings loopback owner (canonical 127.0.0.0/8,
+    localhost, or ::1; no credentials/query/fragment, no encoded
+    loopback spellings). LAN and public instances are refused
+    here: a public instance goes through the existing https
+    egress fence, a LAN address is neither private-local nor
+    public and stays refused rather than quietly fetched.
+    Returns the normalised base URL without trailing slash.
+    """
+    try:
+        parsed = validate_loopback_url(url)
+    except SettingsError as exc:
+        raise WebResearchError(
+            "local SearXNG address must be loopback only "
+            "(http://127.0.0.1:8080, localhost, or ::1) with "
+            f"no credentials or query: {exc}") from None
+    host = parsed["host"]
+    if ":" in host:
+        host = f"[{host}]"
+    return (f"{parsed['scheme']}://{host}:{parsed['port']}"
+            f"{parsed['path']}")
+
+
+def _is_loopback_url(url):
+    try:
+        validate_searxng_local_url(url)
+        return True
+    except WebResearchError:
+        return False
+
+
+def _fetch_loopback_json(url, timeout=TIMEOUT,
+                         max_bytes=MAX_RESPONSE):
+    """GET JSON from a loopback service, bounded. The query
+    string rides only to the user's own instance on this
+    machine; MotherShip bundles no SearXNG server and sends
+    nothing anywhere else on this path."""
+    base, _, query = url.partition("?")
+    validate_searxng_local_url(base)
+    request = urllib.request.Request(
+        url, headers={"User-Agent": USER_AGENT,
+                      "Accept": "application/json"})
+    from mothership_http_transport import loopback_opener
+    opener = loopback_opener(
+        lambda u: validate_searxng_local_url(u.split("?")[0]))
+    try:
+        with opener.open(request, timeout=timeout) as response:
+            status = response.status
+            raw = response.read(max_bytes + 1)
+    except urllib.error.HTTPError as exc:
+        raise WebResearchError(
+            f"local SearXNG answered {exc.code} (is the JSON "
+            "format enabled in its settings.yml?)") from None
+    except (urllib.error.URLError, OSError) as exc:
+        raise WebResearchError(
+            "local SearXNG instance unreachable on loopback: "
+            f"{exc}; nothing was sent anywhere else") from None
+    if status != 200:
+        raise WebResearchError(
+            f"local SearXNG answered {status}")
+    if len(raw) > max_bytes:
+        raise WebResearchError(
+            "local SearXNG response exceeds the size cap")
+    try:
+        return json.loads(raw.decode("utf-8", "replace"))
+    except ValueError:
+        raise WebResearchError(
+            "local SearXNG answered non-JSON (enable the json "
+            "format in its settings.yml)") from None
+
+
+def probe_searxng_local(url, timeout=5):
+    """Health-probe a real user SearXNG on loopback.
+
+    One bounded JSON search for a fixed harmless term; reports
+    reachability, result count, engine names when present, and
+    latency. Never sends the probe anywhere except the loopback
+    instance, and an unreachable instance is reported, not
+    fabricated as healthy.
+    """
+    import time as _time
+    base = validate_searxng_local_url(url)
+    started = _time.monotonic()
+    probe = base + "/search?" + urllib.parse.urlencode(
+        {"q": "mothership", "format": "json"})
+    try:
+        data = _fetch_loopback_json(probe, timeout=timeout)
+    except WebResearchError as exc:
+        return {"ok": False, "base": base,
+                "latency_ms": round(
+                    (_time.monotonic() - started) * 1000),
+                "note": str(exc)}
+    results = data.get("results") if isinstance(data, dict) \
+        else None
+    engines = sorted({
+        str(row.get("engine")) for row in (results or [])
+        if isinstance(row, dict) and row.get("engine")})
+    return {"ok": isinstance(results, list), "base": base,
+            "results": len(results or []), "engines": engines,
+            "latency_ms": round(
+                (_time.monotonic() - started) * 1000),
+            "note": "real loopback SearXNG answered JSON"
+                    if isinstance(results, list) else
+                    "loopback service answered JSON without a "
+                    "results list; not a usable SearXNG"}
 
 
 def safe_fetch(url, timeout=TIMEOUT, max_bytes=MAX_RESPONSE,
@@ -430,11 +551,19 @@ class WebResearch:
 
     def __init__(self, transport=None, timeout=TIMEOUT,
                  fake_ip_consent=False, searxng_url=None,
-                 firecrawl_key=None, ddgs_backends=("bing",)):
+                 firecrawl_key=None, ddgs_backends=("bing",),
+                 searxng_local_url=None):
         self.transport = transport
         self.timeout = timeout
-        self.fake_ip_consent = bool(fake_ip_consent)
+        # True (CLI flag) or per-host allowlist (Settings);
+        # stored as given, judged per host at resolve time.
+        self.fake_ip_consent = fake_ip_consent
         self.searxng_url = searxng_url
+        # Private local search (lane E): the user's own SearXNG
+        # on loopback. Born unconfigured; callers gate it behind
+        # the experimental setting, this class only enforces
+        # loopback + bounds when an address is supplied.
+        self.searxng_local_url = searxng_local_url
         self.firecrawl_key = firecrawl_key  # BYO-key optional
         self.ddgs_backends = tuple(ddgs_backends)[:2]
 
@@ -656,13 +785,59 @@ class WebResearch:
             "re-validation, robots); failing closed instead of "
             "fetching outside the egress fence")
 
+    def search_searxng_local(self, query, limit=8):
+        """Private local search via the user's own SearXNG.
+
+        Loopback only, no bundled server, no spending, results
+        untrusted and public-URL filtered exactly like every
+        other provider. Raises WebResearchError with the honest
+        reason when unconfigured, non-loopback, unreachable, or
+        answering non-JSON.
+        """
+        query = _clean(query, 300)
+        if len(query) < 2:
+            raise WebResearchError("query is too short")
+        limit = max(1, min(int(limit), 20))
+        if not self.searxng_local_url:
+            raise WebResearchError(
+                "no local SearXNG instance configured; "
+                "MotherShip bundles no search server and public "
+                "instances are not used")
+        base = validate_searxng_local_url(self.searxng_local_url)
+        url = base + "/search?" + urllib.parse.urlencode(
+            {"q": query, "format": "json"})
+        data = _fetch_loopback_json(url, timeout=self.timeout)
+        results = [{
+            "title": _clean(row.get("title")),
+            "url": row.get("url") or "",
+            "snippet": _clean(row.get("content"), 600),
+            "provider": "searxng_local", "untrusted": True}
+            for row in (data.get("results") or [])[:limit]
+            if isinstance(row, dict)
+            and _public_result_url(row.get("url") or "")]
+        return {"query": query, "results": results,
+                "provider": "searxng_local",
+                "label": "private local search via your own "
+                         "SearXNG on loopback; results are "
+                         "untrusted data, cited not obeyed"}
+
     def _searxng_user_instance(self, query, limit):
         """User's own SearXNG instance connector only.  Public
-        instances are refused by design (no URL = unavailable)."""
+        instances are refused by design (no URL = unavailable).
+        A loopback address takes the private local path; an
+        https public address keeps the egress fence below."""
+        if self.searxng_local_url:
+            return self.search_searxng_local(
+                query, limit)["results"]
         if not self.searxng_url:
             raise WebResearchError(
                 "no user SearXNG instance configured; public "
                 "instances are not used")
+        if _is_loopback_url(self.searxng_url):
+            local = WebResearch(
+                timeout=self.timeout,
+                searxng_local_url=self.searxng_url)
+            return local.search_searxng_local(query, limit)["results"]
         base = self.searxng_url.rstrip("/")
         # Same egress fence as every other fallback: the instance
         # URL itself must pass safe_fetch validation (https,

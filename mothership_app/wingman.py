@@ -87,12 +87,18 @@ def _clean_text(value, cap, what):
 class Fleet:
     """Wingmen + Drones over one persisted store."""
 
-    def __init__(self, home, run_turn, emit=None):
+    def __init__(self, home, run_turn, emit=None,
+                 record_handoff=None):
+        # record_handoff(session_id, text) writes the
+        # delivered handoff into the persistent chat
+        # session it was dispatched from (chat_sessions
+        # owner); optional for lane/unit use.
         self.home = pathlib.Path(home)
         self.home.mkdir(parents=True, exist_ok=True)
         self.path = self.home / "fleet.json"
         self._run_turn = run_turn
         self._emit = emit or (lambda kind, summary: None)
+        self._record_handoff = record_handoff
         self._lock = threading.RLock()
 
     # -- persistence (reload-under-lock every mutation) -------
@@ -265,7 +271,8 @@ class Fleet:
 
     # -- dispatch / drone ----------------------------------------
     def dispatch(self, prompt, wingman_id=None,
-                 idempotency_key=None, provider_pin=None):
+                 idempotency_key=None, provider_pin=None,
+                 session_id=None):
         """One task: Wingman lane, or Drone when no wingman."""
         prompt = " ".join(str(prompt or "").split())
         if not prompt:
@@ -319,6 +326,9 @@ class Fleet:
                 "prompt": prompt, "provider_pin": pin,
                 "memory_scope": scope,
                 "idempotency_key": idempotency_key,
+                "session_id": session_id,
+                "session_saved": None,
+                "session_error": None,
                 "status": "queued", "stage": "queued",
                 "progress": 10, "created_at": time.time(),
                 "finished_at": None, "result": None,
@@ -427,6 +437,24 @@ class Fleet:
             current["status"] = "done"
             current["stage"] = "done"
             current["result"] = outcome
+            if current.get("session_id") and \
+                    self._record_handoff is not None:
+                # Inside finish: a killed/discarded result
+                # never reaches here, so no orphan handoff
+                # lands in the captain's session either.
+                kind = ("Drone" if current["kind"] == "drone"
+                        else "Wingman")
+                try:
+                    self._record_handoff(
+                        current["session_id"],
+                        f"{kind} handoff: "
+                        f"{current['prompt']}\n"
+                        f"{outcome['answer']}")
+                    current["session_saved"] = True
+                except Exception as exc:
+                    current["session_saved"] = False
+                    current["session_error"] = \
+                        str(exc)[:300]
             if wingman:
                 wingman["handoffs"] = (
                     wingman["handoffs"] + [{
@@ -471,6 +499,7 @@ class Fleet:
             "id", "kind", "wingman_id", "wingman_name",
             "prompt", "provider_pin", "status", "stage",
             "progress", "created_at", "finished_at",
+            "session_id", "session_saved", "session_error",
             "result", "error")}
 
     def state(self):
