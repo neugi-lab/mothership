@@ -45,9 +45,9 @@ class MultiProjectBase(unittest.TestCase):
         self.alpha.mkdir()
         self.beta.mkdir()
         (self.alpha / "note.txt").write_text(
-            "alpha note\n", encoding="utf-8")
+            "alpha note\n", encoding="utf-8", newline="\n")
         (self.beta / "note.txt").write_text(
-            "beta note\n", encoding="utf-8")
+            "beta note\n", encoding="utf-8", newline="\n")
         (self.alpha / "run.py").write_text(
             "print('alpha')\n", encoding="utf-8")
         (self.beta / "run.py").write_text(

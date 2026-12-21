@@ -142,6 +142,11 @@ class DetectBackend(unittest.TestCase):
         self.assertIn("unproven on physical Windows",
                       win.reason)
 
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "fake #!/bin/sh tool cannot exec on Windows "
+        "(WinError 193); Windows desktop backend is "
+        "unavailable by design")
     def test_real_subprocess_runner_with_fake_tool_binary(self):
         # A fake xdotool *binary* proves the real Popen argv
         # path end to end; it is not desktop evidence.
