@@ -1,0 +1,42 @@
+name: import-v01022
+on:
+  push:
+    branches: [import-v0.10.22]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Inspect bundle
+        shell: bash
+        run: |
+          set -x
+          ls -l import/ || true
+          B=import/mothership-v0.10.22.bundle
+          git bundle verify "$B" || true
+          echo "=== list-heads ==="
+          git bundle list-heads "$B" || true
+          git fetch "$B" '+refs/*:refs/import/*' || true
+          git fetch "$B" '+HEAD:refs/import/HEAD' || true
+          echo "=== import refs ==="
+          git for-each-ref refs/import --format='%(refname) %(objectname) %(*objectname)'
+          echo "=== resolve 604e154 ==="
+          git rev-parse --verify 604e154^{commit} || true
+          git log --all --oneline --decorate -15 || true
+          T=$(git rev-parse --verify 604e154^{commit} 2>/dev/null || true)
+          if [ -n "$T" ]; then
+            echo "TARGET=$T"
+            git show -s --format=fuller "$T"
+            git log --oneline origin/main.."$T" || true
+            git merge-base --is-ancestor origin/main "$T" && echo ANCESTOR_OK || echo NOT_DESCENDANT
+            git diff --stat origin/main "$T" | tail -30
+            git show "$T:version.py" | head -20
+            git show "$T:get.sh" | grep -E 'DEFAULT_VERSION|releases/download' | head
+            git show "$T:CHANGELOG.md" | head -40
+            git show "$T:SHA256SUMS" | wc -l
+          fi
