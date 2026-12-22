@@ -1,0 +1,38 @@
+name: import-v01023
+on:
+  push:
+    branches: [import-v0.10.23]
+    paths: ['.github/workflows/import-v01023.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Inspect bundle
+        run: |
+          set -eux
+          ls -lh mothership-v0.10.23.bundle
+          sha256sum mothership-v0.10.23.bundle
+          git fetch origin main --tags
+          git bundle verify mothership-v0.10.23.bundle || true
+          git bundle list-heads mothership-v0.10.23.bundle
+          git fetch mothership-v0.10.23.bundle '+refs/heads/*:refs/bundle/*' '+refs/tags/*:refs/bundle-tags/*' || true
+          CAND=$(git rev-parse 7a1d6c3^{commit})
+          echo "CANDIDATE=$CAND"
+          git log --oneline --decorate -20 "$CAND"
+          echo "--- ahead of main ---"
+          git log --oneline origin/main.."$CAND" || true
+          git merge-base --is-ancestor origin/main "$CAND" && echo FF_OK || echo NOT_FF
+          echo "--- candidate top tree ---"
+          git ls-tree --name-only "$CAND"
+          echo "--- version grep ---"
+          git grep -n -E '0\.10\.23|VERSION' "$CAND" -- README.md CHANGELOG.md get.sh install.sh 2>/dev/null | head -100 || true
+          echo "--- changelog head ---"
+          git show "$CAND:CHANGELOG.md" | head -80
+          echo "--- get.sh head ---"
+          git show "$CAND:get.sh" | head -80
