@@ -6332,6 +6332,49 @@ class MotherShipApp:
         view["error"] = self._projects_error
         return view
 
+    def fs_list(self, path):
+        """Read-only folder browser for the project picker.
+
+        Empty path lists the Windows drives; otherwise it lists the
+        subdirectories of one folder (never file contents). Token
+        holders are the human on this machine; the residual is that
+        this reveals folder names outside the workspace, which is
+        exactly what choosing a project root needs.
+        """
+        import string
+        raw = str(path or "").strip()
+        if os.name == "nt" and not raw:
+            drives = [f"{d}:\\" for d in string.ascii_uppercase
+                      if os.path.exists(f"{d}:\\")]
+            return {"path": "", "parent": None,
+                    "entries": [{"name": d, "path": d,
+                                 "kind": "drive"}
+                                for d in drives]}
+        p = pathlib.Path(raw or pathlib.Path.home())
+        try:
+            p = p.resolve()
+        except OSError as exc:
+            raise SettingsError(
+                f"cannot read folder: {p}") from exc
+        if not p.is_dir():
+            raise SettingsError(f"not a folder: {p}")
+        entries = []
+        with os.scandir(p) as it:
+            for e in sorted(it, key=lambda x: x.name.lower()):
+                try:
+                    if not e.is_dir(follow_symlinks=False):
+                        continue
+                except OSError:
+                    continue
+                entries.append({"name": e.name,
+                                "path": str(pathlib.Path(e.path)),
+                                "kind": "dir"})
+                if len(entries) >= 500:
+                    break
+        return {"path": str(p),
+                "parent": str(p.parent) if p.parent != p else None,
+                "entries": entries}
+
     def project_add(self, body):
         if not isinstance(body, dict):
             raise ProjectRegistryError(
@@ -6943,6 +6986,16 @@ def make_server(app, port=0):
                     except ProjectRegistryError as exc:
                         return self._send(
                             exc.status, {"error": str(exc)})
+                if path == "/api/fs/list":
+                    query = parse_qs(parsed.query)
+                    try:
+                        return self._send(
+                            200,
+                            app.fs_list(
+                                (query.get("path") or [""])[0]))
+                    except SettingsError as exc:
+                        return self._send(
+                            400, {"error": str(exc)})
                 if path in ("/api/browser/egress",
                             "/api/browser/skills"):
                     try:

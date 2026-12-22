@@ -171,6 +171,9 @@ h1,h2,h3,.display{font-family:var(--font-display);font-weight:400;letter-spacing
 *::-webkit-scrollbar-corner{background:var(--panel,var(--surface,#1c1a17))}
 
 .card .big,.drawer-empty p,.state-empty p{font-family:var(--font-display)}
+/* Form controls inherit the brand face: a native select used to
+   render in Arial in the middle of a Space Grotesk page (audit). */
+select,input,textarea,button{font-family:inherit}
 
 /* Quick theme picker injected by theme.js on surfaces without
    their own picker (reaudit v0.9.6 item 11). Token colours only,

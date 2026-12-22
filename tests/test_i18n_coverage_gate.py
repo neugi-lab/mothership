@@ -1,4 +1,4 @@
-"""i18n coverage gate (Lane B totalitas, 21 Dec 2026).
+﻿"""i18n coverage gate (Lane B totalitas, 21 Dec 2026).
 
 One owner only: the I18N dictionary + applyLanguage/uiText in
 ui/mothership-app.js. theme.js only transports/applies the
@@ -474,8 +474,8 @@ class StaticCoverageCount(unittest.TestCase):
         # (lane C), all data-i18n covered: 444/461 raw; the
         # 17 uncovered are proper/sample/command/protocol/theme
         # strings, pinned exactly so new English fails here.
-        self.assertEqual(len(candidates), 461)
-        self.assertEqual(len(hit), 444)
+        self.assertEqual(len(candidates), 477)
+        self.assertEqual(len(hit), 460)
         uncovered = {r[2] for r in candidates
                      if not covered(r[0], r[1])}
         self.assertEqual(uncovered, {
@@ -652,3 +652,10 @@ class FrameAndConnectorCoverage(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+
+
+
+
+

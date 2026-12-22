@@ -36,9 +36,15 @@ class AppShellTest(unittest.TestCase):
         self.assertIn('aria-controls="thumb"', html)
         self.assertIn('localStorage.setItem("ms-sidebar"', js)
         self.assertIn("setSidebar", js)
-        for label in ("Chat", "Files", "Editor", "Terminal",
-                      "Artifacts", "Roles", "Settings"):
-            self.assertIn(f'data-tip="{label}"', html)
+        for label, tip in (
+                ("Chat", "Chat with MotherShip"),
+                ("Workspace",
+                 "See and change the real files on this computer"),
+                ("Artifacts", "Hash-pinned files from this computer"),
+                ("Roles",
+                 "Who is working: planner, reviewer, critic, executor"),
+                ("Settings", "Preferences saved on this computer")):
+            self.assertIn(f'data-tip="{tip}"', html)
             self.assertIn(f'<span class="nav-text">{label}</span>',
                           html)
 

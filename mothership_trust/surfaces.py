@@ -12,7 +12,7 @@ patterns listing.
 import hashlib
 import pathlib
 
-from ._patterns import JsonStore, now
+from ._patterns import JsonStore, PatternError, now
 from .authority import provenance_label
 
 
