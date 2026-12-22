@@ -7,32 +7,51 @@ on:
 permissions:
   contents: write
 jobs:
-  inspect:
+  publish:
     runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Inspect bundle
+      - name: Push freeze, build assets, release, verify one-liner
         run: |
           set -eux
-          ls -lh mothership-v0.10.23.bundle
-          sha256sum mothership-v0.10.23.bundle
           git fetch origin main --tags
-          git bundle verify mothership-v0.10.23.bundle || true
+          git bundle verify mothership-v0.10.23.bundle
           git bundle list-heads mothership-v0.10.23.bundle
-          git fetch mothership-v0.10.23.bundle '+refs/heads/*:refs/bundle/*' '+refs/tags/*:refs/bundle-tags/*' || true
+          BUNDLE_SHA=$(sha256sum mothership-v0.10.23.bundle | cut -d' ' -f1)
+          echo "BUNDLE_SHA=$BUNDLE_SHA"
+          git fetch mothership-v0.10.23.bundle '+refs/heads/*:refs/bundle/*' '+refs/tags/*:refs/bundle-tags/*'
           CAND=$(git rev-parse 7a1d6c3^{commit})
-          echo "CANDIDATE=$CAND"
-          git log --oneline --decorate -20 "$CAND"
-          echo "--- ahead of main ---"
-          git log --oneline origin/main.."$CAND" || true
-          git merge-base --is-ancestor origin/main "$CAND" && echo FF_OK || echo NOT_FF
-          echo "--- candidate top tree ---"
-          git ls-tree --name-only "$CAND"
-          echo "--- version grep ---"
-          git grep -n -E '0\.10\.23|VERSION' "$CAND" -- README.md CHANGELOG.md get.sh install.sh 2>/dev/null | head -100 || true
-          echo "--- changelog head ---"
-          git show "$CAND:CHANGELOG.md" | head -80
-          echo "--- get.sh head ---"
-          git show "$CAND:get.sh" | head -80
+          test "$CAND" = "7a1d6c34072b9126fdf1e59ef463a48748818f74"
+          test "$(git rev-parse refs/bundle-tags/v0.10.23^{commit})" = "$CAND"
+          git merge-base --is-ancestor origin/main "$CAND"
+          git log --oneline origin/main.."$CAND"
+          mkdir -p dist-assets /tmp/pkg
+          git archive --format=tar --prefix=mothership-v0.10.23/ "$CAND" | xz -9 > dist-assets/mothership-v0.10.23.tar.xz
+          git archive --format=zip --prefix=mothership-v0.10.23/ -o dist-assets/mothership-v0.10.23-windows.zip "$CAND"
+          git archive "$CAND" | tar -x -C /tmp/pkg
+          python3 /tmp/pkg/tools/sbom.py --root /tmp/pkg --out "$PWD/dist-assets/mothership-v0.10.23.sbom.cdx.json"
+          cd dist-assets
+          sha256sum mothership-v0.10.23.tar.xz mothership-v0.10.23-windows.zip mothership-v0.10.23.sbom.cdx.json > SHA256SUMS
+          for f in mothership-v0.10.23.tar.xz mothership-v0.10.23-windows.zip mothership-v0.10.23.sbom.cdx.json SHA256SUMS; do sha256sum "$f" > "$f.sha256"; done
+          ls -lh; cat SHA256SUMS
+          cd ..
+          git push origin "$CAND:refs/heads/main" "$CAND:refs/tags/v0.10.23"
+          git ls-remote origin refs/heads/main refs/tags/v0.10.23
+          printf '%s\n' 'MotherShip v0.10.23 - PARTIAL' '' "Candidate: $CAND" "Bundle SHA-256: $BUNDLE_SHA" '' 'Install (one-liner):' 'curl -fsSL https://raw.githubusercontent.com/neugi-lab/mothership/main/get.sh|sh' '' > /tmp/notes.md
+          git log -1 --format=%B "$CAND" >> /tmp/notes.md
+          cat /tmp/notes.md
+          gh release view v0.10.23 >/dev/null 2>&1 || gh release create v0.10.23 --title 'MotherShip v0.10.23 - PARTIAL' --notes-file /tmp/notes.md --target "$CAND"
+          gh release upload v0.10.23 dist-assets/* --clobber
+          gh release view v0.10.23
+          sleep 5
+          curl -fsSL https://raw.githubusercontent.com/neugi-lab/mothership/main/get.sh -o /tmp/get.sh
+          grep -n 'v0.10.23' /tmp/get.sh
+          export NEUGI_HOME=/tmp/neugi-verify HOME=/tmp/neugi-home
+          mkdir -p "$NEUGI_HOME" "$HOME"
+          curl -fsSL https://raw.githubusercontent.com/neugi-lab/mothership/main/get.sh | sh
+          echo ONE_LINER_VERIFY_OK
+          ls -la "$NEUGI_HOME" || true
