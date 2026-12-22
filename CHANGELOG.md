@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.10.19 (macOS CI best-known config, PARTIAL)
+
+- Both workflows restored exactly to the last known-green
+  macOS CI configuration (v0.10.14/v0.10.15, commit
+  a87be99): `macos-latest` in test and desktop matrices,
+  tag trigger on the test workflow, `cancel-in-progress:
+  true`, and no job-level timeout or Cargo cache additions
+  from v0.10.17/v0.10.18. The macos-15 pin also cancelled
+  at 15 minutes, so the proven configuration wins.
+- Label remains PARTIAL. Physical mic/ear, Mac/Gatekeeper,
+  SmartScreen/signing, AppContainer/sandbox-exec, live
+  TUN/provider-key, and same-UID residuals are not claimed.
+
 ## v0.10.18 (macOS CI runner fix, PARTIAL)
 
 - Root cause of the 15-minute macOS cancellations was not

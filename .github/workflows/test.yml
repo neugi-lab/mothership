@@ -3,31 +3,23 @@ name: test
 on:
   push:
     branches: [main]
-    # No tag trigger: a release tag points at the main head
-    # already tested here (same SHA, same tree, same SBOM),
-    # and a duplicate tag run only queues a second macOS job
-    # against scarce hosted-mac capacity. The desktop
-    # workflow still builds on the tag itself.
+    # Tags too, so every release tag gets a checked SBOM
+    # artifact from the exact tagged tree (docs/SIGNING.md).
     # This workflow never publishes a release.
+    tags: ["v*"]
   pull_request:
-  workflow_dispatch:
 
 concurrency:
   group: test-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   unittest:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-15]
-    # macos-15 pinned, not macos-latest: since Nov 2026
-    # macos-latest (macOS 26 arm64) jobs are cancelled after
-    # ~15 min queued with no runner acquired (capacity), which
-    # no timeout-minutes can fix; macos-15 acquires reliably.
+        os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -73,7 +65,7 @@ jobs:
     # one single-use approval. REQUIRED=1 turns a missing
     # browser into a failure, never a silent skip.
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -99,7 +91,7 @@ jobs:
     # the exclusive loopback port bind. No admin, no PATH
     # mutation of the runner profile (--no-path).
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

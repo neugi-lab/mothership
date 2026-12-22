@@ -73,10 +73,11 @@ class SbomCiTest(unittest.TestCase):
         self.assertIn("tools/sbom.py", workflow)
         self.assertIn("--check mothership.sbom.cdx.json", workflow)
         self.assertIn("name: mothership-sbom", workflow)
-        # No tag trigger: tag == tested main head (same SHA);
-        # duplicate tag runs starve scarce macOS runners.
+        # Best-known green config (v0.10.14/v0.10.15): test
+        # runs on main and on release tags, macos-latest.
         self.assertIn("branches: [main]", workflow)
-        self.assertIn("macos-15", workflow)
+        self.assertIn('tags: ["v*"]', workflow)
+        self.assertIn("macos-latest", workflow)
         self.assertNotIn("contents: write", workflow)
 
     def test_no_release_publishing_workflow(self):

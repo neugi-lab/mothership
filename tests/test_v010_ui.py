@@ -192,7 +192,7 @@ class NoRegressions(unittest.TestCase):
         # Version button (update-check) keeps exact version text.
         self.assertRegex(
             html,
-            r'<button[^>]*id="hdr-version"[^>]*>v0\.10\.18'
+            r'<button[^>]*id="hdr-version"[^>]*>v0\.10\.19'
             r'</button>')
         self.assertIn("mothership-header-dot-pixel.webm", html)
     def test_composer_still_fixed(self):

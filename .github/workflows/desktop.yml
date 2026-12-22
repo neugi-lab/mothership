@@ -23,7 +23,7 @@ permissions:
 
 concurrency:
   group: desktop-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   build:
@@ -33,13 +33,11 @@ jobs:
         include:
           - os: ubuntu-22.04
             args: ""
-          - os: macos-15
+          - os: macos-latest
             args: "--target universal-apple-darwin"
           - os: windows-latest
             args: ""
-    # macos-15 pinned for runner acquisition (see test.yml).
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
     # Job-scoped: provenance attestation needs an OIDC token
     # and write access to the attestations store. Nothing here
     # can publish a release (contents stays read-only).
@@ -60,17 +58,9 @@ jobs:
             librsvg2-dev \
             patchelf
 
-      - uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            src-tauri/target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('src-tauri/Cargo.lock') }}
-          restore-keys: ${{ runner.os }}-cargo-
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.os == 'macos-15' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+          targets: ${{ matrix.os == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
 
       - uses: actions/setup-node@v4
         with:
