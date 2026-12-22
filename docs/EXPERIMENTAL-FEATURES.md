@@ -73,11 +73,11 @@ Warning: experimental, default OFF. A local symbol/call/dependency graph of the 
 
 Wiring today: wired: gates the mothership_code_explore tool on the built-in evidence MCP server; stdlib census/index/sync in the existing repo-map owner, hash staleness check, no network and no embeddings
 
-## Experimental: private local search (SearXNG)
+## Experimental: private local search (SearXNG / RustXNG)
 
 Setting: `experimental_searxng_local` (default OFF).
 
-Warning: experimental, default OFF. Search through your own SearXNG instance on this machine (loopback only). MotherShip bundles no search server; your instance does its own upstream fetching. Off means no local search tool is offered and nothing is queried.
+Warning: experimental, default OFF. Search through your own SearXNG or RustXNG instance on this machine (loopback only). MotherShip bundles no search server; your instance does its own upstream fetching. Off means no local search tool is offered and nothing is queried.
 
 Wiring today: wired: gates the mothership_local_search tool on the built-in evidence MCP server; loopback-validated address, bounded JSON fetch, results untrusted
 
@@ -117,6 +117,21 @@ you configured there. PARTIAL: proven against a loopback
 fixture implementing the SearXNG JSON shape; a real user
 instance is verified with probe_searxng_local (loopback health
 probe reporting results, engines, latency) before it is claimed.
+
+RustXNG alternative: the same setting and loopback address also
+accept a user-run RustXNG instance (it speaks the SearXNG JSON
+shape; verified drop-in against MotherShip's own probe, 66
+results, 22 Dec 2026). RustXNG is AGPL-3.0-or-later and stays a
+separate process you run yourself on loopback: MotherShip never
+bundles, links, or downloads it, and the default stays OFF.
+Run its standard profile (38 keyless engines that allow
+automated use); do not use the full profile, which enables
+engines whose terms forbid automated access. Measured locally
+(v1.2.0, 8-query sample): RSS idle 13.9 MB vs about 134 MB for
+SearXNG, median latency 1.03 s vs 0.84 s, top-3 accuracy equal
+on that small sample. Verify a real instance with
+probe_rustxng_local before claiming it. PARTIAL: small-sample
+benchmark only; canon default is unchanged.
 
 ## Related opt-in gates (not experimental toggles)
 

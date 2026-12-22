@@ -29,7 +29,7 @@ irm https://raw.githubusercontent.com/neugi-lab/mothership/main/get.ps1 | iex
 
 The installer, in order:
 
-1. Downloads the pinned v0.10.19 release archive and its `.sha256`
+1. Downloads the pinned v0.10.20 release archive and its `.sha256`
    sidecar over HTTPS.
 2. Verifies the archive checksum. A mismatch aborts the install.
 3. Unpacks to a temporary folder and runs the package installer,
@@ -49,10 +49,10 @@ keeps a rollback checkpoint, and never touches your data folder.
 
 ## Manual install
 
-Download `mothership-v0.10.19.tar.xz` (Linux/macOS) or
-`mothership-v0.10.19-windows.zip` (Windows) plus the matching
+Download `mothership-v0.10.20.tar.xz` (Linux/macOS) or
+`mothership-v0.10.20-windows.zip` (Windows) plus the matching
 `.sha256` sidecar from the
-[v0.10.19 release](https://github.com/neugi-lab/mothership/releases/tag/v0.10.19),
+[v0.10.20 release](https://github.com/neugi-lab/mothership/releases/tag/v0.10.20),
 verify the checksum, unpack, and run the bundled `install.sh` /
 `install.ps1`.
 

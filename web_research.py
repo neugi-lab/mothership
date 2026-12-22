@@ -308,6 +308,25 @@ def probe_searxng_local(url, timeout=5):
                     "results list; not a usable SearXNG"}
 
 
+def probe_rustxng_local(url, timeout=5):
+    """Health-probe a user-run RustXNG on loopback.
+
+    RustXNG is a separate AGPL-3.0-or-later process the user
+    runs themselves; MotherShip never bundles or links it.
+    Same bounded loopback JSON search as the SearXNG probe
+    (RustXNG speaks the SearXNG JSON shape), reported under
+    its own provider name so evidence never mislabels it.
+    Use the standard profile; the full profile enables
+    engines whose terms forbid automated access.
+    """
+    out = probe_searxng_local(url, timeout=timeout)
+    out["provider"] = "rustxng_local"
+    if out.get("ok"):
+        out["note"] = ("real loopback RustXNG answered JSON "
+                       "(separate AGPL process, not bundled)")
+    return out
+
+
 def safe_fetch(url, timeout=TIMEOUT, max_bytes=MAX_RESPONSE,
                _transport=None, _provider=False,
                fake_ip_consent=False, method="GET",

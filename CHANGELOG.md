@@ -1,6 +1,20 @@
 # Changelog
 
-## v0.10.19 (macOS CI best-known config, PARTIAL)
+## v0.10.20 (RustXNG experimental loopback, PARTIAL)
+
+- Private local search setting (default OFF) now also accepts a
+  user-run RustXNG instance on loopback, verified drop-in via
+  MotherShip's own probe (66 results, 22 Dec 2026). RustXNG is
+  AGPL-3.0-or-later and stays a separate process: never bundled,
+  linked, or downloaded. Standard profile only; full profile
+  engines forbid automated access. probe_rustxng_local added.
+  Measured v1.2.0: RSS idle 13.9 MB vs about 134 MB SearXNG,
+  median latency 1.03 s vs 0.84 s, 8-query sample.
+- Label remains PARTIAL. Physical mic/ear, Mac/Gatekeeper,
+  SmartScreen/signing, AppContainer/sandbox-exec, live
+  TUN/provider-key, and same-UID residuals are not claimed.
+
+## v0.10.20 (macOS CI best-known config, PARTIAL)
 
 - Both workflows restored exactly to the last known-green
   macOS CI configuration (v0.10.14/v0.10.15, commit

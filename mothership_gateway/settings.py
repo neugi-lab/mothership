@@ -612,10 +612,10 @@ SETTINGS_SCHEMA = {
                  "builds the evidence server; never sent "
                  "anywhere"},
     "experimental_searxng_local": {
-        "label": "Experimental: private local search (SearXNG)",
+        "label": "Experimental: private local search (SearXNG / RustXNG)",
         "kind": "toggle", "default": False,
         "help": "Warning: experimental, default OFF. Search "
-                "through your own SearXNG instance on this "
+                "through your own SearXNG or RustXNG instance on this "
                 "machine (loopback only). MotherShip bundles "
                 "no search server; your instance does its own "
                 "upstream fetching. Off means no local search "
@@ -625,9 +625,9 @@ SETTINGS_SCHEMA = {
                  "loopback-validated address, bounded JSON "
                  "fetch, results untrusted"},
     "searxng_local_url": {
-        "label": "Local SearXNG address (loopback only)",
+        "label": "Local SearXNG / RustXNG address (loopback only)",
         "kind": "text", "default": "",
-        "help": "Address of your own SearXNG on this machine, "
+        "help": "Address of your own SearXNG or RustXNG (separate AGPL process you run yourself, standard profile) on this machine, "
                 "for example http://127.0.0.1:8080. Loopback "
                 "only; enable the json format in its "
                 "settings.yml. Empty means unconfigured.",
