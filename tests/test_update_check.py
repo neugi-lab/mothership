@@ -9,10 +9,10 @@ from mothership_app import update_check
 from mothership_app.update_check import UpdateChecker, parse_semver
 
 URL = ("https://github.com/neugi-lab/mothership/releases/"
-       "tag/v0.10.16")
+       "tag/v0.10.17")
 
 
-def payload(tag="v0.10.16", **over):
+def payload(tag="v0.10.17", **over):
     data = {"tag_name": tag, "html_url": URL,
             "draft": False, "prerelease": False}
     data.update(over)
@@ -45,7 +45,7 @@ class UpdateCheckTests(unittest.TestCase):
         checker, _, _ = self.checker([(200, "e1", payload())])
         status = checker.status("0.10.15")
         self.assertTrue(status["update_available"])
-        self.assertEqual(status["latest_version"], "0.10.16")
+        self.assertEqual(status["latest_version"], "0.10.17")
         self.assertEqual(status["release_url"], URL)
 
     def test_same_or_older_hidden(self):
@@ -126,7 +126,7 @@ class UpdateCheckTests(unittest.TestCase):
                 return_value=Opener()):
             code, etag, data = update_check._fetch("e1")
         self.assertEqual((code, etag), (200, "e9"))
-        self.assertEqual(data["tag_name"], "v0.10.16")
+        self.assertEqual(data["tag_name"], "v0.10.17")
         self.assertEqual(seen["url"],
                          update_check.RELEASES_URL)
         self.assertEqual(seen["etag"], "e1")

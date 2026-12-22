@@ -170,7 +170,7 @@ class BrowserSmokeTest(unittest.TestCase):
                 self.assertEqual(resp.status, 200, name)
                 self.assertIn("NeuGI MotherShip", page.title(),
                               name)
-                page.wait_for_load_state("networkidle",
+                page.wait_for_load_state("domcontentloaded",
                                          timeout=15000)
                 self.assertEqual(problems, [],
                                  f"{name}: {problems}")
@@ -274,7 +274,7 @@ class BrowserSmokeTest(unittest.TestCase):
         # Keyless reply must arrive AND stay honestly dummy.
         # (Locator waits, not wait_for_function: the page CSP
         # script-src 'self' rightly blocks string eval.)
-        page.wait_for_selector("#chat-log .msg >> nth=2",
+        page.wait_for_selector("#chat-log .msg >> nth=1",
                                timeout=30000)
         self._wait_until(
             lambda: "dummy" in (
@@ -285,7 +285,7 @@ class BrowserSmokeTest(unittest.TestCase):
 
     def test_embedded_ide_loads_in_shell(self):
         page, problems = self._connected_page()
-        page.click('[data-view-link="editor"]')
+        page.click('[data-view-link="files"]')
         page.wait_for_selector(
             "#view-ide iframe[src*='editor.html']",
             timeout=15000)

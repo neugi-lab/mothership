@@ -232,12 +232,15 @@ class MemoryRevokeTests(unittest.TestCase):
             self.assertEqual(chat.recall("zebra"), [])
             self.assertEqual(
                 chat.explain(memory_id)["status"], "revoked")
-            with sqlite3.connect(
-                    self.home / "chat-memory.sqlite3") as db:
+            db = sqlite3.connect(
+                self.home / "chat-memory.sqlite3")
+            try:
                 fts = db.execute(
                     "SELECT COUNT(*) FROM memories_fts f "
                     "JOIN memories m ON m.rowid=f.rowid "
                     "WHERE m.id=?", (memory_id,)).fetchone()[0]
+            finally:
+                db.close()
             self.assertEqual(fts, 0)
         finally:
             chat.close()

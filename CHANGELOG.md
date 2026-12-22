@@ -1,5 +1,22 @@
 # Changelog
 
+## v0.10.17 (CI fix-all, PARTIAL)
+
+- Windows memory-revoke test closes its verification SQLite
+  connection explicitly, so TemporaryDirectory cleanup no
+  longer hits WinError 32 from a context-manager connection
+  that committed but stayed open.
+- Browser E2E uses the current Workspace (`files`) rail
+  selector for the embedded IDE and waits for
+  DOMContentLoaded instead of network idle, which live
+  polling can legitimately prevent.
+- CI jobs get explicit 30-60 minute budgets, tag/main runs
+  no longer cancel each other, and desktop builds cache
+  Cargo registry/git/target between runs.
+- Label remains PARTIAL. Physical mic/ear, Mac/Gatekeeper,
+  SmartScreen/signing, AppContainer/sandbox-exec, live
+  TUN/provider-key, and same-UID residuals are not claimed.
+
 ## v0.10.16 (fix-all v10 + auditor UI overhaul, PARTIAL)
 
 - Approval reconciliation: `/api/state` carries
