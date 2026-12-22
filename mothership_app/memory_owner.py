@@ -70,6 +70,29 @@ class UnifiedMemoryRevoker:
         return self._organism_store
 
     @staticmethod
+    def _is_not_found(error):
+        text = str(error)
+        return text == "generic" or text.startswith(
+            "memory not found")
+
+    @classmethod
+    def _partial(cls, errors):
+        """Audit v0.10.21 #3: a real per-store failure must
+        never be reported as plain success.  Not-found in
+        one store is normal (the other store owns the id);
+        anything else is partial."""
+        return any(not cls._is_not_found(e)
+                   for e in errors.values())
+
+    def _open(self, name, errors):
+        try:
+            return (self._chat() if name == "chat"
+                    else self._organism())
+        except Exception as exc:  # corrupt/locked store
+            errors[name] = f"{type(exc).__name__}: {exc}"
+            return None
+
+    @staticmethod
     def _check_actor(actor, reason):
         if not isinstance(actor, str) or not actor.strip() \
                 or len(actor) > 120:
@@ -114,14 +137,14 @@ class UnifiedMemoryRevoker:
 
         results = {}
         errors = {}
-        chat = self._chat()
+        chat = self._open("chat", errors)
         if chat is not None:
             try:
                 results["chat"] = chat.revoke_memory(
                     memory_id, actor=actor, reason=reason)
             except chat_transport.ChatError as exc:
                 errors["chat"] = str(exc)
-        organism = self._organism()
+        organism = self._open("organism", errors)
         if organism is not None:
             try:
                 results["organism"] = organism.revoke_memory(
@@ -155,6 +178,7 @@ class UnifiedMemoryRevoker:
             "degraded": degraded,
             "stores": results,
             "store_errors": errors,
+            "partial": self._partial(errors),
         }
 
     def revoke_source(self, source_ref, actor=None,
@@ -176,14 +200,14 @@ class UnifiedMemoryRevoker:
         # and cannot be mass-revoked in the chat store.  That
         # refusal must not block a real organism citation source
         # with the same spelling, so it is recorded per store.
-        chat = self._chat()
+        chat = self._open("chat", errors)
         if chat is not None:
             try:
                 results["chat"] = chat.revoke_source(
                     source_ref, actor=actor, reason=reason)
             except chat_transport.ChatError as exc:
                 errors["chat"] = str(exc)
-        organism = self._organism()
+        organism = self._open("organism", errors)
         if organism is not None:
             try:
                 results["organism"] = organism.revoke_source(
@@ -221,4 +245,5 @@ class UnifiedMemoryRevoker:
             "degraded": degraded,
             "stores": results,
             "store_errors": errors,
+            "partial": self._partial(errors),
         }

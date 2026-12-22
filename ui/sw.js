@@ -26,13 +26,15 @@
  * restart (connected UI, chat rejecting the token, fragment
  * not scrubbed). Bump with version.py every release; the
  * static guard test pins CACHE to __version__. */
-const CACHE = "neugi-mothership-shell-v0.10.21";
+const CACHE = "neugi-mothership-shell-v0.10.22";
 const SHELL = [
   "./app.html", "./editor.html", "./mothership-app.js", "./theme.css", "./theme.js", "./index.html", "./feed.html", "./workspace.html",
   "./inspector.html", "./v050.html", "./memory.html",
   "./meter.html", "./styles.css", "./app-shell.css", "./app.js", "./data.js",
   "./proof-live.js", "./inspector-data.js", "./v050-data.js", "./memory-data.js",
   "./meter-data.js", "./manifest.webmanifest",
+  "./assets/fonts/archivo-black.woff2",
+  "./assets/fonts/space-grotesk.woff2",
   "./assets/mothership-header-64.png",
   "./assets/mothership-header-96.png",
   "./assets/mothership-black-monogram-header-96.png",
@@ -52,6 +54,11 @@ const SHELL = [
 ];
 const SHELL_PATHS = new Set(SHELL.map(
   (p) => new URL(p, self.location.href).pathname));
+// Server aliases / and /app serve app.html (audit #4):
+// intercept them too or root navigation bypasses the SW.
+const ROOT_PATHS = new Set(["/", "/app"]);
+const CORE = ["./app.html", "./editor.html", "./theme.js",
+  "./mothership-app.js"];
 const OFFLINE_FALLBACK = "./app.html";
 
 self.addEventListener("install", (event) => {
@@ -59,15 +66,27 @@ self.addEventListener("install", (event) => {
     // cache:"reload" (v0.6.7 lane B): a plain cache.add may be
     // satisfied from the HTTP cache, seeding the offline shell
     // with a stale page/data pair at install time.
-    Promise.allSettled(SHELL.map((url) =>
-      cache.add(new Request(url, {cache: "reload"})))))
+    // Audit v0.10.21 #4/#9: core shell files MUST land or
+    // install fails and the previous cache keeps serving;
+    // a holed new cache must never evict a whole old one.
+    Promise.all(CORE.map((url) =>
+      cache.add(new Request(url, {cache: "reload"}))))
+    .then(() => Promise.allSettled(SHELL
+      .filter((url) => !CORE.includes(url))
+      .map((url) =>
+        cache.add(new Request(url, {cache: "reload"}))))))
     .then(() => self.skipWaiting()));
 });
 self.addEventListener("activate", (event) => {
   event.waitUntil(caches.keys().then((keys) => Promise.all(
     keys.filter((k) => k.startsWith("neugi-mothership-")
       && k !== CACHE).map((k) => caches.delete(k))))
-    .then(() => self.clients.claim()));
+    .then(() => self.clients.claim())
+    .then(() => self.clients.matchAll(
+      {type: "window", includeUncontrolled: true}))
+    .then((clients) => clients.forEach((client) =>
+      client.postMessage(
+        {type: "ms-sw-activated", cache: CACHE}))));
 });
 
 function cacheable(response) {
@@ -90,6 +109,10 @@ function cacheable(response) {
 // must not mint unbounded cache entries (v0.6.4 lane B).
 function cacheKey(request) {
   const url = new URL(request.url);
+  if (ROOT_PATHS.has(url.pathname)) {
+    return new URL("./app.html",
+      self.location.href).href;
+  }
   return url.origin + url.pathname;
 }
 
@@ -100,7 +123,17 @@ function isImage(url) {
 async function networkFirst(request) {
   const cache = await caches.open(CACHE);
   try {
-    const fresh = await fetch(request, {cache: "reload"});
+    // Audit #4: a hung server must not hang navigation
+    // while a good shell sits in cache; 404/5xx during an
+    // upgrade falls back to cache instead of blank IDE.
+    const fresh = await fetch(request, {
+      cache: "reload",
+      signal: AbortSignal.timeout(
+        request.mode === "navigate" ? 3000 : 10000)});
+    if (fresh.status === 404 || fresh.status >= 500) {
+      const hit = await cache.match(cacheKey(request));
+      if (hit) return hit;
+    }
     if (cacheable(fresh)) {
       await cache.put(cacheKey(request), fresh.clone());
     }
@@ -108,7 +141,8 @@ async function networkFirst(request) {
   } catch (error) {
     const hit = await cache.match(cacheKey(request));
     if (hit) return hit;
-    if (request.mode === "navigate") {
+    if (request.mode === "navigate"
+        && ROOT_PATHS.has(new URL(request.url).pathname)) {
       const fallback = await cache.match(OFFLINE_FALLBACK);
       if (fallback) return fallback;
     }
@@ -140,7 +174,8 @@ self.addEventListener("fetch", (event) => {
   if (url.origin !== self.location.origin) return;
   // Allowlist: only exact shell paths are ever intercepted or
   // cached. API/live/private same-origin traffic is untouched.
-  if (!SHELL_PATHS.has(url.pathname)) return;
+  if (!SHELL_PATHS.has(url.pathname)
+      && !ROOT_PATHS.has(url.pathname)) return;
   if (isImage(url)) {
     event.respondWith(staleWhileRevalidate(request, event));
   } else {

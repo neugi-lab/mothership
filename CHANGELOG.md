@@ -1,5 +1,62 @@
 # Changelog
 
+## v0.10.22 (module gate + organism learning ledger, PARTIAL)
+
+- Custom-app module gate: schema_version 2 manifest validation
+  (loopback-only panel/API, secret-shaped values refused, agent
+  write can never include approve/backup/restore/settings),
+  named-human consent pinned to the exact permission hash,
+  registry, loopback health probe without redirects.
+- Organism learning from app outcomes: success/failure/human
+  correction ledger per module; lessons stay quarantined
+  candidates until a named human promotes them after at least
+  3 measured successes; revocation removes them everywhere.
+- Custom apps card in the workspace UI (installed apps, outcome
+  counts, panel link, lesson candidates/active lessons).
+- Kantor Lokal v0.3.0 companion app: partial payments, aging
+  buckets, agent-safe audit summary, 18 MCP tools.
+- Sidebar auto-collapses to the icon rail by default; hover or
+  keyboard focus expands it transiently, leaving collapses it
+  smooth after a short grace, and the toggle/[ pins it open.
+  Only the pin persists, never a transient hover.
+- UX shipping-grade shell: the one command palette gains
+  fuzzy matching, recent actions, shortcut hints, and global
+  search across chat, settings, and memory; organism status
+  dot in the header opens one right-panel tab container
+  (Activity, Approval, Checkpoint, Browser) with drag-resize
+  layout remembered per project; onboarding checklist with
+  real progress and skip; empty states with one real action;
+  skeleton loading and 5-second undo toasts for reversible
+  appearance/layout changes; density, text-size, and contrast
+  settings; keyboard map (?), Alt+1-5 views, consistent focus
+  ring and skip link; badges only for actionable approvals;
+  one motion-token set with total reduced-motion fallback.
+- Chat toolbar, icon-first: live state is a lamp dot only
+  (words in tooltip/aria), the active session is a sticky
+  tab, sessions open as a popup from an icon row (list, new,
+  search), workspace expand/history are icons. Wider chat
+  card, less chrome, no text buttons in the main UI.
+- Audit v0.10.21 fixes: organism kill switch now has an API
+  and icon surface in the app (named human, this app's home;
+  CLI gains --home alias); daemon toggle owns its thread,
+  OFF status/label are honest, manual tick refuses while
+  opted out; memory revoke purges organism FTS and partial
+  store failure is reported partial (CLI exit 3), chat
+  memories appear in CLI list; service worker core precache
+  must land or the old cache keeps serving, 404/5xx and
+  hung-server fallback to cache, fonts and root aliases in
+  the shell, per-version update banner on every surface with
+  periodic update checks; per-operation API timeouts with
+  GET-only retry and a 20s connect budget; approval list and
+  badge render isolated from other panels, cap hint shown,
+  card buttons disable together, 409 reads as already
+  decided; tab_open never guesses a tab_id, fs list caps
+  before sorting and probes Windows drives by bitmask;
+  computer-use kill latch persists across restart (corrupt
+  state fails closed); approval persist failure rolls the
+  card back to pending and the always-grant lands only
+  after the card is spent on disk.
+
 ## v0.10.21 (first-run organism opt-in, PARTIAL)
 
 - First-run setup now asks once, explicitly, whether to wake

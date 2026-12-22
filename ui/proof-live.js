@@ -76,7 +76,8 @@
     buttons.forEach(function (b) { b.disabled = true; });
     setStatus("Refreshing from this machine…");
     return fetch("/api/proof",
-      {headers: {"X-Neugi-Token": tok}})
+      {headers: {"X-Neugi-Token": tok},
+       signal: AbortSignal.timeout(15000)})
       .then(function (r) {
         if (!r.ok) throw new Error("HTTP " + r.status);
         return r.json();

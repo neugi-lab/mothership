@@ -111,12 +111,16 @@ class ComposerFixedAndSwFresh(unittest.TestCase):
         self.assertIn("skipWaiting",self.sw)
         self.assertIn("clients.claim",self.sw)
         self.assertIn('cache: "reload"',self.sw)
-        self.assertIn("controllerchange",self.js)
+        # Audit v0.10.21 #4: per-version update banner in
+        # theme.js replaces the once-per-tab auto reload.
+        self.assertIn("ms-sw-activated",self.sw)
+        self.assertNotIn("ms-sw-reloaded",self.js)
         # Registration has ONE owner in theme.js (logo audit
         # 20 Dec): every surface incl. editor loads it, no
         # inline/app copies remain.
         theme=(ROOT/"ui/theme.js").read_text(encoding="utf-8")
         self.assertIn('{updateViaCache: "none"}',theme)
+        self.assertIn("ms-sw-banner:",theme)
         self.assertNotIn("serviceWorker.register",self.js)
         for page in ("app","editor","feed","index","inspector",
                      "memory","meter","v050","workspace"):

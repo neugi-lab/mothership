@@ -118,9 +118,14 @@ class RevocationPropagation(RevocationBase):
         self.assertTrue(self.store.search("value"))
         self.revoke_source("src-a")
         self.assertEqual(self.store.search("value"), [])
+        # Audit v0.10.21 #3: revoke purges the FTS index,
+        # so even the audit search view serves nothing;
+        # the tombstone row itself stays revoked.
         audit_view = self.store.search(
             "value", include_revoked=True)
-        self.assertEqual([m["id"] for m in audit_view], [a])
+        self.assertEqual(audit_view, [])
+        self.assertEqual(self.store.get(a)["status"],
+                         "revoked")
 
     def test_07_degraded_still_recalled_but_flagged(self):
         a = self.add(None, sources=["src-a", "src-b"])

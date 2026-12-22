@@ -1,4 +1,4 @@
-"""First-run organism opt-in (v0.10.21): explicit, born OFF.
+"""First-run organism opt-in (v0.10.22): explicit, born OFF.
 
 The wizard asks once; Settings keeps the same toggle. No
 pre-ticked consent, preview never claims a saved choice.

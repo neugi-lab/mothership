@@ -26,7 +26,7 @@
     <span class="hdr-state" id="hdr-state" role="status">Preview</span>
     <button type="button" class="hdr-version" id="hdr-version"
       aria-label="Check for updates" data-tip="Check for updates"
-      data-i18n-aria="updateCheckNow" data-i18n-tip="updateCheckNow">v0.10.21</button>
+      data-i18n-aria="updateCheckNow" data-i18n-tip="updateCheckNow">v0.10.22</button>
     <button type="button" class="hdr-update" id="hdr-update" hidden
       aria-haspopup="dialog" aria-expanded="false"
       aria-controls="update-popover"
@@ -36,6 +36,21 @@
     </button>
   </div>
   <div class="header-actions">
+    <button type="button" class="hdr-icon-btn organism-btn" id="organism-open"
+      aria-expanded="false" aria-controls="right-panel"
+      aria-label="Organism status" data-tip="Organism: background helper, jobs, approvals"
+      data-i18n-aria="organismStatus" data-i18n-tip="organismTip">
+      <span class="organism-dot" id="organism-dot" aria-hidden="true"></span>
+      <span class="hdr-icon-label" data-i18n="organism">Organism</span>
+      <span class="action-badge" id="organism-badge" hidden></span>
+    </button>
+    <button type="button" class="hdr-icon-btn" id="palette-open"
+      aria-haspopup="dialog" aria-expanded="false" aria-controls="ms-palette-list"
+      aria-label="Command palette" data-tip="Command palette (Ctrl+K)"
+      data-i18n-aria="paletteTitle" data-i18n-tip="paletteTip">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      <kbd class="hdr-kbd" aria-hidden="true">Ctrl K</kbd>
+    </button>
     <div class="project-switcher" id="project-switcher-wrap">
       <label class="sr-only" for="project-switcher" data-i18n="projectActive">Active project</label>
       <select id="project-switcher" aria-label="Active project"
@@ -89,7 +104,7 @@
       </button>
     </div>
     <p class="about-tagline">A proof-carrying mothership powered by
-    SubQ Savant + Snap reflex · <span id="about-version">v0.10.21</span></p>
+    SubQ Savant + Snap reflex · <span id="about-version">v0.10.22</span></p>
     <div class="status-line" id="status-line">
       <p class="about-status"><span class="status-dot" aria-hidden="true"></span><span id="demo-badge">Not connected, nothing here is stored, connected, or sent.</span></p>
       <p id="demo-detail">Opened as a file this page is a labelled preview. Run
@@ -276,14 +291,50 @@
      the preview-only example approval card last. -->
 <section id="view-chat" aria-labelledby="chat-title" class="view">
   <h2 id="chat-title" class="sr-only" data-i18n="chatTitle">Chat</h2>
+  <div class="card checklist" id="onboarding-checklist" hidden>
+    <div class="checklist-head"><h3 data-i18n="checklistTitle">Getting started</h3>
+      <span class="hint" id="checklist-progress" role="status"></span>
+      <button type="button" id="checklist-skip" data-i18n="checklistSkip">Skip</button></div>
+    <div class="checklist-bar" aria-hidden="true"><i id="checklist-bar-fill"></i></div>
+    <ul class="checklist-items" id="checklist-items"></ul>
+  </div>
   <div class="card chat-card">
-    <p class="chat-status"><span class="demo-badge" id="chat-mode-badge">Preview</span></p>
-    <div class="chat-sessions" id="chat-sessions">
+    <!-- Chat toolbar (Rangga 22 Dec 2026): the chatbox was too
+         narrow under a text badge plus a permanent session list.
+         Status is one lamp (full text in tooltip/aria/sr-only),
+         the active session is one sticky tab, and sessions/new/
+         search are an icon row; the session list is a popup. -->
+    <div class="chat-toolbar" id="chat-toolbar">
+      <span class="chat-lamp" id="chat-mode-badge" role="status"
+        data-state="preview" aria-label="Preview" data-tip="Preview"><span
+        class="chat-lamp-dot" aria-hidden="true"></span><span
+        class="sr-only" id="chat-mode-text">Preview</span></span>
+      <button type="button" class="chat-sticky-tab" id="chat-sticky-tab"
+        aria-haspopup="dialog" aria-expanded="false"
+        aria-controls="chat-sessions"
+        aria-label="Chat sessions" data-tip="Chat sessions"
+        data-i18n-aria="chatSessionsTitle" data-i18n-tip="chatSessionsTitle"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg><span class="chat-sticky-title" id="chat-sticky-title" data-i18n="chatSessionUntitled">Untitled chat</span></button>
+      <span class="chat-toolbar-spacer"></span>
+      <button type="button" class="icon-btn ghost-btn" id="chat-sessions-open"
+        aria-haspopup="dialog" aria-expanded="false"
+        aria-controls="chat-sessions"
+        aria-label="Chat sessions" data-tip="Chat sessions"
+        data-i18n-aria="chatSessionsTitle" data-i18n-tip="chatSessionsTitle"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10"/></svg><span class="sr-only" data-i18n="chatSessionsTitle">Chat sessions</span></button>
+      <button type="button" class="icon-btn ghost-btn" id="chat-session-new"
+        aria-label="Start a new chat session" data-tip="Start a fresh conversation; this one stays saved"
+        data-i18n-aria="chatSessionNewAria" data-i18n-tip="chatSessionNewTip"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span class="sr-only" data-i18n="chatSessionNew">New chat</span></button>
+      <button type="button" class="icon-btn ghost-btn" id="chat-search-open"
+        aria-label="Command palette" data-tip="Command palette (Ctrl+K)"
+        data-i18n-aria="paletteTitle" data-i18n-tip="paletteTip"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><span class="sr-only" data-i18n="paletteTitle">Command palette</span></button>
+    </div>
+    <div class="chat-sessions" id="chat-sessions" role="dialog"
+      aria-modal="false" aria-labelledby="chat-sessions-title" hidden>
       <div class="chat-sessions-head">
-        <h3 data-i18n="chatSessionsTitle">Chat sessions</h3>
-        <button type="button" id="chat-session-new" data-i18n="chatSessionNew" data-i18n-aria="chatSessionNewAria" aria-label="Start a new chat session" data-i18n-tip="chatSessionNewTip" data-tip="Start a fresh conversation; this one stays saved">New chat</button>
+        <h3 id="chat-sessions-title" data-i18n="chatSessionsTitle">Chat sessions</h3>
+        <button type="button" class="icon-btn ghost-btn" id="chat-sessions-close"
+          aria-label="Close" data-tip="Close" data-i18n-aria="closeTip" data-i18n-tip="closeTip"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg><span class="sr-only" data-i18n="closeTip">Close</span></button>
       </div>
-      <p class="hint" data-i18n="chatSessionsHint">Saved on this machine. Reloading keeps the conversation; pick a session to resume it.</p>
+      <p class="hint sr-only" data-i18n="chatSessionsHint">Saved on this machine. Reloading keeps the conversation; pick a session to resume it.</p>
       <div id="chat-session-list" role="list" aria-label="Saved chat sessions" data-i18n-aria="chatSessionListAria"></div>
     </div>
     <div class="chat-log" id="chat-log" role="log" aria-live="polite" aria-label="Conversation" data-i18n-aria="conversation">
@@ -448,7 +499,7 @@
     Your local token carries over in this tab session only.
     The recorded workspace is a separate labelled surface,
     not the real editor.</p>
-    <div class="ide-frame-wrap"><div class="ide-frame-bar"><p class="hint" id="ide-frame-hint" data-i18n="ideFrameHint">Workspace IDE runs inside MotherShip; chat, status and token stay alive.</p><a class="btn" href="editor.html" data-tip="Open full page" data-i18n-tip="openFullPage" data-i18n="expand">Expand</a><a class="btn" href="workspace.html" data-i18n="recorded">Recorded</a></div><iframe class="ide-frame" id="ide-frame" title="Workspace IDE" data-ide-src="editor.html" data-i18n-title="ideFrameTitle"></iframe></div>
+    <div class="ide-frame-wrap"><div class="ide-frame-bar"><p class="hint sr-only" id="ide-frame-hint" data-i18n="ideFrameHint">Workspace IDE runs inside MotherShip; chat, status and token stay alive.</p><span class="ide-frame-spacer"></span><a class="icon-btn ghost-btn ide-icon-link" href="editor.html" aria-label="Expand" data-tip="Open full page" data-i18n-aria="expand" data-i18n-tip="openFullPage"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5"/></svg><span class="sr-only" data-i18n="expand">Expand</span></a><a class="icon-btn ghost-btn ide-icon-link" href="workspace.html" aria-label="Recorded" data-tip="Recorded" data-i18n-aria="recorded" data-i18n-tip="recorded"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5v5h5"/><path d="M4.5 10a8 8 0 1 1-.6 5"/><path d="M12 8v5l3 2"/></svg><span class="sr-only" data-i18n="recorded">Recorded</span></a></div><iframe class="ide-frame" id="ide-frame" title="Workspace IDE" data-ide-src="editor.html" data-i18n-title="ideFrameTitle"></iframe></div>
   </div>
   <div data-ide-demo="files">
 <div class="card demo-surface-card">
@@ -553,7 +604,14 @@ Commands: help · status · roles · clear
     <h2 data-i18n="proactiveTitle">Proactive daemon</h2>
     <p class="hint" id="proactive-status" role="status" data-i18n="proactiveStatusStatic">Connect the local app for daemon status. The daemon ticks locally, delta-only, anti-spam; it sends nothing anywhere.</p>
     <div class="row"><button type="button" class="icon-btn " id="proactive-tick" aria-label="Tick now" data-tip="Tick proactive daemon now" data-i18n-aria="tickNow" data-i18n-tip="tickNowTip"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2L4 14h6l-1 8 9-12h-6z"/></svg><span class="sr-only" data-i18n="tickNow">Tick now</span></button>
+    <button type="button" class="icon-btn" id="proactive-kill" aria-label="Kill switch: stop organism" data-tip="Kill switch: stop organism ticks now" data-i18n-aria="organismKillWord" data-i18n-tip="organismKillTip"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 8v5"/></svg><span class="sr-only" data-i18n="organismKillWord">Kill switch: stop organism</span></button>
+    <button type="button" class="icon-btn" id="proactive-rearm" aria-label="Re-arm organism" data-tip="Re-arm organism after a kill" data-i18n-aria="organismRearmWord" data-i18n-tip="organismRearmTip"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg><span class="sr-only" data-i18n="organismRearmWord">Re-arm organism</span></button>
     <button type="button" class="icon-btn " id="surfaces-refresh" aria-label="Refresh surfaces" data-tip="Refresh surfaces" data-i18n-aria="refreshSurfaces" data-i18n-tip="refreshSurfaces"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg><span class="sr-only" data-i18n="refreshSurfaces">Refresh surfaces</span></button></div>
+  </div>
+  <div class="card" id="modules-card">
+    <h2 data-i18n="modulesTitle">Custom apps</h2>
+    <p class="hint" data-i18n="modulesHint">Clean apps behind the MotherShip gate. Destructive actions always ask you first; lessons stay candidates until you promote them.</p>
+    <div id="module-list" aria-live="polite"><p class="hint" data-i18n="modulesConnect">Connect the local app to see installed custom apps.</p></div>
   </div>
   <div class="card" id="goals-card">
     <h2 data-i18n="goalsTitle">Goals and tracking</h2>
@@ -689,6 +747,21 @@ Commands: help · status · roles · clear
     <p class="hint" data-i18n="logoMotionHint">Auto follows your system reduced-motion
     setting. On always animates the header logo, even when
     system animation effects are off.</p>
+    <div class="setting"><label for="density-picker" data-i18n="density">Density</label>
+    <select id="density-picker" aria-label="Density" data-i18n-aria="density">
+      <option value="comfortable" data-i18n="densityComfortable">Comfortable</option>
+      <option value="compact" data-i18n="densityCompact">Compact</option>
+    </select></div>
+    <div class="setting"><label for="fontscale-picker" data-i18n="fontScale">Text size</label>
+    <select id="fontscale-picker" aria-label="Text size" data-i18n-aria="fontScale">
+      <option value="100">100%</option><option value="112">112%</option>
+      <option value="125">125%</option>
+    </select></div>
+    <div class="setting"><label for="contrast-picker" data-i18n="contrast">Contrast</label>
+    <select id="contrast-picker" aria-label="Contrast" data-i18n-aria="contrast">
+      <option value="normal" data-i18n="contrastNormal">Normal</option>
+      <option value="high" data-i18n="contrastHigh">High</option>
+    </select></div>
     <div id="setting-list"></div>
   </div>
   <div class="card" id="memory-persona-card">
@@ -1037,7 +1110,68 @@ Commands: help · status · roles · clear
   terminal live in the Workspace IDE.</p>
 </footer>
 
-<div class="toast" id="toast" role="status" aria-live="polite"><span id="toast-text"></span><button id="toast-close" aria-label="Dismiss message" data-tip="Dismiss" data-i18n-aria="dismissMessage" data-i18n-tip="dismiss"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+<aside class="right-panel" id="right-panel" role="dialog" aria-modal="false"
+  aria-labelledby="right-panel-title" aria-hidden="true" inert>
+  <div class="right-resize" id="right-resize" role="separator" tabindex="0"
+    aria-orientation="vertical" aria-label="Resize panel"
+    data-i18n-aria="resizePanel"></div>
+  <div class="right-head"><h2 id="right-panel-title" data-i18n="rightPanelTitle">Panel</h2>
+    <button type="button" class="hdr-icon-btn" id="right-close"
+      aria-label="Close panel" data-tip="Close"
+      data-i18n-aria="rightClose" data-i18n-tip="closeTip">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+    </button></div>
+  <div class="right-tabs" role="tablist" aria-label="Panel sections" data-i18n-aria="rightTabs">
+    <button type="button" role="tab" id="right-tab-activity" data-right-tab="activity" aria-selected="true" aria-controls="right-pane-activity" data-i18n="tabActivity">Activity</button>
+    <button type="button" role="tab" id="right-tab-approval" data-right-tab="approval" aria-selected="false" aria-controls="right-pane-approval" tabindex="-1"><span data-i18n="tabApproval">Approval</span><span class="action-badge" id="approval-badge" hidden></span></button>
+    <button type="button" role="tab" id="right-tab-checkpoint" data-right-tab="checkpoint" aria-selected="false" aria-controls="right-pane-checkpoint" tabindex="-1" data-i18n="tabCheckpoint">Checkpoint</button>
+    <button type="button" role="tab" id="right-tab-browser" data-right-tab="browser" aria-selected="false" aria-controls="right-pane-browser" tabindex="-1" data-i18n="tabBrowser">Browser</button>
+  </div>
+  <section class="right-pane" id="right-pane-activity" role="tabpanel" aria-labelledby="right-tab-activity">
+    <p class="organism-summary"><span class="organism-dot" id="activity-dot" aria-hidden="true"></span>
+      <strong id="activity-state" role="status"></strong></p>
+    <dl class="activity-facts">
+      <div><dt data-i18n="activityHelper">Background helper</dt><dd id="activity-helper"></dd></div>
+      <div><dt data-i18n="activityApprovals">Approvals waiting</dt><dd id="activity-approvals"></dd></div>
+      <div><dt data-i18n="activityChecked">Status checked</dt><dd id="activity-checked"></dd></div>
+    </dl>
+    <p class="hint" data-i18n="activityHint">The organism only ticks in the background when you turn the helper on. Risky actions still wait for your approval.</p>
+    <div class="row"><button type="button" id="activity-settings" data-i18n="activityOpenSettings">Helper settings</button>
+    <button type="button" id="activity-checklist" data-i18n="checklistTitle">Getting started</button></div>
+  </section>
+  <section class="right-pane" id="right-pane-approval" role="tabpanel" aria-labelledby="right-tab-approval" hidden>
+    <p id="approval-summary" role="status"></p>
+    <p class="hint" data-i18n="approvalPaneHint">Approval cards live with the chat so the request and its context stay together.</p>
+    <button type="button" class="primary" id="approval-jump" data-i18n="approvalJump">Review approval cards</button>
+  </section>
+  <section class="right-pane" id="right-pane-checkpoint" role="tabpanel" aria-labelledby="right-tab-checkpoint" hidden>
+    <div id="right-checkpoint-host"></div>
+  </section>
+  <section class="right-pane" id="right-pane-browser" role="tabpanel" aria-labelledby="right-tab-browser" hidden>
+    <p class="hint" data-i18n="browserPaneHint">The browser drawer opens over this panel; closing it returns here.</p>
+    <button type="button" class="primary" id="browser-jump" data-i18n="browserJump">Open browser drawer</button>
+  </section>
+</aside>
+
+<div class="palette-scrim" id="palette-scrim" hidden></div>
+<div class="palette shortcuts" id="shortcuts" role="dialog" aria-modal="true"
+  aria-labelledby="shortcuts-title" hidden>
+  <div class="right-head"><h2 id="shortcuts-title" data-i18n="shortcutsTitle">Keyboard shortcuts</h2>
+    <button type="button" class="hdr-icon-btn" id="shortcuts-close"
+      aria-label="Close shortcuts" data-i18n-aria="shortcutsClose">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+    </button></div>
+  <dl class="shortcut-list">
+    <div><dt><kbd>Ctrl/⌘ K</kbd></dt><dd data-i18n="shortcutPalette">Command palette and global search</dd></div>
+    <div><dt><kbd>?</kbd></dt><dd data-i18n="shortcutHelp">This shortcut list</dd></div>
+    <div><dt><kbd>[</kbd></dt><dd data-i18n="shortcutSidebar">Pin or auto-collapse the sidebar</dd></div>
+    <div><dt><kbd>Alt 1-5</kbd></dt><dd data-i18n="shortcutViews">Chat, Workspace, Artifacts, Roles, Settings</dd></div>
+    <div><dt><kbd>Esc</kbd></dt><dd data-i18n="shortcutEsc">Close palette, panel, or dialog</dd></div>
+    <div><dt><kbd>Enter</kbd></dt><dd data-i18n="shortcutEnter">Send chat; Ctrl/⌘ Enter builds with approval</dd></div>
+  </dl>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"><span id="toast-text"></span><button id="toast-undo" hidden data-i18n="undo">Undo</button><button id="toast-close" aria-label="Dismiss message" data-tip="Dismiss" data-i18n-aria="dismissMessage" data-i18n-tip="dismiss"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
 
 <nav class="thumb" id="thumb" aria-label="App sections">
   <button type="button" class="sidebar-toggle" id="sidebar-toggle"

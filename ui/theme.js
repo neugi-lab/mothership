@@ -1361,12 +1361,21 @@ document.addEventListener("DOMContentLoaded", function () {
       "memory.html": "Memory", "meter.html": "Meter",
       "v050.html": "Measured leaps" },
     theme: { palette: "Command palette",
-      palettePlaceholder: "Jump to… (Esc closes)",
+      palettePlaceholder: "Jump to a view, action, chat, setting, or memory…",
       paletteJump: "Jump to",
       browserPanel: "Browser panel (Ctrl+B)",
       cycleTheme: "Cycle theme",
       sidepanel: "Collapse / expand sidepanel",
-      proofSurfaces: "Proof surfaces" }
+      proofSurfaces: "Proof surfaces",
+      paletteRecent: "Recent", paletteActions: "Actions",
+      paletteChat: "Chat", paletteSettings: "Settings",
+      paletteMemory: "Memory",
+      paletteEmpty: "No match. Try a view, action, or word from chat.",
+      organismAction: "Organism status",
+      approvalsAction: "Approvals waiting",
+      checkpointAction: "Checkpoints",
+      densityAction: "Toggle density",
+      shortcutsAction: "Keyboard shortcuts" }
   };
   var box = document.createElement("div");
   box.className = "ms-palette";
@@ -1394,7 +1403,12 @@ document.addEventListener("DOMContentLoaded", function () {
   }
   function buildActions() {
     var actions = VIEWS.map(function (view) {
-      return { label: labels.nav[view] || view,
+      return { id: "view-" + view,
+        hint: { chat: "Alt+1", files: "Alt+2",
+          artifacts: "Alt+3", roles: "Alt+4",
+          settings: "Alt+5" }[view] || "",
+        kind: labels.theme.paletteActions,
+        label: labels.nav[view] || view,
         run: function () {
           var btn = document.querySelector(
             '[data-view-link="' + view + '"]');
@@ -1438,6 +1452,36 @@ document.addEventListener("DOMContentLoaded", function () {
         var picker = document.querySelector("#theme-picker");
         if (picker) picker.value = next;
       } });
+    [["organismAction", "#organism-open"],
+     ["approvalsAction", "#organism-open"],
+     ["checkpointAction", "#checkpoint-open"]].forEach(
+      function (pair) {
+        actions.push({ id: pair[0],
+          kind: labels.theme.paletteActions,
+          label: labels.theme[pair[0]],
+          run: function () {
+            var b = document.querySelector(pair[1]);
+            if (b) b.click();
+          } });
+      });
+    actions.push({ id: "densityAction",
+      kind: labels.theme.paletteActions,
+      label: labels.theme.densityAction,
+      run: function () {
+        var sel = document.querySelector("#density-picker");
+        if (!sel) return;
+        sel.value = sel.value === "compact"
+          ? "comfortable" : "compact";
+        sel.dispatchEvent(new Event("change",
+          { bubbles: true }));
+      } });
+    actions.push({ id: "shortcutsAction", hint: "?",
+      kind: labels.theme.paletteActions,
+      label: labels.theme.shortcutsAction,
+      run: function () {
+        document.dispatchEvent(new KeyboardEvent("keydown",
+          { key: "?", bubbles: true }));
+      } });
     actions.push({ label: labels.theme.sidepanel,
       run: function () {
         var t = document.querySelector("#sidebar-toggle");
@@ -1447,19 +1491,117 @@ document.addEventListener("DOMContentLoaded", function () {
   }
   var actions = buildActions();
   var shown = actions, sel = 0, opener = null;
+  function fuzzy(q, text) {
+    q = q.toLowerCase(); text = text.toLowerCase();
+    if (!q) return 1;
+    if (text.includes(q)) return 100 - q.length;
+    var score = 0, ti = 0;
+    for (var i = 0; i < q.length; i++) {
+      var found = text.indexOf(q[i], ti);
+      if (found < 0) return 0;
+      score += found === ti ? 3 : 1; ti = found + 1;
+    }
+    return score;
+  }
+  function recentIds() {
+    try { return JSON.parse(
+      localStorage.getItem("ms-palette-recent") || "[]"); }
+    catch (e) { return []; }
+  }
+  function searchItems(q) {
+    if (!q) return [];
+    var items = [];
+    function push(kind, el, view) {
+      var text = (el.textContent || "").trim()
+        .replace(/\s+/g, " ");
+      if (text.length < 3) return;
+      var score = fuzzy(q, text);
+      if (!score) return;
+      items.push({ label: text.slice(0, 110), kind: kind,
+        score: score, run: function () {
+          var btn = document.querySelector(
+            '[data-view-link="' + view + '"]');
+          if (btn) btn.click();
+          if (el.scrollIntoView) el.scrollIntoView(
+            { behavior: "smooth", block: "center" });
+        } });
+    }
+    document.querySelectorAll("#chat-log .msg").forEach(
+      function (el) { push(labels.theme.paletteChat, el, "chat"); });
+    document.querySelectorAll("#setting-list .setting").forEach(
+      function (el) {
+        push(labels.theme.paletteSettings, el, "settings"); });
+    var mem = document.querySelector("#memory-provenance");
+    if (mem) Array.prototype.forEach.call(mem.children,
+      function (el) {
+        push(labels.theme.paletteMemory, el, "settings"); });
+    return items.sort(function (a, b) {
+      return b.score - a.score; }).slice(0, 8);
+  }
+  function computeShown() {
+    var q = input.value.trim();
+    var recent = recentIds();
+    var scored = actions.map(function (a) {
+      var copy = Object.assign({}, a);
+      copy.score = fuzzy(q, a.label)
+        + (a.id && recent.includes(a.id)
+          ? 40 - recent.indexOf(a.id) : 0);
+      copy.recent = !!(a.id && recent.includes(a.id));
+      return copy;
+    }).filter(function (a) { return a.score > 0; })
+      .sort(function (a, b) { return b.score - a.score; });
+    if (!q) scored = scored.slice(0, 10);
+    shown = scored.concat(searchItems(q));
+    sel = 0;
+  }
+  function runItem(a) {
+    if (a.id) {
+      var recent = recentIds().filter(function (id) {
+        return id !== a.id; });
+      recent.unshift(a.id);
+      try { localStorage.setItem("ms-palette-recent",
+        JSON.stringify(recent.slice(0, 6))); } catch (e) {}
+    }
+    try { localStorage.setItem("ms-palette-used", "true"); }
+    catch (e) {}
+    close(false); a.run();
+  }
   function render() {
     list.innerHTML = "";
+    if (!shown.length) {
+      var empty = document.createElement("li");
+      empty.className = "ms-palette-empty";
+      empty.textContent = labels.theme.paletteEmpty;
+      list.appendChild(empty);
+    }
+    var lastKind = "";
     shown.forEach(function (a, i) {
+      var kind = a.kind || labels.theme.paletteActions;
+      if (kind !== lastKind) {
+        lastKind = kind;
+        var head = document.createElement("li");
+        head.className = "ms-palette-kind";
+        head.setAttribute("aria-hidden", "true");
+        head.textContent = !input.value.trim() && a.recent
+          ? labels.theme.paletteRecent : kind;
+        list.appendChild(head);
+      }
       var li = document.createElement("li");
-      li.textContent = a.label;
+      var label = document.createElement("span");
+      label.textContent = a.label;
+      li.appendChild(label);
+      if (a.hint) {
+        var kbd = document.createElement("kbd");
+        kbd.className = "ms-palette-hint";
+        kbd.textContent = a.hint;
+        li.appendChild(kbd);
+      }
       li.id = "ms-palette-opt-" + i;
       li.setAttribute("role", "option");
       li.setAttribute("aria-selected",
         i === sel ? "true" : "false");
       li.className = i === sel ? "sel" : "";
-      li.addEventListener("click", function () {
-        close(false); a.run();
-      });
+      li.addEventListener("click", function () { runItem(a); });
       list.appendChild(li);
     });
     input.setAttribute("aria-expanded",
@@ -1475,7 +1617,7 @@ document.addEventListener("DOMContentLoaded", function () {
     opener = document.activeElement;
     box.hidden = false;
     input.value = "";
-    shown = actions; sel = 0;
+    computeShown();
     render();
     input.focus();
   }
@@ -1490,11 +1632,7 @@ document.addEventListener("DOMContentLoaded", function () {
     opener = null;
   }
   input.addEventListener("input", function () {
-    var q = input.value.toLowerCase();
-    shown = actions.filter(function (a) {
-      return a.label.toLowerCase().includes(q);
-    });
-    sel = 0; render();
+    computeShown(); render();
   });
   input.addEventListener("keydown", function (e) {
     if (e.key === "ArrowDown") {
@@ -1509,7 +1647,7 @@ document.addEventListener("DOMContentLoaded", function () {
       e.preventDefault();
       sel = Math.max(shown.length - 1, 0); render();
     } else if (e.key === "Enter" && shown[sel]) {
-      var a = shown[sel]; close(false); a.run();
+      runItem(shown[sel]);
     } else if (e.key === "Escape") {
       e.preventDefault(); close(true);
     } else if (e.key === "Tab") {
@@ -1541,7 +1679,7 @@ document.addEventListener("DOMContentLoaded", function () {
     input.setAttribute("aria-label", labels.theme.paletteJump);
     actions = buildActions();
     if (!box.hidden) {
-      shown = actions; sel = 0; render();
+      computeShown(); render();
     }
   });
 });
@@ -1781,9 +1919,75 @@ document.addEventListener("keydown", function (e) {
 (function () {
   if ("serviceWorker" in navigator
       && location.protocol !== "file:") {
+    var hadController = !!navigator.serviceWorker.controller;
+    function showUpdateBanner(cacheName) {
+      // Audit v0.10.21 #4: every surface (editor too)
+      // learns a new shell activated; banner, never a
+      // forced reload over a dirty editor buffer.  Guard
+      // is per cache version, not once per tab lifetime.
+      var key = "ms-sw-banner:" + (cacheName || "next");
+      try {
+        if (sessionStorage.getItem(key)) return;
+        sessionStorage.setItem(key, "1");
+      } catch (e) {}
+      if (document.getElementById("ms-sw-banner")) return;
+      var bar = document.createElement("div");
+      bar.id = "ms-sw-banner";
+      bar.setAttribute("role", "status");
+      bar.style.cssText = "position:fixed;left:50%;"
+        + "bottom:16px;transform:translateX(-50%);"
+        + "z-index:9999;display:flex;gap:10px;"
+        + "align-items:center;padding:8px 12px;"
+        + "border-radius:999px;background:#101418;"
+        + "color:#e8f5e9;border:1px solid #8df504;"
+        + "font:13px system-ui,sans-serif;"
+        + "box-shadow:0 8px 28px rgba(0,0,0,.45)";
+      var id = (document.documentElement.lang || "")
+        .toLowerCase().indexOf("id") === 0;
+      var label = document.createElement("span");
+      label.textContent = id
+        ? "Versi baru tersedia" : "New version ready";
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.textContent = id ? "Muat ulang" : "Reload";
+      btn.style.cssText = "border:0;border-radius:999px;"
+        + "padding:4px 12px;background:#8df504;"
+        + "color:#101418;font:inherit;cursor:pointer";
+      btn.addEventListener("click", function () {
+        location.reload();
+      });
+      var close = document.createElement("button");
+      close.type = "button";
+      close.setAttribute("aria-label",
+        id ? "Tutup" : "Dismiss");
+      close.textContent = "\u00d7";
+      close.style.cssText = "border:0;background:none;"
+        + "color:inherit;font:inherit;cursor:pointer";
+      close.addEventListener("click", function () {
+        bar.remove();
+      });
+      bar.append(label, btn, close);
+      document.body.appendChild(bar);
+    }
+    navigator.serviceWorker.addEventListener("message",
+      function (event) {
+        if (hadController && event.data
+            && event.data.type === "ms-sw-activated") {
+          showUpdateBanner(event.data.cache);
+        }
+      });
     navigator.serviceWorker.register("sw.js",
       {updateViaCache: "none"})
-      .then(function (r) { r.update(); })
+      .then(function (r) {
+        r.update();
+        // Long-lived tab during a one-liner upgrade must
+        // notice the new worker without navigation.
+        setInterval(function () { r.update(); }, 60000);
+        document.addEventListener("visibilitychange",
+          function () {
+            if (!document.hidden) r.update();
+          });
+      })
       .catch(function () {});
   }
 })();

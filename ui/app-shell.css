@@ -70,14 +70,19 @@ body.app-shell details{margin-top:8px}
     overflow-x:hidden}
   body.app-shell nav.thumb button{white-space:nowrap;overflow:hidden}
   body.app-shell nav.thumb button .nav-text{
-    transition:opacity 160ms var(--shell-ease)}
+    transition:opacity 160ms var(--shell-ease),
+      transform 230ms var(--shell-ease)}
   body.app-shell.sidebar-collapsed nav.thumb{
     width:var(--sidebar-w-collapsed);padding:14px 8px}
   body.app-shell.sidebar-collapsed nav.thumb button{
     justify-content:center;padding:10px 0;gap:0}
-  body.app-shell.sidebar-collapsed nav.thumb .nav-text,
+  body.app-shell.sidebar-collapsed nav.thumb .nav-text{
+    opacity:0;transform:translateX(-6px);pointer-events:none;
+    position:absolute}
   body.app-shell.sidebar-collapsed .nav-label,
   body.app-shell.sidebar-collapsed .nav-proof{display:none}
+  body.app-shell.sidebar-pinned nav.thumb{
+    box-shadow:var(--shadow)}
   /* Collapsed desktop keeps the Proof rail button (and its
      pending-approval badge): at >=900px styles.css hides
      #nav-more because the expanded sidebar shows the Proof
@@ -440,7 +445,12 @@ html[data-logo-motion="off"] body header
   body.app-shell nav.thumb button{min-height:48px}
   body.app-shell header.app-header{flex-wrap:wrap;
     padding:8px 12px;min-height:0}
-  body.app-shell .header-actions{order:3;width:100%}
+  body.app-shell .header-actions{order:3;width:100%;
+    overflow-x:auto;flex-wrap:nowrap;scrollbar-width:none}
+  body.app-shell .header-actions select{flex:1 1 auto;
+    min-width:0}
+  body.app-shell .header-actions>*{flex:none}
+  body.app-shell .header-actions select{flex-shrink:1}
   body.app-shell .hdr-icon-btn{
     min-width:var(--touch-h);height:var(--touch-h);
     min-height:var(--touch-h)}
@@ -1248,3 +1258,211 @@ body.app-shell .setting-details .hint{margin:2px 0 0}
 .checkpoint-confirm[hidden]{display:none}
 .checkpoint-confirm .row{justify-content:flex-end}
 .checkpoint-confirm .danger{border-color:var(--warn,var(--accent));font-weight:700}
+
+/* ===== UX shipping-grade shell (22 Dec 2026) =====
+   One motion token set; transform/opacity only. */
+:root{--motion-fast:120ms;--motion-med:220ms;--motion-slow:280ms;
+  --ease-out:cubic-bezier(.2,.7,.2,1)}
+html[data-font-scale="112"]{font-size:112%}
+html[data-font-scale="125"]{font-size:125%}
+html[data-density="compact"] body.app-shell .card{padding:10px 12px;margin-bottom:8px}
+html[data-density="compact"] body.app-shell button,
+html[data-density="compact"] body.app-shell .btn{min-height:38px;padding:7px 11px}
+html[data-density="compact"] body.app-shell main{padding:10px}
+html[data-contrast="high"] body.app-shell{--border:currentColor}
+html[data-contrast="high"] body.app-shell .card,
+html[data-contrast="high"] body.app-shell button,
+html[data-contrast="high"] body.app-shell input,
+html[data-contrast="high"] body.app-shell select{border-width:2px}
+body.app-shell :focus-visible{outline:3px solid var(--accent);
+  outline-offset:2px}
+.organism-btn{position:relative;gap:7px}
+.organism-dot{width:10px;height:10px;border-radius:50%;flex:none;
+  background:var(--muted);display:inline-block}
+.organism-dot[data-state="on"]{background:var(--ok);
+  box-shadow:0 0 0 4px color-mix(in srgb,var(--ok) 22%,transparent)}
+.organism-dot[data-state="attention"]{background:var(--warn,var(--accent));
+  animation:organism-pulse 1.6s var(--ease-out) infinite}
+@keyframes organism-pulse{50%{transform:scale(1.35);opacity:.65}}
+.action-badge{min-width:20px;height:20px;padding:0 6px;border-radius:999px;
+  background:var(--warn,var(--accent));color:var(--accent-ink);
+  font-size:.72rem;font-weight:800;display:inline-flex;align-items:center;
+  justify-content:center}
+.action-badge[hidden]{display:none}
+.hdr-kbd{font-size:.65rem;border:1px solid var(--border);border-radius:5px;
+  padding:1px 5px;color:var(--muted)}
+@media(max-width:760px){.hdr-kbd{display:none}}
+.right-panel{position:fixed;top:0;right:0;bottom:0;z-index:25;
+  width:min(400px,96vw);display:flex;flex-direction:column;gap:10px;
+  padding:14px 16px;overflow-y:auto;background:var(--panel,var(--surface));
+  color:var(--text);border-left:1px solid var(--line2,var(--border));
+  box-shadow:var(--shadow-side);transform:translateX(102%);
+  visibility:hidden;
+  transition:transform var(--motion-med) var(--ease-out),
+    visibility 0s linear var(--motion-med)}
+.right-panel.open{transform:none;visibility:visible;
+  transition:transform var(--motion-med) var(--ease-out)}
+.right-resize{position:absolute;left:0;top:0;bottom:0;width:10px;
+  cursor:ew-resize;touch-action:none}
+.right-resize:focus-visible{outline:3px solid var(--accent);
+  outline-offset:-3px}
+.right-head{display:flex;align-items:center;justify-content:space-between}
+.right-head h2{font-size:1rem;margin:0}
+.right-tabs{display:flex;gap:4px;border-bottom:1px solid var(--border)}
+.right-tabs [role="tab"]{flex:1;background:none;border:0;border-radius:8px 8px 0 0;
+  padding:9px 4px;min-height:42px;color:var(--muted);cursor:pointer;
+  display:inline-flex;gap:6px;align-items:center;justify-content:center;
+  font:inherit;font-size:.86rem}
+.right-tabs [role="tab"][aria-selected="true"]{color:var(--text);
+  font-weight:700;box-shadow:inset 0 -3px 0 var(--accent)}
+.right-pane{display:grid;gap:12px;align-content:start}
+.right-pane[hidden]{display:none}
+.right-pane .checkpoint-panel{position:static;width:auto;transform:none;
+  visibility:visible;box-shadow:none;border:0;padding:0;overflow:visible}
+.organism-summary{display:flex;gap:9px;align-items:center;margin:0}
+.activity-facts{display:grid;gap:8px;margin:0}
+.activity-facts div{display:flex;justify-content:space-between;gap:14px;
+  border-bottom:1px solid var(--border);padding-bottom:8px}
+.activity-facts dt{color:var(--muted)} .activity-facts dd{margin:0;font-weight:700}
+.palette-scrim{position:fixed;inset:0;z-index:40;
+  background:var(--scrim)}
+.palette-scrim[hidden]{display:none}
+.palette{position:fixed;z-index:41;left:50%;top:9vh;
+  transform:translateX(-50%);width:min(620px,94vw);
+  max-height:78vh;display:flex;flex-direction:column;gap:8px;
+  padding:14px;background:var(--panel,var(--surface));color:var(--text);
+  border:1px solid var(--line2,var(--border));border-radius:14px;
+  box-shadow:var(--shadow-side)}
+.palette[hidden]{display:none}
+.palette input{width:100%;padding:13px 14px;border-radius:10px;
+  border:1px solid var(--border);background:var(--surface2);
+  color:var(--text);font-size:1rem;min-height:50px}
+.palette-list{overflow-y:auto;display:grid;gap:2px;min-height:60px}
+.palette-kind{margin:10px 4px 3px;color:var(--muted);font-size:.74rem;
+  font-weight:700;letter-spacing:.04em;text-transform:uppercase}
+.palette-item{display:flex;justify-content:space-between;gap:12px;
+  align-items:center;width:100%;text-align:left;background:none;border:0;
+  border-radius:9px;padding:11px 12px;min-height:46px;color:var(--text);
+  cursor:pointer;font:inherit}
+.palette-item.selected{background:var(--surface2);
+  box-shadow:inset 3px 0 0 var(--accent)}
+.palette-item kbd,.palette-foot kbd,.shortcut-list kbd{
+  border:1px solid var(--border);border-radius:5px;padding:1px 6px;
+  color:var(--muted);font-size:.74rem;white-space:nowrap}
+.palette-foot{margin:0;display:flex;gap:7px;align-items:center;flex-wrap:wrap}
+.shortcut-list{display:grid;gap:4px;margin:0;overflow-y:auto}
+.shortcut-list div{display:flex;justify-content:space-between;gap:16px;
+  padding:9px 2px;border-bottom:1px solid var(--border)}
+.shortcut-list dd{margin:0;text-align:right}
+.checklist-head{display:flex;align-items:center;gap:12px}
+.checklist-head h3{margin:0;flex:1}
+.checklist-bar{height:6px;border-radius:3px;background:var(--surface2);
+  overflow:hidden;margin:10px 0}
+.checklist-bar i{display:block;height:100%;background:var(--accent);
+  transition:width var(--motion-med) var(--ease-out)}
+.checklist-items{list-style:none;margin:0;padding:0;display:grid;gap:2px}
+.checklist-items button{width:100%;text-align:left;background:none;border:0;
+  padding:9px 8px;min-height:42px;color:var(--text);cursor:pointer;
+  border-radius:8px;font:inherit}
+.checklist-items button:hover:not(:disabled){background:var(--surface2)}
+.checklist-items li.done button{color:var(--muted);cursor:default}
+.empty-state{display:grid;gap:8px;justify-items:start;padding:14px 4px}
+.empty-state p{margin:0;color:var(--muted)}
+.skeleton-box{display:grid;gap:8px;padding:10px 0;pointer-events:none}
+.skeleton-row{height:16px;border-radius:6px;background:var(--surface2);
+  position:relative;overflow:hidden}
+.skeleton-row::after{content:"";position:absolute;inset:0;
+  background:linear-gradient(90deg,transparent,
+    color-mix(in srgb,var(--text) 9%,transparent),transparent);
+  transform:translateX(-100%);
+  animation:skeleton-slide 1.1s var(--ease-out) infinite}
+@keyframes skeleton-slide{to{transform:translateX(100%)}}
+#toast-undo{font-weight:800}
+@media(prefers-reduced-motion:reduce){
+  .right-panel,.checklist-bar i{transition:none}
+  .organism-dot[data-state="attention"],
+  .skeleton-row::after{animation:none}}
+.ms-palette-kind{font-size:.72rem;font-weight:700;letter-spacing:.04em;
+  text-transform:uppercase;color:var(--muted);padding:10px 12px 3px;
+  pointer-events:none}
+.ms-palette-list li{display:flex;justify-content:space-between;gap:12px;
+  align-items:center}
+.ms-palette-hint{border:1px solid var(--border);border-radius:5px;
+  padding:1px 6px;color:var(--muted);font-size:.72rem}
+.ms-palette-empty{color:var(--muted)}
+#onboarding-checklist{order:-2}
+
+/* Chat toolbar + session popup (Rangga 22 Dec 2026): status
+   is one lamp, active session one sticky tab, sessions/new/
+   search an icon row, session list a popup. No text buttons
+   in the main chat chrome; wording lives in tooltip/aria. */
+body.app-shell .chat-card{position:relative}
+body.app-shell .chat-toolbar{position:sticky;top:0;z-index:6;
+  display:flex;align-items:center;gap:4px;flex:none;
+  padding:0 0 8px;margin-bottom:8px;
+  border-bottom:1px solid var(--border);
+  background:var(--surface)}
+body.app-shell .chat-lamp{display:inline-flex;align-items:center;
+  justify-content:center;width:26px;height:34px;flex:none}
+body.app-shell .chat-lamp-dot{width:10px;height:10px;border-radius:50%;
+  background:var(--muted);display:block}
+body.app-shell .chat-lamp[data-state="preview"] .chat-lamp-dot{
+  background:transparent;border:2px solid var(--muted);
+  width:8px;height:8px}
+body.app-shell .chat-lamp[data-state="live"] .chat-lamp-dot{
+  background:var(--ok);
+  box-shadow:0 0 0 4px color-mix(in srgb,var(--ok) 22%,transparent)}
+body.app-shell .chat-lamp[data-state="wired"] .chat-lamp-dot{
+  background:var(--warn,var(--accent))}
+body.app-shell .chat-lamp[data-state="drone"] .chat-lamp-dot{
+  background:var(--accent);animation:organism-pulse 1.6s var(--ease-out) infinite}
+body.app-shell .chat-sticky-tab{display:inline-flex;align-items:center;
+  gap:7px;min-width:0;max-width:min(340px,52vw);height:34px;
+  min-height:34px;padding:0 12px;border:1px solid var(--border);
+  border-bottom-color:var(--accent);border-radius:8px 8px 0 0;
+  background:var(--surface2);color:var(--text);font-size:.88rem;
+  font-weight:600;cursor:pointer}
+body.app-shell .chat-sticky-tab svg{width:16px;height:16px;flex:none;
+  fill:none;stroke:currentColor;stroke-width:1.8;
+  stroke-linecap:round;stroke-linejoin:round}
+body.app-shell .chat-sticky-title{overflow:hidden;
+  text-overflow:ellipsis;white-space:nowrap}
+body.app-shell .chat-toolbar-spacer{flex:1}
+body.app-shell .chat-toolbar .icon-btn{width:34px;height:34px;
+  min-height:34px;padding:0;flex:none}
+body.app-shell .chat-toolbar .icon-btn svg{width:18px;height:18px}
+body.app-shell .chat-toolbar .icon-btn[aria-expanded="true"]{
+  color:var(--accent);border-color:var(--accent)}
+body.app-shell .chat-sessions{position:absolute;z-index:7;
+  top:52px;left:14px;width:min(420px,calc(100% - 28px));
+  border:1px solid var(--line2,var(--border));border-radius:12px;
+  background:var(--panel,var(--surface));color:var(--text);
+  box-shadow:var(--shadow-lg,var(--shadow));padding:10px 12px}
+body.app-shell .chat-sessions[hidden]{display:none}
+body.app-shell .chat-sessions-head h3{font-size:.9rem}
+body.app-shell .chat-sessions-head .icon-btn{width:32px;height:32px;
+  min-height:32px;padding:0}
+body.app-shell #chat-session-list{max-height:min(320px,46dvh)}
+body.app-shell .chat-session-delete{width:34px;height:34px;
+  min-height:34px;padding:0;flex:none}
+body.app-shell .chat-session-delete svg{width:16px;height:16px}
+body.app-shell .ide-frame-spacer{flex:1}
+body.app-shell .ide-icon-link{display:inline-flex;align-items:center;
+  justify-content:center;width:34px;height:34px;min-height:34px;
+  padding:0;color:var(--muted);text-decoration:none;flex:none}
+body.app-shell .ide-icon-link:hover{color:var(--text);
+  border-color:var(--border)}
+body.app-shell .ide-icon-link svg{width:17px;height:17px;fill:none;
+  stroke:currentColor;stroke-width:1.8;stroke-linecap:round;
+  stroke-linejoin:round}
+@media(min-width:1100px){
+  body.app-shell #view-chat.active{max-width:1020px}}
+@media(max-width:759px){
+  body.app-shell .chat-sticky-tab{max-width:44vw}
+  body.app-shell .chat-toolbar .icon-btn{width:42px;height:42px;
+    min-height:42px}
+  body.app-shell .chat-sessions{top:60px;left:10px;
+    width:calc(100% - 20px)}}
+@media(prefers-reduced-motion:reduce){
+  body.app-shell .chat-lamp[data-state="drone"] .chat-lamp-dot{
+    animation:none}}

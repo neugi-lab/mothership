@@ -1130,6 +1130,11 @@ class MemoryStore:
                     "INSERT OR REPLACE INTO memory_revocations "
                     "VALUES (?,?,?,?,?)",
                     (mem["id"], cause, actor, reason, now))
+                # Audit v0.10.21 #3: revoked claim+quote must
+                # leave the FTS index in the same transaction.
+                self.db.execute(
+                    "DELETE FROM memory_fts WHERE memory_id=?",
+                    (mem["id"],))
                 revoked.append(mem["id"])
             elif 0 < dead < total:
                 degraded.append(mem["id"])
@@ -1228,6 +1233,9 @@ class MemoryStore:
             "INSERT OR REPLACE INTO memory_revocations "
             "VALUES (?,?,?,?,?)",
             (memory_id, "direct", actor, reason, now))
+        self.db.execute(
+            "DELETE FROM memory_fts WHERE memory_id=?",
+            (memory_id,))
         self.db.commit()
         self.log.append("memory_revoked", {
             "id": memory_id, "cause": "direct", "actor": actor,

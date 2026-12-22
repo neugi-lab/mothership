@@ -134,9 +134,12 @@ class AppShellTest(unittest.TestCase):
         self.assertIn(
             "body.ms-connected [data-still-demo]{display:none}",
             html)
-        # Chat badge keeps its honest dummy label connected.
-        self.assertIn('class="demo-badge" id="chat-mode-badge"',
+        # Chat status is one lamp; its honest dummy/live
+        # wording lives in tooltip/aria/sr-only, not a text
+        # badge eating chat width (Rangga 22 Dec 2026).
+        self.assertIn('class="chat-lamp" id="chat-mode-badge"',
                       html)
+        self.assertIn('id="chat-mode-text"', html)
 
     def test_theme_picker_and_focus_ring_parity(self):
         html = (UI / "app.html").read_text(encoding="utf-8")

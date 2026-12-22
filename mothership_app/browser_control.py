@@ -1690,7 +1690,7 @@ class BrowserController:
             try:
                 target = _http_json(
                     self._base + "/json/new?about:blank",
-                    method="PUT", timeout=5.0)
+                    method="PUT", timeout=launch_timeout_s())
             except Exception as exc:
                 raise BrowserError(
                     "CDP refused a new tab "
@@ -1699,8 +1699,10 @@ class BrowserController:
             try:
                 tab.cdp = self._connect_cdp(
                     target["webSocketDebuggerUrl"], tab)
-                self._enable_page(tab=tab, timeout=5,
-                                  strict_fetch=True)
+                self._enable_page(
+                    tab=tab,
+                    timeout=max(5, launch_timeout_s() // 4),
+                    strict_fetch=True)
             except Exception:
                 self._tabs.pop(tab.tab_id, None)
                 raise
@@ -1897,6 +1899,15 @@ class BrowserController:
         return self._cdp is not None and self._cdp._dead is None
 
     def status(self):
+        # Snapshot the registry first (audit v0.10.21 #7):
+        # open_tab/popup adoption mutate _tabs on other
+        # threads; iterating the live dict could raise
+        # "dictionary changed size" or name a stale active
+        # tab. A copied list is one consistent registry view
+        # without blocking status behind a long navigation
+        # that holds _lock.
+        tabs_snapshot = list(self._tabs.values())
+        active_snapshot = self._active_tab_id
         return {
             "running": self.running,
             "mode": self.mode,
@@ -1908,9 +1919,9 @@ class BrowserController:
             "title": self._title,
             "can_back": self._can_back,
             "can_forward": self._can_forward,
-            "active_tab_id": self._active_tab_id,
+            "active_tab_id": active_snapshot,
             "tabs": [self._tab_info(tab)
-                     for tab in self._tabs.values()],
+                     for tab in tabs_snapshot],
             "session_persistent": True,
             "external": is_external_url(self._url or ""),
             "human_input_counts": dict(

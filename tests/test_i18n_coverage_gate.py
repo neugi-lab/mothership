@@ -155,7 +155,23 @@ class DictionaryParity(unittest.TestCase):
         # No orphan headings except the editor-state key, which
         # is applied via data-state-key + uiText, not data-i18n.
         orphans = set(ID["headings"]) - set(tagged)
-        self.assertLessEqual(orphans, {"editorStateUnmodified"})
+        self.assertLessEqual(orphans, {
+            "editorStateUnmodified",
+            # module-gate dynamic strings, applied via uiText
+            "modulesEmpty", "moduleOutcomes", "moduleOpenPanel",
+            "lessonCandidate", "lessonPromoted",
+            # UX shell dynamic strings, applied via uiText
+            "paletteRecent", "paletteActions", "paletteChat",
+            "paletteSettings", "paletteMemory", "paletteEmpty",
+            "checklistConnect", "checklistProject",
+            "checklistOrganism", "checklistChat",
+            "checklistPalette", "checklistDone",
+            "activityOn", "activityOff", "activityAttention",
+            "approvalNone", "approvalSome",
+            "emptyApprovals", "emptyApprovalsAction",
+            "emptyMemory", "emptyMemoryAction",
+            "emptySessions", "emptySessionsAction",
+            "uxApplied", "layoutReset"})
         self.assertIn('data-state-key="editorStateUnmodified"', HTML)
 
     def test_dictionary_orientation_not_swapped(self):
@@ -490,8 +506,17 @@ class StaticCoverageCount(unittest.TestCase):
         # 491/508 raw, uncovered set unchanged.
         # Checkpoint rollback confirm adds 3 covered strings
         # (title, cancel, roll back): 494/511 raw.
-        self.assertEqual(len(candidates), 511)
-        self.assertEqual(len(hit), 494)
+        # Module gate card adds 3 covered static strings
+        # (title, hint, connect): 497/514 raw.
+        # UX shipping-grade shell adds 45 covered static
+        # strings (palette, right panel, checklist,
+        # appearance, shortcuts) plus keyboard-notation
+        # strings pinned below: 542/564 raw.
+        # Chat toolbar (lamp/sticky tab/session popup) +
+        # organism kill icons add 23 covered static
+        # strings: 565/587 raw, uncovered set unchanged.
+        self.assertEqual(len(candidates), 587)
+        self.assertEqual(len(hit), 565)
         uncovered = {r[2] for r in candidates
                      if not covered(r[0], r[1])}
         self.assertEqual(uncovered, {
@@ -504,6 +529,8 @@ class StaticCoverageCount(unittest.TestCase):
             "Black Monogram", "stdio", "http",
             'Steps JSON, e.g. [{"tool":"browser_navigate",'
             '"arguments":{"url":"https://example.com/"}}]',
+            "Ctrl K", "Ctrl/\u2318 K", "Alt 1-5",
+            "Enter", "Esc",
         })
         # State/dynamic ids counted above must have a JS owner.
         for sid in STATE_IDS:

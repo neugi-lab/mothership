@@ -85,10 +85,9 @@ class SampleAddressStaticTest(unittest.TestCase):
         self.assertIn('el.style.display="";', body)
         # Chat badge returns to Preview on disconnect: no
         # connected claim left in the preview chat header.
-        self.assertIn('$("#chat-mode-badge")', body)
         self.assertIn('chatBadgeKey="chatBadgeDemo"', body)
-        self.assertIn(
-            "chatBadge.textContent=uiText(chatBadgeKey)", body)
+        # Lamp owner: setChatBadge writes dot+sr text.
+        self.assertIn("setChatBadge(chatBadgeKey)", body)
 
     def test_wizard_badges_survive_hint_text_swap(self):
         # Badges are siblings of the hint paragraphs (step 1
@@ -199,6 +198,8 @@ function load(code, name) {
   eval(code + "\nglobalThis." + name + "=" + name + ";"); }
 load(spec.i18n, "I18N");
 load(spec.uiText, "uiText");
+function setChatBadge(k) { chatBadgeKey = k;
+  $("#chat-mode-badge").textContent = uiText(k); }
 load(spec.setLabel, "setLabel");
 load(spec.setConnectedLabels, "setConnectedLabels");
 load(spec.setDemoLabels, "setDemoLabels");

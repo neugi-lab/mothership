@@ -108,6 +108,7 @@ from .browser_policy import (
 from .mcp_registry import (
     McpRegistry, McpRegistryError, arguments_hash)
 from .update_check import UpdateChecker
+from .module_gate import ModuleGate, ModuleGateError
 from .project_registry import (
     ProjectRegistry, ProjectRegistryError)
 from .chat_sessions import (
@@ -657,6 +658,7 @@ class MotherShipApp:
         self.settings = SettingsStore(self.home)
         self._sync_fake_ip_consent()
         self.update_checker = UpdateChecker()
+        self.module_gate = ModuleGate(self.home)
         self.vault = Vault(self.home)
         self.catalog = ConnectorCatalog(self.home, vault=self.vault)
         # Chat transport state: human-owned persona store +
@@ -821,7 +823,8 @@ class MotherShipApp:
         self._computer = ComputerUseService(
             lambda: bool(self.settings.get(
                 "experimental_computer_use")),
-            backend=computer_backend)
+            backend=computer_backend,
+            state_path=self.home / "computer-use-kill.json")
         # MCP registry: lazy file under the app home; the
         # default evidence server is seeded on first read,
         # custom servers are born disabled (mcp_registry.py).
@@ -1212,6 +1215,14 @@ class MotherShipApp:
             self._sync_channels()
             return {"key": key, "value": saved, "saved": True,
                     "channels": self.channels_status()}
+        if key == "proactive_daemon":
+            # Audit v0.10.21 #2: the toggle owns the thread.
+            # OFF stops it (joined), ON starts it; serve()
+            # only starts when opted in.
+            if saved:
+                self.start_proactive_daemon()
+            else:
+                self.stop_proactive_daemon()
         if key == "experimental_browser_control" and not saved:
             self._browser.close(source="manual")
         if key == "experimental_voice_control" and not saved:
@@ -2880,6 +2891,41 @@ class MotherShipApp:
                    f"MCP server removed: {server_id}")
         return result
 
+    def modules_status(self):
+        return self.module_gate.status()
+
+    def module_preview(self, body):
+        return self.module_gate.preview((body or {}).get("manifest"))
+
+    def module_install(self, body):
+        body = body or {}
+        return self.module_gate.install(
+            body.get("manifest"), body.get("consent_hash"),
+            body.get("by"))
+
+    def module_remove(self, body):
+        body = body or {}
+        return self.module_gate.remove(body.get("name"), body.get("by"))
+
+    def module_health(self, body):
+        return self.module_gate.probe_health((body or {}).get("name"))
+
+    def module_outcome(self, body):
+        body = body or {}
+        return self.module_gate.record_outcome(
+            body.get("name"), body.get("outcome"),
+            body.get("lesson") or "")
+
+    def module_lesson_promote(self, body):
+        body = body or {}
+        return self.module_gate.promote_lesson(
+            body.get("lesson_id"), body.get("by"))
+
+    def module_lesson_revoke(self, body):
+        body = body or {}
+        return self.module_gate.revoke_lesson(
+            body.get("lesson_id"), body.get("by"))
+
     def mcp_call_card(self, server_id, body):
         """Mint the approval card for ONE MCP tools/call.
 
@@ -4461,30 +4507,14 @@ class MotherShipApp:
                     "approval card no longer matches the "
                     "exact call it was minted for; nothing "
                     "was executed", 409)
+            import copy as _copy
+            _snapshot = _copy.deepcopy(record)
             if verdict == "always":
                 if not record.get("always_allowable"):
                     raise SettingsError(
                         "this action can never be always-"
                         "approved (irreversible, spending and "
                         "public actions always ask)")
-                from mothership_trust.firewall import (
-                    normalize_key)
-                conn_key = normalize_key(record["connector"])
-                act_key = normalize_key(
-                    record["policy_action"])
-                stamp = self._policy_stamp(
-                    {"action": "grant", "connector": conn_key,
-                     "grant_action": act_key,
-                     "risk": record["risk"], "mode": "always",
-                     "granted_by": "local-ui",
-                     "expires_at": None},
-                    f"{conn_key}:{act_key}")
-                self._policy().grant(
-                    record["connector"],
-                    record["policy_action"], record["risk"],
-                    mode="always", granted_by="local-ui",
-                    provenance=stamp)
-                record["always_granted"] = True
             record["status"] = ("approved" if verdict in
                                 ("approve", "always")
                                 else "rejected")
@@ -4527,7 +4557,36 @@ class MotherShipApp:
             # Spent + evidenced on disk before the effect
             # runs: a crash inside the effect reloads as
             # uncertain, never as a replayable pending card.
-            self._persist_decisions()
+            # Audit A1: persist failure rolls the in-memory
+            # record back to pending; no ghost executing.
+            try:
+                self._persist_decisions()
+            except AppServerError:
+                self._decisions[decision_id] = _snapshot
+                raise
+            if verdict == "always":
+                from mothership_trust.firewall import (
+                    normalize_key)
+                conn_key = normalize_key(record["connector"])
+                act_key = normalize_key(
+                    record["policy_action"])
+                stamp = self._policy_stamp(
+                    {"action": "grant", "connector": conn_key,
+                     "grant_action": act_key,
+                     "risk": record["risk"], "mode": "always",
+                     "granted_by": "local-ui",
+                     "expires_at": None},
+                    f"{conn_key}:{act_key}")
+                self._policy().grant(
+                    record["connector"],
+                    record["policy_action"], record["risk"],
+                    mode="always", granted_by="local-ui",
+                    provenance=stamp)
+                record["always_granted"] = True
+                try:
+                    self._persist_decisions()
+                except AppServerError:
+                    pass  # card already spent on disk
         self._emit(
             "decision.always" if verdict == "always"
             else f"decision.{view['status']}",
@@ -5381,7 +5440,9 @@ class MotherShipApp:
             raise AppServerError(
                 "remembered rule denies this external "
                 "browser action", 403)
-        return {"needs_approval": True, "card": card,
+        return {"needs_approval": True, "held": True,
+                "result": None, "tab_id": None,
+                "card": card,
                 "browser": self.browser_status(),
                 "label": "External browser action held for "
                          "your approval; nothing was "
@@ -5615,12 +5676,17 @@ class MotherShipApp:
                     activate=body.get("activate") is not False)
                 if isinstance(result, dict) and not result.get(
                         "tab_id"):
+                    # Never guess from active_tab_id (audit
+                    # v0.10.21 #7): that can confidently name
+                    # the wrong tab. open_tab guarantees its
+                    # own id; a missing one is a loud failure.
                     tab = result.get("tab") or {}
                     result["tab_id"] = (
-                        tab.get("tab_id") or tab.get("tabId")
-                        or result.get("active_tab_id")
-                        or self.browser_status().get(
-                            "active_tab_id"))
+                        tab.get("tab_id") or tab.get("tabId"))
+                    if not result["tab_id"]:
+                        raise AppServerError(
+                            "tab_open returned no tab_id",
+                            502)
             elif action == "tab_close":
                 result = browser.close_tab(
                     tab_id=tab_id, source=source)
@@ -6638,7 +6704,54 @@ class MotherShipApp:
         state["daemon_running"] = bool(
             self._proactive_thread
             and self._proactive_thread.is_alive())
+        state["running"] = bool(
+            state["daemon_running"] and state["enabled"])
+        if state["kill_switch"]["engaged"]:
+            state["label"] = (
+                "organism kill switch engaged; proactive "
+                "tick refused until a human re-arms it")
+        elif not state["opted_in"]:
+            state["label"] = (
+                "organism off (born off); nothing ticks "
+                "until you turn it on")
+        elif state["daemon_running"]:
+            state["label"] = (
+                "daemon ticking locally (delta-only, "
+                "anti-spam gate; sends nothing anywhere)")
+        else:
+            state["label"] = "opted in; daemon not running"
         return state
+
+    def proactive_kill(self, body):
+        """Audit v0.10.21 #1: organism kill switch surface
+        in the app itself (API + UI), always this app's
+        home, mirroring computer_use_kill. CLI evolve
+        kill/rearm already existed but could write a
+        different home than the running app."""
+        from mothership_organism import OrganismKillSwitch
+        if not isinstance(body, dict):
+            raise SettingsError("kill body must be an object")
+        action = body.get("action")
+        by = body.get("by")
+        reason = body.get("reason") or ""
+        if action not in ("engage", "rearm"):
+            raise SettingsError(
+                "action must be engage or rearm")
+        if not isinstance(by, str) or not by.strip():
+            raise SettingsError(
+                "a named human (by) is required")
+        if not isinstance(reason, str):
+            raise SettingsError("reason must be a string")
+        switch = OrganismKillSwitch(self.home)
+        status = (switch.engage(by.strip(), reason[:200])
+                  if action == "engage"
+                  else switch.rearm(by.strip(), reason[:200]))
+        self._emit(
+            "proactive.kill",
+            f"Organism kill switch {action} by {by.strip()}"
+            + (f": {reason[:200]}" if reason else ""))
+        return {"action": action, "kill_switch": status,
+                "status": self.proactive_status()}
 
     def proactive_tick(self, manual=False):
         """One engine tick. Anti-spam: the engine itself is
@@ -6648,6 +6761,16 @@ class MotherShipApp:
         (dedup/quiet/budget) instead of shouting every tick.
         Nothing is sent anywhere: no channel is wired, the
         report lands in the UI event stream only."""
+        if not self.settings.get("proactive_daemon"):
+            # Born OFF means off: manual tick is not a
+            # back door around the opt-in (audit #2).
+            return {"report": {"ts": int(time.time()),
+                               "verdict": "opted_out",
+                               "goal_signals": [],
+                               "deltas": 0,
+                               "digest_due": None,
+                               "errors": {}},
+                    "status": self.proactive_status()}
         engine = self._surface_stores()["proactive"]
         report = engine.tick(notify_goal_signals=True)
         if report.get("verdict") == "killed":
@@ -6695,7 +6818,13 @@ class MotherShipApp:
     def start_proactive_daemon(self, interval_seconds=60):
         if self._proactive_thread \
                 and self._proactive_thread.is_alive():
-            return self.proactive_status()
+            if not self._proactive_stop.is_set():
+                return self.proactive_status()
+            # Dying thread from a fast OFF->ON toggle:
+            # join it or the daemon stays dead (audit #2).
+            self._proactive_thread.join(timeout=5)
+            if self._proactive_thread.is_alive():
+                return self.proactive_status()
         interval = max(15, int(interval_seconds))
         self._proactive_stop.clear()
         self._proactive_state.update(
@@ -6720,6 +6849,10 @@ class MotherShipApp:
 
     def stop_proactive_daemon(self):
         self._proactive_stop.set()
+        thread = self._proactive_thread
+        if thread and thread.is_alive() \
+                and thread is not threading.current_thread():
+            thread.join(timeout=5)
         self._proactive_state["running"] = False
         return self.proactive_status()
 
@@ -6884,8 +7017,19 @@ class MotherShipApp:
         import string
         raw = str(path or "").strip()
         if os.name == "nt" and not raw:
-            drives = [f"{d}:\\" for d in string.ascii_uppercase
-                      if os.path.exists(f"{d}:\\")]
+            # GetLogicalDrives bitmask, never os.path.exists
+            # per letter: probing a dead mapped network drive
+            # can hang for tens of seconds (audit #5).
+            try:
+                import ctypes
+                mask = ctypes.windll.kernel32 \
+                    .GetLogicalDrives()
+                drives = [f"{d}:\\" for i, d in enumerate(
+                    string.ascii_uppercase) if mask >> i & 1]
+            except Exception:
+                drives = [f"{d}:\\" for d in
+                          string.ascii_uppercase
+                          if os.path.exists(f"{d}:\\")]
             return {"path": "", "parent": None,
                     "entries": [{"name": d, "path": d,
                                  "kind": "drive"}
@@ -6899,21 +7043,27 @@ class MotherShipApp:
         if not p.is_dir():
             raise SettingsError(f"not a folder: {p}")
         entries = []
+        truncated = False
         with os.scandir(p) as it:
-            for e in sorted(it, key=lambda x: x.name.lower()):
+            # Cap while scanning, sort only what we keep:
+            # sorting the whole iterator materialised every
+            # entry of a huge folder before the cap applied.
+            for e in it:
                 try:
                     if not e.is_dir(follow_symlinks=False):
                         continue
                 except OSError:
                     continue
+                if len(entries) >= 500:
+                    truncated = True
+                    break
                 entries.append({"name": e.name,
                                 "path": str(pathlib.Path(e.path)),
                                 "kind": "dir"})
-                if len(entries) >= 500:
-                    break
+        entries.sort(key=lambda x: x["name"].lower())
         return {"path": str(p),
                 "parent": str(p.parent) if p.parent != p else None,
-                "entries": entries}
+                "entries": entries, "truncated": truncated}
 
     def project_add(self, body):
         if not isinstance(body, dict):
@@ -7951,6 +8101,13 @@ def make_server(app, port=0):
                     except McpRegistryError as exc:
                         return self._send(
                             exc.status, {"error": str(exc)})
+                if path == "/api/modules":
+                    try:
+                        return self._send(
+                            200, app.modules_status())
+                    except ModuleGateError as exc:
+                        return self._send(
+                            exc.status, {"error": str(exc)})
                 if path == "/api/projects":
                     try:
                         return self._send(
@@ -8289,6 +8446,13 @@ def make_server(app, port=0):
                 if path == "/api/proactive/tick":
                     return self._send(
                         200, app.proactive_tick(manual=True))
+                if path == "/api/proactive/kill":
+                    try:
+                        return self._send(
+                            200, app.proactive_kill(body))
+                    except SettingsError as exc:
+                        return self._send(
+                            400, {"error": str(exc)})
                 if path == "/api/discuss":
                     try:
                         return self._send(
@@ -8346,6 +8510,27 @@ def make_server(app, port=0):
                         return self._send(
                             getattr(exc, "status", 400),
                             payload)
+                if path.startswith("/api/modules/"):
+                    try:
+                        action = path[len("/api/modules/"):]
+                        routes = {
+                            "preview": app.module_preview,
+                            "install": app.module_install,
+                            "remove": app.module_remove,
+                            "health": app.module_health,
+                            "outcome": app.module_outcome,
+                            "lesson/promote":
+                                app.module_lesson_promote,
+                            "lesson/revoke":
+                                app.module_lesson_revoke}
+                        if action not in routes:
+                            return self._send(
+                                404, {"error": "unknown api"})
+                        return self._send(
+                            200, routes[action](body))
+                    except ModuleGateError as exc:
+                        return self._send(
+                            exc.status, {"error": str(exc)})
                 if path == "/api/mcp/servers" or path.startswith(
                         "/api/mcp/servers/"):
                     try:
@@ -8628,7 +8813,8 @@ def serve(home, port=8766, seconds=None, workspace_root=None,
             "between 0 and 65535")
     app = MotherShipApp(home, workspace_root=workspace_root)
     try:
-        app.start_proactive_daemon()
+        if app.settings.get("proactive_daemon"):
+            app.start_proactive_daemon()
         app.start_channels()
     except BaseException:
         app.close()

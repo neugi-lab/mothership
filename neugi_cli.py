@@ -2027,6 +2027,11 @@ def cmd_memory(args):
             say(f"Memory gate: {exc}")
             return 2
         say(json.dumps(result, indent=1))
+        if result.get("partial"):
+            say("PARTIAL: one memory store failed; the "
+                "revocation is NOT complete. See "
+                "store_errors above.")
+            return 3
         return 0
     store = MemoryStore(home / "memory.db",
                         trusted_registry=_trusted_registry(home))
@@ -2048,6 +2053,23 @@ def cmd_memory(args):
                 say(f"{mem['id']} [{mem['status']}/{mem['kind']}] "
                     f"{mem['created_iso']} decay="
                     f"{mem['decay_score']} {mem['claim']}")
+            # Audit v0.10.21 #3: chat memories live in the
+            # sibling store; listing only organism hid them.
+            chat_path = home / "chat-memory.sqlite3"
+            if chat_path.exists():
+                from mothership_app.chat_transport import \
+                    MemoryFTS
+                chat = MemoryFTS(chat_path)
+                try:
+                    for mem in chat.list_recent(200):
+                        if args.status and \
+                                mem["status"] != args.status:
+                            continue
+                        say(f"{mem['id']} "
+                            f"[{mem['status']}/chat] "
+                            f"{mem['text']}")
+                finally:
+                    chat.close()
         elif args.action == "search":
             rows = store.search(
                     args.query, include_superseded=args.all,
@@ -5724,7 +5746,12 @@ def _main_impl():
                                "(for CI)")
     def organism_parser(name, help_text):
         cmd = sub.add_parser(name, help=help_text)
-        cmd.add_argument("--organism-home", default=None)
+        cmd.add_argument("--organism-home", "--home",
+                         dest="organism_home", default=None,
+                         help="MotherShip home (same folder "
+                              "the app was launched with "
+                              "--home; audit v0.10.21 home "
+                              "trap)")
         return cmd
 
     memory_cmd = organism_parser(
@@ -5859,7 +5886,8 @@ def _main_impl():
     ses_fork.add_argument("--at-event", type=int, default=None)
 
     evolve_cmd = organism_parser(
-        "evolve", "Organism heartbeat and evolution log")
+        "evolve", "Organism heartbeat, evolution log and "
+                  "kill switch (kill/rearm)")
     evolve_sub = evolve_cmd.add_subparsers(dest="action",
                                            required=True)
     evolve_sub.add_parser("heartbeat")

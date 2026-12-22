@@ -595,6 +595,8 @@ function load(code, name) {
   eval(code + "\nglobalThis." + name + "=" + name + ";"); }
 load(spec.i18n, "I18N");
 load(spec.uiText, "uiText");
+function setChatBadge(k) { chatBadgeKey = k;
+  $("#chat-mode-badge").textContent = uiText(k); }
 load(spec.setConnectedLabels, "setConnectedLabels");
 load(spec.setDemoLabels, "setDemoLabels");
 load(spec.markTokenStale, "markTokenStale");

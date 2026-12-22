@@ -43,6 +43,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import pathlib
 import os
 import re
 import shutil
@@ -462,13 +463,40 @@ class ComputerUseService:
     once (injectable for tests, where a fake is labelled as
     test logic only, never desktop evidence)."""
 
-    def __init__(self, enabled, backend=None):
+    def __init__(self, enabled, backend=None,
+                 state_path=None):
         self._enabled = enabled
         self._backend = backend
         self._lock = threading.Lock()
         self._killed = False
         self._generation = 0
         self._last_receipt = None
+        # Audit v0.10.21 A3: the latch survives restart,
+        # like organism/fleet.  Corrupt state fails closed
+        # (killed) until a human re-arms.
+        self._state_path = (pathlib.Path(state_path)
+                            if state_path else None)
+        if self._state_path and self._state_path.exists():
+            try:
+                data = json.loads(
+                    self._state_path.read_text(
+                        encoding="utf-8"))
+                self._killed = bool(data["killed"])
+                self._generation = int(data["generation"])
+            except Exception:
+                self._killed = True
+
+    def _save_latch(self):
+        if not self._state_path:
+            return
+        self._state_path.parent.mkdir(
+            parents=True, exist_ok=True)
+        tmp = self._state_path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(
+            {"killed": self._killed,
+             "generation": self._generation}),
+            encoding="utf-8", newline="\n")
+        tmp.replace(self._state_path)
 
     def backend(self):
         if self._backend is None:
@@ -590,6 +618,7 @@ class ComputerUseService:
             self._killed = True
             self._generation += 1
             generation = self._generation
+            self._save_latch()
         stopped = self.backend().stop()
         return {"engaged": True, "generation": generation,
                 "stopped_in_flight": bool(stopped)}
@@ -600,6 +629,7 @@ class ComputerUseService:
         with self._lock:
             self._killed = False
             generation = self._generation
+            self._save_latch()
         return {"engaged": False, "generation": generation}
 
     def stop_for_opt_out(self):
@@ -608,4 +638,5 @@ class ComputerUseService:
         the kill switch for the next opt-in."""
         with self._lock:
             self._generation += 1
+            self._save_latch()
         return self.backend().stop()

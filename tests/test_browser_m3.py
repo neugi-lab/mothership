@@ -27,7 +27,7 @@ sys.path.insert(0, str(ROOT))
 from mothership_app import browser_control as bc  # noqa: E402
 from mothership_app.browser_control import (  # noqa: E402
     BROWSER_TOOL_SCHEMA, BrowserController, BrowserError,
-    discover_browser_binary)
+    discover_browser_binary, nav_timeout_s)
 
 SECRET = "sk-1234567890abcdefghij"
 
@@ -697,7 +697,7 @@ class RealChromiumTabs(unittest.TestCase):
                                 source="agent")
             self.assertEqual(filled["field_value"], "Rangga")
             # console + network arrive per tab, redacted
-            deadline = time.monotonic() + 8
+            deadline = time.monotonic() + max(8, nav_timeout_s())
             console = network = None
             while time.monotonic() < deadline:
                 console = c.console_entries(tab_id=t1)
@@ -725,7 +725,7 @@ class RealChromiumTabs(unittest.TestCase):
                 e["ref"] for e in snap_b["elements"]
                 if "popup" in e["name"])
             c.click_ref(popup_ref, tab_id=t2, source="agent")
-            deadline = time.monotonic() + 8
+            deadline = time.monotonic() + max(8, nav_timeout_s())
             tabs = []
             while time.monotonic() < deadline:
                 tabs = c.list_tabs()["tabs"]
