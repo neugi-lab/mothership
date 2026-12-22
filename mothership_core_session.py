@@ -34,6 +34,15 @@ antar-proses tetap urusan lock file portabel canon.
 Browser: helper gate pola propose/approve/execute dengan kosakata aksi
 satu (Turn6). Tanpa provider nyata, status jujur unavailable dan execute
 menolak: nol aksi, bukan drawer kosong yang diklaim browser use.
+Permukaan TUI menimpa status itu dengan provider nyata GUI
+(BrowserController.provider_status) dan berkata jujur bahwa drawer
+GUI yang mengemudi, bukan TUI.
+
+State bersama: SharedSessionStore (composer-session.json di home
+aplikasi yang sama dengan GUI) menyimpan antrean + mode/model/
+effort lintas quit/restart; kartu persetujuan tetap milik
+decision-cards.json GUI dan diputus lewat resolve_decision yang
+sama, item build TUI tertaut ke kartunya lewat provenance.
 
 Stdlib saja, tanpa dependency baru. Python 3.10+.
 """
@@ -42,12 +51,15 @@ Stdlib saja, tanpa dependency baru. Python 3.10+.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import ipaddress
 import json
+import os
 import re
 import threading
 import time
+import unicodedata
 import uuid
 from dataclasses import dataclass, field
 from enum import Enum
@@ -77,16 +89,29 @@ __all__ = [
     "Option",
     "QueueFullError",
     "Route",
+    "SHARED_SESSION_FILE",
     "STATUS_LABELS",
+    "SharedSessionStore",
     "StaleVerdictError",
     "StateError",
+    "MODE_CYCLE",
+    "TUI_COMMANDS",
     "TraceLog",
+    "TuiEditor",
     "TuiEvent",
+    "next_mode",
+    "checkpoint_systems",
     "compute_scope_hash",
+    "decision_card_summary",
+    "scope_label",
     "parse_tui_input",
     "redact_obj",
     "redact_text",
+    "display_width",
     "render_tui",
+    "render_tui_prompt",
+    "tui_completions",
+    "tui_left_width",
     "route_key",
     "status_label",
 ]
@@ -334,7 +359,8 @@ def compute_scope_hash(scope: Any) -> str:
 
 class CancelToken:
     """Token cancel kooperatif, aman antar-thread. Pengecekan dilakukan
-    pemanggil di antar step (checkpoint), tidak di tengah write."""
+    pemanggil di antar step, tidak di tengah write. (Bukan project
+    checkpoint dan bukan session resume; lihat checkpoint_systems.)"""
 
     def __init__(self) -> None:
         self._event = threading.Event()
@@ -1205,6 +1231,219 @@ class CoreSession:
             self.cancel_token.raise_if_cancelled()
             return self.browser.execute(proposal_id)
 
+    # -- tautan kartu keputusan GUI ------------------------------------------
+    # Item build TUI diantrekan di sini DAN dimint sebagai kartu
+    # keputusan GUI (decision-cards.json, pemilik MotherShipApp).
+    # provenance["decision_id"] adalah tautannya; verdict kartu
+    # (dari permukaan mana pun) disinkronkan balik ke item ini
+    # supaya antrean persisten tidak pernah mengklaim status yang
+    # sudah diputuskan di GUI, atau sebaliknya.
+
+    def link_decision(self, item_id: str, decision_id: str) -> Envelope:
+        with self._lock:
+            item = self._get_item(item_id)
+            item.provenance["decision_id"] = str(decision_id)
+            self._trace("link_decision", lane=item.lane.value,
+                        item_id=item_id, decision_id=str(decision_id))
+            return item
+
+    def sync_decision(self, item_id: str, card_status: str, *,
+                      reply: Optional[str] = None,
+                      executed: bool = False) -> Envelope:
+        """Samakan status item dengan verdict kartu GUI-nya.
+
+        approved + executed (efek kartu benar-benar dijalankan
+        jalur resolve GUI, apa pun hasil akhirnya) -> DONE dengan
+        reply berisi hasil jujurnya. approved tanpa eksekusi
+        (kartu generik, hanya tercatat) -> APPROVED menunggu
+        eksekutor. rejected/expired -> REJECTED. Status kartu
+        pending tidak mengubah apa pun. Idempoten: item terminal
+        tidak pernah dihidupkan lagi."""
+        with self._lock:
+            item = self._get_item(item_id)
+            if item.status in (ItemStatus.DONE, ItemStatus.DITOLAK,
+                               ItemStatus.DIBATALKAN):
+                return item
+            status = str(card_status).strip().lower()
+            if status == "pending":
+                return item
+            for approval in self._approvals.values():
+                if approval.item_id == item_id \
+                        and not approval.consumed:
+                    approval.consumed = True
+                    approval.decision = (
+                        "approved" if status in ("approved", "consumed")
+                        else "rejected")
+            if status in ("approved", "consumed"):
+                item.status = ItemStatus.DONE if executed \
+                    else ItemStatus.DISETUJUI
+            elif status in ("rejected", "expired"):
+                item.status = ItemStatus.DITOLAK
+            else:
+                return item
+            if reply is not None:
+                item.reply = str(reply)
+            item.provenance["decision_status"] = status
+            self._trace("sync_decision", lane=item.lane.value,
+                        item_id=item_id, card_status=status,
+                        executed=executed)
+            return item
+
+    # -- persistensi sesi bersama ---------------------------------------------
+    # Snapshot untuk SharedSessionStore (composer-session.json di
+    # home aplikasi yang sama dengan GUI). Antrean, mode/model/
+    # effort, dan tautan kartu selamat quit/restart dan pindah
+    # permukaan. Teks item/reply disimpan apa adanya (file 0600 di
+    # home privat, sama seperti chat-sessions.json GUI); redaksi
+    # tetap berlaku untuk tampilan/trace, bukan untuk ingatan user
+    # sendiri. Item RUNNING saat proses berhenti tidak pernah
+    # dihidupkan sebagai "running": ia dibatalkan dengan alasan
+    # tercatat, user mengantre ulang secara sadar.
+
+    _PERSIST_ITEM_CAP = 200
+
+    def snapshot_persistent(self) -> dict[str, Any]:
+        with self._lock:
+            items = self._ordered_items()
+            if len(items) > self._PERSIST_ITEM_CAP:
+                live = [i for i in items if i.status in (
+                    ItemStatus.ANTRE, ItemStatus.DISETUJUI,
+                    ItemStatus.DIJALANKAN, ItemStatus.DISKUSI)]
+                done = [i for i in items if i not in live]
+                keep = live + done[-(self._PERSIST_ITEM_CAP
+                                     - len(live)):] \
+                    if len(live) < self._PERSIST_ITEM_CAP else live
+                items = sorted(keep, key=lambda i: i.seq)
+            keep_ids = {i.item_id for i in items}
+            return {
+                "model": self._model,
+                "effort": self._effort.value,
+                "mode": self._mode.value,
+                "turn_no": self._turn_no,
+                "turn_id": self._turn_id,
+                "scope_hash": self._scope_hash,
+                "seq": self._seq,
+                "items": [{
+                    "item_id": i.item_id, "lane": i.lane.value,
+                    "turn_id": i.turn_id,
+                    "scope_hash": i.scope_hash, "seq": i.seq,
+                    "idempotency_key": i.idempotency_key,
+                    "kind": i.kind, "text": i.text,
+                    "status": i.status.value,
+                    "created_at": i.created_at,
+                    "provenance": dict(i.provenance),
+                    "reply": i.reply,
+                } for i in items],
+                "approvals": [{
+                    "approval_id": a.approval_id,
+                    "item_id": a.item_id, "kind": a.kind,
+                    "summary": a.summary,
+                    "scope_hash": a.scope_hash,
+                    "created_at": a.created_at, "ref": a.ref,
+                    "consumed": a.consumed,
+                    "decision": a.decision,
+                } for a in self._approvals.values()
+                    if a.item_id in keep_ids],
+                "options": [{
+                    "option_id": o.option_id, "label": o.label,
+                    "lane": o.lane.value,
+                    "scope_hash": o.scope_hash,
+                    "turn_id": o.turn_id, "consumed": o.consumed,
+                } for o in self._options.values()],
+                "promoted": sorted(self._promoted & keep_ids),
+            }
+
+    @classmethod
+    def restore_persistent(cls, data: Any, **kwargs: Any
+                           ) -> "CoreSession":
+        """Bangun sesi dari snapshot_persistent(). Fail-closed:
+        bentuk apa pun yang tidak dikenal -> CoreError, tidak ada
+        tebakan dan tidak ada state setengah jadi."""
+        if not isinstance(data, dict):
+            raise CoreError("shared session snapshot is not an object")
+        try:
+            session = cls(
+                model=data.get("model") or None,
+                effort=data.get("effort") or "default",
+                mode=data.get("mode") or "hybrid", **kwargs)
+            seq = data["seq"]
+            turn_no = data["turn_no"]
+            if not isinstance(seq, int) or isinstance(seq, bool) \
+                    or seq < 0 or not isinstance(turn_no, int) \
+                    or isinstance(turn_no, bool) or turn_no < 0:
+                raise CoreError("shared session counters are invalid")
+            items: dict[str, Envelope] = {}
+            by_key: dict[str, str] = {}
+            for raw in data["items"]:
+                item = Envelope(
+                    item_id=str(raw["item_id"]),
+                    lane=Lane(str(raw["lane"])),
+                    turn_id=str(raw["turn_id"]),
+                    scope_hash=str(raw["scope_hash"]),
+                    seq=int(raw["seq"]),
+                    idempotency_key=str(raw["idempotency_key"]),
+                    kind=str(raw["kind"]), text=str(raw["text"]),
+                    status=ItemStatus(str(raw["status"])),
+                    created_at=float(raw.get("created_at") or 0.0),
+                    provenance=dict(raw.get("provenance") or {}),
+                    reply=(str(raw["reply"])
+                           if raw.get("reply") else None))
+                if item.status is ItemStatus.DIJALANKAN:
+                    item.status = ItemStatus.DIBATALKAN
+                    item.provenance["interrupted_by_restart"] = True
+                    if not item.reply:
+                        item.reply = (
+                            "Interrupted by a restart before the "
+                            "outcome was recorded; nothing is "
+                            "claimed done. Queue it again if it "
+                            "is still wanted.")
+                if item.item_id in items:
+                    raise CoreError("duplicate item in shared session")
+                items[item.item_id] = item
+                by_key[item.idempotency_key] = item.item_id
+            approvals: dict[str, Approval] = {}
+            for raw in data["approvals"]:
+                approval = Approval(
+                    approval_id=str(raw["approval_id"]),
+                    item_id=str(raw["item_id"]),
+                    kind=str(raw["kind"]),
+                    summary=str(raw["summary"]),
+                    scope_hash=str(raw["scope_hash"]),
+                    created_at=float(raw.get("created_at") or 0.0),
+                    ref=raw.get("ref"),
+                    consumed=bool(raw.get("consumed")),
+                    decision=raw.get("decision"))
+                approvals[approval.approval_id] = approval
+            options: dict[str, Option] = {}
+            for raw in data["options"]:
+                option = Option(
+                    option_id=str(raw["option_id"]),
+                    label=str(raw["label"]),
+                    lane=Lane(str(raw["lane"])),
+                    scope_hash=str(raw["scope_hash"]),
+                    turn_id=str(raw["turn_id"]),
+                    consumed=bool(raw.get("consumed")))
+                options[option.option_id] = option
+            promoted = {str(p) for p in data.get("promoted") or []}
+        except CoreError:
+            raise
+        except (KeyError, TypeError, ValueError) as exc:
+            raise CoreError(
+                f"shared session snapshot is malformed ({exc})"
+            ) from None
+        session._seq = seq
+        session._turn_no = turn_no
+        session._turn_id = str(data.get("turn_id")
+                               or f"turn_{turn_no}")
+        session._scope_hash = str(data.get("scope_hash")
+                                  or compute_scope_hash(""))
+        session._items = items
+        session._by_idempotency = by_key
+        session._approvals = approvals
+        session._options = options
+        session._promoted = promoted
+        return session
+
     # -- state bersama --------------------------------------------------------
 
     def state(self) -> dict[str, Any]:
@@ -1227,28 +1466,314 @@ class CoreSession:
             }
 
 
+# ---------------------------------------------------------------- store bersama
+#
+# Satu file di home aplikasi yang sama dengan GUI
+# (~/.neugi-mothership): composer-session.json. Ini BUKAN salinan
+# store GUI: antrean composer memang belum punya pemilik persisten
+# (chat-sessions.json milik percakapan, decision-cards.json milik
+# kartu persetujuan, settings.json milik pengaturan). File ini
+# pemilik antrean + pilihan mode/model/effort + tautan sesi chat,
+# supaya GUI bisa mengadopsinya tanpa migrasi. Tulis atomik
+# (temp se-direktori + fsync + replace, mode 0600) di bawah lock
+# antar-proses portabel yang sama dengan store lain; baca
+# fail-closed: file rusak tidak pernah ditimpa diam-diam.
+
+SHARED_SESSION_FILE = "composer-session.json"
+_SHARED_SESSION_VERSION = 1
+
+
+@contextlib.contextmanager
+def _store_lock(path: Path):
+    """Lock eksklusif antar-proses pada file lock pendamping.
+
+    Memakai mothership_portable_lock (pemilik lock portabel repo
+    ini) bila tersedia; core tetap bisa berdiri sendiri dengan
+    fcntl/msvcrt. Tanpa keduanya: fail-closed, jangan jalan
+    tanpa lock."""
+    lock_path = path.with_suffix(path.suffix + ".lock")
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    if lock_path.is_symlink():
+        raise CoreError(
+            f"shared session lock {lock_path} is a symlink; "
+            "refusing to follow it")
+    fd = os.open(lock_path, os.O_WRONLY | os.O_CREAT
+                 | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    try:
+        try:
+            from mothership_portable_lock import flock_exclusive
+        except ImportError:
+            flock_exclusive = None
+        if flock_exclusive is not None:
+            flock_exclusive(fd)
+        else:
+            try:
+                import fcntl
+            except ImportError:
+                try:
+                    import msvcrt
+                except ImportError:
+                    raise CoreError(
+                        "no file-lock implementation on this "
+                        "platform; refusing to save unlocked"
+                    ) from None
+                os.lseek(fd, 0, os.SEEK_SET)
+                msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
+            else:
+                fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
+class SharedSessionStore:
+    """Pemilik persisten antrean composer + mode/model/effort.
+
+    load() -> dokumen atau None (belum ada file; tidak membuat
+    apa pun). save() menggabung item per item_id di bawah lock
+    (union, penulis lokal menang per item) supaya dua TUI yang
+    terbuka bersamaan tidak saling menghapus antrean; mode/
+    model/effort penulis terakhir menang. Dokumen rusak di disk
+    membuat save() menolak: file tidak ditimpa, pemanggil
+    melaporkan dan jalan in-memory saja."""
+
+    def __init__(self, home: "str | Path") -> None:
+        self.home = Path(home).expanduser()
+        self.path = self.home / SHARED_SESSION_FILE
+
+    def load(self) -> Optional[dict[str, Any]]:
+        if not self.path.exists():
+            return None
+        if self.path.is_symlink() or not self.path.is_file():
+            raise CoreError(
+                f"shared session store {self.path} is not a "
+                "regular file; refusing to load it")
+        try:
+            doc = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise CoreError(
+                f"shared session store is unreadable ({exc}); "
+                "it was left untouched") from None
+        if not isinstance(doc, dict) \
+                or doc.get("version") != _SHARED_SESSION_VERSION \
+                or not isinstance(doc.get("session"), dict):
+            raise CoreError(
+                "shared session store has an unknown shape; "
+                "it was left untouched")
+        return doc
+
+    @staticmethod
+    def _merge(old: Optional[dict[str, Any]],
+               new: dict[str, Any]) -> dict[str, Any]:
+        if not old:
+            return new
+        merged = dict(new)
+        old_s = old.get("session") or {}
+        new_s = dict(new.get("session") or {})
+        items = {i["item_id"]: i
+                 for i in old_s.get("items") or []
+                 if isinstance(i, dict) and i.get("item_id")}
+        for item in new_s.get("items") or []:
+            if isinstance(item, dict) and item.get("item_id"):
+                items[item["item_id"]] = item
+        new_s["items"] = sorted(
+            items.values(),
+            key=lambda i: (i.get("seq") or 0, i["item_id"]))
+        approvals = {a["approval_id"]: a
+                     for a in old_s.get("approvals") or []
+                     if isinstance(a, dict)
+                     and a.get("approval_id")}
+        for approval in new_s.get("approvals") or []:
+            if isinstance(approval, dict) \
+                    and approval.get("approval_id"):
+                approvals[approval["approval_id"]] = approval
+        new_s["approvals"] = list(approvals.values())
+        new_s["seq"] = max(int(old_s.get("seq") or 0),
+                           int(new_s.get("seq") or 0))
+        merged["session"] = new_s
+        if not merged.get("chat_session_id"):
+            merged["chat_session_id"] = old.get("chat_session_id")
+        return merged
+
+    def save(self, session: CoreSession,
+             chat_session_id: Optional[str] = None) -> None:
+        doc = {"version": _SHARED_SESSION_VERSION,
+               "session": session.snapshot_persistent(),
+               "chat_session_id": chat_session_id}
+        with _store_lock(self.path):
+            merged = self._merge(self.load(), doc)
+            text = json.dumps(merged, ensure_ascii=False,
+                              sort_keys=True)
+            tmp = self.path.with_suffix(self.path.suffix + ".tmp")
+            if tmp.is_symlink():
+                tmp.unlink()
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC
+                         | getattr(os, "O_NOFOLLOW", 0), 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8",
+                           newline="\n") as handle:
+                handle.write(text)
+                handle.flush()
+                os.fsync(handle.fileno())
+            tmp.replace(self.path)
+            if os.name != "nt":
+                try:
+                    dir_fd = os.open(self.path.parent, os.O_RDONLY)
+                    try:
+                        os.fsync(dir_fd)
+                    finally:
+                        os.close(dir_fd)
+                except OSError:
+                    pass
+
+
+# ---------------------------------------------------------------- kartu manusia
+#
+# Kartu persetujuan GUI ditampilkan di TUI sebagai ringkasan
+# manusia + scope + diff ringkas bila datanya ada, bukan ID
+# mentah. View kartu datang dari MotherShipApp._decision_view
+# (satu pemilik bentuk kartu); fungsi ini hanya menerjemahkan
+# view itu ke baris teks, tidak membaca store sendiri.
+
+_SCOPE_LABELS = {
+    "workspace:file-write": "write one workspace file",
+    "browser:external": "external browser action",
+    "mcp:tool-call": "MCP tool call",
+    "computer:desktop": "desktop action",
+    "workspace:checkpoint-restore": "restore project checkpoint",
+    "frigate:agent-run": "Frigate agent run (one model call)",
+}
+
+
+def scope_label(scope: str) -> str:
+    """Nama manusia untuk scope kartu; scope tak dikenal
+    ditampilkan apa adanya, tidak dikarang."""
+    return _SCOPE_LABELS.get(str(scope), str(scope))
+
+
+def decision_card_summary(view: Mapping[str, Any],
+                          max_diff_lines: int = 6) -> list[str]:
+    """Baris ringkasan satu kartu persetujuan untuk TUI.
+
+    Baris pertama aksi manusianya, lalu scope, detail bila beda
+    dari aksi, ringkasan diff file-write (path, +/-, potongan
+    diff) atau argumen MCP teredaksi bila ada, dan efek jujur
+    dari view. ID kartu tidak pernah jadi judul."""
+    lines: list[str] = []
+    action = redact_text(str(view.get("action") or "Approval"))
+    lines.append(action)
+    scope = str(view.get("scope") or "")
+    if scope:
+        label = scope_label(scope)
+        project = view.get("project_name")
+        lines.append(f"scope: {label}"
+                     + (f" · project {project}" if project else ""))
+    detail = redact_text(str(view.get("detail") or "")).strip()
+    if detail and detail != action:
+        lines.append(detail)
+    write = view.get("file_write")
+    if isinstance(write, Mapping):
+        adds = write.get("additions")
+        dels = write.get("deletions")
+        counts = ""
+        if isinstance(adds, int) and isinstance(dels, int):
+            counts = f" · +{adds}/-{dels} lines"
+        lines.append(
+            f"file: {write.get('path') or 'proposed path'}"
+            f" ({'new file' if write.get('is_new') else 'edit'}"
+            f"{counts})")
+        diff = str(write.get("diff") or "").splitlines()
+        shown = [redact_text(line) for line in diff
+                 if line[:1] in "+-" and line[:3] not in ("+++", "---")]
+        for line in shown[:max_diff_lines]:
+            lines.append(line)
+        if len(shown) > max_diff_lines \
+                or write.get("diff_truncated"):
+            lines.append("diff truncated; full diff is on the "
+                         "GUI card")
+    mcp = view.get("mcp_call")
+    if isinstance(mcp, Mapping):
+        lines.append(
+            f"tool: {mcp.get('tool') or 'tool'} on "
+            f"{mcp.get('server_id') or 'server'}")
+        args = mcp.get("arguments")
+        if args:
+            lines.append("arguments: " + redact_text(
+                json.dumps(args, ensure_ascii=False,
+                           sort_keys=True, default=str))[:300])
+    restore = view.get("checkpoint_restore")
+    if isinstance(restore, Mapping) and restore.get("label"):
+        lines.append(
+            f"project checkpoint: {restore['label']}")
+    effect = redact_text(str(view.get("effect") or "")).strip()
+    if effect:
+        lines.append(effect)
+    return lines
+
+
+def checkpoint_systems() -> tuple[tuple[str, str], ...]:
+    """Tiga sistem yang dulu bertabrakan di kata "checkpoint".
+
+    Satu kosakata manusia untuk GUI/TUI/CLI: project checkpoint
+    (shadow-git workspace, rewind proyek), evolution checkpoint
+    (gerbang evolusi organism), session resume (sesi tersimpan
+    yang dilanjutkan). Nama pendeknya tidak pernah dipakai
+    sendirian di permukaan TUI."""
+    return (
+        ("project checkpoint",
+         "shadow-git rewind timeline of one project; restore "
+         "needs an approval card"),
+        ("evolution checkpoint",
+         "organism evolution gate snapshots; rollback stays "
+         "in the evolution gate"),
+        ("session resume",
+         "saved conversations you can continue; not a "
+         "checkpoint of files"),
+    )
+
+
 # ---------------------------------------------------------------- TUI
+#
+# Claude-Code-grade comfort, MotherShip semantics: one calm
+# transcript, a boxed prompt pinned under it, a one-line status
+# bar, slash commands with completion, history, multiline,
+# shift+tab mode cycling and inline approval. No kitchen jargon
+# on the face (scope hash, seq, fleet, raw approval ids stay in
+# state/trace, not in the user's eyes). Honesty is unchanged:
+# queued items are never called running, and the TUI never
+# promises a key the active loop cannot receive.
 
 @dataclass
 class TuiEvent:
-    kind: str   # text|enter|ctrl_enter|backspace|ctrl_c|ctrl_d|tab|
-                # shift_tab|arrow_up|arrow_down|arrow_left|arrow_right|
-                # escape|unknown
+    kind: str   # text|enter|ctrl_enter|alt_enter|backspace|delete|
+                # ctrl_c|ctrl_d|ctrl_a|ctrl_e|ctrl_k|ctrl_u|ctrl_w|
+                # ctrl_l|tab|shift_tab|arrow_*|home|end|word_left|
+                # word_right|paste|escape|unknown
     text: str = ""
 
 
 _CSI_KEYS = {
     "[A": "arrow_up", "[B": "arrow_down", "[C": "arrow_right",
     "[D": "arrow_left", "[Z": "shift_tab",
+    "[H": "home", "[F": "end", "[1~": "home", "[4~": "end",
+    "[3~": "delete", "[3;5~": "delete_word",
+    "[1;5C": "word_right", "[1;5D": "word_left",
+    "[5C": "word_right", "[5D": "word_left",
     "[13;5u": "ctrl_enter", "[13;5~": "ctrl_enter",
-    "[13;2u": "enter",
+    "[13;3u": "alt_enter", "[13;2u": "enter",
 }
+_CTRL_KEYS = {"\r": "enter", "\n": "ctrl_enter",
+              "\x7f": "backspace", "\x08": "backspace",
+              "\x03": "ctrl_c", "\x04": "ctrl_d", "\x01": "ctrl_a",
+              "\x05": "ctrl_e", "\x0b": "ctrl_k", "\x15": "ctrl_u",
+              "\x17": "ctrl_w", "\x0c": "ctrl_l", "\t": "tab"}
 
 
 def parse_tui_input(data: "bytes | str") -> list[TuiEvent]:
-    """Parse byte raw terminal jadi event. \\r = Enter, \\n = Ctrl+Enter
-    (konvensi raw mode), CSI-u Ctrl+Enter juga dikenali. Urutan tak
-    dikenal jadi event unknown, tidak pernah crash."""
+    """Parse raw terminal bytes into events. \\r = Enter, \\n =
+    Ctrl+Enter (raw-mode convention), CSI-u variants recognised,
+    bracketed paste kept as one paste event, alt+enter / alt+b /
+    alt+f recognised. Unknown sequences become unknown events,
+    never a crash and never literal escape bytes in the buffer."""
     if isinstance(data, bytes):
         text = data.decode("utf-8", errors="replace")
     else:
@@ -1267,8 +1792,18 @@ def parse_tui_input(data: "bytes | str") -> list[TuiEvent]:
         if ch == "\x1b":
             flush()
             rest = text[i + 1:]
+            if rest.startswith("[200~"):
+                end = rest.find("\x1b[201~", 5)
+                if end < 0:
+                    events.append(TuiEvent("paste", rest[5:]))
+                    i = len(text)
+                else:
+                    events.append(TuiEvent("paste", rest[5:end]))
+                    i += 1 + end + 6
+                continue
             matched = None
-            for seq, kind in _CSI_KEYS.items():
+            for seq, kind in sorted(_CSI_KEYS.items(),
+                                    key=lambda kv: -len(kv[0])):
                 if rest.startswith(seq):
                     matched = (seq, kind)
                     break
@@ -1280,19 +1815,25 @@ def parse_tui_input(data: "bytes | str") -> list[TuiEvent]:
                 raw = m.group(0) if m else rest
                 events.append(TuiEvent("unknown", "\x1b" + raw))
                 i += 1 + len(raw)
-            elif rest:
-                events.append(TuiEvent("escape"))
-                i += 1
+            elif rest[:1] in ("\r", "\n"):
+                events.append(TuiEvent("alt_enter"))
+                i += 2
+            elif rest[:1] == "b":
+                events.append(TuiEvent("word_left"))
+                i += 2
+            elif rest[:1] == "f":
+                events.append(TuiEvent("word_right"))
+                i += 2
+            elif rest[:1] == "\x7f":
+                events.append(TuiEvent("delete_word"))
+                i += 2
             else:
                 events.append(TuiEvent("escape"))
                 i += 1
             continue
-        simple = {"\r": "enter", "\n": "ctrl_enter", "\x7f": "backspace",
-                  "\x08": "backspace", "\x03": "ctrl_c", "\x04": "ctrl_d",
-                  "\t": "tab"}
-        if ch in simple:
+        if ch in _CTRL_KEYS:
             flush()
-            events.append(TuiEvent(simple[ch]))
+            events.append(TuiEvent(_CTRL_KEYS[ch]))
         elif ord(ch) < 0x20:
             flush()
             events.append(TuiEvent("unknown", ch))
@@ -1303,6 +1844,226 @@ def parse_tui_input(data: "bytes | str") -> list[TuiEvent]:
     return events
 
 
+# Slash commands the TUI loop actually implements. One list for
+# completion, /help and tests; a command not here is not promised.
+TUI_COMMANDS: tuple[tuple[str, str], ...] = (
+    ("/help", "show keys and commands"),
+    ("/mode", "show or set mode: hybrid plan discuss build"),
+    ("/model", "show or set the model name"),
+    ("/effort", "show or set effort: low default high max"),
+    ("/build", "queue a build item for approval"),
+    ("/run", "run the oldest queued discuss item"),
+    ("/approve", "approve the pending approval card"),
+    ("/reject", "reject the pending approval card"),
+    ("/status", "session, queue and approval summary"),
+    ("/queue", "queued discuss/build items"),
+    ("/history", "this session's items"),
+    ("/browser", "browser status"),
+    ("/organism", "organism, memory, sessions status"),
+    ("/memory", "stored memory count"),
+    ("/checkpoint", "project/evolution checkpoints, session resume"),
+    ("/clear", "clear the transcript view"),
+    ("/quit", "leave the TUI"),
+)
+
+
+def tui_completions(buffer: str) -> list[tuple[str, str]]:
+    """Slash-command completions for the current buffer. Only
+    while typing the command word itself (no space yet)."""
+    text = str(buffer)
+    if not text.startswith("/") or " " in text or "\n" in text:
+        return []
+    return [(name, hint) for name, hint in TUI_COMMANDS
+            if name.startswith(text)]
+
+
+class TuiEditor:
+    """Pure prompt editor: buffer, cursor, history, completion.
+    The CLI loop owns the terminal; this owns the editing, so
+    every key is unit-testable without a tty."""
+
+    def __init__(self, history: Optional[list[str]] = None) -> None:
+        self.buffer = ""
+        self.cursor = 0
+        self.history: list[str] = list(history or [])
+        self._hist_at: Optional[int] = None
+        self._draft = ""
+        self.menu_at = 0
+
+    # -- helpers ---------------------------------------------------
+    def _set(self, text: str, cursor: Optional[int] = None) -> None:
+        self.buffer = text
+        self.cursor = len(text) if cursor is None else max(
+            0, min(cursor, len(text)))
+        self.menu_at = 0
+
+    def insert(self, text: str) -> None:
+        text = strip_terminal(str(text)).replace("\r\n", "\n") \
+            .replace("\r", "\n")
+        self._set(self.buffer[:self.cursor] + text +
+                  self.buffer[self.cursor:],
+                  self.cursor + len(text))
+        self._hist_at = None
+
+    def take(self) -> str:
+        text = self.buffer.strip()
+        if text and (not self.history or self.history[-1] != text):
+            self.history.append(text)
+        self._set("")
+        self._hist_at = None
+        return text
+
+    def clear(self) -> bool:
+        had = bool(self.buffer)
+        self._set("")
+        self._hist_at = None
+        return had
+
+    # -- key handling ----------------------------------------------
+    def handle(self, event: TuiEvent) -> Optional[str]:
+        """Apply one event. Returns an action for the loop:
+        submit|submit_direct|quit|clear_screen|cycle_mode|
+        menu_accept|None. Editing keys return None."""
+        kind = event.kind
+        buf, cur = self.buffer, self.cursor
+        if kind in ("text", "paste"):
+            self.insert(event.text)
+        elif kind == "alt_enter":
+            self.insert("\n")
+        elif kind == "enter":
+            if buf.endswith("\\") and not buf.endswith("\\\\"):
+                self._set(buf[:-1] + "\n")
+            elif self._menu_open() and self._menu_exact() is None:
+                return "menu_accept"
+            else:
+                return "submit"
+        elif kind == "ctrl_enter":
+            return "submit_direct"
+        elif kind == "backspace":
+            if cur:
+                self._set(buf[:cur - 1] + buf[cur:], cur - 1)
+        elif kind == "delete":
+            if cur < len(buf):
+                self._set(buf[:cur] + buf[cur + 1:], cur)
+        elif kind in ("delete_word", "ctrl_w"):
+            start = self._word_left_at()
+            self._set(buf[:start] + buf[cur:], start)
+        elif kind == "arrow_left":
+            self.cursor = max(0, cur - 1)
+        elif kind == "arrow_right":
+            self.cursor = min(len(buf), cur + 1)
+        elif kind == "word_left":
+            self.cursor = self._word_left_at()
+        elif kind == "word_right":
+            self.cursor = self._word_right_at()
+        elif kind in ("home", "ctrl_a"):
+            self.cursor = buf.rfind("\n", 0, cur) + 1
+        elif kind in ("end", "ctrl_e"):
+            nxt = buf.find("\n", cur)
+            self.cursor = len(buf) if nxt < 0 else nxt
+        elif kind == "ctrl_k":
+            self._set(buf[:cur], cur)
+        elif kind == "ctrl_u":
+            self._set(buf[cur:], 0)
+        elif kind == "ctrl_l":
+            return "clear_screen"
+        elif kind == "ctrl_c":
+            if self.clear():
+                return None
+            return "quit"
+        elif kind == "ctrl_d":
+            if not buf:
+                return "quit"
+            if cur < len(buf):
+                self._set(buf[:cur] + buf[cur + 1:], cur)
+        elif kind == "shift_tab":
+            return "cycle_mode"
+        elif kind == "tab":
+            self._complete()
+        elif kind == "arrow_up":
+            if self._menu_open():
+                self.menu_at = max(0, self.menu_at - 1)
+            else:
+                self._history(-1)
+        elif kind == "arrow_down":
+            if self._menu_open():
+                self.menu_at = min(len(tui_completions(buf)) - 1,
+                                   self.menu_at + 1)
+            else:
+                self._history(1)
+        elif kind == "escape":
+            if self._menu_open():
+                self._set(buf + " ")  # closes the menu, keeps text
+            else:
+                self.clear()
+        return None
+
+    def _word_left_at(self) -> int:
+        i = self.cursor
+        while i and self.buffer[i - 1] in " \n":
+            i -= 1
+        while i and self.buffer[i - 1] not in " \n":
+            i -= 1
+        return i
+
+    def _word_right_at(self) -> int:
+        i, n = self.cursor, len(self.buffer)
+        while i < n and self.buffer[i] in " \n":
+            i += 1
+        while i < n and self.buffer[i] not in " \n":
+            i += 1
+        return i
+
+    def _history(self, step: int) -> None:
+        if not self.history:
+            return
+        if self._hist_at is None:
+            if step > 0:
+                return
+            self._draft = self.buffer
+            self._hist_at = len(self.history) - 1
+        else:
+            self._hist_at += step
+            if self._hist_at >= len(self.history):
+                self._hist_at = None
+                self._set(self._draft)
+                return
+            self._hist_at = max(0, self._hist_at)
+        self._set(self.history[self._hist_at])
+
+    def _menu_open(self) -> bool:
+        return bool(tui_completions(self.buffer)) and \
+            self.buffer not in dict(TUI_COMMANDS)
+
+    def _menu_exact(self) -> Optional[str]:
+        names = [n for n, _ in tui_completions(self.buffer)]
+        return self.buffer if self.buffer in names else None
+
+    def _complete(self) -> None:
+        options = tui_completions(self.buffer)
+        if not options:
+            return
+        if len(options) == 1:
+            self._set(options[0][0] + " ")
+            return
+        names = [n for n, _ in options]
+        prefix = names[0]
+        for name in names[1:]:
+            while not name.startswith(prefix):
+                prefix = prefix[:-1]
+        if len(prefix) > len(self.buffer):
+            self._set(prefix)
+        else:
+            picked = options[min(self.menu_at, len(options) - 1)][0]
+            self._set(picked + " ")
+
+    def accept_menu(self) -> None:
+        options = tui_completions(self.buffer)
+        if options:
+            picked = options[min(self.menu_at, len(options) - 1)][0]
+            self._set(picked + " ")
+
+
 _ANSI = {"reset": "\x1b[0m", "bold": "\x1b[1m", "dim": "\x1b[2m",
          "green": "\x1b[32m", "yellow": "\x1b[33m", "red": "\x1b[31m",
          "cyan": "\x1b[36m",
@@ -1311,137 +2072,623 @@ _CHIP_COLOR = {"DISCUSS": "cyan", "QUEUED": "yellow",
                "APPROVED": "green", "RUNNING": "green",
                "DONE": "dim", "REJECTED": "red",
                "CANCELLED": "red"}
+# Shift+Tab cycle: everyday hybrid first, read-only next, build last.
+MODE_CYCLE: tuple[str, ...] = ("hybrid", "plan", "discuss", "build")
+
+
+def next_mode(mode: str) -> str:
+    try:
+        at = MODE_CYCLE.index(str(mode))
+    except ValueError:
+        return MODE_CYCLE[0]
+    return MODE_CYCLE[(at + 1) % len(MODE_CYCLE)]
+
+
+def _char_width(ch: str) -> int:
+    """Terminal cells for one character: wide/fullwidth = 2,
+    combining marks, variation selectors, ZWJ/ZWNJ and other
+    format chars = 0, everything else = 1. Approximation of
+    wcwidth with stdlib only; emoji ZWJ sequences count their
+    parts, which errs on reserving space, never overflowing."""
+    if unicodedata.combining(ch) or ch in "\u200c\u200d\ufe0e\ufe0f":
+        return 0
+    if unicodedata.category(ch) in ("Mn", "Me", "Cf"):
+        return 0
+    return 2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1
+
+
+def display_width(text: str) -> int:
+    """Width in terminal cells (ANSI already stripped by caller
+    or strip_terminal). len() lies for CJK/emoji/combining text;
+    every clip, pad and cursor column in the TUI uses this."""
+    return sum(_char_width(ch) for ch in str(text)
+               if ch not in "\n\t")
+
+
+def _take_cells(text: str, cells: int) -> tuple[str, str]:
+    """Split text into (head fitting in `cells`, rest). A wide
+    char that would straddle the edge goes to the rest whole."""
+    out, used = [], 0
+    for at, ch in enumerate(text):
+        w = _char_width(ch)
+        if used + w > cells:
+            return "".join(out), text[at:]
+        out.append(ch)
+        used += w
+    return "".join(out), ""
+
+
+def _pad(text: str, width: int) -> str:
+    """ljust by terminal cells, not code points."""
+    return text + " " * max(0, width - display_width(text))
 
 
 def _clip(text: str, width: int) -> str:
-    """Potong ke width dengan penanda ellipsis, bukan memotong
-    diam-diam di tengah nilai sampai terbaca sebagai data utuh."""
-    if len(text) <= width:
+    """Clip to width cells with an ellipsis marker, never
+    silently mid-value as if the data were whole."""
+    if display_width(text) <= width:
         return text
-    return text[:max(1, width - 1)].rstrip() + "…"
+    head, _ = _take_cells(text, max(1, width - 1))
+    return head.rstrip() + "…"
 
 
-def _wrap_fields(fields: list[str], width: int) -> list[str]:
-    """Susun field header per baris utuh; field yang lebih panjang
-    dari width di-clip berellipsis, field lain pindah baris."""
+def _wrap(text: str, width: int, indent: str = "") -> list[str]:
+    """Word-wrap plain text to width cells with a hanging
+    indent. Long words are hard-split on cell boundaries;
+    nothing is dropped."""
+    width = max(10, width)
+    indent_w = display_width(indent)
     lines: list[str] = []
-    current = ""
-    for field in fields:
-        field = _clip(field, width)
-        candidate = f"{current}  {field}" if current else field
-        if len(candidate) <= width:
-            current = candidate
+    for raw in str(text).split("\n"):
+        words = raw.split(" ")
+        line = indent
+        for word in words:
+            while display_width(word) > width - indent_w:
+                room = width - display_width(line)
+                if room <= 0:
+                    lines.append(line.rstrip())
+                    line = indent
+                    room = width - indent_w
+                head, word = _take_cells(word, room)
+                if not head:  # wide char, 1 cell left: break line
+                    lines.append(line.rstrip())
+                    line = indent
+                    continue
+                line += head
+                lines.append(line.rstrip())
+                line = indent
+            cand = line + word if line.strip() == "" \
+                else line + " " + word
+            if display_width(cand) <= width:
+                line = cand
+            else:
+                lines.append(line.rstrip())
+                line = indent + word
+        lines.append(line.rstrip())
+    return lines or [indent.rstrip()]
+
+
+def _id_lang(state: Mapping[str, Any]) -> bool:
+    return str(state.get("language", "")).lower().startswith(
+        ("id", "bahasa", "indonesia"))
+
+
+def _model_label(state: Mapping[str, Any]) -> str:
+    model = state.get("model")
+    if model in (None, "", "None"):
+        return "belum dipilih" if _id_lang(state) else "no model yet"
+    return str(model)
+
+
+def _transcript_lines(state: Mapping[str, Any], width: int,
+                      paint: Callable[..., str],
+                      notices: "list[str] | tuple[str, ...]" = (),
+                      view_from: int = 0) -> list[str]:
+    """Calm transcript: ❯ what you sent, ● what MotherShip did
+    with it, one approval card when a decision is owed."""
+    id_lang = _id_lang(state)
+    lines: list[str] = []
+    items = list(state.get("items") or [])[view_from:]
+    for item in items:
+        chip = status_label(item.get("chip") or item.get("status")
+                            or "?")
+        lane = str(item.get("lane", "?"))
+        text = redact_text(str(item.get("text", "")))
+        for at, part in enumerate(_wrap(text, width - 2, "  ")):
+            lines.append(paint(("❯ " if at == 0 else "  ") +
+                               part.strip(), "bold")
+                         if at == 0 else paint(part))
+        note = {
+            "QUEUED": ("antre, belum berjalan" if id_lang
+                       else "queued, not running"),
+            "APPROVED": ("disetujui, menunggu eksekutor" if id_lang
+                         else "approved, waiting for the executor"),
+            "RUNNING": "berjalan" if id_lang else "running",
+            "DONE": "selesai" if id_lang else "done",
+            "REJECTED": "ditolak" if id_lang else "rejected",
+            "CANCELLED": "dibatalkan" if id_lang else "cancelled",
+            "DISCUSS": "diskusi" if id_lang else "discuss",
+        }.get(chip, chip.lower())
+        kind = "build" if lane == "build" else "discuss"
+        glyph = _CHIP_GLYPH.get(chip, "●")
+        lines.append(paint(f"  {glyph} {kind} · {note}",
+                           _CHIP_COLOR.get(chip, "dim")))
+        if item.get("reply"):
+            reply = redact_text(str(item["reply"]))
+            for at, part in enumerate(
+                    _wrap(reply, width - 4, "    ")):
+                lines.append(paint(
+                    ("  ⎿ " + part.strip()) if at == 0 else part))
+        lines.append("")
+    for notice in notices:
+        for part in _wrap(redact_text(str(notice)), width - 2, "  "):
+            lines.append(paint(part, "dim"))
+    if notices:
+        lines.append("")
+    pending = list(state.get("approval_pending") or [])
+    if pending:
+        first = pending[0]
+        summary = redact_text(str(first.get("summary", "")))
+        head = ("Perlu persetujuan" if id_lang
+                else "Approval needed")
+        if len(pending) > 1:
+            head += f" ({len(pending)})"
+        lines.append(paint(f"  {head}", "bold", "yellow"))
+        for part in _wrap(summary, width - 4, "    "):
+            lines.append(paint(part, "yellow"))
+        # Ringkasan manusia kartu GUI (scope/detail/diff/efek)
+        # bila pemanggil menyediakannya; kartu lokal lama hanya
+        # punya summary dan tetap tampil apa adanya. Di layar
+        # sempit efek dipotong ke kalimat pertamanya supaya
+        # judul kartu dan tombol y/n tidak tergulir hilang;
+        # efek penuh tetap di kartu GUI dan /status permukaan
+        # lebar.
+        detail_lines = [str(d) for d in
+                        first.get("detail_lines") or []]
+        if width < 56 and detail_lines \
+                and len(detail_lines[-1]) > 80:
+            detail_lines[-1] = detail_lines[-1].split(". ")[0] \
+                .rstrip(".") + "."
+        for detail in detail_lines:
+            for part in _wrap(redact_text(detail),
+                              width - 4, "    "):
+                lines.append(paint(part, "dim"))
+        action = ("y setujui · n tolak · nanti: /approve /reject"
+                  if id_lang else
+                  "y approve · n reject · later: /approve /reject")
+        for part in _wrap(action, width - 4, "    "):
+            lines.append(paint(part, "dim"))
+        lines.append("")
+    if state.get("cancelled"):
+        lines.append(paint(
+            "  STOP: sesi dibatalkan" if id_lang
+            else "  STOP: session cancelled", "bold", "red"))
+        lines.append("")
+    while lines and lines[-1] == "":
+        lines.pop()
+    return lines
+
+
+def tui_left_width(width: int) -> int:
+    """Main-chat column width: 2/3 on wide terminals (>= 100
+    cols, the right 1/3 is the multifunction rail), full width
+    when narrow so the chat never gets squeezed for decoration."""
+    width = max(24, int(width))
+    return width - width // 3 - 2 if width >= 100 else width
+
+
+_CHIP_GLYPH = {"QUEUED": "○", "APPROVED": "◐", "RUNNING": "●",
+               "DONE": "✓", "REJECTED": "✕", "CANCELLED": "⊘",
+               "DISCUSS": "◇"}
+
+
+def _rail_lines(state: Mapping[str, Any], rail_w: int,
+                paint: Callable[..., str],
+                max_rows: int = 999,
+                interactive: bool = False) -> list[str]:
+    """Multifunction rail panel, right third, full height.
+
+    One fact, one place: mode lives on the prompt border,
+    approval lives on its transcript card, keys live in this
+    panel's bottom dock (wide screens have no footer line).
+    The panel carries model/effort, queue tallies, recent
+    activity (expands with height) and organism / memory /
+    checkpoint facts ONLY when the caller put real data in
+    state (never invented, browser-off is not news). One
+    border language: dim frame, accent only on content.
+    Symbols + short labels; sections drop lowest-value first
+    when height is small, dock keys shrink last."""
+    id_lang = _id_lang(state)
+    items = list(state.get("items") or [])
+    chips = [status_label(i.get("chip") or i.get("status") or "?")
+             for i in items]
+    queued = [i for i, c in zip(items, chips) if c == "QUEUED"]
+    n_discuss = sum(1 for i in queued if i.get("lane") != "build")
+    n_build = sum(1 for i in queued if i.get("lane") == "build")
+    browser = state.get("browser") or {}
+    inner = rail_w - 4  # "│ " ... " │"
+
+    def row(text: str, *styles: str) -> str:
+        # Frame always dim; only the content carries colour, so
+        # no orange border fragments beside accented rows.
+        cell = _pad(_clip(text, inner), inner)
+        return (paint("│ ", "dim")
+                + (paint(cell, *styles) if styles else cell)
+                + paint(" │", "dim"))
+
+    def rule(label: str) -> str:
+        tag = f"─ {label} "
+        return paint("├" + tag
+                     + "─" * max(0, rail_w - 2 - display_width(tag))
+                     + "┤", "dim")
+
+    effort = str(state.get("effort", "default"))
+    budget = state.get("effort_budget")
+    effort_line = f"⚡ effort {effort}"
+    if isinstance(budget, int) and budget > 0:
+        effort_line += f" · {budget // 1024}k"
+    session = [row(f"◆ {_model_label(state)}", "bold", "accent"),
+               row(effort_line, "dim")]
+    if browser.get("available"):
+        session.append(row("● provider browser siap" if id_lang
+                           else "● browser provider ready", "green"))
+    if state.get("cancelled"):
+        session.append(row("⊘ " + ("sesi dibatalkan" if id_lang
+                                   else "session cancelled"),
+                           "bold", "red"))
+
+    queue = [rule("antre" if id_lang else "queue")]
+    if queued:
+        queue.append(row(f"○ {n_discuss} discuss · {n_build} build"))
+    else:
+        queue.append(row("○ " + ("kosong" if id_lang else "empty"),
+                         "dim"))
+    for chip, id_word, en_word in (
+            ("RUNNING", "berjalan", "running"),
+            ("APPROVED", "disetujui", "approved"),
+            ("DONE", "selesai", "done"),
+            ("REJECTED", "ditolak", "rejected")):
+        count = chips.count(chip)
+        if count:
+            queue.append(row(
+                f"{_CHIP_GLYPH[chip]} {count} "
+                f"{id_word if id_lang else en_word}", "dim"))
+    options = [o for o in (state.get("options") or [])
+               if not o.get("consumed")]
+    if options:
+        queue.append(row(f"◇ {len(options)} " +
+                         ("pilihan menunggu" if id_lang
+                          else "options waiting"), "dim"))
+
+    recent: list[str] = []
+    if items:
+        recent.append(rule("terakhir" if id_lang else "recent"))
+        for item, chip in list(zip(items, chips))[-12:]:
+            lane = "build" if item.get("lane") == "build" \
+                else "discuss"
+            text = redact_text(str(item.get("text", ""))).strip()
+            recent.append(row(
+                f"{_CHIP_GLYPH.get(chip, '●')} {lane} {text}",
+                _CHIP_COLOR.get(chip, "dim")))
+
+    organism: list[str] = []
+    org = state.get("organism")
+    memory = state.get("memory_count")
+    if isinstance(org, Mapping):
+        if memory is None:
+            memory = org.get("memory")
+        organism.append(rule("organism"))
+        if org.get("engaged"):
+            organism.append(row("⊘ " + ("berhenti (kill switch)"
+                                        if id_lang else
+                                        "stopped (kill switch)"),
+                                "bold", "yellow"))
         else:
-            if current:
-                lines.append(current)
-            current = field
-    if current:
-        lines.append(current)
-    return lines or [""]
+            organism.append(row("● " + ("hidup" if id_lang
+                                        else "alive"), "dim"))
+    sessions = org.get("sessions") if isinstance(org, Mapping) \
+        else None
+    if isinstance(sessions, int) and sessions > 0:
+        organism.append(row(f"▦ {sessions} " +
+                            ("sesi tersimpan" if id_lang
+                             else "stored sessions"), "dim"))
+    if isinstance(memory, int) and memory >= 0:
+        if not organism:
+            organism.append(rule("memori" if id_lang else "memory"))
+        organism.append(row(f"▤ {memory} " +
+                            ("memori" if id_lang else "memories"),
+                            "dim"))
+    checkpoint = state.get("checkpoint")
+    if isinstance(checkpoint, Mapping) and checkpoint:
+        # Dua sistem, dua baris bernama lengkap: project
+        # checkpoint (rewind workspace) tidak pernah dicampur
+        # dengan evolution checkpoint (gerbang organism).
+        rows = []
+        project_count = checkpoint.get("project_count")
+        if isinstance(project_count, int) and project_count > 0:
+            rows.append(
+                f"⚑ {project_count} project checkpoint"
+                + ("s" if project_count != 1 else ""))
+        evolution_count = checkpoint.get("count")
+        if isinstance(evolution_count, int) \
+                and evolution_count > 0:
+            rows.append(
+                f"⚑ {evolution_count} evolution checkpoint"
+                + ("s" if evolution_count != 1 else ""))
+        if not rows and checkpoint.get("label"):
+            rows.append(
+                f"⚑ {redact_text(str(checkpoint['label']))}")
+        if rows:
+            if not organism:
+                organism.append(rule("checkpoint"))
+            organism += [row(text, "dim") for text in rows]
+
+    # Bottom dock: keys/help, the one place keys live on wide
+    # screens. Compact symbols, exit always visible.
+    if interactive:
+        dock_keys = ["↵ " + ("kirim" if id_lang else "send")
+                     + " · ⌃↵ build",
+                     "⇥ mode · /help",
+                     "ctrl+c " + ("keluar" if id_lang else "quit")]
+    else:
+        dock_keys = ["↵ " + ("kirim" if id_lang else "send")
+                     + " · /build",
+                     "/help · q " + ("keluar" if id_lang
+                                     else "quit")]
+    dock = [rule("tombol" if id_lang else "keys")]
+    dock += [row(k, "dim") for k in dock_keys]
+    # Help dock: panel commands at a glance (the slash menu is
+    # the transient palette; this is the persistent map).
+    dock += [row("/queue · /history", "dim"),
+             row("/organism · /memory", "dim"),
+             row("/checkpoint · /status", "dim")]
+
+    # Trim lowest value first: organism, recent tail, effort
+    # row, queue detail, dock middle; model, queue count and
+    # the exit key survive longest.
+    blocks = [session, queue, recent, organism, dock]
+    top = paint("╭" + "─" * (rail_w - 2) + "╮", "dim")
+    bottom = paint("╰" + "─" * (rail_w - 2) + "╯", "dim")
+    while 2 + sum(len(b) for b in blocks) > max_rows:
+        if blocks[3]:
+            blocks[3] = blocks[3][:-1] if len(blocks[3]) > 1 \
+                else []
+        elif len(blocks[2]) > 2:
+            blocks[2] = blocks[2][:-1]
+        elif len(blocks[0]) > 1:
+            blocks[0] = blocks[0][:-1]
+        elif len(blocks[1]) > 2:
+            blocks[1] = blocks[1][:-1]
+        elif blocks[2]:
+            blocks[2] = []
+        elif len(blocks[4]) > 1 + len(dock_keys):
+            blocks[4] = blocks[4][:-1]  # help rows first
+        elif len(blocks[4]) > 2:
+            # then key rows, exit key (last) survives
+            blocks[4] = blocks[4][:1] + blocks[4][2:]
+        elif blocks[1]:
+            blocks[1] = []
+        else:
+            break
+    lines = [top]
+    for block in blocks[:3]:
+        lines += block
+    # Panel stretches the full height: quiet spacer inside the
+    # frame, organism + dock pinned to the bottom beside the
+    # prompt, so the panel reads as two clusters, not a stub.
+    spacer = max(0, max_rows - len(lines) - len(blocks[3])
+                 - len(blocks[4]) - 1)
+    lines += [row("")] * spacer
+    lines += blocks[3]
+    lines += blocks[4]
+    lines.append(bottom)
+    return lines[:max(2, max_rows)]
 
 
 def render_tui(state: Mapping[str, Any], width: int = 80,
-               height: int = 24, ansi: bool = True) -> str:
-    """Render state core jadi layar TUI ANSI stdlib. Murni fungsi dari
-    state() yang sama dengan web; resize aman lewat width/height.
+               height: int = 24, ansi: bool = True,
+               interactive: bool = False,
+               notices: "list[str] | tuple[str, ...]" = (),
+               view_from: int = 0, rail: bool = True,
+               prompt_lines: "list[str] | tuple[str, ...]" = ()
+               ) -> str:
+    """Render one calm screen: title, transcript, keys footer.
 
-    Kejujuran surface: footer hanya menjanjikan tombol yang benar-
-    benar ditangani loop input CLI (Enter, /build, q); tidak ada
-    klaim Ctrl+Enter karena loop baris tidak bisa membedakannya.
-    Prompt tidak digambar di sini, loop CLI pemilik satu-satunya
-    prompt. ansi=False (stdout bukan tty) = nol kode escape."""
-    width = max(20, int(width))
+    Wide terminals (>= 100 cols) split 2/3 + 1/3: main chat on
+    the left two thirds, a multifunction rail (model/effort,
+    queue, recent, organism/memory when real data is in state)
+    on the right third, so the right side never sits empty.
+    Narrow terminals stay one column. rail=False forces one
+    column (line mode / pipes, where incremental output must
+    stay a plain transcript).
+
+    One fact, one place: mode is on the prompt border, approval
+    on its transcript card, keys in the rail dock (wide) or
+    this footer (narrow). Pass prompt_lines (render_tui_prompt
+    output) to merge the prompt into the frame: the rail panel
+    then stretches beside it to the bottom, no void under it.
+    Keys match
+    the loop that will actually receive them: interactive raw
+    mode advertises shift+tab/ctrl+c, line mode advertises q.
+    ansi=False (pipe/file/NO_COLOR) = zero escape codes. Output
+    never exceeds `height` rows or `width` cells per row."""
+    width = max(24, int(width))
     height = max(6, int(height))
+    rail_w = width // 3 if rail and width >= 100 else 0
+    left_w = tui_left_width(width) if rail_w else width
 
-    def paint(text: str, *styles: str) -> str:
-        text = _clip(strip_terminal(text), width)
-        if not ansi or not styles:
-            return text
-        return "".join(_ANSI[s] for s in styles) + text + _ANSI["reset"]
+    def make_paint(clip_w: int) -> Callable[..., str]:
+        def paint(text: str, *styles: str) -> str:
+            text = _clip(strip_terminal(text), clip_w)
+            if not ansi or not styles:
+                return text
+            return ("".join(_ANSI[s] for s in styles) + text
+                    + _ANSI["reset"])
+        return paint
 
-    id_lang = str(state.get("language", "")).lower().startswith(
-        ("id", "bahasa", "indonesia"))
-    scope = str(state.get("scope_hash", ""))[:8]
-    model = state.get("model")
-    if model in (None, "", "None"):
-        model = (
-        "belum dipilih" if id_lang else "not selected")
+    paint = make_paint(width)
+    lpaint = make_paint(left_w)
+
+    id_lang = _id_lang(state)
     mode = str(state.get("mode") or Mode.HYBRID.value)
     title = "MotherShip"
     if state.get("version"):
         title = f"MotherShip v{state['version']}"
-    head = [paint(line, "bold", "accent") for line in _wrap_fields(
-        [title, f"model={model}",
-         f"effort={state.get('effort', '-')}", f"mode={mode}",
-         f"scope={scope}", f"seq={state.get('seq', 0)}"], width)]
-    head.append(paint("fleet: MotherShip captain · Drone one-shot · "
-                      "Wingman lane (design)", "dim"))
-    if state.get("cancelled"):
-        head.append(paint(
-            "STOP: sesi dibatalkan, aksi berikutnya berhenti"
-            if id_lang else
-            "STOP: session cancelled, next actions halted",
-                           "bold", "red"))
-    browser = state.get("browser") or {}
-    head.append(paint(
-        "browser: " + (
-            ("tersedia" if id_lang else "available")
-            if browser.get("available") else
-            ("tidak tersedia (provider belum terpasang)"
-             if id_lang else
-             "unavailable (provider not installed)")), "dim"))
-    head.append(paint("-" * min(width, 72), "dim"))
+    head = [lpaint(f"✳ {title}", "bold", "accent")]
+    if not rail_w:  # rail carries model/effort on wide screens
+        head += [lpaint(line, "dim") for line in _wrap(
+            f"◆ {_model_label(state)} · "
+            f"effort {state.get('effort', 'default')}",
+            left_w - 2, "  ")]
+        browser = state.get("browser") or {}
+        if browser.get("available"):
+            head.append(lpaint("  ● provider browser siap" if id_lang
+                               else "  ● browser provider ready", "green"))
+    head.append("")
 
-    body: list[str] = []
-    items = list(state.get("items") or [])
-    queued = 0
-    for item in items:
-        chip = status_label(item.get("chip") or item.get("status")
-                            or "?")
-        if chip == STATUS_LABELS[ItemStatus.ANTRE]:
-            queued += 1
-        lane = str(item.get("lane", "?"))
-        badge = "Discuss" if lane == "discuss" else "Build"
-        text = redact_text(str(item.get("text", ""))).replace("\n", " ")
-        body.append(paint(f"[{chip}] ({badge}) {text}",
-                          _CHIP_COLOR.get(chip, "dim")))
-        if item.get("reply"):
-            reply = redact_text(str(item["reply"])).replace("\n", " ")
-            body.append(paint(f"  -> {reply}", "dim"))
-    if queued:
-        body.append(paint(
-            f"QUEUED: {queued} item belum berjalan "
-            "(menunggu jawaban/approval)" if id_lang else
-            f"QUEUED: {queued} item(s) not running "
-            "(waiting for reply/approval)", "yellow"))
-
-    pending = list(state.get("approval_pending") or [])
-    if pending:
-        body.append(paint(f"Approval pending: {len(pending)}", "bold",
-                          "yellow"))
-        for approval in pending[:3]:
-            summary = redact_text(str(approval.get("summary", "")))
-            body.append(paint(
-                f"  ? {approval.get('kind', '')}: {summary} "
-                f"[{approval.get('approval_id', '')}]", "yellow"))
-
-    if mode == Mode.BUILD.value:
-        footer = ("Enter: Direct ke Build (approval) · q+Enter: Keluar"
-                  if id_lang else
-                  "Enter: Direct to Build (approval) · q+Enter: Quit")
-    elif mode in (Mode.PLAN.value, Mode.DISCUSS.value):
-        footer = ("Enter: Diskusi (read-only) · q+Enter: Keluar"
-                  if id_lang else
-                  "Enter: Discuss (read-only) · q+Enter: Quit")
+    body = _transcript_lines(state, left_w, lpaint, notices,
+                             view_from)
+    if not body:
+        hint = {
+            "build": ("Enter antre build untuk approval."
+                      if id_lang else
+                      "Enter queues build for approval."),
+            "plan": ("Enter diskusi read-only." if id_lang
+                     else "Enter discusses, read-only."),
+            "discuss": ("Enter diskusi read-only." if id_lang
+                        else "Enter discusses, read-only."),
+        }.get(mode, "Enter diskusi · /build antre approval."
+              if id_lang else
+              "Enter discusses · /build queues approval.")
+        body = [lpaint(line, "dim") for line in _wrap(
+            "Tulis pesan, atau / untuk perintah." if id_lang
+            else "Type a message, or / for commands.",
+            left_w - 2, "  ")]
+        body += [lpaint(line, "dim")
+                 for line in _wrap(hint, left_w - 2, "  ")]
+    if interactive:
+        if width >= 100:
+            footer = ("enter kirim · ctrl+enter build · "
+                      "shift+tab mode · /help · ctrl+c keluar"
+                      if id_lang else
+                      "enter send · ctrl+enter build · "
+                      "shift+tab mode · /help · ctrl+c quit")
+        elif width >= 56:
+            footer = ("enter kirim · shift+tab mode · /help · "
+                      "ctrl+c keluar" if id_lang else
+                      "enter send · shift+tab mode · /help · "
+                      "ctrl+c quit")
+        else:
+            footer = ("shift+tab mode · /help · ctrl+c keluar"
+                      if id_lang else
+                      "shift+tab mode · /help · ctrl+c quit")
     else:
-        footer = ("Enter: Diskusi · /build <teks>: Direct ke Build "
-                  "(approval) · q+Enter: Keluar" if id_lang else
-                  "Enter: Discuss · /build <text>: Direct to Build "
-                  "(approval) · q+Enter: Quit")
-    foot = [paint("-" * min(width, 72), "dim"),
-            paint(footer, "dim")]
-    # Footer selalu terlihat: body yang dipangkas, bukan footer.
-    budget = max(0, height - len(head) - len(foot))
+        footer = ("enter kirim · /help · q keluar" if id_lang
+                  else "enter send · /help · q quit")
+        if width < 36:
+            footer = "/help · q keluar" if id_lang else "/help · q quit"
+    foot = [] if rail_w else ["", paint("  " + footer, "dim")]
+    prompt = list(prompt_lines)
+    budget = max(0, height - len(head) - len(foot) - len(prompt))
     if len(body) > budget:
         body = body[len(body) - budget:] if budget else []
-    return "\n".join(head + body + foot) + "\n"
+    elif interactive or prompt:
+        # Pin prompt (and narrow footer) to the bottom,
+        # Claude-Code style; plain snapshots stay compact.
+        body = body + [""] * (budget - len(body))
+    left = head + body + foot + prompt
+    if not rail_w:
+        return "\n".join(left) + "\n"
+    rail_lines = _rail_lines(state, rail_w, make_paint(rail_w),
+                             max_rows=max(2, height),
+                             interactive=interactive)
+    rows = []
+    for at in range(max(len(left), len(rail_lines))):
+        cell = left[at] if at < len(left) else ""
+        pad = left_w - display_width(strip_terminal(cell))
+        side = rail_lines[at] if at < len(rail_lines) else ""
+        rows.append((cell + " " * max(0, pad) + "  " + side)
+                    .rstrip() if side else cell)
+    return "\n".join(rows[:height]) + "\n"
+
+
+def render_tui_prompt(buffer: str, cursor: int, width: int,
+                      ansi: bool = True, mode: str = "hybrid",
+                      menu_at: int = 0,
+                      placeholder: str = "") -> tuple[list[str], int, int]:
+    """Boxed prompt lines + cursor (row, col) in terminal cells.
+
+    The mode label lives here and nowhere else on screen.
+    Multiline buffers wrap inside the box on cell boundaries
+    (wide chars never straddle the border); the slash menu,
+    when open, sits under the box. An empty buffer shows a dim
+    placeholder that is never submitted. Pure function: the
+    loop only paints lines and places the cursor."""
+    width = max(24, int(width))
+    inner = width - 6  # "│ ❯ " ... " │"
+    text = strip_terminal(str(buffer))
+    cursor = max(0, min(cursor, len(text)))
+
+    def paint(line: str, *styles: str) -> str:
+        line = _clip(line, width)
+        if not ansi or not styles:
+            return line
+        return "".join(_ANSI[s] for s in styles) + line + _ANSI["reset"]
+
+    # Wrap preserving cursor position, by cells not code points.
+    rows: list[str] = []
+    cur_row = cur_col = 0
+    pos = 0
+    for raw in text.split("\n"):
+        start = pos
+        chunks: list[str] = []
+        rest = raw
+        while rest:
+            head, rest = _take_cells(rest, inner)
+            if not head:  # single wide char, inner >= 18: no-op guard
+                head, rest = rest[:1], rest[1:]
+            chunks.append(head)
+        chunks = chunks or [""]
+        for chunk in chunks:
+            if start <= cursor <= start + len(chunk):
+                cur_row = len(rows)
+                cur_col = 4 + display_width(text[start:cursor])
+            rows.append(chunk)
+            start += len(chunk)
+        pos += len(raw) + 1
+    if cursor == len(text) and text.endswith("\n"):
+        cur_row, cur_col = len(rows) - 1, 4
+    label = {"build": "build", "plan": "plan",
+             "discuss": "discuss"}.get(mode, "hybrid")
+    lines = [paint("╭" + "─" * (width - 2) + "╮", "dim")]
+    for at, row in enumerate(rows):
+        mark = "❯" if at == 0 else "·"
+        shown = row
+        style = ()
+        if at == 0 and not text and placeholder:
+            shown = _clip(placeholder, inner)
+            style = ("dim",)
+        cell = _pad(shown, inner)
+        if ansi:
+            lines.append(
+                paint("│ ", "dim")
+                + paint(f"{mark} ",
+                        "accent" if at == 0 else "dim")
+                + (paint(cell, *style) if style else cell)
+                + paint(" │", "dim"))
+        else:
+            lines.append(f"│ {mark} " + cell + " │")
+    lines.append(paint("╰─ " + label + " " +
+                       "─" * max(0, width - 5 - len(label)) + "╯",
+                       "dim"))
+    options = tui_completions(text)
+    if options and text not in dict(TUI_COMMANDS):
+        for at, (name, hint) in enumerate(options[:6]):
+            mark = "❯" if at == menu_at else " "
+            style = ("bold", "accent") if at == menu_at else ("dim",)
+            row = f"  {mark} {name:<10} {hint}"
+            if display_width(row) > width:
+                # Sempit: nama saja, tanpa ellipsis (kontrak 40col).
+                row = f"  {mark} {name}"
+            lines.append(paint(row, *style))
+    return lines, cur_row + 1, cur_col

@@ -675,15 +675,9 @@ document.addEventListener("DOMContentLoaded", function () {
   });
 });
 
-/* Floating panels (18 Dec 2026, owner: keep the display
-   uncluttered, float what should float). Approvals, Discuss
-   options and Activity leave the page flow and become sliding
-   panels from header icons, same family as the browser drawer;
-   background progress becomes a dock that never covers the
-   composer. Cards are MOVED, never rebuilt: every id, handler
-   and observer from the inline script keeps working untouched.
-   Lives here for the same CSP/size reasons as the drawer block
-   above. Guarded to app.html (needs #view-chat + header actions).
+/* Background progress dock (18 Dec 2026): discuss tasks
+   float in a dock that never covers the composer. The card
+   node is MOVED, never rebuilt. Guarded to app.html.
    No network, no storage, nothing sent anywhere. */
 document.addEventListener("DOMContentLoaded", function () {
   var actions = document.querySelector(".header-actions");
@@ -700,196 +694,11 @@ document.addEventListener("DOMContentLoaded", function () {
       + '<path d="M19.5 10l3 6-3-1.8L17 16z"/>'
       + '<path d="M4.5 14.2V20M19.5 14.2V20"/>'
   };
-  var PANELS = [
-    { key: "activity", label: "Activity", tip: "Activity: live state, blackboard, events", kicker: "Live state, blackboard, events",
-      cards: ['[data-panel="live-state"]', "#proactive-card",
-              '[data-panel="blackboard"]', '[data-panel="events"]'] },
-    { key: "discuss", label: "Discuss", tip: "Discuss: options, tap or Gas", kicker: "Options, tap or Gas",
-      cards: ["#discuss-card"] },
-    { key: "approvals", label: "Approvals", tip: "Approvals: single-use, expiring cards", kicker: "Single-use, expiring cards",
-      cards: ["#decision-card", "#decision-live", "#approval-rules-card",
-              "#approval-history-card"] },
-    { key: "fleet", label: "Fleet", tip: "Fleet: Wingman lanes and Drone tasks", kicker: "MotherShip captain, Drone one-shot, Wingman lane (design)",
-      cards: ["#fleet-card"] }
-  ];
-  var scrim = document.createElement("div");
-  scrim.className = "float-scrim";
-  scrim.hidden = true;
-  document.body.appendChild(scrim);
-  var openKey = null, lastFocus = null, ui = {};
-
-  PANELS.forEach(function (spec) {
-    var btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "hdr-icon-btn float-open";
-    btn.id = "float-open-" + spec.key;
-    btn.setAttribute("aria-expanded", "false");
-    btn.setAttribute("aria-controls", "float-" + spec.key);
-    btn.setAttribute("aria-label", "Open " + spec.label.toLowerCase() + " panel");
-    btn.setAttribute("data-tip", spec.tip);
-    btn.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true">'
-      + ICONS[spec.key] + '</svg><span class="hdr-icon-label">'
-      + spec.label + '</span><span class="float-badge" hidden></span>';
-    /* Float icons go before Checkpoint so Checkpoint stays
-       immediately left of Browser (Rangga 22 Dec). */
-    var browserBtn = $("#checkpoint-open", actions)
-      || $("#drawer-open", actions);
-    actions.insertBefore(btn, browserBtn || null);
-
-    var panel = document.createElement("aside");
-    panel.className = "float-panel float-panel-" + spec.key;
-    panel.id = "float-" + spec.key;
-    panel.setAttribute("role", "dialog");
-    panel.setAttribute("aria-modal", "false");
-    panel.setAttribute("aria-labelledby", "float-title-" + spec.key);
-    panel.setAttribute("aria-hidden", "true");
-    panel.setAttribute("inert", "");
-    panel.innerHTML = '<div class="drawer-head"><div>'
-      + '<p class="drawer-kicker"></p><h2></h2></div>'
-      + '<button type="button" class="hdr-icon-btn float-close"'
-      + ' aria-label="Close ' + spec.label.toLowerCase() + ' panel"'
-      + ' data-tip="Close"><svg viewBox="0 0 24 24" aria-hidden="true">'
-      + '<path d="M6 6l12 12M18 6L6 18"/></svg></button></div>'
-      + '<div class="float-body"></div>';
-    panel.querySelector(".drawer-kicker").textContent = spec.kicker;
-    var title = panel.querySelector("h2");
-    title.id = "float-title-" + spec.key;
-    title.textContent = spec.label;
-    var body = panel.querySelector(".float-body");
-    spec.cards.forEach(function (sel) {
-      var card = $(sel);
-      if (card) { card.classList.add("float-card"); body.appendChild(card); }
-    });
-    document.body.appendChild(panel);
-    ui[spec.key] = { btn: btn, panel: panel,
-                     badge: btn.querySelector(".float-badge") };
-    btn.addEventListener("click", function () {
-      setPanel(openKey === spec.key ? null : spec.key);
-    });
-    panel.querySelector(".float-close").addEventListener("click",
-      function () { setPanel(null); });
-  });
-
-  function setPanel(key) {
-    if (key && document.body.classList.contains("drawer-open")) {
-      var dc = $("#drawer-close");
-      if (dc) dc.click();
-    }
-    openKey = key;
-    PANELS.forEach(function (spec) {
-      var on = spec.key === key, el = ui[spec.key];
-      el.panel.classList.toggle("open", on);
-      el.panel.setAttribute("aria-hidden", String(!on));
-      if (on) el.panel.removeAttribute("inert");
-      else el.panel.setAttribute("inert", "");
-      el.btn.setAttribute("aria-expanded", String(on));
-    });
-    scrim.hidden = !key;
-    document.body.classList.toggle("float-open", !!key);
-    if (key) {
-      lastFocus = document.activeElement;
-      ui[key].panel.querySelector(".float-close")
-        .focus({ preventScroll: true });
-    } else if (lastFocus && lastFocus.focus
-               && document.contains(lastFocus)) {
-      lastFocus.focus({ preventScroll: true });
-    }
-  }
-  scrim.addEventListener("click", function () { setPanel(null); });
-  document.addEventListener("keydown", function (e) {
-    if (e.key === "Escape" && openKey) setPanel(null);
-  });
-  /* Browser drawer opening closes any float panel (one at a time). */
-  if (window.MutationObserver) {
-    new MutationObserver(function () {
-      if (openKey && document.body.classList.contains("drawer-open")) {
-        setPanel(null);
-      }
-    }).observe(document.body,
-      { attributes: true, attributeFilter: ["class"] });
-  }
-
-  var themeLabels = null;
-  function setBadge(key, count) {
-    var badge = ui[key].badge;
-    badge.hidden = !count;
-    badge.textContent = count > 9 ? "9+" : String(count || "");
-    var spec = PANELS.filter(function (p) {
-      return p.key === key;
-    })[0];
-    var label = spec ? spec.label : key;
-    var open = themeLabels ? themeLabels.openPanel : "Open ";
-    var waiting = themeLabels ? themeLabels.waiting : " waiting";
-    window.MSSetLabel(ui[key].btn,
-      open + label.toLowerCase()
-        + (themeLabels ? (themeLabels.panel || "") : " panel")
-        + (count ? ", " + count + waiting : ""),
-      spec ? spec.tip : open + label);
-  }
-  /* Panel wording follows the one dictionary in
-     mothership-app.js via ms-language; no second dict. */
-  document.addEventListener("ms-language", function (e) {
-    var t = e.detail && e.detail.chrome
-      && e.detail.chrome.theme;
-    if (!t) return;
-    themeLabels = t;
-    PANELS.forEach(function (spec) {
-      if (t[spec.key]) spec.label = t[spec.key];
-      if (t[spec.key + "Tip"]) spec.tip = t[spec.key + "Tip"];
-      if (t[spec.key + "Kicker"])
-        spec.kicker = t[spec.key + "Kicker"];
-      var el = ui[spec.key];
-      el.panel.querySelector(".drawer-kicker")
-        .textContent = spec.kicker;
-      el.panel.querySelector("h2").textContent = spec.label;
-      var lbl = el.btn.querySelector(".hdr-icon-label");
-      if (lbl) lbl.textContent = spec.label;
-      window.MSSetLabel(
-        el.panel.querySelector(".float-close"),
-        t.closePanel + spec.label.toLowerCase()
-          + (t.panel || ""),
-        e.detail.chrome.close);
-      setBadge(spec.key,
-        el.badge.hidden ? 0
-          : parseInt(el.badge.textContent, 10) || 0);
-    });
-  });
-
-  /* Approvals badge: ONE source, the /api/review
-     pending_count mothership-app.js publishes as
-     ms-approval-count (same number as the Proof badge).
-     Counting #decision-list cards here could disagree
-     with the review payload, so that second source is
-     gone. A count increase still slides the panel in,
-     unless the user is mid-typing. */
-  var pendingSeen = parseInt(
-    document.body.dataset.approvalCount || "0", 10) || 0;
-  function syncApprovals(n, first) {
-    setBadge("approvals", n);
-    var typing = /INPUT|TEXTAREA|SELECT/
-      .test(document.activeElement && document.activeElement.tagName || "");
-    if (!first && n > pendingSeen && openKey !== "approvals" && !typing) {
-      setPanel("approvals");
-    }
-    pendingSeen = n;
-  }
-  syncApprovals(pendingSeen, true);
-  document.addEventListener("ms-approval-count", function (e) {
-    syncApprovals((e.detail && e.detail.count) || 0, false);
-  });
-
-  /* Discuss options: badge only, never steal the screen. */
-  var discussOptions = $("#discuss-options");
-  function syncDiscuss() {
-    setBadge("discuss", discussOptions
-      ? discussOptions.querySelectorAll("[data-discuss-gas]").length : 0);
-  }
-  syncDiscuss();
-  if (discussOptions && window.MutationObserver) {
-    new MutationObserver(syncDiscuss)
-      .observe(discussOptions, { childList: true, subtree: true });
-  }
-
+  /* P0 rail (22 Dec 2026): floating Activity/Discuss/
+     Approvals/Fleet panels and their four header icons are
+     retired. Those cards live in the chat rail tabs
+     (Activity/Approval) or their own view (Roles); approval
+     has one surface. The progress dock below stays. */
   /* Background progress dock: #discuss-tasks moves out of the
      Discuss card into a floating dock, visible only while tasks
      exist, collapsible, dismissible until the content changes,
@@ -1363,7 +1172,7 @@ document.addEventListener("DOMContentLoaded", function () {
     theme: { palette: "Command palette",
       palettePlaceholder: "Jump to a view, action, chat, setting, or memory…",
       paletteJump: "Jump to",
-      browserPanel: "Browser panel (Ctrl+B)",
+      browserPanel: "Browser",
       cycleTheme: "Cycle theme",
       sidepanel: "Collapse / expand sidepanel",
       proofSurfaces: "Proof surfaces",
@@ -1375,7 +1184,10 @@ document.addEventListener("DOMContentLoaded", function () {
       approvalsAction: "Approvals waiting",
       checkpointAction: "Checkpoints",
       densityAction: "Toggle density",
-      shortcutsAction: "Keyboard shortcuts" }
+      shortcutsAction: "Keyboard shortcuts",
+      aboutAction: "About MotherShip",
+      updateAction: "Check for updates",
+      projectAction: "Add project" }
   };
   var box = document.createElement("div");
   box.className = "ms-palette";
@@ -1432,12 +1244,11 @@ document.addEventListener("DOMContentLoaded", function () {
       } });
     PROOF.forEach(function (href) {
       actions.push({
-        label: (labels.theme.proofSurfaces
-            || labels.nav.proofSurfaces) + ": "
-          + (labels.proofLinks[href] || href),
+        label: labels.proofLinks[href] || href,
         run: function () { openProof(href); } });
     });
     actions.push({ label: labels.theme.browserPanel,
+      hint: "Ctrl+B",
       run: function () {
         var b = document.querySelector("#drawer-open");
         if (b) b.click();
@@ -1482,6 +1293,19 @@ document.addEventListener("DOMContentLoaded", function () {
         document.dispatchEvent(new KeyboardEvent("keydown",
           { key: "?", bubbles: true }));
       } });
+    [["aboutAction", "#about-open"],
+     ["updateAction", "#about-update-check"],
+     ["projectAction", "#project-add-open"]].forEach(
+      function (pair) {
+        if (!document.querySelector(pair[1])) return;
+        actions.push({ id: pair[0],
+          kind: labels.theme.paletteActions,
+          label: labels.theme[pair[0]],
+          run: function () {
+            var b = document.querySelector(pair[1]);
+            if (b) b.click();
+          } });
+      });
     actions.push({ label: labels.theme.sidepanel,
       run: function () {
         var t = document.querySelector("#sidebar-toggle");
@@ -1512,12 +1336,15 @@ document.addEventListener("DOMContentLoaded", function () {
     if (!q) return [];
     var items = [];
     function push(kind, el, view) {
-      var text = (el.textContent || "").trim()
+      var titleEl = el.querySelector(
+        "h3,h4,strong,label,.setting-title");
+      var text = ((titleEl && titleEl.textContent)
+        || el.textContent || "").trim()
         .replace(/\s+/g, " ");
       if (text.length < 3) return;
       var score = fuzzy(q, text);
       if (!score) return;
-      items.push({ label: text.slice(0, 110), kind: kind,
+      items.push({ label: text.slice(0, 64), kind: kind,
         score: score, run: function () {
           var btn = document.querySelector(
             '[data-view-link="' + view + '"]');

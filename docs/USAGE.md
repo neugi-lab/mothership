@@ -27,9 +27,13 @@ versus a Frigate agent run), the table says so explicitly.
 
 The chat composer selector and the TUI/CLI `--mode` flag share
 one value list, so `plan` in chat and `plan` in the TUI are the
-same intent. What differs is the surface: chat answers in the
-window, the TUI only queues items (queued items do not run in
-the TUI, and no model call happens there).
+same intent. Chat and the TUI share one home: the TUI queue,
+mode, model and effort persist across restarts, build items
+mint the same approval cards the GUI shows, and y/n in the
+TUI decides those same cards. `/run` consumes the oldest
+discuss item through the same chat transport and shared
+session as the GUI; with no brain connected it says plainly
+that no model ran and nothing was spent.
 
 | Mode | Meaning | What can happen |
 | --- | --- | --- |
@@ -49,7 +53,25 @@ prompt is named after the active mode, Enter queues in that
 mode, `/build <text>` queues a build item for approval in
 `hybrid` mode, and `q` quits. In `plan` and `discuss`, a
 direct build request is refused, not silently turned into a
-discussion. `neugi-mothership hybrid --discuss <text>` queues
+discussion. On a wide terminal (100+ columns) the TUI splits
+2/3 chat + 1/3 multifunction rail (model/effort, queue,
+recent activity, and organism/memory/checkpoint facts when
+they exist on disk); narrower stays one column, and pipes,
+files and `NO_COLOR` get a plain transcript with no ANSI.
+Slash commands are the palette (`/` completes): `/mode`,
+`/model`, `/effort`, `/status`, `/build`, `/approve`,
+`/reject`, `/queue`, `/run`, `/history`, `/browser`,
+`/organism`, `/memory`, `/checkpoint`, `/clear`, `/help`,
+`/quit`.
+Honest limits: discuss items run only when you type `/run`
+(no auto-run on submit); build runs only behind its approval
+card; `/browser` reports the real provider status and the
+GUI drawer drives pages, the TUI does not. Project
+checkpoint, evolution checkpoint and session resume are
+three different things and are named separately; rollback
+and resume stay in their own commands, the TUI reports
+what is on disk. The GUI composer does not yet show the
+TUI queue file. `neugi-mothership hybrid --discuss <text>` queues
 one item the same way and prints its lane and status as JSON;
 it does not run it. Despite its name, the `hybrid` command is
 not a fifth mode: it reports or queues on the same core

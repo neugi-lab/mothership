@@ -108,7 +108,8 @@ class LockedControlsTest(unittest.TestCase):
                       ed)
         self.assertIn("MSSetDisabled(b,off", ed)
         ws = read("workspace.html")
-        self.assertIn("Open its evidence first to unlock Accept",
+        # Human word is "proof", not "evidence" (22 Dec 2026).
+        self.assertIn("Open its proof first to unlock Accept",
                       ws)
         self.assertIn("MSSetDisabled(b,false)", ws)
 
@@ -121,7 +122,7 @@ class ProofHeaderTest(unittest.TestCase):
             self.assertIn("header-logo", head, name)
             self.assertIn('class="ms-page-name"', head, name)
             self.assertIn('class="ms-status"', head, name)
-            self.assertIn('class="ms-version">v0.10.22<', head,
+            self.assertIn('class="ms-version">v0.10.23<', head,
                           name)
             self.assertIn('class="ms-header-actions"', head, name)
             # Tagline never beside the logo again.
@@ -162,7 +163,10 @@ class ProofHeaderTest(unittest.TestCase):
         self.assertNotIn(">Surfaces</summary>", ed)
         self.assertIn(">Sections</summary>", ed)
         ws = read("workspace.html")
-        self.assertIn(">Run labels<", ws)
+        # "Run labels" became the human "About this example"
+        # disclosure (saved example, not live).
+        self.assertIn(">About this example<svg", ws)
+        self.assertNotIn(">Run labels<", ws)
         self.assertNotIn("pill tagline", ws)
 
 
@@ -220,8 +224,10 @@ class TokenAndIconTest(unittest.TestCase):
         self.assertNotIn("ms-workspace-empty-dismissed", text)
         self.assertNotIn("renderEmpty", text)
         self.assertNotIn(".empty .card", text)
-        # The editor itself still guides: placeholder stays.
-        self.assertIn("Open a file from the explorer", text)
+        # The editor itself still guides: placeholder stays,
+        # in human words (Files on the left, not "explorer").
+        self.assertIn("Pick a file on the left to start "
+                      "editing.", text)
 
 
 if __name__ == "__main__":

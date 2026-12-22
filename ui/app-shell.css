@@ -1289,9 +1289,6 @@ body.app-shell :focus-visible{outline:3px solid var(--accent);
   font-size:.72rem;font-weight:800;display:inline-flex;align-items:center;
   justify-content:center}
 .action-badge[hidden]{display:none}
-.hdr-kbd{font-size:.65rem;border:1px solid var(--border);border-radius:5px;
-  padding:1px 5px;color:var(--muted)}
-@media(max-width:760px){.hdr-kbd{display:none}}
 .right-panel{position:fixed;top:0;right:0;bottom:0;z-index:25;
   width:min(400px,96vw);display:flex;flex-direction:column;gap:10px;
   padding:14px 16px;overflow-y:auto;background:var(--panel,var(--surface));
@@ -1466,3 +1463,386 @@ body.app-shell .ide-icon-link svg{width:17px;height:17px;fill:none;
 @media(prefers-reduced-motion:reduce){
   body.app-shell .chat-lamp[data-state="drone"] .chat-lamp-dot{
     animation:none}}
+
+/* Icon simplification lane A (v0.10.23, Rangga): header,
+   right-panel tabs, checklist/panel actions and browser
+   takeover keys are icon + tooltip; words live in
+   aria-label/data-tip/sr-only (data-i18n on the sr-only span,
+   because the i18n walker sets textContent on its element
+   and would wipe an SVG child). One icon button: 36px
+   desktop, 42px mobile (44px coarse pointer, rule above),
+   18px SVG, one stroke/radius/focus ring. Text stays for
+   onboarding, approval/destructive, commit/push, mode/theme. */
+body.app-shell .header-actions .hdr-icon-btn,
+body.app-shell .icon-row .icon-btn,
+body.app-shell .drawer-controls .icon-btn{
+  width:36px;height:36px;min-width:36px;min-height:36px;
+  padding:0;flex:none;position:relative}
+body.app-shell .header-actions .hdr-icon-btn svg,
+body.app-shell .icon-row .icon-btn svg,
+body.app-shell .drawer-controls .icon-btn svg,
+body.app-shell .right-tabs .right-tab-icon svg{
+  width:18px;height:18px;fill:none;stroke:currentColor;
+  stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+body.app-shell .organism-btn .organism-dot{width:12px;height:12px}
+/* Badge only for actionable approvals (JS unhides it only
+   when pending>0); pinned to the corner so the icon/dot
+   stays centred and the button never grows text-wide. */
+body.app-shell .organism-btn .action-badge,
+body.app-shell .right-tab-icon .action-badge{
+  position:absolute;top:-6px;right:-6px;z-index:1}
+body.app-shell .right-tabs .right-tab-icon{
+  position:relative;min-height:36px;padding:6px 4px}
+body.app-shell .icon-row{gap:8px}
+@media(max-width:759px){
+  body.app-shell .header-actions .hdr-icon-btn,
+  body.app-shell .icon-row .icon-btn,
+  body.app-shell .drawer-controls .icon-btn{
+    width:42px;height:42px;min-width:42px;min-height:42px}
+  body.app-shell .right-tabs .right-tab-icon{min-height:42px}}
+
+/* Mobile header P0 (v0.10.23, Rangga: too much text, icons
+   simpler, chat roomy): the max-width:1100 wrap rule above
+   also caught phones, so the 11 header icons wrapped into
+   two full rows under the logo row. On phones the actions
+   are one nowrap row that scrolls sideways instead; every
+   icon stays reachable at the same 42px touch size, the
+   project select shrinks, and the header is two rows total
+   (logo + Preview/version, then actions), never three. */
+@media(max-width:759px){
+  body.app-shell header.app-header{
+    flex-wrap:wrap;row-gap:4px;padding:6px 10px}
+  body.app-shell .header-actions{
+    order:3;width:100%;flex-wrap:nowrap;overflow-x:auto;
+    overflow-y:hidden;scrollbar-width:none;gap:4px;
+    justify-content:flex-start;padding-bottom:2px}
+  body.app-shell .header-actions::-webkit-scrollbar{
+    display:none}
+  body.app-shell .header-actions>*{flex:none}
+  body.app-shell .project-switcher{gap:4px}
+  body.app-shell #project-switcher{
+    max-width:104px;font-size:.8rem;padding:0 6px}
+  body.app-shell .hdr-meta{gap:6px}}
+
+/* P0 web overhaul (22 Dec 2026, outsider audit): chat is
+   2/3, rail 1/3, no dead right side. Main caps at 1600 and
+   centres with symmetric gutters; the rail owns Activity /
+   Approval / Checkpoint / Browser tabs, secondary cards
+   live in closed details inside it, approval has exactly
+   one surface (the rail pane). Header carries five icon
+   buttons; project +/- live in the project popover and
+   update check lives in About + palette, version is text. */
+body.app-shell main{width:min(1600px,100%);max-width:min(1600px,100%);margin-inline:auto;
+  box-sizing:border-box}
+body.app-shell #view-chat.active{max-width:none;margin:0}
+body.app-shell .chat-layout{display:grid;gap:16px;
+  grid-template-columns:minmax(0,1fr);align-items:start}
+body.app-shell .chat-col{min-width:0}
+body.app-shell .chat-col>.card{margin-bottom:0}
+body.app-shell .chat-rail{min-width:0;border:1px solid var(--line,var(--border));
+  border-radius:var(--radius);background:var(--panel,var(--surface));
+  padding:10px 12px 12px}
+body.app-shell .rail-tabs .right-tab-icon{gap:6px;min-height:38px}
+body.app-shell .rail-tab-label{font-size:.82rem}
+body.app-shell .rail-pane{display:grid;gap:10px;align-content:start;
+  padding-top:10px}
+body.app-shell .rail-pane[hidden]{display:none}
+body.app-shell .rail-pane .card{margin:0;padding:14px}
+body.app-shell .rail-status{margin:0;color:var(--muted);
+  font-size:.88rem}
+body.app-shell .rail-details{border:1px solid var(--line,var(--border));
+  border-radius:var(--radius);background:var(--surface)}
+body.app-shell .rail-details>summary{cursor:pointer;
+  padding:11px 14px;min-height:44px;display:flex;
+  align-items:center;font-weight:650;font-size:.92rem}
+body.app-shell .rail-details>summary:focus-visible{
+  outline:2px solid var(--accent);outline-offset:-2px}
+body.app-shell .rail-details .card{border:0;border-top:1px solid var(--line,var(--border));
+  border-radius:0;background:none}
+body.app-shell .rail-details .card>h3{display:none}
+body.app-shell .rail-pane .checkpoint-panel{position:static;
+  width:auto;transform:none;visibility:visible;box-shadow:none;
+  border:0;padding:0;overflow:visible}
+body.app-shell .hdr-version{font-family:var(--font-mono);
+  font-size:.74rem;color:var(--muted);white-space:nowrap}
+body.app-shell .project-manage{gap:8px;margin:8px 0}
+body.app-shell .project-manage .hdr-icon-btn{width:38px;height:38px;
+  min-width:38px;min-height:38px;padding:0}
+body.app-shell .about-actions{gap:8px;margin-top:10px;flex-wrap:wrap}
+body.app-shell .wizard-preview-once{display:none}
+body.app-shell .empty-state{justify-items:center;text-align:center;
+  padding:18px 10px}
+body.app-shell .empty-state .empty-icon{width:34px;height:34px;
+  display:inline-flex;align-items:center;justify-content:center;
+  border:1px solid var(--line2,var(--border));border-radius:50%;
+  color:var(--muted)}
+body.app-shell .empty-state .empty-icon svg{width:18px;height:18px;
+  fill:none;stroke:currentColor;stroke-width:1.8;
+  stroke-linecap:round;stroke-linejoin:round}
+@media(min-width:1100px){
+  body.app-shell .chat-layout{
+    grid-template-columns:minmax(0,2fr) minmax(0,1fr)}
+  body.app-shell .chat-rail{position:sticky;top:12px;
+    max-height:calc(100dvh - 24px);overflow-y:auto;
+    scrollbar-width:thin}}
+/* Mobile header: ONE row, <=64px, targets >=44px. About and
+   Checkpoint move to palette/rail on phones; logo, Preview
+   pill, project select and three icons fit 390px. */
+@media(max-width:759px){
+  body.app-shell header.app-header{flex-wrap:nowrap;
+    align-items:center;gap:6px;padding:6px 8px;min-height:56px}
+  body.app-shell .header-logo{width:92px;height:auto;flex:none}
+  body.app-shell .hdr-meta{gap:6px;flex:none}
+  body.app-shell .hdr-state{display:inline-flex;min-height:24px;
+    padding:1px 7px;font-size:.72rem}
+  body.app-shell .hdr-version{display:none}
+  body.app-shell .header-actions{order:0;width:auto;flex:1;
+    flex-wrap:nowrap;overflow:visible;gap:4px;
+    justify-content:flex-end;padding:0}
+  body.app-shell .header-actions .hdr-icon-btn{width:44px;height:44px;
+    min-width:44px;min-height:44px}
+  body.app-shell #about-open,body.app-shell #checkpoint-open{
+    display:none}
+  body.app-shell #project-switcher{max-width:78px;min-height:44px;
+    font-size:.78rem;padding:0 4px}
+  body.app-shell .wizard-preview-once{display:none}
+  body.app-shell .rail-tabs .right-tab-icon{min-height:44px;
+    padding:6px 2px}
+  body.app-shell .rail-tab-label{font-size:.72rem}}
+@media(prefers-reduced-motion:reduce){
+  body.app-shell .chat-rail{scroll-behavior:auto}}
+/* Checklist stays one compact strip so chat starts high. */
+body.app-shell #onboarding-checklist{padding:10px 14px;
+  margin-bottom:12px}
+body.app-shell #onboarding-checklist .checklist-items{
+  display:flex;flex-wrap:wrap;gap:6px}
+body.app-shell #onboarding-checklist .checklist-items li{
+  flex:none}
+body.app-shell #onboarding-checklist .checklist-items button{
+  width:auto;padding:6px 12px;min-height:36px;
+  border:1px solid var(--line,var(--border));border-radius:999px;
+  font-size:.85rem}
+body.app-shell .rail-how>summary{cursor:pointer;color:var(--muted);
+  font-size:.85rem;padding:6px 0;min-height:36px;
+  display:flex;align-items:center}
+body.app-shell .rail-how>summary:focus-visible{
+  outline:2px solid var(--accent);outline-offset:2px}
+@media(max-width:759px){
+  body.app-shell #onboarding-checklist .checklist-items button{
+    min-height:44px}}
+@media(max-width:759px){
+  body.app-shell{--logo-h:10px}
+  body.app-shell header.app-header{gap:4px;padding:6px}
+  body.app-shell #project-switcher{max-width:80px}}
+
+/* Visual iteration (22 Dec 2026, screenshot verdict):
+   rail was a short card floating over a tall empty right
+   side, the composer fell past the 1440x900 fold because
+   the chat card reserve ignored the checklist, checklist
+   chips carried full sentences, and the phone header
+   shrank the logo to 80x10 beside a clipped select.
+   Fixes: chat view is one viewport-fit flex column, rail
+   stretches full height beside chat with its own scroll,
+   checklist is one icon-chip strip that collapses, and
+   phones get a readable logo plus a project icon popover
+   (the full select lives inside it, synced). */
+body.app-shell .project-open{display:none}
+body.app-shell .project-current{display:grid;gap:6px;
+  margin:10px 0}
+body.app-shell .project-current label{font-size:.85rem;
+  color:var(--muted)}
+body.app-shell .project-manage{display:flex;flex-direction:row;
+  align-items:center}
+body.app-shell .project-manage .hdr-icon-btn{flex:none}
+body.app-shell .project-current select{width:100%;
+  min-height:44px;padding:0 10px;font-size:.95rem;
+  border-radius:var(--ctl-radius);
+  background:var(--panel2,var(--surface2));color:var(--text);
+  border:1px solid var(--line2,var(--border))}
+/* Checklist: one strip, icon chips, collapsible. */
+body.app-shell #onboarding-checklist{display:grid;
+  grid-template-columns:auto minmax(0,1fr);
+  align-items:center;column-gap:16px;
+  padding:8px 14px;margin-bottom:10px}
+body.app-shell #onboarding-checklist[hidden]{display:none}
+body.app-shell .checklist-head{display:flex;align-items:center;
+  gap:8px;min-width:0}
+body.app-shell .checklist-head h3{font-size:.95rem;margin:0;
+  white-space:nowrap}
+body.app-shell .checklist-icon{display:inline-flex;
+  color:var(--accent);flex:none}
+body.app-shell .checklist-icon svg{width:18px;height:18px;
+  fill:none;stroke:currentColor;stroke-width:1.8;
+  stroke-linecap:round;stroke-linejoin:round}
+body.app-shell #checklist-progress{white-space:nowrap;
+  font-size:.82rem}
+body.app-shell .checklist-toggle{width:36px;height:36px;
+  min-width:36px;min-height:36px;flex:none}
+body.app-shell .checklist-toggle svg{transition:transform
+  var(--motion-fast)}
+body.app-shell #onboarding-checklist.collapsed
+  .checklist-toggle svg{transform:rotate(-90deg)}
+body.app-shell #checklist-skip{min-height:36px;
+  padding:6px 12px;font-size:.85rem;flex:none}
+body.app-shell .checklist-head{grid-column:1;grid-row:1}
+body.app-shell #onboarding-checklist .checklist-bar{
+  grid-column:1/-1;grid-row:2;height:4px;margin-top:8px}
+body.app-shell #onboarding-checklist .checklist-items{
+  grid-column:2;grid-row:1;
+  display:flex;flex-wrap:wrap;gap:6px;margin:0;
+  justify-content:flex-end}
+body.app-shell #onboarding-checklist .checklist-items button{
+  display:inline-flex;align-items:center;gap:7px;
+  width:auto;min-height:36px;padding:6px 12px;
+  border:1px solid var(--line,var(--border));
+  border-radius:999px;font-size:.85rem;white-space:nowrap}
+body.app-shell .checklist-chip-icon{display:inline-flex;
+  color:var(--accent);flex:none}
+body.app-shell .checklist-chip-icon svg{width:15px;height:15px;
+  fill:none;stroke:currentColor;stroke-width:1.8;
+  stroke-linecap:round;stroke-linejoin:round}
+body.app-shell #onboarding-checklist .checklist-items
+  li.done button{opacity:.62}
+body.app-shell #onboarding-checklist.collapsed
+  .checklist-items,
+body.app-shell #onboarding-checklist.collapsed
+  .checklist-bar{display:none}
+/* Rail summary tiles + one next-step action. */
+body.app-shell .rail-summary{display:grid;gap:8px;
+  grid-template-columns:1fr 1fr}
+body.app-shell .rail-tile{display:grid;gap:2px;
+  text-align:left;padding:10px 12px;min-height:76px;
+  align-content:start;border:1px solid var(--line,var(--border));
+  border-radius:var(--radius);background:var(--surface);
+  color:var(--text);cursor:pointer;min-width:0}
+body.app-shell .rail-tile:hover{border-color:var(--accent)}
+body.app-shell .rail-tile:focus-visible{
+  outline:var(--focus-ring);outline-offset:2px}
+body.app-shell .rail-tile-label{font-size:.78rem;
+  color:var(--muted)}
+body.app-shell .rail-tile-value{font-size:.95rem;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+body.app-shell .rail-tile-sub{font-size:.78rem;
+  color:var(--muted);line-height:1.35}
+body.app-shell .rail-next{border:1px solid var(--line,var(--border));
+  border-radius:var(--radius);background:var(--surface);
+  padding:12px 14px}
+body.app-shell .rail-next-title{margin:0;font-size:.8rem;
+  color:var(--muted)}
+body.app-shell .rail-next-text{margin:6px 0 10px;
+  font-size:.9rem;line-height:1.45}
+body.app-shell .rail-next-action{width:100%;min-height:44px}
+body.app-shell .rail-foot{margin:0;padding-top:10px;
+  border-top:1px solid var(--line,var(--border));
+  color:var(--muted);font-size:.8rem}
+body.app-shell .rail-summary-line{margin:0;font-weight:650;
+  font-size:.95rem}
+body.app-shell .rail-facts{display:grid;gap:0;margin:0}
+body.app-shell .rail-facts>div{display:flex;
+  justify-content:space-between;gap:12px;padding:8px 0;
+  border-bottom:1px solid var(--line,var(--border))}
+body.app-shell .rail-facts dt{color:var(--muted);
+  font-size:.85rem}
+body.app-shell .rail-facts dd{margin:0;font-weight:600;
+  font-size:.9rem;text-align:right}
+body.app-shell .rail-browser-btn{display:inline-flex;
+  align-items:center;gap:8px;min-height:44px;
+  padding:10px 16px}
+body.app-shell .rail-browser-btn svg{width:18px;height:18px;
+  fill:none;stroke:currentColor;stroke-width:1.8;
+  stroke-linecap:round;stroke-linejoin:round}
+/* Desktop: chat + composer fit the viewport, rail full
+   height beside chat (65.9/32.9 split unchanged). The
+   123px reserve is header 53 + main padding 12/20 +
+   footer 38; the checklist now lives inside the flex
+   column instead of pushing the composer past the fold. */
+@media(min-width:1100px){
+  body.app-shell #view-chat.active{display:flex;
+    flex-direction:column;align-items:stretch;
+    height:calc(100dvh - 123px);min-height:520px}
+  body.app-shell #onboarding-checklist{flex:none}
+  body.app-shell .chat-layout{flex:1 1 auto;min-height:0;
+    align-items:stretch}
+  body.app-shell .chat-col{min-height:0}
+  body.app-shell .chat-card{height:100%;min-height:0}
+  body.app-shell .chat-rail{position:sticky;top:12px;
+    height:100%;max-height:calc(100dvh - 24px);
+    display:flex;flex-direction:column;min-height:0}
+  body.app-shell .rail-tabs{flex:none}
+  body.app-shell .rail-pane{display:flex;flex-direction:column;
+    flex:1 1 auto;min-height:0;overflow-y:auto;
+    scrollbar-width:thin;padding-right:2px}
+  body.app-shell .rail-pane>*{flex:none}
+  body.app-shell .rail-foot{margin-top:auto}}
+@media(min-width:760px) and (max-width:1099px){
+  body.app-shell .chat-card{
+    height:min(680px,calc(100dvh - 250px));min-height:430px}}
+/* Phone header: ONE row. Logo readable (148px at 390px),
+   Preview pill kept once, three 44px icons (organism,
+   palette, project); About/Checkpoint/Browser stay in
+   palette/rail. The clipped select is replaced by the
+   project icon popover with the full synced select. */
+@media(max-width:759px){
+  body.app-shell{--logo-h:19px}
+  body.app-shell header.app-header{flex-wrap:nowrap;gap:4px;
+    padding:6px 8px;min-height:56px}
+  body.app-shell header.app-header .header-logo{
+    width:min(152px,calc(100vw - 242px))!important;
+    height:auto!important;flex:none}
+  body.app-shell .hdr-meta{flex:none;gap:4px}
+  body.app-shell .hdr-state{padding:2px 8px;font-size:.74rem;
+    min-height:24px;white-space:nowrap}
+  body.app-shell .header-actions{flex:none;margin-left:auto;
+    gap:4px;justify-content:flex-end}
+  body.app-shell .header-actions .hdr-icon-btn{width:44px;
+    height:44px;min-width:44px;min-height:44px}
+  body.app-shell #about-open,body.app-shell #checkpoint-open,
+  body.app-shell #drawer-open{display:none}
+  body.app-shell .project-switcher{display:none}
+  body.app-shell .project-open{display:inline-flex}
+  body.app-shell #onboarding-checklist{
+    grid-template-columns:minmax(0,1fr);row-gap:8px;
+    padding:8px 10px}
+  body.app-shell .checklist-head{grid-column:1;grid-row:1}
+  body.app-shell #onboarding-checklist .checklist-items{
+    grid-column:1;grid-row:2;justify-content:flex-start}
+  body.app-shell #onboarding-checklist .checklist-bar{
+    grid-row:3}
+  body.app-shell #onboarding-checklist .checklist-items button{
+    min-height:44px}
+  body.app-shell .checklist-toggle{width:44px;height:44px;
+    min-width:44px;min-height:44px}
+  body.app-shell #checklist-skip{min-height:44px}
+  body.app-shell .chat-card{
+    height:calc(100dvh - 215px);min-height:380px}}
+@media(prefers-reduced-motion:reduce){
+  body.app-shell .checklist-toggle svg{transition:none}}
+
+/* Proof header phone logo width: logo rules live in this
+   file only (one CSS owner); theme.css carries the rest of
+   the proof-header phone row. */
+@media(max-width:759px){
+  .ms-proof-header .header-logo{width:92px;height:auto}}
+
+/* Front-door human labels (lane A, 22 Dec 2026): main tabs and
+   primary actions carry a short visible word next to the icon,
+   never tooltip-only guessing. One accent, no gradients. */
+.ms-seg.ms-seg button:has(.seg-label){width:auto;min-width:44px;
+  padding:0 12px;gap:7px;font-size:.86rem;font-weight:600}
+.ms-seg .seg-label{white-space:nowrap}
+button.icon-btn:has(.btn-label){width:auto;min-width:44px;
+  padding:0 12px;gap:7px;font-size:.86rem;font-weight:600}
+button.icon-btn .btn-label{white-space:nowrap}
+.front-cta{display:flex;flex-wrap:wrap;align-items:center;gap:12px;
+  margin:14px 0 18px}
+.front-cta-main{display:inline-flex;align-items:center;min-height:48px;
+  padding:0 22px;border-radius:12px;background:var(--accent);
+  color:var(--accent-ink);font-weight:700;text-decoration:none}
+.front-cta-main:hover{filter:brightness(1.07)}
+.front-cta-main:focus-visible{outline:2px solid var(--accent);
+  outline-offset:2px}
+.tech-names{margin-top:10px}
+@media(max-width:759px){
+  .ms-seg.ms-seg{max-width:100%;flex-wrap:wrap}
+  .ms-seg.ms-seg button:has(.seg-label){padding:0 9px;gap:5px;
+    font-size:.8rem}}

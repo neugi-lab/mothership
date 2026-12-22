@@ -5,9 +5,9 @@
 <link rel="apple-touch-icon" href="neugi-mothership-icon-180.png">
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#f97002">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-AFqFo0gGu0JDyLenXp+StION/ffFs5ksP8QMvkbrzNY='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-yGezyOIUGczFh4m86Kc3Vjira8qzu1E3nZfac6/So3g='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="description" content="NeuGI MotherShip workspace editor: confined local files, allowlisted terminal, Python LSP, breakpoint snapshots. Loopback web workspace, not a native IDE.">
+<meta name="description" content="NeuGI MotherShip editor: edit your project files, preview changes, and ask agents for help, all on this computer.">
 <title>NeuGI MotherShip, Editor</title><link rel="stylesheet" href="theme.css">
 <link rel="stylesheet" href="app-shell.css">
 <script src="theme.js"></script>
@@ -335,149 +335,173 @@ body.mode-vibe #vibe-preview{height:320px}
  .mode-sub{display:block;font-size:10px}
  body.mode-vibe #vibe-preview{height:180px}
 }
+
+/* Icon simplification lane B (v0.10.23): toolbar, debug and
+   panel actions are icon-only. Text stays only for Commit,
+   Push, Approve, Reject and mode identity labels. Tooltip is
+   the data-tip canon (a native title would double with the
+   theme.js tooltip); every icon button carries aria-label,
+   focus-visible comes from the base rule at the top. */
+.btn.icon-btn,.statusbar .icon-btn{width:36px;height:36px;
+ min-height:36px;padding:0;display:inline-flex;align-items:center;
+ justify-content:center;flex:none}
+.btn.icon-btn svg,.statusbar .icon-btn svg{width:18px;height:18px;
+ display:block}
+#palette-btn svg{display:block;width:18px;height:18px}
+.statusbar .icon-btn{border:1px solid var(--line2);
+ background:var(--panel2);border-radius:4px;color:var(--text)}
+.dap-controls{grid-template-columns:repeat(7,minmax(0,1fr))}
+.dap-controls button{min-height:40px;padding:6px 0}
+.dap-controls button svg{width:18px;height:18px}
+@media(max-width:900px){
+ .btn.icon-btn,.statusbar .icon-btn{width:42px;height:42px;
+  min-height:42px}
+ #palette-btn.icon-btn,#connect-btn.icon-btn{width:42px;height:42px;
+  min-height:42px;padding:0}
+ .dap-controls{grid-template-columns:repeat(4,minmax(0,1fr))}
+ .dap-controls button{min-height:44px}
+}
+.more{margin-top:6px}.more summary{cursor:pointer;color:var(--accent);font-size:12px;list-style:none}.more summary::-webkit-details-marker{display:none}.more summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}.more .more-body{margin-top:6px}.term .head .more{margin-top:0}.term .head .more-body{max-width:420px;white-space:normal}
 </style></head><body>
 <a class="skip skip-link" href="#main">Skip to main content</a>
 <a class="skip skip-link" href="#code">Skip to editor</a>
 <header class="top">
- <div class="brand"><video class="header-logo header-logo-video" autoplay loop muted playsinline preload="auto" poster="assets/mothership-header-64.png" width="512" height="64" role="img" aria-label="MotherShip"><source src="assets/mothership-header-dot-pixel.webm" type="video/webm"></video><img class="header-logo header-logo-static" src="assets/mothership-header-64.png" srcset="assets/mothership-header-64.png 521w, assets/mothership-header-96.png 781w" sizes="(max-width:759px) 192px, 224px" alt="MotherShip" width="521" height="64" decoding="async"><h1 class="sr-only">NeuGI MotherShip Workspace IDE</h1><span aria-hidden="true">Workspace IDE</span> <span class="pill ms-version">v0.10.22</span></div>
- <span class="pill" id="conn-pill" data-tip="Loopback only; token is the human-act evidence"><span class="dot warn"></span><span id="conn-text">Not connected</span></span>
- <div class="mode-switch" role="group" aria-label="Workspace mode">
-  <button data-mode-btn="developer" aria-pressed="true" aria-label="Cruiser mode, code" aria-keyshortcuts="Control+Alt+1" data-tip="Cruiser · Daily driver. Code, files, and terminal, nothing in the way."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5"/></svg><span class="mode-name">Cruiser</span><span class="mode-sub" aria-hidden="true">Code</span></button>
-  <button data-mode-btn="vibe" aria-pressed="false" aria-label="Frigate mode, vibe" aria-keyshortcuts="Control+Alt+2" data-tip="Frigate · Prompt to preview. Describe it, see it, iterate."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9.5l5 2.5-5 2.5z"/></svg><span class="mode-name">Frigate</span><span class="mode-sub" aria-hidden="true">Vibe</span></button>
-  <button data-mode-btn="agentic" aria-pressed="false" aria-label="MotherShip mode, orchestrate" aria-keyshortcuts="Control+Alt+3" data-tip="MotherShip · Full organism. Giant-context audit, evidence, and approvals."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l4 8-4-2.4L8 11z"/><path d="M12 8.6V21"/><path d="M4.5 10l3 6-3-1.8L2 16z"/><path d="M19.5 10l3 6-3-1.8L17 16z"/><path d="M4.5 14.2V20M19.5 14.2V20"/></svg><span class="mode-name">MotherShip</span><span class="mode-sub" aria-hidden="true">Orchestrate</span></button>
+ <div class="brand"><video class="header-logo header-logo-video" autoplay loop muted playsinline preload="auto" poster="assets/mothership-header-64.png" width="512" height="64" role="img" aria-label="MotherShip"><source src="assets/mothership-header-dot-pixel.webm" type="video/webm"></video><img class="header-logo header-logo-static" src="assets/mothership-header-64.png" srcset="assets/mothership-header-64.png 521w, assets/mothership-header-96.png 781w" sizes="(max-width:759px) 192px, 224px" alt="MotherShip" width="521" height="64" decoding="async"><h1 class="sr-only">NeuGI MotherShip Editor</h1><span aria-hidden="true">Editor</span> <span class="pill ms-version">v0.10.23</span></div>
+ <span class="pill" id="conn-pill" data-tip="Runs on this computer only. Connect to open your files."><span class="dot warn"></span><span id="conn-text">Not connected</span></span>
+ <div class="mode-switch" role="group" aria-label="How do you want to work?">
+  <button data-mode-btn="developer" aria-pressed="true" aria-label="Code mode, edit files yourself" aria-keyshortcuts="Control+Alt+1" data-tip="Code: edit files yourself. Ctrl+Alt+1"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5"/></svg><span class="mode-name">Code</span><span class="mode-sub" aria-hidden="true">edit files</span></button>
+  <button data-mode-btn="vibe" aria-pressed="false" aria-label="Preview mode, describe a change and see it" aria-keyshortcuts="Control+Alt+2" data-tip="Preview: describe a change, see it live. Ctrl+Alt+2"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9.5l5 2.5-5 2.5z"/></svg><span class="mode-name">Preview</span><span class="mode-sub" aria-hidden="true">describe it</span></button>
+  <button data-mode-btn="agentic" aria-pressed="false" aria-label="Team mode, agents help and you approve" aria-keyshortcuts="Control+Alt+3" data-tip="Team: agents research and propose, you approve. Ctrl+Alt+3"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l4 8-4-2.4L8 11z"/><path d="M12 8.6V21"/><path d="M4.5 10l3 6-3-1.8L2 16z"/><path d="M19.5 10l3 6-3-1.8L17 16z"/><path d="M4.5 14.2V20M19.5 14.2V20"/></svg><span class="mode-name">Team</span><span class="mode-sub" aria-hidden="true">agents help</span></button>
  </div>
- <span class="pill" id="root-pill" data-tip="Files confined to this root; secrets refused">no workspace open</span>
+ <span class="pill" id="root-pill" data-tip="Your files stay inside the folder you open.">no folder open</span>
  <div class="sp"></div>
- <details class="surfaces-menu"><summary data-tip="Go to another MotherShip section">Sections</summary><nav class="surfaces" aria-label="MotherShip surfaces"><a href="index.html" target="_top">Overview</a><a href="app.html" target="_top">App</a><a href="feed.html" target="_top">Feed</a><a href="editor.html" target="_top" aria-current="page">Workspace IDE</a><a href="workspace.html" target="_top">Recorded workspace</a><a href="inspector.html" target="_top">Evidence inspector</a><a href="memory.html" target="_top">Memory</a><a href="meter.html" target="_top">Meter</a><a href="v050.html" target="_top">Measured leaps</a></nav></details>
- <button class="btn" id="palette-btn" aria-label="Palette" data-tip="Command palette: open files and run editor commands. Ctrl+P"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 6l5 6-5 6M12.5 18H19"/></svg>Palette <kbd>Ctrl+P</kbd></button>
- <button class="btn primary" id="connect-btn" data-tip="Paste the local token printed when the app started.">Connect</button>
+ <details class="surfaces-menu"><summary data-tip="Go to another part of MotherShip">Sections</summary><nav class="surfaces" aria-label="MotherShip sections"><a href="index.html" target="_top" data-tip="Start page and status">Overview</a><a href="app.html" target="_top" data-tip="Chat and settings">App</a><a href="feed.html" target="_top" data-tip="News and updates for you">Feed</a><a href="editor.html" target="_top" aria-current="page" data-tip="Edit your project files">Editor</a><a href="workspace.html" target="_top" data-tip="Look back at past work">Past work</a><a href="inspector.html" target="_top" data-tip="Check the proof behind a result">Proof</a><a href="memory.html" target="_top" data-tip="What MotherShip remembers">Memory</a><a href="meter.html" target="_top" data-tip="Usage and cost so far">Usage</a><a href="v050.html" target="_top" data-tip="How much better it has got, measured">Progress</a></nav></details>
+ <button class="btn icon-btn" id="palette-btn" aria-label="Find a file or action" aria-keyshortcuts="Control+P" data-tip="Find a file or action. Ctrl+P"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 6l5 6-5 6M12.5 18H19"/></svg></button>
+ <button class="btn primary icon-btn" id="connect-btn" aria-label="Connect" data-tip="Connect to open your files."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 2v6M15 2v6M6 8h12v3a6 6 0 0 1-12 0zM12 17v5"/></svg></button>
 </header>
 <div class="shell">
  <div class="rail" role="group" aria-label="Panels">
-  <button id="rail-explorer" aria-pressed="true" data-tip="Explorer: confined workspace files. Ctrl+B" aria-label="Toggle explorer"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 4h6l2 3h8v13H4z"/></svg></button>
-  <button id="rail-panel" aria-pressed="true" data-tip="Inspector: outline, problems, debugger. Ctrl+Shift+B" aria-label="Toggle inspector"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M14 4v16"/></svg></button>
-  <button id="rail-term" aria-pressed="true" data-tip="Terminal: allowlisted commands, approval for code runs. Ctrl+J" aria-label="Toggle terminal"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m7 10 3 2-3 2M12 15h5"/></svg></button>
+  <button id="rail-explorer" aria-pressed="true" data-tip="Files: show or hide your project files. Ctrl+B" aria-label="Show or hide files"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 4h6l2 3h8v13H4z"/></svg></button>
+  <button id="rail-panel" aria-pressed="true" data-tip="Details: outline, problems and tools. Ctrl+Shift+B" aria-label="Show or hide details"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M14 4v16"/></svg></button>
+  <button id="rail-term" aria-pressed="true" data-tip="Terminal: run safe commands, asks before code runs. Ctrl+J" aria-label="Show or hide terminal"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m7 10 3 2-3 2M12 15h5"/></svg></button>
   <div class="sp"></div>
-  <button id="rail-keys" data-tip="Keyboard shortcuts. Press ?" aria-label="Keyboard shortcuts"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="7" width="18" height="11" rx="2"/><path d="M7 11h.01M11 11h.01M15 11h.01M7 15h10"/></svg></button>
+  <button id="rail-keys" data-tip="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="7" width="18" height="11" rx="2"/><path d="M7 11h.01M11 11h.01M15 11h.01M7 15h10"/></svg></button>
  </div>
- <aside class="side" id="side" aria-label="Explorer">
-  <h2 class="head" id="side-head">Explorer <span class="sub" id="side-root"></span>
-   <button class="head-btn" id="refresh-tree" data-tip="Reload the file tree from disk." aria-label="Reload file tree"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg></button></h2>
-  <div class="searchrow"><input id="file-search" type="text" autocomplete="off" spellcheck="false" placeholder="Search files (Ctrl+Shift+F)" aria-label="Search files" data-tip="Filter the confined tree. Enter opens the first match."></div>
-  <div class="tree" id="tree" role="tree" aria-label="Workspace files"></div>
+ <aside class="side" id="side" aria-label="Files">
+  <h2 class="head" id="side-head">Files <span class="sub" id="side-root"></span>
+   <button class="head-btn" id="refresh-tree" data-tip="Refresh the file list." aria-label="Refresh file list"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg></button></h2>
+  <div class="searchrow"><input id="file-search" type="text" autocomplete="off" spellcheck="false" placeholder="Search files (Ctrl+Shift+F)" aria-label="Search files" data-tip="Type to filter. Enter opens the first match."></div>
+  <div class="tree" id="tree" role="tree" aria-label="Project files"></div>
   <div class="tasks" id="tasks-box" data-modes="developer">
-   <h2 class="head">Tasks <span class="sub">today, saved on this device</span></h2>
+   <h2 class="head">Tasks <span class="sub">today</span></h2>
    <div class="searchrow"><input id="task-in" type="text" autocomplete="off" placeholder="Add a task, then Enter (Ctrl+T)" aria-label="Add a task"></div>
    <div id="task-list"></div>
   </div>
-  <div class="note" id="tree-note">Connect with the local token to open the confined workspace. Add or switch projects in the header project switcher, or start with <code>neugi-mothership app --workspace &lt;dir&gt;</code>.</div>
+  <div class="note" id="tree-note">Connect to see your files.<details class="more"><summary>How connecting works</summary><div class="more-body">Opening MotherShip from its shortcut connects you automatically and opens one project folder. Files outside that folder, and secret files, stay closed. Switch projects from the header, or start with <code>neugi-mothership app --workspace &lt;dir&gt;</code>. If asked, paste the local token from the app; it never leaves this computer.</div></details></div>
  </aside>
- <div class="grip" id="grip-side" tabindex="0" role="separator" aria-orientation="vertical" aria-valuemin="140" aria-valuemax="480" aria-valuenow="228" aria-label="Resize explorer" data-tip="Drag to resize. Arrow keys work too."></div>
+ <div class="grip" id="grip-side" tabindex="0" role="separator" aria-orientation="vertical" aria-valuemin="140" aria-valuemax="480" aria-valuenow="228" aria-label="Resize files panel" data-tip="Drag to resize. Arrow keys work too."></div>
  <main class="center" id="main" tabindex="-1">
-  <div id="focus-banner" data-modes="developer"><b>Focus task</b><span class="txt" id="focus-task">One task, clean editor.</span>
-   <button class="btn" id="focus-done" data-tip="Mark the current task done and move to the next.">Done</button></div>
+  <div id="focus-banner" data-modes="developer"><b>Now</b><span class="txt" id="focus-task">One task at a time.</span>
+   <button class="btn icon-btn" id="focus-done" aria-label="Done" data-tip="Mark the current task done and move to the next."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button></div>
   <div class="tabs" id="tabs" role="tablist" aria-label="Open files"></div>
   <div class="editor-wrap" id="editor-wrap">
    <div class="gutter" id="gutter" aria-hidden="true"></div>
-   <div id="mode-summary" hidden role="note" aria-label="MotherShip panel summary"><b>MotherShip panel is closed.</b> Organism, approvals, evidence and ledger live in the right panel.<div class="row"><button class="btn primary" id="mode-summary-open">Open panel</button><button class="btn" id="mode-summary-dismiss">Dismiss</button></div></div>
-   <textarea id="code" role="tabpanel" spellcheck="false" aria-label="Code editor. Tab indents; Escape or Shift+Tab leaves the editor." placeholder="Open a file from the explorer to start editing. Esc or Shift+Tab leaves the editor."></textarea>
+   <div id="mode-summary" hidden role="note" aria-label="Team panel summary"><b>Team panel is closed.</b> Agents, approvals and proof are in the right panel.<div class="row"><button class="btn primary icon-btn" id="mode-summary-open" aria-label="Open panel" data-tip="Open panel"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M14 4v16M17 9l-2 3 2 3"/></svg></button><button class="btn icon-btn" id="mode-summary-dismiss" aria-label="Dismiss" data-tip="Dismiss"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div></div>
+   <textarea id="code" role="tabpanel" spellcheck="false" aria-label="Code editor. Tab indents; Escape or Shift+Tab leaves the editor." placeholder="Pick a file on the left to start editing."></textarea>
   </div>
   <div class="grip" id="grip-term" tabindex="0" role="separator" aria-orientation="horizontal" aria-valuemin="80" aria-valuemax="520" aria-valuenow="168" aria-label="Resize terminal" data-tip="Drag to resize the terminal. Arrow keys work too."></div>
   <section class="term" id="term" aria-label="Terminal">
-   <div class="head"><strong>Terminal</strong><span data-tip="Read-only commands direct; python3 needs approval">allowlist + approval, no shell</span>
+   <div class="head"><strong>Terminal</strong><span data-tip="Safe commands run at once. Running code asks first.">safe commands, asks first</span><details class="more"><summary>Why?</summary><div class="more-body">Only listed commands run here, with no shell, pipes or paths outside your project folder. Looking around (ls, git status) runs at once. Running code, installing or pushing asks for your approval first, showing the exact command.</div></details>
     <button class="head-btn" id="term-clear" data-tip="Clear terminal output." aria-label="Clear terminal"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h16M9 7V4h6v3m-8 0 1 13h8l1-13"/></svg></button></div>
    <pre id="term-out" aria-live="polite"></pre>
    <div class="inrow"><span class="prompt" id="term-prompt">workspace $</span>
-    <input id="term-in" autocomplete="off" spellcheck="false" aria-label="Terminal command. Use Arrow Up and Arrow Down for command history." placeholder="ls   ·   git status   ·   serve python3 -m http.server 8810 (approval)"></div>
+    <input id="term-in" autocomplete="off" spellcheck="false" aria-label="Terminal command. Use Arrow Up and Arrow Down for command history." placeholder="Try: ls   ·   git status   ·   help"></div>
   </section>
  </main>
- <div class="grip" id="grip-panel" tabindex="0" role="separator" aria-orientation="vertical" aria-valuemin="200" aria-valuemax="560" aria-valuenow="300" aria-label="Resize inspector" data-tip="Drag to resize. Arrow keys work too."></div>
- <aside class="panel" id="panel" aria-label="Inspector">
-  <section data-modes="developer vibe agentic"><h2 class="head" id="panel-head">Outline <span class="sub">Python LSP</span></h2>
-   <div class="rows" id="outline"><div class="row">Open a Python file.</div></div></section>
-  <section data-modes="developer vibe agentic"><h2 class="head">Problems <span class="sub" id="problems-sub">diagnostics</span></h2>
-   <div class="rows" id="problems"><div class="row">No diagnostics yet.</div></div></section>
-  <section data-modes="developer agentic"><h2 class="head">Git <span class="sub">stage, commit, push</span></h2>
+ <div class="grip" id="grip-panel" tabindex="0" role="separator" aria-orientation="vertical" aria-valuemin="200" aria-valuemax="560" aria-valuenow="300" aria-label="Resize details panel" data-tip="Drag to resize. Arrow keys work too."></div>
+ <aside class="panel" id="panel" aria-label="Details">
+  <section data-modes="developer vibe agentic"><h2 class="head" id="panel-head">Outline <span class="sub">in this file</span></h2>
+   <div class="rows" id="outline"><div class="row">Open a file to see its parts.</div></div></section>
+  <section data-modes="developer vibe agentic"><h2 class="head">Problems <span class="sub" id="problems-sub">to fix</span></h2>
+   <div class="rows" id="problems"><div class="row">Nothing to fix yet.</div></div></section>
+  <section data-modes="developer agentic"><h2 class="head">Git <span class="sub">save your work</span></h2>
    <div style="padding:0 10px 10px">
-    <div class="searchrow" style="padding:0 0 6px"><input id="git-paths" type="text" autocomplete="off" placeholder="Files to stage, e.g. src/app.py README.md" aria-label="Files to stage" data-tip="Explicit paths only; git add . is refused so secrets are never staged by accident"></div>
-    <div class="searchrow" style="padding:0 0 6px"><input id="git-message" type="text" autocomplete="off" placeholder="Commit message" aria-label="Commit message" data-tip="Commits exactly what is staged; identity from your git config"></div>
+    <div class="searchrow" style="padding:0 0 6px"><input id="git-paths" type="text" autocomplete="off" placeholder="Files to save, e.g. src/app.py README.md" aria-label="Files to save" data-tip="Name each file, so secrets are never saved by accident."></div>
+    <div class="searchrow" style="padding:0 0 6px"><input id="git-message" type="text" autocomplete="off" placeholder="Commit message" aria-label="Commit message" data-tip="A short note about this save."></div>
     <div style="display:flex;gap:6px;flex-wrap:wrap">
-     <button class="btn" id="git-status-btn" data-tip="git status, read-only, runs at once">Status</button>
-     <button class="btn" id="git-add-btn" data-tip="Stage the named files. Needs approval.">Stage files</button>
-     <button class="btn" id="git-commit-btn" data-tip="Commit staged files with this message. Needs approval.">Commit</button>
-     <button class="btn" id="git-push-btn" data-tip="git push to origin over the network with your credentials. Needs approval.">Push</button>
+     <button class="btn icon-btn" id="git-status-btn" aria-label="Status" data-tip="See what changed. Runs at once."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/></svg></button>
+     <button class="btn icon-btn" id="git-add-btn" aria-label="Pick files to save" data-tip="Pick the named files for the next save. Asks first."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 2h8l4 4v16H6z"/><path d="M14 2v4h4M12 11v6M9 14h6"/></svg></button>
+     <button class="btn" id="git-commit-btn" data-tip="Save the picked files with this note. Asks first.">Commit</button>
+     <button class="btn" id="git-push-btn" data-tip="Send your saves to the shared repo. Asks first.">Push</button>
     </div>
-    <p class="note" style="border-top:0;padding:8px 0 0">Every write asks first with a single-use approval card showing the exact command. No force push, no branch delete here.</p>
+    <p class="note" style="border-top:0;padding:8px 0 0">Every change asks first.<details class="more"><summary>Details</summary><div class="more-body">The approval card shows the exact command and works once. No force push and no branch delete here.</div></details></p>
    </div></section>
-  <section data-modes="developer vibe agentic"><h2 class="head">Build a project <span class="sub">full-stack, from zero</span></h2>
-   <div class="note" style="border-top:0">
+  <section data-modes="developer vibe agentic"><h2 class="head">Build a project <span class="sub">from zero</span></h2>
+   <div class="note" style="border-top:0">Ask in chat, approve each file, then test and ship from here.<details class="more"><summary>Step by step</summary><div class="more-body">
     1. Ask in chat for the files; each file arrives as an approval card with a diff. Approve to write it.<br>
     2. Test in the terminal: <code>python3 -m unittest discover -s tests</code> or <code>npm test</code> (approval).<br>
     3. Need a package? <code>python3 -m pip install requests</code> lands in <code>.mothership-packages</code>; <code>npm install</code> fills <code>node_modules</code> (approval, network).<br>
-    4. Run it: <code>serve python3 backend.py</code> or <code>serve python3 -m http.server 8810 --directory frontend</code>, then open the loopback address it prints. <code>serve status</code> lists servers, <code>serve stop</code> ends them.<br>
+    4. Run it: <code>serve python3 backend.py</code> or <code>serve python3 -m http.server 8810 --directory frontend</code>, then open the local address it prints. <code>serve status</code> lists servers, <code>serve stop</code> ends them.<br>
     5. Ship it: stage, commit, push from the Git panel above. Each step asks first; nothing runs behind your back.
-   </div></section>
-  <section data-modes="developer agentic"><h2 class="head">Debugger <span class="sub">DAP stepping</span></h2>
-   <div class="kv" id="debug-kv"><div><b>Interactive</b><span>minimal DAP stepping controls in this panel: launch, continue, next, step in, step out, pause, disconnect. Approval-gated</span></div>
-   <div><b>Available</b><span>stack and locals at each stop, plus breakpoint snapshot below</span></div></div>
-   <div class="note" style="border-top:0">Click a line number (or Ctrl+Alt+B at the cursor line) to set a breakpoint, then launch. With no breakpoint, launch stops on entry so stepping works right away.</div>
+   </div></details></div></section>
+  <section data-modes="developer agentic"><h2 class="head">Debugger <span class="sub">step by step</span></h2>
+   <div class="note" id="debug-kv" style="border-top:0">Mark a line, run, and walk through your code slowly.<details class="more"><summary>How it works</summary><div class="more-body">Click a line number (or Ctrl+Alt+B) to mark where to pause, then press play. With no mark, it pauses at the start. Step over, into or out of each line; values at each pause show below. Starting asks for approval first (DAP under the hood).</div></details></div>
    <div class="dap-controls" role="group" aria-label="Debugger controls">
-    <button type="button" data-dap="launch" data-tip="Launch the open Python file under the DAP debugger. Needs approval."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4l14 8-14 8z"/></svg>Launch</button>
-    <button type="button" data-dap="continue" aria-disabled="true" data-tip="Continue: run until the next breakpoint or exit (DAP continue)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4l10 8-10 8zM18 4v16"/></svg>Continue</button>
-    <button type="button" data-dap="next" aria-disabled="true" data-tip="Next: step over the current line (DAP next)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6a8 8 0 0 1 13.5-2.5L20 6M20 6V2M20 6h-4M12 12v8M8.5 16.5L12 20l3.5-3.5"/></svg>Next</button>
-    <button type="button" data-dap="stepIn" aria-disabled="true" data-tip="Step in: enter the call on the current line (DAP stepIn)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v10M8 9.5L12 13l4-3.5M5 17h14v4H5z"/></svg>Step in</button>
-    <button type="button" data-dap="stepOut" aria-disabled="true" data-tip="Step out: run until the current function returns (DAP stepOut)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 13V3M8 6.5L12 3l4 3.5M5 17h14v4H5z"/></svg>Step out</button>
-    <button type="button" data-dap="pause" aria-disabled="true" data-tip="Pause the running debuggee (DAP pause)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M8 4v16M16 4v16"/></svg>Pause</button>
-    <button type="button" data-dap="disconnect" aria-disabled="true" data-tip="Disconnect and end the debug session (DAP disconnect)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>Stop</button>
+    <button type="button" data-dap="launch"None data-tip="Run the open file slowly, pausing at your marks. Asks first." aria-label="Start debugging"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4l14 8-14 8z"/></svg></button>
+    <button type="button" data-dap="continue" aria-disabled="true" data-tip="Keep running until the next mark or the end." aria-label="Continue"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4l10 8-10 8zM18 4v16"/></svg></button>
+    <button type="button" data-dap="next" aria-disabled="true" data-tip="Step over this line." aria-label="Next"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6a8 8 0 0 1 13.5-2.5L20 6M20 6V2M20 6h-4M12 12v8M8.5 16.5L12 20l3.5-3.5"/></svg></button>
+    <button type="button" data-dap="stepIn" aria-disabled="true" data-tip="Step into the call on this line." aria-label="Step in"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v10M8 9.5L12 13l4-3.5M5 17h14v4H5z"/></svg></button>
+    <button type="button" data-dap="stepOut" aria-disabled="true" data-tip="Step out, back to the caller." aria-label="Step out"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 13V3M8 6.5L12 3l4 3.5M5 17h14v4H5z"/></svg></button>
+    <button type="button" data-dap="pause" aria-disabled="true" data-tip="Pause here." aria-label="Pause"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M8 4v16M16 4v16"/></svg></button>
+    <button type="button" data-dap="disconnect" aria-disabled="true" data-tip="Stop debugging." aria-label="Stop"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg></button>
    </div>
-   <div id="debug-backend-status" aria-live="polite">Debugger backend status not loaded yet; connect to ask the server.</div>
-   <div style="padding:0 10px 10px"><button class="btn" id="debug-status-refresh" data-tip="Ask the server for debugger backend status (GET /api/ws/debug/status).">Refresh debugger status</button></div>
-   <div id="dap-status" aria-live="polite">Debugger idle. Launch needs approval.</div>
-   <div id="dap-stack" aria-label="Call stack"></div>
-   <div id="dap-vars" aria-label="Local variables"></div>
-   <div style="padding:0 10px 10px"><button class="btn" id="debug-run" data-tip="Run the open Python file once, capturing locals at your breakpoints. Needs approval.">Run breakpoint snapshot</button></div>
+   <div id="debug-backend-status" aria-live="polite">Not checked yet. Connect first.</div>
+   <div style="padding:0 10px 10px"><button class="btn icon-btn" id="debug-status-refresh" aria-label="Check debugger" data-tip="Check whether the debugger is ready."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg></button></div>
+   <div id="dap-status" aria-live="polite">Ready. Starting asks first.</div>
+   <div id="dap-stack" aria-label="Where the code is"></div>
+   <div id="dap-vars" aria-label="Values here"></div>
+   <div style="padding:0 10px 10px"><button class="btn icon-btn" id="debug-run" aria-label="Check marked lines" data-tip="Run once and show the values at your marked lines. Asks first."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2.5"/></svg></button></div>
    <div id="debug-hits"></div></section>
-  <section data-modes="agentic"><h2 class="head">Sources <span class="sub">keyless, cited, untrusted</span></h2>
-   <div class="searchrow"><input id="research-q" type="text" autocomplete="off" placeholder="Ask a research question, then Enter" aria-label="Research question" data-tip="Explicit query only; results are untrusted, cited"></div>
-   <div style="padding:0 10px 8px"><button class="btn primary" id="research-go" data-tip="Search public keyless APIs. Provider failures are shown, never hidden.">Search sources</button></div>
-   <div id="research-out"><div class="org-row">No search yet. Sources land here with citations you can copy.</div></div></section>
-  <section data-modes="vibe"><h2 class="head">Frigate prompt <span class="sub">iterate with preview</span></h2>
+  <section data-modes="agentic"><h2 class="head">Sources <span class="sub">check before trusting</span></h2>
+   <div class="searchrow"><input id="research-q" type="text" autocomplete="off" placeholder="Ask a question, then Enter" aria-label="Research question" data-tip="Searches only what you type. Results come with sources."></div>
+   <div style="padding:0 10px 8px"><button class="btn primary icon-btn" id="research-go" aria-label="Search" data-tip="Search the web. Failures are shown, never hidden."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg></button></div>
+   <div id="research-out"><div class="org-row">No search yet.</div></div></section>
+  <section data-modes="vibe"><h2 class="head">Describe a change <span class="sub">see it live</span></h2>
    <div style="padding:0 10px 8px">
-    <textarea class="vibe-prompt" id="vibe-prompt" placeholder="Describe the change. Frigate keeps the preview beside this prompt." aria-label="Frigate prompt" data-tip="Iterate: local preview. Agent run: approval card"></textarea>
+    <textarea class="vibe-prompt" id="vibe-prompt" placeholder="What should change?" aria-label="Describe a change" data-tip="Describe it, then update the preview or ask AI."></textarea>
     <div style="display:flex;gap:6px;margin-top:7px;flex-wrap:wrap">
-     <button class="btn primary" id="vibe-iterate" data-tip="Record this prompt as an iteration and refresh the live preview from the editor buffer.">Iterate</button>
-     <button class="btn" id="vibe-copy" data-tip="Copy prompt plus open-file context for an agent run elsewhere.">Copy with context</button>
-     <button class="btn" id="vibe-agent" data-tip="Request agent run via approval card">Request agent run</button>
+     <button class="btn primary icon-btn" id="vibe-iterate" aria-label="Update preview" data-tip="Show this change in the preview. Writes nothing."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7M3 4v5h5"/></svg></button>
+     <button class="btn icon-btn" id="vibe-copy" aria-label="Copy with context" data-tip="Copy this request plus the open file."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button>
+     <button class="btn icon-btn" id="vibe-agent" aria-label="Ask AI to do it" data-tip="Ask AI to make this change. You approve first."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 2L11 13M22 2l-7 20-4-9-9-4z"/></svg></button>
     </div>
     <div id="vibe-agent-status" aria-live="polite"></div>
-    <p class="note" id="vibe-hint" style="border-top:0;padding:8px 0 0">Quick preview iteration: Iterate refreshes the sandboxed preview from your buffer and writes nothing. Verified changes use Request agent run and its approval card; review the result before saving.</p>
-    <p class="note" style="border-top:0;padding:8px 0 0">Agent runs: approving the single-use card runs one capped Savant call on your own SubQ key from the vault (BYOK, Settings: SubQ Savant + Snap, spending scope). Without a connected key no model is called and the setup steps are shown. If the answer proposes a file, it becomes a second approval card with a diff; approving that card writes it, rejecting writes nothing. The preview below is live from your buffer, sandboxed: scripts, forms and network are blocked.</p>
+    <p class="note" id="vibe-hint" style="border-top:0;padding:8px 0 0">Preview writes nothing. Ask AI when you want the real change, and review it before saving.<details class="more"><summary>How asking AI works</summary><div class="more-body">Approving the one-time card runs one capped call on your own key (Settings: SubQ Savant + Snap). Without a connected key, nothing is called and setup steps show instead. A proposed file arrives as a second card with the diff: approve to write it, reject to write nothing. The preview is sandboxed, so scripts, forms and network are blocked.</div></details></p>
    </div>
-   <h2 class="head">Preview <span class="sub" id="vibe-preview-sub">open file buffer</span></h2>
-   <div style="padding:0 10px 10px"><iframe id="vibe-preview" sandbox="" referrerpolicy="no-referrer" title="Live sandboxed preview of the open file buffer"></iframe>
+   <h2 class="head">Preview <span class="sub" id="vibe-preview-sub">your draft</span></h2>
+   <div style="padding:0 10px 10px"><iframe id="vibe-preview" sandbox="" referrerpolicy="no-referrer" title="Live preview of your draft"></iframe>
    <p class="note" id="vibe-preview-status" style="border-top:0;padding:6px 0 0" aria-live="polite">Preview idle.</p></div>
-   <h2 class="head">Iterations <span class="sub">saved on this device</span></h2>
-   <div id="vibe-iters"><div class="org-row">No iterations yet.</div></div></section>
-  <section data-modes="agentic"><h2 class="head">Organism <span class="sub">agents, live state</span>
-   <button class="head-btn" id="org-refresh" data-tip="Reload organism state" aria-label="Reload organism state"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg></button></h2>
-   <div id="org-roles"><div class="org-row">Connect to load agent state.</div></div></section>
-  <section data-modes="agentic"><h2 class="head">Approvals <span class="sub">single-use cards</span></h2>
-   <div id="org-approvals"><div class="org-row">No pending approvals.</div></div></section>
-  <section data-modes="agentic"><h2 class="head">Evidence <span class="sub">blackboard</span></h2>
+   <h2 class="head">Earlier tries <span class="sub">on this device</span></h2>
+   <div id="vibe-iters"><div class="org-row">Nothing tried yet.</div></div></section>
+  <section data-modes="agentic"><h2 class="head">Team <span class="sub">who is doing what</span>
+   <button class="head-btn" id="org-refresh" data-tip="Refresh the team list." aria-label="Refresh team"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg></button></h2>
+   <div id="org-roles"><div class="org-row">Connect to see your team.</div></div></section>
+  <section data-modes="agentic"><h2 class="head">Approvals <span class="sub">you decide</span></h2>
+   <div id="org-approvals"><div class="org-row">Nothing waiting for you.</div></div></section>
+  <section data-modes="agentic"><h2 class="head">Evidence <span class="sub">what happened</span></h2>
    <div id="org-evidence"><div class="org-row">Nothing recorded yet.</div></div></section>
-  <section data-modes="agentic"><h2 class="head">Ledger <span class="sub">recent real events</span></h2>
+  <section data-modes="agentic"><h2 class="head">History <span class="sub">recent activity</span></h2>
    <div id="org-ledger"><div class="org-row">No events yet.</div></div></section>
-  <section data-modes="agentic"><h2 class="head">Proof boundary</h2>
-   <div class="note" style="border-top:0">Every save, terminal run, and snapshot is recorded as a real event on the blackboard. Approved code runs fenced by bubblewrap isolation when the host proves it (uid nobody, workspace-only); otherwise the result is labelled policy-only, the same-uid residual.</div></section>
+  <section data-modes="agentic"><h2 class="head">How proof works</h2>
+   <div class="note" style="border-top:0">Saves and runs are recorded, so results can be checked later.<details class="more"><summary>Details</summary><div class="more-body">Every save, terminal run and snapshot is recorded as a real event on the blackboard. Approved code runs fenced by bubblewrap isolation when the host proves it (uid nobody, workspace-only); otherwise the result is labelled policy-only, the same-uid residual.</div></details></div></section>
  </aside>
 </div>
 <footer class="statusbar">
  <span id="ws-status" aria-live="polite">Editor ready. Press ? for shortcuts.</span>
  <span id="cursor-pos"></span><span id="lang-pos"></span>
  <div class="keys">
-  <button id="save-btn" data-tip="Save the open file. Refused if it changed on disk since opening.">Save <kbd>Ctrl+S</kbd></button>
-  <button id="complete-btn" data-tip="Completion from the Python LSP: keywords, builtins, file symbols.">Complete <kbd>Ctrl+Space</kbd></button>
-  <button id="define-btn" data-tip="Jump to definition (Alt+click too)">Define <kbd>Alt+click</kbd></button>
+  <button class="icon-btn" id="save-btn" aria-label="Save" aria-keyshortcuts="Control+S" data-tip="Save this file. Ctrl+S"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3h11l3 3v15H5z"/><path d="M8 3v5h7V3M8 21v-7h8v7"/></svg></button>
+  <button class="icon-btn" id="complete-btn" aria-label="Suggest code" aria-keyshortcuts="Control+Space" data-tip="Suggest code as you type. Ctrl+Space"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18h6M10 22h4M12 2a7 7 0 0 1 4 12.7c-.6.5-1 1.2-1 2.3H9c0-1.1-.4-1.8-1-2.3A7 7 0 0 1 12 2z"/></svg></button>
+  <button class="icon-btn" id="define-btn" aria-label="Go to definition" data-tip="Jump to where this is defined. Alt+click works too."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 6c-2-1.5-5-2-8-2v14c3 0 6 .5 8 2 2-1.5 5-2 8-2V4c-3 0-6 .5-8 2zM12 6v14"/></svg></button>
  </div>
 </footer>
 <div id="mode-scan" aria-hidden="true"></div>
@@ -561,7 +585,7 @@ function setConn(ok,label){
  connected=ok;
  $("conn-text").textContent=label;
  $("conn-pill").querySelector(".dot").className="dot "+(ok?"ok":"warn");
- $("connect-btn").textContent=ok?"Reconnect":"Connect";
+ const _cb=$("connect-btn");_cb.setAttribute("aria-label",ok?"Reconnect":"Connect");_cb.setAttribute("data-tip","Connect to open your files.");
 }
 async function loadDebugStatus(){
  const box=$("debug-backend-status");if(!box)return;
@@ -579,13 +603,13 @@ $("debug-status-refresh").onclick=()=>loadDebugStatus();
 async function connect(){
  try{
   const st=await api("/api/ws/status");
-  if(!st.open){setConn(true,"Connected, no workspace");
-   $("root-pill").textContent="no workspace open";
+  if(!st.open){setConn(true,"Connected, no folder");
+   $("root-pill").textContent="no folder open";
    projectScope="none";
    taskKey="neugi-editor-tasks:none";loadTasks();
    restoreResearch();loadIterations();
    $("tree-note").textContent=st.detail;announce(st.detail);return;}
-  rootName=st.root_name;setConn(true,"Connected, loopback");
+  rootName=st.root_name;setConn(true,"Connected");
   projectScope=st.project&&st.project.id
    ?st.project.id:rootName;
   taskKey="neugi-editor-tasks:"+projectScope;
@@ -940,9 +964,9 @@ function renderProblems(){
  const box=$("problems");
  if(active<0||tabs[active].language!=="python"){
   box.innerHTML="<div class='row'>Diagnostics cover Python files.</div>";
-  $("problems-sub").textContent="diagnostics";return;
+  $("problems-sub").textContent="to fix";return;
  }
- $("problems-sub").textContent=diagnostics.length+" reported";
+ $("problems-sub").textContent=diagnostics.length+" to fix";
  if(!diagnostics.length){box.innerHTML="<div class='row'>No problems reported.</div>";return;}
  box.innerHTML="";
  for(const d of diagnostics){
@@ -1148,8 +1172,7 @@ $("git-commit-btn").onclick=()=>{
  if(!message){toast("Write a commit message first.");return;}
  gitCommand('git commit -m "'+message.replace(/"/g,"")+'"');};
 $("git-push-btn").onclick=()=>gitCommand("git push");
-termPrint("Allowlisted terminal. Safe: pwd, ls, wc, head, tail, git status/diff/log/branch, serve status/stop.\n"+
- "Approval (single-use card): python3/node runs, npm test/run/install, pip install, git add/commit/push/init, serve <server>. No shell, no pipes, paths confined to the root. Arrow Up/Down recalls this page's command history.\n");
+termPrint("Safe commands run here. Anything risky asks you first. Type help.\n");
 /* ---------- debugger snapshot ---------- */
 $("debug-run").onclick=async()=>{
  if(active<0||tabs[active].language!=="python"){
@@ -1350,25 +1373,25 @@ function palette(){
  const commands=[
   ["Save open file","Ctrl+S",save],
   ["Run breakpoint snapshot","debugger",()=>$("debug-run").click()],
-  ["DAP launch","debugger",()=>document.querySelector('[data-dap="launch"]').click()],
-  ["DAP continue","debugger",()=>document.querySelector('[data-dap="continue"]').click()],
-  ["DAP next (step over)","debugger",()=>document.querySelector('[data-dap="next"]').click()],
-  ["DAP step in","debugger",()=>document.querySelector('[data-dap="stepIn"]').click()],
-  ["DAP step out","debugger",()=>document.querySelector('[data-dap="stepOut"]').click()],
-  ["DAP pause","debugger",()=>document.querySelector('[data-dap="pause"]').click()],
-  ["DAP disconnect","debugger",()=>document.querySelector('[data-dap="disconnect"]').click()],
+  ["Debug: start","debugger",()=>document.querySelector('[data-dap="launch"]').click()],
+  ["Debug: continue","debugger",()=>document.querySelector('[data-dap="continue"]').click()],
+  ["Debug: step over","debugger",()=>document.querySelector('[data-dap="next"]').click()],
+  ["Debug: step in","debugger",()=>document.querySelector('[data-dap="stepIn"]').click()],
+  ["Debug: step out","debugger",()=>document.querySelector('[data-dap="stepOut"]').click()],
+  ["Debug: pause","debugger",()=>document.querySelector('[data-dap="pause"]').click()],
+  ["Debug: stop","debugger",()=>document.querySelector('[data-dap="disconnect"]').click()],
   ["Toggle explorer","Ctrl+B",()=>toggleSide()],
   ["Toggle inspector","Ctrl+Shift+B",()=>togglePanel()],
   ["Toggle terminal","Ctrl+J",()=>toggleTerm()],
   ["Reload file tree","explorer",()=>loadTree().catch(e=>toast(e.message))],
-  ["Mode: Cruiser (daily driver, focus task)","Ctrl+Alt+1",()=>applyMode("developer")],
-  ["Mode: Frigate (vibe coding)","Ctrl+Alt+2",()=>applyMode("vibe")],
-  ["Mode: MotherShip organism + research","Ctrl+Alt+3",()=>applyMode("agentic")],
+  ["Mode: Code (edit files yourself)","Ctrl+Alt+1",()=>applyMode("developer")],
+  ["Mode: Preview (describe a change)","Ctrl+Alt+2",()=>applyMode("vibe")],
+  ["Mode: Team (agents help, you approve)","Ctrl+Alt+3",()=>applyMode("agentic")],
   ["Search files","Ctrl+Shift+F",focusSearch],
   ["MotherShip: focus source search","Ctrl+Shift+R",()=>{applyMode("agentic");$("research-q").focus();}],
-  ["Frigate: focus prompt","Ctrl+Shift+V",()=>{applyMode("vibe");$("vibe-prompt").focus();}],
-  ["MotherShip: refresh organism","Ctrl+Shift+A",()=>{applyMode("agentic");loadOrganism();}],
-  ["Cruiser: mark focus task done","Ctrl+Shift+D",()=>{applyMode("developer");$("focus-done").click();}],
+  ["Preview: describe a change","Ctrl+Shift+V",()=>{applyMode("vibe");$("vibe-prompt").focus();}],
+  ["Team: refresh","Ctrl+Shift+A",()=>{applyMode("agentic");loadOrganism();}],
+  ["Code: mark task done","Ctrl+Shift+D",()=>{applyMode("developer");$("focus-done").click();}],
   ["Focus terminal","Ctrl+`",()=>$("term-in").focus()],
   ["Keyboard shortcuts","?",shortcuts]];
  openModal("<h2>Command palette</h2><p class='sub'>Files in the confined workspace, plus editor commands.</p>"+
@@ -1393,22 +1416,22 @@ $("palette-btn").onclick=palette;
 function shortcuts(){
  openModal("<h2>Shortcuts</h2><p class='sub'>The editor stage, keyboard first.</p><table>"+
   [["Ctrl+P","Command palette"],["Ctrl+S","Save open file"],
-   ["Ctrl+Space","Completion (Python LSP)"],
+   ["Ctrl+Space","Suggest code"],
    ["Alt+click","Go to definition (cross-file)"],
    ["Ctrl+B","Toggle explorer"],["Ctrl+Shift+B","Toggle inspector"],
    ["Ctrl+Alt+B","Toggle breakpoint at cursor line"],
    ["Ctrl+J","Toggle terminal"],
    ["Ctrl+Shift+M","Cycle workspace mode"],
-   ["Ctrl+Alt+1..3","Cruiser / Frigate / MotherShip"],
+   ["Ctrl+Alt+1..3","Code / Preview / Team"],
    ["Ctrl+Shift+F","Search files"],["Ctrl+`","Focus terminal"],
    ["Ctrl+T","Add a task (Developer)"],
    ["Ctrl+Shift+R","Researcher source search"],
-   ["Ctrl+Shift+V","Frigate prompt"],
-   ["Ctrl+Shift+A","MotherShip organism refresh"],
+   ["Ctrl+Shift+V","Describe a change"],
+   ["Ctrl+Shift+A","Refresh team"],
    ["Ctrl+Shift+D","Focus task done"],["?","This list"],
    ["Esc","Close popup"]]
   .map(r=>"<tr><td><kbd>"+esc(r[0])+"</kbd></td><td>"+esc(r[1])+"</td></tr>").join("")+
-  "</table><div class='row'><button class='btn primary' id='sc-close'>Close</button></div>");
+  "</table><div class='row'><button class='btn primary icon-btn' id='sc-close' aria-label='Close' data-tip='Close'><svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round' aria-hidden='true'><path d='M6 6l12 12M18 6L6 18'/></svg></button></div>");
  $("sc-close").onclick=closeModal;
 }
 $("rail-keys").onclick=shortcuts;
@@ -1416,9 +1439,9 @@ $("rail-keys").onclick=shortcuts;
 const body=document.body;
 const MODES=["developer","vibe","agentic"];
 const MODE_LABEL={
- developer:"Cruiser, code: daily driver, focus task, files, search, editor, terminal, tasks.",
- vibe:"Frigate, vibe: prompt to preview, prompt, live preview, iterations.",
- agentic:"MotherShip, orchestrate: organism, research sources, evidence, approvals, ledger, agents."};
+ developer:"Code: edit files yourself.",
+ vibe:"Preview: describe a change and see it live.",
+ agentic:"Team: agents help, you approve."};
 let mode=localStorage.getItem("neugi-editor-mode")||"developer";
 const HASH_MODE={cruiser:"developer",frigate:"vibe",
  mothership:"agentic",developer:"developer",vibe:"vibe",
@@ -1750,7 +1773,7 @@ function renderSources(r){
    esc(src.title||src.url)+"</a><div>"+esc(src.snippet||"")+"</div>"+
    "<div class='meta'>["+(i+1)+"] "+esc(src.provider)+
    " · untrusted data · "+esc(src.url)+"</div>"+
-   "<div style='margin-top:6px'><button class='btn'>Copy citation</button></div>";
+   "<div style='margin-top:6px'><button class='btn icon-btn' aria-label='Copy citation' data-tip='Copy citation'><svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round' aria-hidden='true'><rect x='9' y='9' width='12' height='12' rx='2'/><path d='M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1'/></svg></button></div>";
   d.querySelector("button").onclick=async()=>{
    const cite="["+(i+1)+"] "+(src.title||"")+" "+src.url;
    try{await navigator.clipboard.writeText(cite);
@@ -1969,7 +1992,7 @@ renderIterations();
 function renderFocusTask(){
  const next=tasks.find(t=>!t.done);
  $("focus-task").textContent=next?next.text
-  :"No open task. Add one in Cruiser mode, or just write.";
+  :"No open task. Add one in Code mode, or just write.";
 }
 $("focus-done").onclick=()=>{
  const next=tasks.find(t=>!t.done);
@@ -2040,7 +2063,7 @@ if(pendingConnectCode){const _code=pendingConnectCode;pendingConnectCode="";
   if(!ok||!d.token)throw new Error(d.error||"connect code refused");
   token=d.token;try{sessionStorage.setItem("neugi-token",token);}catch(e){}connect();})
  .catch(e=>{announce("Connect code refused: "+e.message);if(token)connect();});_try(0);}
-else if(token)connect();else announce("Launch MotherShip from its shortcut to connect, or paste a local token. Press ? for shortcuts.");
+else if(token)connect();else announce("Open MotherShip from its shortcut to connect. Press ? for shortcuts.");
 if(new URLSearchParams(location.search).get("probe")==="1"){
  setTimeout(()=>{const p=$("probe");p.hidden=false;
   p.textContent="PROBE inner="+innerWidth+" scrollW="+

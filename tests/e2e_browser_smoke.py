@@ -305,8 +305,9 @@ class BrowserSmokeTest(unittest.TestCase):
 
     def test_approve_one_action_single_use(self):
         page, problems = self._connected_page()
-        # Approval cards live in the floating approvals panel.
-        page.click("#float-open-approvals")
+        # Approval cards live in the chat rail Approval tab.
+        page.click('button[data-view-link="chat"]')
+        page.click("#rail-tab-approval")
         page.wait_for_selector("#decision-action",
                                state="visible", timeout=15000)
         page.fill("#decision-action", "E2E smoke action")
@@ -384,13 +385,17 @@ class BrowserSmokeTest(unittest.TestCase):
             self.assertEqual(
                 page.text_content(
                     "#chat-mode-badge").strip(), "Preview")
-            # Example card lives in the floating Approvals
-            # panel (theme.js moves it there); restored means
-            # unhidden there and visible once panel opens.
+            # Example card lives in a closed details in the
+            # rail Approval pane; restored means unhidden
+            # there and visible once the details opens.
             self.assertFalse(page.evaluate(
                 "document.querySelector('#decision-card')"
                 ".hidden"))
-            page.click("#float-open-approvals")
+            page.click('button[data-view-link="chat"]')
+            page.click("#rail-tab-approval")
+            page.evaluate(
+                "document.querySelector('#decision-card')"
+                ".closest('details').open=true")
             page.wait_for_selector(
                 "#decision-card:visible", timeout=15000)
             self.assertGreater(

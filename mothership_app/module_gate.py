@@ -101,14 +101,24 @@ def validate_manifest(manifest):
                 f"permissions.{field} must be a list of strings")
     agent_write = perms.get("agent_write") or []
     banned = set(HUMAN_ONLY) | {"approvals", "approval", "decide",
-                                "delete", "cancel"}
+                                "reject", "delete", "cancel"}
     for perm in agent_write:
+        # Exactly "approvals.request" is the safe path: the
+        # agent asks, a human decides (proven E2E 22 Dec 2026:
+        # request 201, agent decide 403, human approve 200).
+        # Every other approvals segment (decide/approve/
+        # reject/...) stays banned, as does any compound
+        # containing a banned segment.
+        if perm.strip().lower() == "approvals.request":
+            continue
         segments = re.split(r"[./_-]", perm.lower())
         if banned.intersection(segments):
             raise ModuleGateError(
                 f"agent_write must never include {perm!r}: "
                 "approve/backup/restore/settings/delete/cancel "
-                "are human-only or approval-required")
+                "are human-only or approval-required; only "
+                "'approvals.request' (agent asks, human "
+                "decides) is allowed")
     mcp = manifest.get("mcp") or {}
     if not isinstance(mcp, dict):
         raise ModuleGateError("manifest mcp must be an object")
@@ -208,10 +218,128 @@ class ModuleGate:
             raise
 
     # -- install / consent -------------------------------------------
+    def panel_origins(self):
+        """Exact loopback origins of installed+consented module
+        panels, for the page CSP frame-src. Revalidated here so
+        a tampered registry can never widen framing beyond
+        http loopback with an explicit port."""
+        from urllib.parse import urlparse
+        origins = set()
+        for entry in self._load()["modules"].values():
+            url = _loopback_url(
+                entry["manifest"]["panel"]["embed_url"],
+                "panel.embed_url")
+            parsed = urlparse(url)
+            if not parsed.port:
+                continue
+            host = parsed.hostname
+            if ":" in host:
+                host = f"[{host}]"
+            origins.add(f"http://{host}:{parsed.port}")
+        return sorted(origins)
+
+    def _probe_url(self, url, timeout=1.5):
+        """One bounded loopback GET, redirects refused.
+        Returns (status, payload_dict); status 0 = unreachable."""
+        from mothership_http_transport import loopback_opener
+
+        def _refuse_redirect(newurl):
+            raise ModuleGateError(
+                "module probe redirect refused", 409)
+
+        opener = loopback_opener(
+            redirect_validator=_refuse_redirect)
+        try:
+            with opener.open(url, timeout=timeout) as resp:
+                body = resp.read(65536)
+                code = resp.status
+        except urllib.error.HTTPError as exc:
+            return exc.code, {}
+        except (urllib.error.URLError, OSError, ValueError,
+                ModuleGateError):
+            return 0, {}
+        try:
+            payload = json.loads(body.decode("utf-8", "replace"))
+        except ValueError:
+            payload = {}
+        return code, payload if isinstance(payload, dict) else {}
+
+    def probe_manifest(self, norm):
+        """Probe health + capabilities of a normalised manifest
+        (F-05). Honest marking, never silent: unreachable or
+        auth-gated capabilities are reported as unverified, and
+        readable capabilities that declare agent_write beyond
+        the consented manifest are drift the caller must refuse
+        (consent would under-declare real agent power)."""
+        panel = norm["panel"]
+        h_code, h_body = self._probe_url(
+            _loopback_url(panel["health"], "panel.health"))
+        health = {
+            "status": h_code,
+            "ok": h_code == 200 and h_body.get("ok") is True
+            and h_body.get("app") == norm["name"]
+            and h_body.get("version") == norm["version"],
+            "app_version": h_body.get("version"),
+            "version_match":
+                h_body.get("version") == norm["version"]}
+        c_code, caps = self._probe_url(
+            _loopback_url(panel["capabilities"],
+                           "panel.capabilities"))
+        capabilities = {"status": c_code, "readable": c_code == 200,
+                        "auth_required": c_code in (401, 403),
+                        "app": caps.get("app"),
+                        "version": caps.get("version"),
+                        "version_match":
+                            caps.get("version") == norm["version"],
+                        "drift": None}
+        if c_code == 200:
+            perms = caps.get("permissions") or {}
+            def _set(key):
+                value = perms.get(key) or []
+                return {str(v) for v in value} \
+                    if isinstance(value, list) else set()
+            declared = norm["permissions"]
+            capabilities["drift"] = {
+                "agent_write_undeclared": sorted(
+                    _set("agent_write")
+                    - set(declared["agent_write"])),
+                "agent_write_missing": sorted(
+                    set(declared["agent_write"])
+                    - _set("agent_write")),
+                "human_only_undeclared": sorted(
+                    _set("human_only")
+                    - set(declared["human_only"])),
+                "read_undeclared": sorted(
+                    _set("agent_read") - set(declared["read"]))}
+        warnings = []
+        if not health["ok"]:
+            warnings.append(
+                "health probe did not confirm this app/version "
+                f"(status {h_code}); it may not be running yet")
+        if capabilities["auth_required"]:
+            warnings.append(
+                "capabilities need the app agent token, which "
+                "the gate does not hold yet; permission drift "
+                "is unverified")
+        elif not capabilities["readable"]:
+            warnings.append(
+                "capabilities probe failed "
+                f"(status {c_code}); permission drift is "
+                "unverified")
+        elif capabilities["drift"] and any(
+                capabilities["drift"].values()):
+            warnings.append(
+                "capabilities drift from the manifest: "
+                + json.dumps(capabilities["drift"],
+                             sort_keys=True))
+        return {"health": health, "capabilities": capabilities,
+                "warnings": warnings}
+
     def preview(self, manifest):
         """What the human is asked to consent to, nothing stored."""
         norm = validate_manifest(manifest)
         return {"label": LABEL, "manifest": norm,
+                "probe": self.probe_manifest(norm),
                 "permission_hash": permission_hash(manifest),
                 "consent_text": (
                     f"Install {norm['label']} v{norm['version']}? "
@@ -232,6 +360,24 @@ class ModuleGate:
             raise ModuleGateError(
                 "consent hash does not match this manifest; "
                 "preview again and consent to what is shown", 409)
+        probe = self.probe_manifest(norm)
+        caps = probe["capabilities"]
+        if caps["readable"]:
+            if caps["app"] != norm["name"] or \
+                    not caps["version_match"]:
+                raise ModuleGateError(
+                    "capabilities identity mismatch: app "
+                    f"{caps['app']!r} version "
+                    f"{caps['version']!r} != manifest "
+                    f"{norm['name']!r} {norm['version']!r}", 409)
+            undeclared = (caps["drift"] or {}).get(
+                "agent_write_undeclared") or []
+            if undeclared:
+                raise ModuleGateError(
+                    "capabilities declare agent_write beyond "
+                    "the consented manifest: "
+                    + ", ".join(undeclared)
+                    + "; fix the manifest and consent again", 409)
         with self._lock:
             doc = self._load()
             existing = doc["modules"].get(norm["name"])
@@ -251,7 +397,9 @@ class ModuleGate:
                     "outcomes", {"success": 0, "failure": 0,
                                  "correction": 0})}
             self._save(doc)
-        return self.status(norm["name"])
+        result = self.status(norm["name"])
+        result["probe"] = probe
+        return result
 
     def remove(self, name, by):
         if not str(by or "").strip():

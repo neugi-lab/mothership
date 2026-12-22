@@ -23,7 +23,10 @@ already existed in the canon:
   ``answer_chars``, or caller-side history. A provider that
   sends no reasoning (Savant may not) yields no thought
   events and ``thought_chars: 0`` in done: empty is honest,
-  never fabricated.
+  never fabricated. Opaque provider reasoning (long
+  alphanumeric/base64-like blocks with no readable prose)
+  is withheld from the Thoughts panel; only a duration
+  marker is emitted, never the opaque payload.
 
 Honest bounds, labelled in every result:
 
@@ -413,6 +416,50 @@ def _is_truncated(finish_reason):
 
 def truncated_marker(persona=None):
     return _TRUNCATED_MARKER[_lang(persona)]
+
+
+def _is_opaque_reasoning(text):
+    """True for encrypted-looking provider reasoning.
+
+    Some providers return reasoning as long alphanumeric or
+    base64-like blocks. That is not human-readable thought
+    and must never be shown verbatim. Normal prose, including
+    code discussion with ordinary words, stays visible.
+    """
+    sample = str(text or "").strip()
+    if len(sample) < 40:
+        return False
+    tokens = re.findall(r"\S+", sample)
+    if not tokens:
+        return False
+    compact = "".join(tokens)
+    long_chars = sum(
+        len(token) for token in tokens
+        if len(token) >= 32 and re.fullmatch(
+            r"[A-Za-z0-9+/=_-]+", token))
+    if long_chars / max(len(compact), 1) >= 0.7:
+        return True
+    if len(tokens) == 1 and len(compact) >= 40:
+        return bool(re.fullmatch(r"[A-Za-z0-9+/=_-]+", compact)
+                    and any(c.isdigit() for c in compact)
+                    and any(c.islower() for c in compact)
+                    and any(c.isupper() for c in compact))
+    avg_token = len(compact) / len(tokens)
+    digit_ratio = sum(c.isdigit() for c in compact) / len(compact)
+    return avg_token >= 20 and digit_ratio >= 0.05
+
+
+def _thought_decision(text, final=False):
+    """Classify buffered reasoning as prose/opaque/None."""
+    sample = str(text or "")
+    if _is_opaque_reasoning(sample):
+        return "opaque"
+    tokens = re.findall(r"[A-Za-z][A-Za-z'-]{1,14}", sample)
+    if len(tokens) >= 6:
+        return "prose"
+    if final or len(sample) >= 160:
+        return "prose"
+    return None
 
 
 def surfaced_reasoning_text(thought, persona=None):
@@ -2425,6 +2472,9 @@ def stream_chat_events(user_text, history=None, persona=None,
         # already received every thought event.
         thought_parts = []
         thought_kept_chars = 0
+        thought_pending = ""
+        thought_mode = None
+        thought_opaque = False
         attempt_thought_start = 0
         surfaced_reasoning = False
         # Redaction holdback (live/byok): each channel has its
@@ -2494,15 +2544,40 @@ def stream_chat_events(user_text, history=None, persona=None,
                     state["char"] = ""
                     state["len"] = 0
 
+        def flush_thought(final=False):
+            nonlocal thought_pending, thought_mode
+            nonlocal thought_chars, thought_kept_chars
+            nonlocal thought_opaque
+            if thought_mode == "opaque":
+                thought_pending = ""
+                return
+            if not thought_pending:
+                return
+            decision = thought_mode or _thought_decision(
+                thought_pending, final=final)
+            if decision is None:
+                return
+            text, thought_pending = thought_pending, ""
+            thought_mode = decision
+            if decision == "opaque":
+                thought_opaque = True
+                yield {"type": "thought", "text": "",
+                       "opaque": True}
+                return
+            thought_chars += len(text)
+            if thought_kept_chars < 60000:
+                thought_parts.append(text)
+                thought_kept_chars += len(text)
+            yield {"type": "thought", "text": text}
+
         def emit_segments(segments, final=False):
             nonlocal first_token_ms, total_chars, thought_chars
             nonlocal answer_has_content, thought_kept_chars
+            nonlocal thought_pending, thought_mode
+            nonlocal thought_opaque
             if final and not answer_has_content and not any(
                     text.strip() for channel, text in segments
                     if channel == "text"):
-                # Whitespace-only final answer is an empty
-                # reply, not a first token (prior behaviour);
-                # thoughts still surface before the error.
                 segments = [(channel, text)
                             for channel, text in segments
                             if channel == "thought"]
@@ -2510,14 +2585,21 @@ def stream_chat_events(user_text, history=None, persona=None,
                 if not text:
                     continue
                 if channel == "thought":
-                    if thought_chars == 0 and not text.strip():
+                    if thought_mode == "opaque":
                         continue
-                    thought_chars += len(text)
-                    if thought_kept_chars < 60000:
-                        thought_parts.append(text)
-                        thought_kept_chars += len(text)
-                    yield {"type": "thought", "text": text}
+                    if not thought_pending and not text.strip():
+                        continue
+                    if thought_mode == "prose":
+                        thought_chars += len(text)
+                        if thought_kept_chars < 60000:
+                            thought_parts.append(text)
+                            thought_kept_chars += len(text)
+                        yield {"type": "thought", "text": text}
+                        continue
+                    thought_pending += text
+                    yield from flush_thought(final=final)
                     continue
+                yield from flush_thought(final=True)
                 if text.strip():
                     answer_has_content = True
                 if first_token_ms is None:
@@ -2633,6 +2715,8 @@ def stream_chat_events(user_text, history=None, persona=None,
                     "reasoning. If code was asked for, give "
                     "the complete code block.")}]
             attempt_thought_start = len(thought_parts)
+            thought_pending = ""
+            thought_mode = None
             yield from consume(make_chunks(
                 retry_messages, effective_effort))
         if not answer_has_content:
@@ -2693,6 +2777,7 @@ def stream_chat_events(user_text, history=None, persona=None,
                (time.monotonic() - started) * 1000, 3),
            "answer_chars": total_chars,
            "thought_chars": thought_chars,
+           "thought_opaque": thought_opaque,
            "finish_reason": finish_reason,
            "truncated": _is_truncated(finish_reason),
            "surfaced_reasoning": surfaced_reasoning,

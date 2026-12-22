@@ -1,9 +1,9 @@
 /* Proof live refresh (one owner for Memory + Inspector).
    When served by the connected local app, fetch GET
    /api/proof with the session token and replace/augment the
-   bundled seed/recorded data with this machine's real data.
+   bundled sample data with this machine's real data.
    No token, file://, or fetch failure: the labelled
-   seed/recorded data stays, never faked as live. */
+   sample data stays, never faked as live. */
 (function () {
   "use strict";
   var statusEls = document.querySelectorAll(
@@ -26,9 +26,9 @@
     if (!items.length) {
       var empty = document.createElement("p");
       empty.className = "hint";
-      empty.textContent = "No live approval or task evidence " +
-        "on this machine yet. The recorded run below stays " +
-        "labelled recorded.";
+      empty.textContent = "No live approvals or tasks on " +
+        "this machine yet. The past run below stays " +
+        "labelled as a past run.";
       host.appendChild(empty);
       return;
     }
@@ -69,8 +69,8 @@
   function refresh() {
     var tok = token();
     if (!tok || location.protocol.indexOf("http") !== 0) {
-      setStatus("Seed/recorded data shown. Connect in the " +
-        "App first, then refresh from this machine.");
+      setStatus("Sample data shown. Connect in the App " +
+        "first, then refresh from this machine.");
       return Promise.resolve(false);
     }
     buttons.forEach(function (b) { b.disabled = true; });
@@ -90,12 +90,12 @@
         if (pill) pill.textContent = "Live";
         setStatus("Live from this machine · refreshed " +
           (data.generated_at || "just now") +
-          ". Recorded sections stay labelled recorded.");
+          ". Past sections stay labelled as past.");
         return true;
       })
       .catch(function () {
-        setStatus("Live refresh failed; seed/recorded data " +
-          "below is unchanged and still labelled as such.");
+        setStatus("Live refresh failed; the sample data " +
+          "below is unchanged and still labelled.");
         return false;
       })
       .then(function (ok) {

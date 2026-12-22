@@ -189,11 +189,14 @@ class ProofBadge(unittest.TestCase):
 class NoRegressions(unittest.TestCase):
     def test_version_and_logo_untouched(self):
         html = read("ui/app.html")
-        # Version button (update-check) keeps exact version text.
+        # Version is plain text in the header (P0 overhaul:
+        # update check lives in About + palette); exact
+        # version text stays, check stays reachable.
         self.assertRegex(
             html,
-            r'<button[^>]*id="hdr-version"[^>]*>v0\.10\.22'
-            r'</button>')
+            r'<span[^>]*id="hdr-version"[^>]*>v0\.10\.23'
+            r'</span>')
+        self.assertIn('id="about-update-check"', html)
         self.assertIn("mothership-header-dot-pixel.webm", html)
     def test_composer_still_fixed(self):
         css = read("ui/app-shell.css")

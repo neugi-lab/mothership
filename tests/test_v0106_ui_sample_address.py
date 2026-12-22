@@ -97,11 +97,14 @@ class SampleAddressStaticTest(unittest.TestCase):
                 APP_HTML,
                 r'id="wizard-%s-hint"><span' % step)
             self.assertIn(
-                '<p><span class="demo-badge" '
+                '<p class="wizard-preview-once">'
+                '<span class="demo-badge" '
                 'data-still-demo data-i18n="preview">'
                 'Preview</span></p>\n'
-                '      <p class="hint" id="wizard-%s-hint">'
-                % step, APP_HTML)
+                # hint carries data-i18n since the human-language
+                # wizard rename; badge must stay a sibling
+                '      <p class="hint" id="wizard-%s-hint" '
+                'data-i18n=' % step, APP_HTML)
 
     def test_drawer_inputs_born_locked_with_labels(self):
         markup = drawer_markup()
@@ -319,7 +322,7 @@ class SampleAddressLogicTest(unittest.TestCase):
         }
         with tempfile.TemporaryDirectory() as tmp:
             spec_path = Path(tmp) / "spec.json"
-            harness_path = Path(tmp) / "harness.js"
+            harness_path = Path(tmp) / "harness.cjs"
             spec_path.write_text(json.dumps(spec),
                                  encoding="utf-8")
             harness_path.write_text(NODE_HARNESS,

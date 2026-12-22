@@ -88,9 +88,8 @@
         return String(e && e.id); })).size !== data.entries.length ||
       !consensusOk(data.consensus) ||
       !isCount(data.total_tokens) || !isStr(data.label)) {
-    failClosed("Recorded run data is missing or malformed, so no " +
-      "numbers are shown. Nothing here is guessed. Rebuild the " +
-      "data with build_ui_data.py from the run artifacts.");
+    failClosed("This saved example could not be read, so no " +
+      "numbers are shown. Nothing here is guessed.");
     return;
   }
 
@@ -101,6 +100,52 @@
     return node;
   }
   function fmt(n) { return Number(n).toLocaleString("en-US"); }
+
+  /* Human face (lane E, 22 Dec 2026): the recorded data keeps
+     its technical role names and details untouched; the surface
+     shows what each helper did, in the same words as the Proof
+     page. Technical names live in tooltips and closed detail
+     blocks only. */
+  var ROLE_FACE = {
+    planner: "Planned it", reviewer: "Checked it",
+    critic: "Questioned it", executor: "Did the work"
+  };
+  function roleFace(id, fallback) {
+    return ROLE_FACE[id] || fallback || "Helper";
+  }
+  function statusFace(status) {
+    return String(status)
+      .replace(/\s*\u2014\s*/g, ", ")
+      .replace(/^Complete\b/, "Done")
+      .replace(/no defects found/i, "no problems found");
+  }
+  /* Short human detail per role, numbers parsed from the
+     recorded detail so they can never drift from the data.
+     Falls back to no detail line if the shape is unknown;
+     the full recorded detail stays in the card tooltip. */
+  function roleDetailFace(role) {
+    var nums = (String(role.detail).match(/\d+/g) || [])
+      .map(Number);
+    if (role.id === "planner" && nums.length >= 2)
+      return nums[0] + " of " + nums[1] +
+        " steps matched the proof.";
+    if (role.id === "reviewer" && nums.length >= 4)
+      return nums[0] + " of " + nums[1] + " checks right; " +
+        nums[2] + " of " + nums[3] + " quotes exact.";
+    if (role.id === "critic" && nums.length >= 1)
+      return "Found " + nums[0] +
+        " problems in the agreed plan.";
+    if (role.id === "executor" && nums.length >= 1)
+      return "Wrote all " + nums[0] +
+        " agreed steps to test files.";
+    return null;
+  }
+  function techDetails(text) {
+    var box = el("details", "tech-names");
+    box.appendChild(el("summary", null, "Technical details"));
+    box.appendChild(el("p", "hint", text));
+    return box;
+  }
 
   /* ---- view switching (buttons first, no commands) ---- */
   var navButtons = document.querySelectorAll("[data-view]");
@@ -134,14 +179,14 @@
   /* ---- overview ---- */
   var summary = document.getElementById("summary-cards");
   [
-    [fmt(data.total_tokens), "tokens across planner, reviewer and critic"],
+    [fmt(data.total_tokens), "tokens used by the three helpers"],
     [data.consensus.approved + "/" + data.consensus.total,
-     "steps reached consensus"],
-    [data.consensus.blackboard_accepted + " accepted / " +
-     data.consensus.blackboard_rejected + " rejected",
-     "proof-carrying blackboard entries"],
+     "steps the helpers agreed on"],
+    [data.consensus.blackboard_accepted + " kept / " +
+     data.consensus.blackboard_rejected + " turned away",
+     "shared notes, each with proof"],
     [String(data.consensus.blackboard_region_entries),
-     "blackboard entries citing an image region"],
+     "notes that point to part of a picture"],
   ].forEach(function (pair) {
     var card = el("div", "card");
     card.appendChild(el("span", "big", pair[0]));
@@ -153,15 +198,21 @@
   data.roles.forEach(function (role) {
     var card = el("button", "card");
     card.type = "button";
-    card.setAttribute("aria-label",
-      "Show blackboard entries from " + role.name);
-    card.appendChild(el("span", "big", role.name));
+    card.setAttribute("aria-label", role.id === "executor"
+      ? "Show the file changes"
+      : "Show shared notes: " + roleFace(role.id, role.name));
+    card.title = "Technical name: " + role.name + ". " +
+      role.detail;
+    card.appendChild(el("span", "big",
+      roleFace(role.id, role.name)));
     card.appendChild(el("span", "status",
-      role.status.replace(/\s*\u2014\s*/g, ", ")));
-    card.appendChild(el("p", "cap", role.detail));
+      statusFace(role.status)));
+    var faceDetail = roleDetailFace(role);
+    if (faceDetail)
+      card.appendChild(el("p", "cap", faceDetail));
     if (role.tokens) {
       card.appendChild(el("p", "cap",
-        fmt(role.tokens) + " prompt tokens, one request"));
+        fmt(role.tokens) + " tokens in one request"));
     }
     card.addEventListener("click", function () {
       setRoleFilter(role.id === "executor" ? "all" : role.id);
@@ -169,8 +220,19 @@
     });
     roleCards.appendChild(card);
   });
-  document.getElementById("data-label").textContent =
-    data.label.replace(/\s*\u2014\s*/g, ", ");
+  /* Honest label, short on the face: this is a saved example
+     with made-up test data, not live work. The full recorded
+     label stays verbatim in the closed detail below it. */
+  var dataLabel = document.getElementById("data-label");
+  dataLabel.textContent = "Saved example: a recorded run with " +
+    "made-up test data. Every note was checked against its " +
+    "source before the helpers agreed. No account or key needed.";
+  var aboutRun = el("details", "tech-names");
+  aboutRun.appendChild(el("summary", null,
+    "About this recorded run"));
+  aboutRun.appendChild(el("p", "hint",
+    data.label.replace(/\s*\u2014\s*/g, ", ")));
+  dataLabel.after(aboutRun);
 
   /* ---- blackboard ---- */
   var list = document.getElementById("entry-list");
@@ -192,7 +254,7 @@
     var visible = data.entries.filter(entryMatches);
     if (!visible.length) {
       list.appendChild(el("li", "hint",
-        "No entries match. Clear the search or pick another role."));
+        "No notes match. Clear the search or pick another helper."));
       return;
     }
     visible.forEach(function (entry) {
@@ -203,8 +265,9 @@
         entry.id === selectedId ? "true" : "false");
       button.appendChild(el("span", "key", entry.key));
       button.appendChild(el("span", "meta",
-        entry.role + " · tier " + entry.tier + " · " +
-        (entry.region ? "region " + entry.region : entry.position)));
+        roleFace(entry.role, entry.role) + " · " +
+        (entry.region ? "points to part of a picture"
+                      : "from the source text")));
       button.addEventListener("click", function () {
         selectedId = entry.id;
         renderList();
@@ -219,14 +282,15 @@
     detail.textContent = "";
     detail.appendChild(el("h3", null, entry.key));
     detail.appendChild(el("p", "hint",
-      entry.role + " · " + entry.kind + " · tier " + entry.tier +
-      " · citation " + entry.citation_status + " at " + entry.position +
-      (entry.region ? " · region " + entry.region : "")));
-    detail.appendChild(el("p", null, "Verbatim evidence quote:"));
+      roleFace(entry.role, entry.role) +
+      (entry.citation_status === "exact"
+        ? " · quote matches the source exactly" : "")));
+    detail.appendChild(el("p", null,
+      "The exact quote it rests on:"));
     detail.appendChild(el("div", "claim", entry.claim));
     if (entry.source_context && entry.source_context.length) {
       detail.appendChild(el("p", null,
-        "Exact source line in context (highlighted):"));
+        "Where it sits in the source (highlighted):"));
       var lines = el("div", "source-lines");
       entry.source_context.forEach(function (line) {
         var row = el("div", line.highlight ? "hl" : null);
@@ -240,12 +304,12 @@
         /^images\/IMG-\d+\.png$/.test(entry.image) &&
         entry.region_row != null) {
       detail.appendChild(el("p", null,
-        "Source image with the cited region highlighted:"));
+        "The picture, with the part it points to highlighted:"));
       var proof = el("div", "image-proof");
       var img = document.createElement("img");
       img.src = entry.image;
-      img.alt = "Evidence image " + entry.region.split(":")[0] +
-        ", cited region " + entry.region + " highlighted";
+      img.alt = "Picture " + entry.region.split(":")[0] +
+        " with the part this note points to highlighted";
       img.loading = "lazy";
       proof.appendChild(img);
       /* Render geometry: pad 28, row height 64, width 2048.
@@ -261,9 +325,15 @@
       });
       detail.appendChild(proof);
       detail.appendChild(el("p", "hint",
-        "Verification binds the quote to the sense transcript of this " +
-        "region, not to pixels. Sense accuracy is measured separately."));
+        "The quote was checked against the written transcript of " +
+        "that part of the picture, not against the pixels. How " +
+        "accurate that transcript is gets measured separately."));
     }
+    detail.appendChild(techDetails(
+      entry.role + " · " + entry.kind + " · tier " + entry.tier +
+      " · citation " + entry.citation_status + " at " +
+      entry.position +
+      (entry.region ? " · region " + entry.region : "")));
   }
 
   function setRoleFilter(role) {
@@ -292,11 +362,11 @@
   var consensusSummary = document.getElementById("consensus-summary");
   [
     [data.consensus.approved + "/" + data.consensus.total,
-     "consensus-approved steps"],
+     "steps the helpers agreed on"],
     [String(data.consensus.blackboard_accepted),
-     "blackboard entries accepted"],
+     "shared notes kept"],
     [String(data.consensus.blackboard_rejected),
-     "blackboard entries rejected"],
+     "shared notes turned away"],
   ].forEach(function (pair) {
     var card = el("div", "card");
     card.appendChild(el("span", "big", pair[0]));
@@ -304,17 +374,22 @@
     consensusSummary.appendChild(card);
   });
   var consensusBody = document.querySelector("#consensus-table tbody");
+  var VERDICT_FACE = {
+    confirm: "Confirmed", confirmed: "Confirmed",
+    reject: "Said no", rejected: "Said no"
+  };
   data.steps.forEach(function (step) {
     var row = document.createElement("tr");
     [String(step.order), step.key, step.action, step.tier,
-     step.reviewer_verdict || "—"].forEach(function (text) {
+     VERDICT_FACE[step.reviewer_verdict] ||
+       step.reviewer_verdict || "—"].forEach(function (text) {
       row.appendChild(el("td", null, text));
     });
     var cons = el("td", "badge " + (step.consensus ? "yes" : "no"),
-      step.consensus ? "Approved" : "Not approved");
+      step.consensus ? "Agreed" : "Not agreed");
     row.appendChild(cons);
     row.appendChild(el("td", "badge " + (step.applied ? "yes" : "no"),
-      step.applied ? "Applied" : "Quarantined"));
+      step.applied ? "Written to files" : "Held back"));
     consensusBody.appendChild(row);
   });
 
@@ -324,7 +399,7 @@
     var row = document.createElement("tr");
     row.appendChild(el("td", null, item.key));
     row.appendChild(el("td", null,
-      item.before == null ? "(not set)" : String(item.before)));
+      item.before == null ? "(nothing yet)" : String(item.before)));
     row.appendChild(el("td", null, String(item.after)));
     diffBody.appendChild(row);
   });

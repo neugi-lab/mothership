@@ -292,6 +292,44 @@ class StreamThoughtEvents(unittest.TestCase):
         self.assertIn("redacted", answer.lower())
 
 
+class OpaqueThoughts(unittest.TestCase):
+    def test_alphanumeric_reasoning_withheld(self):
+        opaque = "aB3dE6gH9jK2mN5pQ8sT1vW4yZ7bC0eF3hJ6kM9nP2qS5uX8zA1cD4fG7"
+        events, _catalog = _live_events([
+            _sse({"reasoning_content": opaque}),
+            _sse({"content": "Final answer."}),
+            DONE_LINE])
+        self.assertEqual(_joined(events, "thought"), "")
+        self.assertNotIn(opaque, str(events))
+        self.assertTrue(any(e.get("opaque")
+                            for e in _by_type(events, "thought")))
+        done = _by_type(events, "done")[0]
+        self.assertEqual(done["thought_chars"], 0)
+        self.assertTrue(done["thought_opaque"])
+        self.assertEqual(_joined(events, "token"),
+                         "Final answer.")
+
+    def test_base64_blocks_withheld(self):
+        opaque = ("QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWZnaGlqa2xt"
+                  " bm9wcXJzdHV2d3h5ejAxMjM0NTY3ODkwQUJDREVGR0g=")
+        events, _catalog = _live_events([
+            _sse({"reasoning_content": opaque}),
+            _sse({"content": "Final answer."}),
+            DONE_LINE])
+        self.assertEqual(_joined(events, "thought"), "")
+        self.assertNotIn("QUJDREVG", str(events))
+
+    def test_readable_prose_still_shown(self):
+        prose = "First check the input, then compare the result carefully. "
+        events, _catalog = _live_events([
+            _sse({"reasoning_content": prose}),
+            _sse({"content": "Final answer."}),
+            DONE_LINE])
+        self.assertEqual(_joined(events, "thought"), prose)
+        self.assertFalse(_by_type(events, "done")[0]
+                         ["thought_opaque"])
+
+
 class EarlierRelease(unittest.TestCase):
     def test_500_char_chunk_emits_before_stream_ends(self):
         consumed = []

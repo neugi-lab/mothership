@@ -1,10 +1,12 @@
 """Editor mode UX guards (mode-ux lane, 21 Dec 2026).
 
-Cruiser / Frigate / MotherShip are workspace modes, not
+Code / Preview / Team are the human face of the workspace
+modes (22 Dec 2026 human-language lane; Cruiser / Frigate /
+MotherShip remain the taxonomy names in docs/workspace), not
 tabpanels: the switch stays a group of aria-pressed buttons
 with arrow-key focus movement. These static checks pin the
-auditor fixes: visible sublabels, MotherShip panel auto-open
-once plus a summary card when closed, Frigate hint and
+auditor fixes: visible sublabels, Team panel auto-open
+once plus a summary card when closed, Preview hint and
 terminal-closed default, labelled narrow mode row, approval
 double-run guard, and mode switching that never touches open
 file, task, terminal, or approval state.
@@ -32,23 +34,29 @@ def _mode_defaults():
 
 class SublabelTest(unittest.TestCase):
     def test_visible_sublabels_not_tooltip_only(self):
-        for name, sub in [("Cruiser", "Code"), ("Frigate", "Vibe"),
-                          ("MotherShip", "Orchestrate")]:
+        # Human face 22 Dec 2026: mode name says what you do,
+        # sublabel says how, both visible (not tooltip-only).
+        for name, sub in [("Code", "edit files"),
+                          ("Preview", "describe it"),
+                          ("Team", "agents help")]:
             self.assertIn(
                 '<span class="mode-name">%s</span>'
                 '<span class="mode-sub" aria-hidden="true">%s</span>'
                 % (name, sub), EDITOR)
 
     def test_aria_labels_carry_sublabel_words(self):
-        for label in ["Cruiser mode, code", "Frigate mode, vibe",
-                      "MotherShip mode, orchestrate"]:
+        for label in ["Code mode, edit files yourself",
+                      "Preview mode, describe a change and see it",
+                      "Team mode, agents help and you approve"]:
             self.assertIn('aria-label="%s"' % label, EDITOR)
 
 
 class SemanticsTest(unittest.TestCase):
     def test_pressed_button_group_not_fake_tabs(self):
+        # Group label is the human question, not "Workspace mode".
         self.assertIn('<div class="mode-switch" role="group" '
-                      'aria-label="Workspace mode">', EDITOR)
+                      'aria-label="How do you want to work?">',
+                      EDITOR)
         for btn in re.findall(r"<button data-mode-btn=[^>]*>", EDITOR):
             self.assertIn("aria-pressed=", btn)
             self.assertNotIn('role="tab"', btn)
@@ -79,7 +87,9 @@ class AgenticPanelTest(unittest.TestCase):
 
     def test_summary_card_when_panel_closed(self):
         self.assertIn('id="mode-summary" hidden', EDITOR)
-        self.assertIn("MotherShip panel is closed.", EDITOR)
+        self.assertIn("Team panel is closed.", EDITOR)
+        self.assertIn("Agents, approvals and proof are in the "
+                      "right panel.", EDITOR)
         self.assertIn('id="mode-summary-open"', EDITOR)
         self.assertIn('id="mode-summary-dismiss"', EDITOR)
         sync = re.search(r"function syncModeSummary\(\)\{(.*?)\}",
@@ -91,10 +101,12 @@ class AgenticPanelTest(unittest.TestCase):
 class FrigateTest(unittest.TestCase):
     def test_hint_preview_vs_verified_change(self):
         hint = re.search(r'id="vibe-hint"[^>]*>([^<]+)<', EDITOR).group(1)
-        self.assertIn("Quick preview iteration", hint)
-        self.assertIn("writes nothing", hint)
-        self.assertIn("approval card", hint)
-        self.assertIn("review the result before saving", hint)
+        # Preview hint in human words: nothing is written
+        # until AI is asked and the change is reviewed.
+        self.assertIn("Preview writes nothing", hint)
+        self.assertIn("Ask AI when you want the real change",
+                      hint)
+        self.assertIn("review it before saving", hint)
 
     def test_terminal_closed_default_preview_room(self):
         defaults = _mode_defaults()

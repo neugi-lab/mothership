@@ -1,5 +1,97 @@
 # Changelog
 
+## v0.10.23 (icon simplification, PARTIAL)
+
+- Main UI speaks one icon language: header, right-panel tabs,
+  checklist, browser keys, editor toolbar/debug, workspace
+  chrome, feed cards, memory/inspector filters are icon +
+  tooltip + aria-label + sr-only, one stroke, 36px desktop /
+  42-44px mobile. Visible button text remains only where it
+  carries consequence or identity: onboarding, approval and
+  destructive actions, commit/push, mode and theme choices.
+- Visible-text buttons: app 50 to 42 (31 after icon
+  simplification, then labelled rail tabs/tiles and the
+  next-step call to action added back on purpose), editor
+  28 to 5, workspace 26 to 15, feed 16 to 6, memory 5 to
+  0, inspector 2 to 1, index 8 to 0.
+- Indonesian frame dictionary gains the new filter and role
+  labels; i18n coverage pins updated honestly.
+- Inner pages speak human now: editor modes are Code /
+  Preview / Team everywhere (workspace included), notes are
+  one sentence with technical detail behind closed
+  disclosures, workspace/memory/inspector faces say Saved
+  example, Checked claims, Who did what, and Evidence and
+  approvals instead of recorded claims, blackboard, planner
+  tiers, and seed/decay jargon. Rail labels stay visible on
+  touch screens, composer modes read Chat + build (asks
+  first) / Plan only / Chat only, and Getting started stays
+  gone once finished or hidden. Indonesian frame dictionary
+  covers the new faces (696/739 raw, rest proper names,
+  samples, keyboard notation, and themes).
+- CLI/TUI rebuilt for comfort: calm transcript, boxed prompt,
+  slash commands with completion, history, multiline, paste,
+  shift+tab mode cycling, inline y/n approval, resize-aware
+  alternate screen; pipe mode stays plain with no redraw stack.
+  Kitchen jargon (scope, seq, fleet, raw approval ids) leaves
+  the face. Main --help is grouped, not a 35-command wall.
+- Opaque provider reasoning (long alphanumeric/base64-like
+  blocks) no longer appears verbatim in Thoughts; only the
+  thinking duration is shown. Readable prose reasoning still
+  surfaces.
+- TUI and GUI now share one layout language: chat takes two
+  thirds, a multifunction rail takes one third, full height.
+  GUI rail tabs are Activity, Approval, Checkpoint, Browser,
+  with real session/memory/helper/approval summary tiles and
+  one next-step action; approval cards have exactly one home,
+  the rail Approval tab (floating panels retired). The TUI
+  rail (terminals 100+ columns) carries model/effort, queue,
+  recent activity, and organism/memory/checkpoint facts only
+  when they exist on disk; narrower terminals stay one
+  column, pipes/files/NO_COLOR stay plain with no ANSI.
+- Header and phone: version is plain text, update check
+  lives in About and the command palette; phones get a
+  readable logo and a project icon popover instead of a
+  squeezed switcher. The getting-started checklist is
+  collapsible icon chips in both languages. Palette actions
+  (approvals, checkpoints, browser, project, update) open
+  the same rail surfaces as clicking.
+- Front door and runtime cards speak human: index opens with
+  one sentence and one Open the app action, visible jargon
+  index 10 to 0, app 29 to 1, feed 3 to 0, runtime cards
+  24 to 0; technical names live behind closed details and
+  the saved-example label stays honest. The wizard asks
+  Keep watch between chats? and the card reads Background
+  helper; opt-in is still born OFF with no pre-checked
+  consent and the kill switch stays findable.
+- TUI and GUI share state: the TUI queue, mode, model and
+  effort persist in the same home, build items mint the
+  same approval cards the GUI shows and y/n decides them
+  through the same resolve path (409 already-decided is
+  reported, never executed twice), and /run consumes the
+  oldest discuss item through the same chat transport and
+  shared session, labelled honestly when no model ran.
+  Project checkpoint, evolution checkpoint and session
+  resume are named separately; /browser reports the real
+  provider status.
+- Module gate accepts the real Kantor Lokal manifest:
+  approvals.request is allowed in agent_write (the agent
+  asks, a human decides) while decide/approve/reject stay
+  banned. Installed module panels embed in the workspace
+  with frame-src widened only to the exact loopback origin
+  of an installed, consented module. Preview and install
+  probe health and capabilities; capabilities that exceed
+  the consented manifest refuse install with 409. The
+  Custom apps card carries the install-consent flow in
+  human language, never auto-install.
+- Honest residuals, label stays PARTIAL: discuss items run
+  only on explicit /run, the GUI composer does not yet show
+  the TUI queue file, module token custody/MCP spawn and
+  in-embed login are not wired, checkpoint rollback and
+  stored-session resume stay in their own commands.
+  Browser E2E smoke runs in CI with Playwright required; it
+  was not run on the integration machine (no Playwright
+  there), only its selectors were updated to the rail tabs.
+
 ## v0.10.22 (module gate + organism learning ledger, PARTIAL)
 
 - Custom-app module gate: schema_version 2 manifest validation

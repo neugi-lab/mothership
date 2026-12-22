@@ -7,43 +7,44 @@
 <link rel="apple-touch-icon" sizes="180x180" href="neugi-mothership-icon-180.png">
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#f97002">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-INzsbiz6uvg9X20RLXSwyKJbyN8uLq0VDN7Af3RhM04='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-spJJcmjjHCYAyzeZLzKjQNbpq7NDww76aWWcZEwFD/Y='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="stylesheet" href="styles.css">
 <link rel="stylesheet" href="theme.css">
 <link rel="stylesheet" href="app-shell.css">
-<title>NeuGI MotherShip, Memory Inspector</title>
-<meta name="description" content="Inspect MotherShip memories with their verbatim proof citations. Seed export (sample data, 2026-12-13), read-only, not your memories.">
+<title>NeuGI MotherShip, Memory</title>
+<meta name="description" content="Sample memories with the exact words they came from. Not your memories, read-only.">
 </head>
 <body>
 <a class="skip-link" href="#main">Skip to main content</a>
 <header class="ms-proof-header">
   <div class="brand"><video class="header-logo header-logo-video" autoplay loop muted playsinline preload="auto" poster="assets/mothership-header-64.png" width="512" height="64" role="img" aria-label="MotherShip"><source src="assets/mothership-header-dot-pixel.webm" type="video/webm"></video><img class="header-logo header-logo-static" src="assets/mothership-header-64.png" srcset="assets/mothership-header-64.png 521w, assets/mothership-header-96.png 781w" sizes="(max-width:759px) 192px, 224px" alt="MotherShip" width="521" height="64" decoding="async"><h1 class="sr-only">NeuGI MotherShip</h1><span class="ms-page-name">Memory</span></div>
-  <span class="ms-status">Seed export</span>
-  <span class="ms-version">v0.10.22</span>
+  <span class="ms-status">Sample data</span>
+  <span class="ms-version">v0.10.23</span>
   <div class="ms-header-actions"></div>
-  <nav class="site-nav" aria-label="MotherShip surfaces"><a href="index.html">Overview</a><a href="app.html">App</a><a href="feed.html">Feed</a><a href="editor.html">Workspace IDE</a><a href="workspace.html">Recorded workspace</a><a href="inspector.html">Evidence inspector</a><a href="memory.html" aria-current="page">Memory</a><a href="meter.html">Meter</a><a href="v050.html">Measured leaps</a></nav>
+  <nav class="site-nav" aria-label="MotherShip surfaces"><a href="index.html">Overview</a><a href="app.html">App</a><a href="feed.html">Feed</a><a href="editor.html">Editor</a><a href="workspace.html">Past work</a><a href="inspector.html">Proof</a><a href="memory.html" aria-current="page">Memory</a><a href="meter.html">Usage</a><a href="v050.html">Progress</a></nav>
 </header>
 <main class="wrap" id="main" tabindex="-1">
-  <h2>Memory Inspector</h2>
-  <p><button type="button" data-proof-refresh>Refresh from this machine</button> <span class="hint" data-proof-live-status aria-live="polite">Seed export shown until live refresh.</span></p>
-  <p><span class="eyebrow-demo" id="memory-source-label">Exported data, Seed export (sample data, exported 2026-12-13), not your memories; read-only. Your live memories are recalled in the App chat and saved via the connected local app, not on this recorded page.</span></p>
-  <p class="lede">Every memory carries verbatim proof. Tap a memory to
-  inspect its citation, origin session and lifecycle state. Superseded
-  and archived memories stay visible and labelled, nothing is silently
+  <h2>Memory</h2>
+  <p><button type="button" class="icon-btn" data-proof-refresh aria-label="Refresh from this machine" data-tip="Refresh from this machine"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 3v6h-6"/></svg><span class="sr-only">Refresh from this machine</span></button> <span class="hint" data-proof-live-status aria-live="polite">Sample data until you refresh from this machine.</span></p>
+  <p><span class="eyebrow-demo" id="memory-source-label">Sample memories from 13 Dec 2026, not yours. Read-only.</span></p>
+  <p class="lede">Tap a memory to see the exact words it came from.
+  Replaced and archived memories stay visible. Nothing is quietly
   overwritten or deleted.</p>
   <section id="summary" aria-labelledby="summary-title">
-    <h3 id="summary-title">Audit summary</h3>
+    <h3 id="summary-title">At a glance</h3>
     <div id="summary-body" aria-live="polite"></div>
   </section>
   <div class="toolbar" role="group" aria-label="Memory filters">
-    <button type="button" data-status-filter="all" aria-pressed="true">All</button>
-    <button type="button" data-status-filter="active" aria-pressed="false">Active</button>
-    <button type="button" data-status-filter="superseded" aria-pressed="false">Superseded</button>
-    <button type="button" data-status-filter="archived" aria-pressed="false">Archived</button>
+    <span class="ms-seg" role="group" aria-label="Filter by status">
+      <button type="button" data-status-filter="all" aria-pressed="true" aria-label="All memories" data-tip="All memories"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3l9 5-9 5-9-5z"/><path d="M3.5 12.5L12 17l8.5-4.5"/></svg><span class="sr-only">All memories</span></button>
+      <button type="button" data-status-filter="active" aria-pressed="false" aria-label="Memories in use" data-tip="Memories in use"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.6"/></svg><span class="sr-only">Memories in use</span></button>
+      <button type="button" data-status-filter="superseded" aria-pressed="false" aria-label="Replaced memories" data-tip="Replaced memories"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 7h13M14 4l3 3-3 3M20 17H7M10 14l-3 3 3 3"/></svg><span class="sr-only">Replaced memories</span></button>
+      <button type="button" data-status-filter="archived" aria-pressed="false" aria-label="Archived memories" data-tip="Archived memories"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9M10 13.5h4"/></svg><span class="sr-only">Archived memories</span></button>
+    </span>
     <label class="search-label">Search
-      <input id="memory-search" type="search" placeholder="claim text…"
+      <input id="memory-search" type="search" placeholder="search memories…"
              aria-label="Search memories">
     </label>
   </div>
@@ -54,16 +55,18 @@
   <section id="proof" class="detail" aria-live="polite"
            aria-labelledby="proof-title">
     <h3 id="proof-title">Proof</h3>
-    <p class="hint">Select a memory to see its verbatim citation.</p>
+    <p class="hint">Pick a memory to see the exact words behind it.</p>
   </section>
   <details>
-    <summary>Advanced: refresh this export</summary>
-    <p class="hint">Generate fresh data with
+    <summary>Technical details</summary>
+    <p class="hint">Sample data (seed export, 2026-12-13), not your
+    memories. Replaced means superseded; decay is how fresh a memory
+    still is; proof quotes are verbatim. Refresh the sample with
     <code>neugi-mothership memory export --format ui --out ui/memory-data.js</code>.
     You never need this to read the page.</p>
   </details>
 </main>
-<noscript><p class="wrap label-note">This inspector needs JavaScript to show the exported memories. Nothing is sent anywhere.</p></noscript>
+<noscript><p class="wrap label-note">This page needs JavaScript to show the sample memories. Nothing is sent anywhere.</p></noscript>
 <script src="memory-data.js"></script>
 <script>
 (function () {
@@ -82,17 +85,49 @@
     node.textContent = text == null ? "" : String(text);
     return node;
   }
+  /* Human face, technical words in closed details/tooltips
+     (22 Dec 2026): status/kind/decay/session/hash never sit
+     on the face; the data itself is unchanged. */
+  var STATUS_FACE = {active: "In use", superseded: "Replaced",
+    archived: "Archived"};
+  function statusFace(mem) {
+    return STATUS_FACE[mem.status] || "Unknown";
+  }
+  function humanDate(iso) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || ""));
+    if (!m) return "date unknown";
+    var months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
+      "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    return Number(m[3]) + " " + months[Number(m[2]) - 1] +
+      " " + m[1];
+  }
+  function technicalDetails(lines) {
+    var box = document.createElement("details");
+    box.appendChild(el("summary", "Technical details"));
+    lines.forEach(function (line) {
+      if (line) box.appendChild(el("p", line, "hint"));
+    });
+    return box;
+  }
   function renderSummary() {
     var counts = (data.audit && data.audit.counts) || {};
     summary.textContent = "";
-    summary.appendChild(el("p",
-      (live ? "Live from this machine " : "Exported ") +
-      (data.exported_at || "date unknown") +
-      " · audit " + (data.audit && data.audit.ok ? "passed" : "not passed / unknown") +
-      " · active " + (counts.active || 0) +
-      " · superseded " + (counts.superseded || 0) +
-      " · archived " + (counts.archived || 0) +
-      ". This page is read-only; it cannot edit memory."));
+    var line = el("p",
+      (live ? "Live from this machine" :
+        "Sample from " + humanDate(data.exported_at)) +
+      " · " + (counts.active || 0) + " in use" +
+      " · " + (counts.superseded || 0) + " replaced" +
+      " · " + (counts.archived || 0) + " archived" +
+      " · check " + (data.audit && data.audit.ok ?
+        "passed" : "not passed") +
+      ". Read-only.");
+    line.setAttribute("data-tip",
+      "Technical: " + (live ? "live" : "seed export") +
+      ", exported_at " + (data.exported_at || "unknown") +
+      ", audit " + (data.audit && data.audit.ok ?
+        "passed" : "not passed / unknown") +
+      ", active/superseded/archived counts");
+    summary.appendChild(line);
   }
   renderSummary();
   document.addEventListener("neugi-proof-live", function (ev) {
@@ -104,8 +139,7 @@
     selected = null;
     var label = document.getElementById("memory-source-label");
     if (label) label.textContent = "Live memories from this " +
-      "machine (connected local app), read-only. Seed export " +
-      "replaced; refresh again any time.";
+      "machine, read-only. Sample replaced.";
     renderSummary();
     render();
   });
@@ -115,26 +149,36 @@
     proof.appendChild(el("h3", "Proof"));
     proof.appendChild(el("p", mem.claim));
     proof.appendChild(el("p",
-      "Origin session " + (mem.session_id || "unknown") +
-      " · stored " + (mem.created_iso || "unknown") +
-      " · status " + (mem.status || "unknown") +
-      (mem.superseded_by ? " · superseded by " + mem.superseded_by : "") +
-      (mem.supersedes ? " · supersedes " + mem.supersedes : ""), "hint"));
+      "Saved " + humanDate(mem.created_iso) +
+      " · " + statusFace(mem).toLowerCase(), "hint"));
     var citations = Array.isArray(mem.citations) ? mem.citations : [];
     if (!citations.length)
       proof.appendChild(el("p", live
-        ? "Live memory; source shown above, no verbatim " +
-          "citation stored for this entry."
-        : "No citation in this export, treat this memory " +
-          "as unverified."));
+        ? "No exact quote saved for this one."
+        : "No exact quote in this sample. " +
+          "Treat it as unchecked."));
+    var technical = [
+      "Origin session " + (mem.session_id || "unknown") +
+      " · stored " + (mem.created_iso || "unknown") +
+      " · status " + (mem.status || "unknown") +
+      " · kind " + (mem.kind || "memory") +
+      (mem.decay_score != null ?
+        " · decay " + mem.decay_score : "") +
+      (mem.superseded_by ?
+        " · superseded by " + mem.superseded_by : "") +
+      (mem.supersedes ? " · supersedes " + mem.supersedes : "")];
     citations.forEach(function (cit) {
       proof.appendChild(el("blockquote", cit.quote || ""));
+      proof.appendChild(el("p",
+        "From " + (cit.source_ref || "an unknown source"),
+        "hint"));
       var sha = typeof cit.quote_sha256 === "string"
         ? cit.quote_sha256.slice(0, 16) + "…" : "unknown";
-      proof.appendChild(el("p",
-        "Source: " + (cit.source_ref || "unknown") +
-        " · quote sha256 " + sha, "hint"));
+      technical.push("Verbatim citation · source " +
+        (cit.source_ref || "unknown") +
+        " · quote sha256 " + sha);
     });
+    proof.appendChild(technicalDetails(technical));
     render();
   }
   function render() {
@@ -152,14 +196,19 @@
     if (!visible.length) {
       list.appendChild(el("p", memories.length
         ? "No memories match. Clear the search or pick another filter."
-        : "No memories exported yet.", "hint"));
+        : "No memories here yet.", "hint"));
       return;
     }
     visible.forEach(function (mem, index) {
-      var button = el("button",
-        "[" + (mem.status || "unknown") + "/" + (mem.kind || "memory") +
-        "] " + (mem.claim || "") +
-        (mem.decay_score != null ? " (decay " + mem.decay_score + ")" : ""));
+      var button = el("button", "");
+      button.appendChild(el("span", mem.claim || ""));
+      button.appendChild(document.createTextNode(" "));
+      button.appendChild(el("small", statusFace(mem)));
+      button.setAttribute("data-tip",
+        "Technical: status " + (mem.status || "unknown") +
+        " · kind " + (mem.kind || "memory") +
+        (mem.decay_score != null ?
+          " · decay " + mem.decay_score : ""));
       button.type = "button";
       button.dataset.memoryIndex = String(index);
       button.setAttribute("aria-pressed",
@@ -189,7 +238,7 @@
 
 </script>
 <footer class="wrap site-footer">
-  <p>NeuGI MotherShip v0.10.22, the model proposes, deterministic code disposes.</p>
+  <p>NeuGI MotherShip v0.10.23. Sample data, honestly labelled.</p>
 </footer>
 <script src="proof-live.js"></script>
 <script src="theme.js"></script>

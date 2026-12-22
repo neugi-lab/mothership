@@ -12,7 +12,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>NeuGI MotherShip, Overview</title>
-<meta name="description" content="NeuGI MotherShip demo: four specialist roles share one giant context; shared memory accepts only verbatim-verified evidence. Recorded live run data, no API key needed.">
+<meta name="description" content="NeuGI MotherShip is your AI helper on this computer: chat, build, and check the proof behind every answer. This page shows a recorded run; no account or key needed.">
 <link rel="stylesheet" href="styles.css">
 <link rel="stylesheet" href="theme.css">
 <link rel="stylesheet" href="app-shell.css">
@@ -22,67 +22,73 @@
 <header class="ms-proof-header">
   <div class="brand"><video class="header-logo header-logo-video" autoplay loop muted playsinline preload="auto" poster="assets/mothership-header-64.png" width="512" height="64" role="img" aria-label="MotherShip"><source src="assets/mothership-header-dot-pixel.webm" type="video/webm"></video><img class="header-logo header-logo-static" src="assets/mothership-header-64.png" srcset="assets/mothership-header-64.png 521w, assets/mothership-header-96.png 781w" sizes="(max-width:759px) 192px, 224px" alt="MotherShip" width="521" height="64" decoding="async"><h1 class="sr-only">NeuGI MotherShip</h1><span class="ms-page-name">Overview</span></div>
   <span class="ms-status">Recorded run</span>
-  <span class="ms-version">v0.10.22</span>
+  <span class="ms-version">v0.10.23</span>
   <div class="ms-header-actions"></div>
-  <div class="site-nav" role="group" aria-label="MotherShip surfaces"><a href="index.html" aria-current="page">Overview</a><a href="app.html">App</a><a href="feed.html">Feed</a><a href="editor.html">Workspace IDE</a><a href="workspace.html">Recorded workspace</a><a href="inspector.html">Evidence inspector</a><a href="memory.html">Memory</a><a href="meter.html">Meter</a><a href="v050.html">Measured leaps</a></div>
+  <div class="site-nav" role="group" aria-label="MotherShip surfaces"><a href="index.html" aria-current="page">Overview</a><a href="app.html">App</a><a href="feed.html">Feed</a><a href="editor.html">Editor</a><a href="workspace.html">Past work</a><a href="inspector.html">Proof</a><a href="memory.html">Memory</a><a href="meter.html">Usage</a><a href="v050.html">Progress</a></div>
 </header>
 
 <main class="wrap" id="main" tabindex="-1">
-<p class="lede">Three model roles read the exact same giant
-    context. Shared memory accepts only evidence that deterministic code
-    verifies verbatim. Click any blackboard entry to see its proof.</p>
-<div class="main-nav" role="group" aria-label="Demo sections">
-      <button type="button" data-view="overview" aria-pressed="true">At a glance</button>
-      <button type="button" data-view="blackboard" aria-pressed="false">Blackboard</button>
-      <button type="button" data-view="consensus" aria-pressed="false">Consensus</button>
-      <button type="button" data-view="executor" aria-pressed="false">Executor diff</button>
+<p class="lede"><strong>MotherShip is your AI helper on this
+    computer:</strong> chat, build things, and check the proof behind
+    every answer. This page is a recorded run you can explore first.</p>
+<div class="front-cta">
+  <a class="front-cta-main" href="app.html">Open the app</a>
+  <span class="hint">or look around the recorded run below</span>
+</div>
+<div class="main-nav ms-seg" role="group" aria-label="Recorded run sections">
+      <button type="button" data-view="overview" aria-pressed="true" aria-label="At a glance" data-tip="At a glance"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 21V9"/></svg><span class="seg-label">At a glance</span></button>
+      <button type="button" data-view="blackboard" aria-pressed="false" aria-label="Shared notes" data-tip="Shared notes"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="3" y="4" width="18" height="12" rx="1"/><path d="M7 8h10M7 12h6M12 16v3M8 21l4-2 4 2"/></svg><span class="seg-label">Shared notes</span></button>
+      <button type="button" data-view="consensus" aria-pressed="false" aria-label="Agreement" data-tip="Agreement"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="9" cy="12" r="6"/><circle cx="15" cy="12" r="6"/></svg><span class="seg-label">Agreement</span></button>
+      <button type="button" data-view="executor" aria-pressed="false" aria-label="File changes" data-tip="File changes"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M8 6l-5 6 5 6M16 6l5 6-5 6"/></svg><span class="seg-label">File changes</span></button>
     </div>
 
   <section id="view-overview" class="view" aria-labelledby="overview-title">
-    <h2 id="overview-title">The mothership at a glance</h2>
+    <h2 id="overview-title">At a glance</h2>
     <div id="summary-cards" class="cards"></div>
     <h3>Roles</h3>
-    <p class="hint">Select a role to filter the blackboard to its entries.</p>
+    <p class="hint">Pick a helper to see only its shared notes.</p>
     <div id="role-cards" class="cards roles"></div>
     <p id="data-label" class="label-note"></p>
   </section>
 
   <section id="view-blackboard" class="view" hidden aria-labelledby="blackboard-title">
-    <h2 id="blackboard-title">Proof-carrying blackboard</h2>
-    <p class="hint">Every entry below passed the deterministic verification
-    gate. Select an entry to inspect its exact source citation.</p>
-    <div class="toolbar" role="group" aria-label="Blackboard filters">
-      <button type="button" data-role-filter="all" aria-pressed="true">All roles</button>
-      <button type="button" data-role-filter="planner" aria-pressed="false">Planner</button>
-      <button type="button" data-role-filter="reviewer" aria-pressed="false">Reviewer</button>
-      <button type="button" data-role-filter="critic" aria-pressed="false">Critic</button>
+    <h2 id="blackboard-title">Shared notes, each with proof</h2>
+    <p class="hint">Every note below was checked against its source
+    before it was accepted. Pick one to see the exact quote.</p>
+    <div class="toolbar" role="group" aria-label="Shared note filters">
+      <span class="ms-seg" role="group" aria-label="Filter by helper">
+        <button type="button" data-role-filter="all" aria-pressed="true" aria-label="All helpers" data-tip="All helpers"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="9" cy="8" r="3.5"/><path d="M3.5 20c.6-3.2 2.8-5 5.5-5s4.9 1.8 5.5 5M16 5.2a3.5 3.5 0 0 1 0 6.3M17.5 15.3c1.7.7 2.7 2.3 3 4.7"/></svg><span class="sr-only">All helpers</span></button>
+        <button type="button" data-role-filter="planner" aria-pressed="false" aria-label="Planned it" data-tip="Planned it"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/></svg><span class="sr-only">Planned it</span></button>
+        <button type="button" data-role-filter="reviewer" aria-pressed="false" aria-label="Checked it" data-tip="Checked it"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/></svg><span class="sr-only">Checked it</span></button>
+        <button type="button" data-role-filter="critic" aria-pressed="false" aria-label="Questioned it" data-tip="Questioned it"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 4v16M8 20h8M5 7h14"/><path d="M5 7l-2.3 5.5a3.4 3.4 0 0 0 4.6 0L5 7zM19 7l-2.3 5.5a3.4 3.4 0 0 0 4.6 0L19 7z"/></svg><span class="sr-only">Questioned it</span></button>
+      </span>
       <label class="search-label">Search
-        <input id="entry-search" type="search" placeholder="key, value, region…"
-               aria-label="Search blackboard entries">
+        <input id="entry-search" type="search" placeholder="Search notes…"
+               aria-label="Search shared notes">
       </label>
     </div>
     <div class="split">
-      <ul id="entry-list" class="entry-list" aria-label="Blackboard entries"></ul>
+      <ul id="entry-list" class="entry-list" aria-label="Shared notes"></ul>
       <article id="entry-detail" class="detail" aria-live="polite"
-               aria-label="Selected entry proof">
-        <p class="hint">Select an entry to see its proof.</p>
+               aria-label="Selected note proof">
+        <p class="hint">Pick a note on the left to see its proof here.</p>
       </article>
     </div>
   </section>
 
   <section id="view-consensus" class="view" hidden aria-labelledby="consensus-title">
-    <h2 id="consensus-title">Consensus state</h2>
-    <p class="hint">A step is final only when planner evidence verifies and
-    the reviewer confirms with verified evidence.</p>
+    <h2 id="consensus-title">What the helpers agreed on</h2>
+    <p class="hint">A step counts as done only when its proof
+    checks out and another helper confirms it.</p>
     <div id="consensus-summary" class="cards"></div>
     <div class="table-wrap">
       <table id="consensus-table">
-        <caption>Workflow steps and consensus state</caption>
+        <caption>Steps and whether the helpers agreed</caption>
         <thead><tr>
           <th scope="col">#</th><th scope="col">Key</th>
-          <th scope="col">Action</th><th scope="col">Tier</th>
-          <th scope="col">Reviewer</th><th scope="col">Consensus</th>
-          <th scope="col">Applied</th>
+          <th scope="col">Action</th><th scope="col">Level</th>
+          <th scope="col">Checked</th><th scope="col">Agreed</th>
+          <th scope="col">Written</th>
         </tr></thead>
         <tbody></tbody>
       </table>
@@ -90,13 +96,12 @@
   </section>
 
   <section id="view-executor" class="view" hidden aria-labelledby="executor-title">
-    <h2 id="executor-title">Executor sandbox diff</h2>
-    <p class="hint">Consensus-approved steps materialised as real files in a
-    bounded sandbox with a hash-chained audit log. Before: empty state.
-    After: applied values below.</p>
+    <h2 id="executor-title">Files that changed</h2>
+    <p class="hint">Agreed steps were written as real files in a safe
+    test folder. Before: nothing. After: the values below.</p>
     <div class="table-wrap">
       <table id="diff-table">
-        <caption>Sandbox state before and after execution</caption>
+        <caption>Values before and after</caption>
         <thead><tr>
           <th scope="col">Key</th><th scope="col">Before</th>
           <th scope="col">After</th>
@@ -108,9 +113,13 @@
 </main>
 
 <footer class="wrap site-footer">
-  <p>NeuGI MotherShip v0.10.22, the model proposes, deterministic code disposes.
-  Demo data is a recorded live run with honest labels; numbers are read
-  from run artifacts, never typed into this page.</p>
+  <p>NeuGI MotherShip v0.10.23. The AI suggests; plain code checks
+  before anything counts. This page replays a recorded run, and its
+  numbers come from that run, never typed in by hand.</p>
+  <details class="tech-names"><summary>Technical names</summary>
+  <p class="hint">Shared notes are the research "blackboard";
+  Agreement is "consensus"; File changes are the "executor diff".
+  Same data, plainer words on the surface.</p></details>
 </footer>
 
 <noscript><p class="label-note">This recorded demo needs JavaScript to show its proof data. No data is sent anywhere; enable JavaScript or read the run artifacts in the repository.</p></noscript>

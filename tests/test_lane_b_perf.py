@@ -47,7 +47,8 @@ class CliFastPath(unittest.TestCase):
             sub = _run_cli(["fix", "--help"], cwd=tmp)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertIn("usage: neugi-mothership", proc.stdout)
-        self.assertIn("{fix,route,models", proc.stdout)
+        self.assertIn("Start here:", proc.stdout)
+        self.assertIn("tui        terminal UI", proc.stdout)
         self.assertEqual(sub.returncode, 0, sub.stderr)
         self.assertIn("--repo", sub.stdout)
 

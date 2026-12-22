@@ -4088,23 +4088,312 @@ def _read_text_arg(path, flag):
 
 
 
+def _tui_card_views(home):
+    """Pending GUI approval cards (oldest first) + history by id.
+
+    Reads through a fresh MotherShipApp on the same home, so the
+    TUI sees exactly the cards the GUI minted, in the GUI's own
+    view shape. No decision store on disk = no cards, and
+    nothing is created by looking. A corrupt store surfaces as
+    an error string, never as an empty list pretending all is
+    well. Returns (pending, history, error)."""
+    if not (home / "decision-cards.json").is_file():
+        return [], {}, None
+    try:
+        from mothership_app.app_server import MotherShipApp
+        app = MotherShipApp(home)
+        try:
+            state = app.live_state()
+        finally:
+            app.close()
+    except Exception as exc:
+        return [], {}, f"approval cards unreadable: {exc}"
+    if state.get("decision_store_error"):
+        return [], {}, state["decision_store_error"]
+    pending = sorted(state.get("decisions") or [],
+                     key=lambda v: (v.get("created_at") or 0,
+                                    v.get("id") or ""))
+    history = {v["id"]: v
+               for v in state.get("approval_history") or []}
+    return pending, history, None
+
+
+def _tui_resolve_card(home, card_id, approve):
+    """Decide one GUI approval card from the TUI.
+
+    Same store, same resolve_decision path the GUI uses,
+    including its single-use 409: a card already decided on
+    another surface is reported, never executed twice. A fresh
+    app instance per decision means the card state is read from
+    disk at decision time, not from a stale TUI snapshot.
+    Returns (view, None) or (None, human note)."""
+    from mothership_app.app_server import (AppServerError,
+                                           MotherShipApp)
+    app = MotherShipApp(home)
+    try:
+        view = app.resolve_decision(
+            card_id, "approve" if approve else "reject")
+    except AppServerError as exc:
+        if getattr(exc, "status", None) == 409:
+            return None, (f"Already decided elsewhere (409): "
+                          f"{exc}. Nothing ran twice.")
+        return None, f"Not decided: {exc}"
+    except Exception as exc:
+        return None, f"Not decided: {exc}"
+    finally:
+        app.close()
+    return view, None
+
+
+def _tui_browser_status(home):
+    """Real browser provider status, the GUI's own discovery.
+
+    BrowserController.provider_status is the same probe the
+    drawer uses (CDP attach env, else local Chromium binary);
+    experimental control is the saved GUI setting. Reading
+    never creates the home or launches anything."""
+    try:
+        from mothership_app.browser_control import \
+            BrowserController
+        status = dict(BrowserController(home).provider_status())
+    except Exception as exc:
+        return {"available": False, "provider": None,
+                "reason": f"browser provider probe failed: {exc}",
+                "experimental_on": False}
+    experimental = False
+    if (home / "settings.json").is_file():
+        try:
+            from mothership_gateway.settings import SettingsStore
+            experimental = bool(SettingsStore(home).get(
+                "experimental_browser_control"))
+        except Exception:
+            experimental = False
+    status["experimental_on"] = experimental
+    return status
+
+
 def cmd_massive(args):
-    """Hybrid/TUI/browser on one core session (MotherShip)."""
+    """Hybrid/TUI/browser on one core session (MotherShip).
+
+    The queue, mode/model/effort and the linked chat session
+    persist in the app home the GUI uses
+    (composer-session.json); build items mint real GUI approval
+    cards (frigate:agent-run) and y/n decides those same cards
+    through resolve_decision; /run consumes a queued discuss
+    item through the app chat transport. What has not run is
+    never labelled running."""
     import shutil
 
     from mothership_core_session import (CoreError, CoreSession,
-                                         Lane, render_tui,
-                                         status_label)
-    session = CoreSession(model=getattr(args, "model", None),
-                          effort=getattr(args, "effort", "default"),
-                          mode=getattr(args, "mode", "hybrid"))
-    scope = getattr(args, "scope", None) or "interactive session"
-    session.begin_turn(scope)
+                                         Lane, SharedSessionStore,
+                                         decision_card_summary,
+                                         render_tui, status_label)
+    # Home yang sama dengan GUI app (bukan home organisme
+    # terpisah): antrean, kartu, sesi chat, dan settings semua
+    # hidup di sana, jadi pindah permukaan tidak me-reset apa pun.
+    home = _app_home(args)
+    store = SharedSessionStore(home)
+    shared = {"chat_session_id": None, "error": None,
+              "restored": 0}
+    session = None
+    if args.command in ("tui", "hybrid"):
+        try:
+            doc = store.load()
+        except CoreError as exc:
+            # Fail-closed: file rusak tidak ditimpa; TUI jalan
+            # in-memory dan berkata begitu, bukan diam-diam
+            # mulai dari nol di atas data user.
+            shared["error"] = str(exc)
+            doc = None
+        if doc is not None:
+            try:
+                session = CoreSession.restore_persistent(
+                    doc["session"])
+                shared["chat_session_id"] = \
+                    doc.get("chat_session_id")
+                shared["restored"] = len(session.items())
+            except CoreError as exc:
+                shared["error"] = str(exc)
+                session = None
+    if session is None:
+        session = CoreSession(
+            model=getattr(args, "model", None),
+            effort=getattr(args, "effort", None) or "default",
+            mode=getattr(args, "mode", None) or "hybrid")
+        session.begin_turn(getattr(args, "scope", None)
+                           or "interactive session")
+    else:
+        # Argumen eksplisit menang atas simpanan; tanpa argumen,
+        # mode/model/effort kemarin terbaca kembali apa adanya.
+        if getattr(args, "model", None):
+            session.set_model(args.model)
+        if getattr(args, "effort", None):
+            session.set_effort(args.effort)
+        if getattr(args, "mode", None):
+            session.set_mode(args.mode)
+        if getattr(args, "scope", None):
+            session.begin_turn(args.scope)
+
+    def _persist():
+        """Simpan antrean+pilihan ke home bersama. Kegagalan
+        dilaporkan sebagai catatan, tidak pernah crash dan
+        tidak pernah diklaim tersimpan."""
+        if shared["error"] or args.command not in ("tui", "hybrid"):
+            return None
+        try:
+            store.save(session,
+                       chat_session_id=shared["chat_session_id"])
+        except Exception as exc:
+            return f"queue not saved: {exc}"
+        return None
+
+    _org_cache = {"at": 0.0, "value": {}}
+
+    def _organism_state():
+        """Real organism facts for the rail/panel, read-only:
+        kill switch, active memory count, stored sessions,
+        evolution checkpoints. No home / no files = no facts
+        (never invented, never creates directories). Cached:
+        _state() runs on every keystroke draw."""
+        import time as _time
+        now = _time.monotonic()
+        if now - _org_cache["at"] < 2.0:
+            return _org_cache["value"]
+        facts = {}
+        try:
+            if home.is_dir():
+                from mothership_organism.evolution import \
+                    OrganismKillSwitch
+                org = {"engaged": bool(
+                    OrganismKillSwitch(home).status()["engaged"])}
+                db = home / "memory.db"
+                if db.is_file() and not db.is_symlink():
+                    import sqlite3
+                    con = sqlite3.connect(
+                        f"file:{db}?mode=ro", uri=True)
+                    try:
+                        org["memory"] = con.execute(
+                            "SELECT COUNT(*) FROM memories "
+                            "WHERE status='active'").fetchone()[0]
+                    finally:
+                        con.close()
+                ses = home / "sessions"
+                if ses.is_dir():
+                    org["sessions"] = sum(
+                        1 for d in ses.iterdir()
+                        if d.is_dir() and not d.is_symlink())
+                # Sesi chat GUI (session resume) dihitung dari
+                # store yang sama dengan GUI, bukan ditebak.
+                chat_file = home / "chat-sessions.json"
+                if chat_file.is_file() \
+                        and not chat_file.is_symlink():
+                    try:
+                        doc = json.loads(chat_file.read_text(
+                            encoding="utf-8"))
+                        rows = doc.get("sessions") \
+                            if isinstance(doc, dict) else None
+                        if isinstance(rows, list):
+                            org["chat_sessions"] = len(rows)
+                    except (OSError, ValueError):
+                        pass
+                facts["organism"] = org
+                checkpoint = {}
+                # Project checkpoint: timeline shadow-git per
+                # proyek di home/checkpoints/proj_*.
+                proj = home / "checkpoints"
+                if proj.is_dir():
+                    count = sum(
+                        1 for d in proj.iterdir()
+                        if d.is_dir() and not d.is_symlink()
+                        and d.name.startswith("proj_"))
+                    if count:
+                        checkpoint["project_count"] = count
+                # Evolution checkpoint: gerbang evolusi organism.
+                ck = home / "evolution" / "checkpoints"
+                if ck.is_dir():
+                    dirs = [d for d in ck.iterdir()
+                            if d.is_dir() and not d.is_symlink()]
+                    if dirs:
+                        checkpoint["count"] = len(dirs)
+                        checkpoint["latest"] = max(
+                            d.stat().st_mtime for d in dirs)
+                if checkpoint:
+                    facts["checkpoint"] = checkpoint
+        except Exception:
+            facts = {}  # panel stays silent, TUI never crashes
+        _org_cache.update(at=now, value=facts)
+        return facts
+
+    _card_cache = {"key": None, "pending": [], "history": {},
+                   "error": None}
+    _browser_cache = {"at": 0.0, "value": None}
+
+    def _gui_cards():
+        """Kartu persetujuan GUI pending, cache per mtime store.
+
+        Sekalian menyinkronkan item build tertaut yang kartunya
+        sudah diputuskan di permukaan lain, supaya antrean TUI
+        tidak menampilkan QUEUED untuk pekerjaan yang sudah
+        diputus GUI."""
+        path = home / "decision-cards.json"
+        try:
+            stat = path.stat()
+            key = (stat.st_mtime_ns, stat.st_size)
+        except OSError:
+            key = None
+        if key == _card_cache["key"]:
+            return _card_cache["pending"], _card_cache["error"]
+        pending, history, error = _tui_card_views(home)
+        _card_cache.update(key=key, pending=pending,
+                           history=history, error=error)
+        if not error:
+            changed = False
+            for item in session.items():
+                card_id = item.provenance.get("decision_id")
+                view = history.get(card_id) if card_id else None
+                if view and view.get("status") != "pending":
+                    before = item.status
+                    session.sync_decision(
+                        item.item_id, view["status"],
+                        reply=_card_outcome_reply(view),
+                        executed=_card_executed(view))
+                    changed = changed or item.status is not before
+            if changed:
+                _persist()
+        return pending, error
+
+    def _browser_state():
+        import time as _time
+        now = _time.monotonic()
+        if _browser_cache["value"] is None \
+                or now - _browser_cache["at"] >= 5.0:
+            _browser_cache.update(
+                at=now, value=_tui_browser_status(home))
+        return _browser_cache["value"]
 
     def _state():
         state = session.state()
         state["version"] = __version__
+        state.update(_organism_state())
+        # Browser: provider nyata GUI, bukan hardcode mati.
+        state["browser"] = _browser_state()
+        # Approval surface = kartu GUI yang sama. Kartu lokal
+        # core hanya tampil bila tidak ada kartu GUI pending
+        # (mis. mint gagal), dan dilabeli lokal di _decide.
+        pending, card_error = _gui_cards()
+        if pending:
+            state["approval_pending"] = [{
+                "summary": decision_card_summary(view)[0],
+                "detail_lines": decision_card_summary(view)[1:],
+                "decision_id": view["id"],
+            } for view in pending]
+        state["card_error"] = card_error
         return state
+
+    def _approval_pending_count():
+        pending, _error = _gui_cards()
+        return len(pending) if pending else len(
+            session.approval_pending())
 
     def _queued_note(item):
         # Label mengikuti lane/status item yang benar-benar dibuat,
@@ -4115,50 +4404,646 @@ def cmd_massive(args):
             return (f"[{label}] build item queued for approval "
                     f"(not running, nothing executed)")
         return (f"[{label}] discuss item queued (read-only lane, "
-                f"not running: no model call in the TUI)")
+                f"not running yet: /run sends it through the "
+                f"app chat transport)")
+
+    # Scope kartu yang resolve-nya benar-benar menjalankan efek
+    # di jalur GUI; scope lain hanya mencatat persetujuan.
+    _EXECUTING_SCOPES = ("workspace:file-write",
+                         "browser:external", "mcp:tool-call",
+                         "computer:desktop",
+                         "workspace:checkpoint-restore",
+                         "frigate:agent-run")
+
+    def _card_executed(view):
+        return view.get("status") in ("approved", "consumed") \
+            and view.get("scope") in _EXECUTING_SCOPES
+
+    def _card_outcome_reply(view):
+        """Hasil jujur satu kartu untuk reply item tertaut."""
+        result = view.get("agent_result") or {}
+        if view.get("status") in ("rejected", "expired"):
+            return (f"Approval card {view['status']}; "
+                    "nothing ran.")
+        if result.get("answer"):
+            return str(result["answer"])
+        if result.get("detail"):
+            return str(result["detail"])
+        if result.get("error"):
+            return str(result["error"])
+        if view.get("scope") in _EXECUTING_SCOPES:
+            return (f"Card {view.get('status')}, outcome "
+                    f"{view.get('outcome_state')}; see Proof "
+                    "in the GUI for evidence.")
+        return ("Approval recorded on this machine only; no "
+                "live action was executed.")
 
     if args.command == "tui":
-        # ANSI hanya ke terminal sungguhan; pipe/file = teks polos.
+        from mothership_core_session import (
+            TUI_COMMANDS, TuiEditor, next_mode, parse_tui_input,
+            render_tui_prompt, tui_left_width)
         ansi = bool(getattr(sys.stdout, "isatty", lambda: False)()) \
             and not os.environ.get("NO_COLOR")
-        width = shutil.get_terminal_size((80, 24)).columns
+        interactive = ansi and bool(
+            getattr(sys.stdin, "isatty", lambda: False)()) \
+            and not getattr(args, "_tui_line_mode", False)
+        notices: list[str] = []
+        view = {"from": 0}
 
-        def _draw():
-            sys.stdout.write(render_tui(_state(), width=width,
-                                        ansi=ansi))
-            # Satu-satunya prompt, dinamai mode aktif supaya lane
-            # yang akan menerima Enter tidak pernah tersamar.
-            sys.stdout.write(f"{session.mode.value}> ")
-            sys.stdout.flush()
+        def _note(text):
+            notices.append(text)
+            del notices[:-8]
 
-        _draw()
-        if getattr(args, "once", False):
-            sys.stdout.write("\n")
-            return 0
-        try:
-            for line in sys.stdin:
-                text = line.strip()
-                if text in ("q", "quit", "exit", "/quit"):
-                    break
-                if text in ("/help", "help"):
-                    say("Enter sends in the current mode; "
-                        "/build <text> queues a build item for "
-                        "approval (hybrid mode); q quits. Queued "
-                        "items do not run in the TUI.")
-                elif text:
-                    direct = text.startswith("/build ")
-                    payload = text[len("/build "):].strip() \
-                        if direct else text
-                    try:
-                        item = session.submit(payload,
-                                              direct=direct)
-                    except CoreError as exc:
-                        say(f"Not queued: {exc}")
+        def _save():
+            error = _persist()
+            if error:
+                _note(error)
+
+        if shared["error"]:
+            _note("Shared session store unreadable, left "
+                  f"untouched; this TUI is in-memory only: "
+                  f"{shared['error']}")
+        elif shared["restored"]:
+            queued = sum(
+                1 for i in session.items()
+                if status_label(i.status) == "QUEUED")
+            _note(f"Restored shared queue: "
+                  f"{shared['restored']} item(s), {queued} "
+                  "queued. /queue lists them, /run sends the "
+                  "oldest discuss item.")
+
+        def _decide(approve):
+            """Putus kartu tertua: kartu GUI dulu (store yang
+            sama, jalur resolve yang sama, 409 bila sudah
+            diputus permukaan lain), kartu lokal core hanya
+            bila tidak ada kartu GUI pending."""
+            pending, card_error = _gui_cards()
+            if card_error:
+                _note(card_error)
+                return
+            if pending:
+                card = pending[0]
+                view, error = _tui_resolve_card(
+                    home, card["id"], approve)
+                _card_cache["key"] = None  # paksa baca ulang
+                if error:
+                    _note(error)
+                    _gui_cards()  # sinkronkan item tertaut
+                    return
+                for item in session.items():
+                    if item.provenance.get("decision_id") \
+                            == card["id"]:
+                        session.sync_decision(
+                            item.item_id, view["status"],
+                            reply=_card_outcome_reply(view),
+                            executed=_card_executed(view))
+                _save()
+                if not approve:
+                    _note("Rejected. Nothing ran.")
+                elif _card_executed(view):
+                    _note("Approved. The GUI card path ran and "
+                          "recorded this outcome: "
+                          + _card_outcome_reply(view))
+                else:
+                    _note("Approved. Recorded on this machine "
+                          "only; no live action was executed, "
+                          "waiting for an executor.")
+                return
+            local = session.approval_pending()
+            if not local:
+                _note("No approval pending.")
+                return
+            try:
+                if approve:
+                    session.approve(local[0].approval_id)
+                else:
+                    session.reject(local[0].approval_id)
+            except CoreError as exc:
+                _note(f"Not decided: {exc}")
+            else:
+                _save()
+                _note("Approved locally (no GUI card for this "
+                      "item). Waiting for the executor; "
+                      "nothing ran yet." if approve else
+                      "Rejected locally. Nothing ran.")
+
+        def _mint_build_card(item):
+            """Item build -> kartu frigate:agent-run GUI nyata.
+
+            Approving kartu itu menjalankan satu panggilan
+            model terbatas pada kunci user sendiri lewat jalur
+            resolve GUI; tanpa kunci terhubung tidak ada model
+            yang dipanggil dan kartu berkata begitu. Teks
+            melebihi batas detail kartu tidak dipotong diam-
+            diam: item tetap antre lokal dan alasannya disebut."""
+            if len(item.text) > 400:
+                _note("Build text is over the 400-char approval "
+                      "card limit; queued locally only, no GUI "
+                      "card minted. Shorten it or use GUI chat.")
+                return
+            try:
+                from mothership_app.app_server import \
+                    MotherShipApp
+                app = MotherShipApp(home)
+                try:
+                    card = app.create_decision(
+                        "Frigate agent run: "
+                        + " ".join(item.text.split())[:90],
+                        item.text, "frigate:agent-run")
+                finally:
+                    app.close()
+            except Exception as exc:
+                _note(f"GUI approval card not minted ({exc}); "
+                      "item queued locally only.")
+                return
+            session.link_decision(item.item_id, card["id"])
+            _card_cache["key"] = None
+
+        def _run_next():
+            """Konsumsi item discuss tertua lewat transport chat
+            aplikasi yang sama dengan GUI, ke sesi chat bersama
+            yang sama (session resume). Mode dummy berarti
+            tidak ada model yang jalan dan catatan berkata
+            begitu; mode live/byok/local menyebut modenya."""
+            queued = [i for i in session.items()
+                      if i.lane is Lane.DISCUSS
+                      and status_label(i.status) == "QUEUED"]
+            if not queued:
+                build = [i for i in session.items()
+                         if i.lane is Lane.BUILD
+                         and status_label(i.status) == "QUEUED"]
+                _note("No queued discuss item to run."
+                      + (" Build items run only through their "
+                         "approval card: y approve, n reject."
+                         if build else ""))
+                return
+            item = queued[0]
+            try:
+                from mothership_app.app_server import \
+                    MotherShipApp
+                from mothership_app.chat_transport import \
+                    COMPOSER_MODELS
+                app = MotherShipApp(home)
+                try:
+                    session_id = shared["chat_session_id"]
+                    if session_id:
+                        try:
+                            app.chat_session_get(session_id)
+                        except Exception:
+                            session_id = None
+                    if not session_id:
+                        created = app.chat_session_create({})
+                        session_id = created["id"]
+                        shared["chat_session_id"] = session_id
+                    body = {
+                        "message": item.text,
+                        "session_id": session_id,
+                        "request_id": item.idempotency_key[:128],
+                        "composer_mode": session.mode.value,
+                        "effort": session.effort.value,
+                        "model": session.model
+                        if session.model in COMPOSER_MODELS
+                        else "",
+                    }
+                    reply_parts = []
+                    done = {}
+                    error_text = None
+                    for event in app.chat_events(body):
+                        kind = event.get("type")
+                        if kind == "token":
+                            reply_parts.append(
+                                str(event.get("text") or ""))
+                        elif kind == "done":
+                            done = event
+                        elif kind == "error":
+                            error_text = str(
+                                event.get("message")
+                                or event.get("error")
+                                or "chat transport error")
+                finally:
+                    app.close()
+            except Exception as exc:
+                _note(f"Not run: {exc}. Item stays queued.")
+                return
+            reply = "".join(reply_parts).strip()
+            if error_text or not reply:
+                _note("Not run: "
+                      + (error_text or "empty reply")
+                      + ". Item stays queued.")
+                _save()
+                return
+            session.complete(item.item_id, reply=reply)
+            _save()
+            mode = done.get("mode") or "unknown"
+            if mode == "dummy":
+                _note("Ran through the app chat transport in "
+                      "dummy mode: no model ran, nothing was "
+                      "spent. Connect a brain in the GUI for a "
+                      "real answer.")
+            elif mode == "mock":
+                _note("Ran through a MOCK chat transport (test "
+                      "double): no real model, no tokens.")
+            else:
+                _note(f"Ran through the app chat transport "
+                      f"(mode {mode}); reply saved to the "
+                      "shared chat session.")
+
+        def _handle(text, direct=False):
+            """One submitted line. Returns True to quit."""
+            text = text.strip()
+            if not text:
+                return False
+            if text in ("q", "quit", "exit"):
+                return True
+            if text.startswith("/") and not direct:
+                parts = text.split(None, 1)
+                cmd = parts[0].lower()
+                arg = parts[1].strip() if len(parts) > 1 else ""
+                if cmd in ("/quit", "/exit"):
+                    return True
+                if cmd == "/help":
+                    # Keys live in the footer; on a narrow screen
+                    # help must not repeat them (40-col audit).
+                    if _size()[0] >= 56:
+                        _note("Keys: enter send · ctrl+enter "
+                              "build · alt+enter newline · "
+                              "shift+tab mode · ↑↓ history · "
+                              "tab complete · ctrl+c quit"
+                              if interactive else
+                              "enter send · /build <text> queue "
+                              "build · /help · q quit")
+                    known = {name for name, _ in TUI_COMMANDS}
+                    grouped = set()
+                    for label, names in (
+                            ("Session", ("/mode", "/model",
+                                         "/effort", "/status")),
+                            ("Work", ("/build", "/run",
+                                      "/approve", "/reject",
+                                      "/queue", "/history")),
+                            ("Panel", ("/browser", "/organism",
+                                       "/memory", "/checkpoint")),
+                            ("View", ("/clear", "/help", "/quit"))):
+                        shown = [n for n in names if n in known]
+                        grouped.update(shown)
+                        if shown:
+                            _note(f"{label}: " + " ".join(shown))
+                    leftover = [n for n, _ in TUI_COMMANDS
+                                if n not in grouped]
+                    if leftover:
+                        _note("More: " + " ".join(leftover))
+                    return False
+                if cmd == "/mode":
+                    if arg:
+                        try:
+                            session.set_mode(arg)
+                        except CoreError as exc:
+                            _note(str(exc))
+                            return False
+                        _save()
+                    _note(f"mode {session.mode.value} "
+                          "(hybrid plan discuss build, saved "
+                          "in the shared home)")
+                    return False
+                if cmd == "/model":
+                    if arg:
+                        try:
+                            session.set_model(arg)
+                        except CoreError as exc:
+                            _note(str(exc))
+                            return False
+                        _save()
+                    _note(f"model {session.model or 'no model yet'}"
+                          " (saved in the shared home)")
+                    return False
+                if cmd == "/effort":
+                    if arg:
+                        try:
+                            session.set_effort(arg)
+                        except CoreError as exc:
+                            _note(str(exc))
+                            return False
+                        _save()
+                    _note(f"effort {session.effort.value} "
+                          "(saved in the shared home)")
+                    return False
+                if cmd == "/run":
+                    _run_next()
+                    return False
+                if cmd == "/approve":
+                    _decide(True)
+                    return False
+                if cmd == "/reject":
+                    _decide(False)
+                    return False
+                if cmd == "/status":
+                    items = session.items()
+                    queued = sum(1 for i in items
+                                 if status_label(i.status) == "QUEUED")
+                    _note(f"{session.mode.value} · "
+                          f"{session.model or 'no model yet'} · "
+                          f"effort {session.effort.value} · "
+                          f"{queued} queued · "
+                          f"{_approval_pending_count()} "
+                          "approval pending · queue saved in "
+                          "the shared home")
+                    return False
+                if cmd == "/queue":
+                    items = [i for i in session.items()
+                             if status_label(i.status) == "QUEUED"]
+                    if not items:
+                        _note("○ queue empty")
+                    for i in items[-6:]:
+                        link = (" · GUI approval card pending"
+                                if i.provenance.get("decision_id")
+                                else "")
+                        _note(f"○ {i.lane.value} · {i.text}{link}")
+                    return False
+                if cmd == "/history":
+                    items = session.items()
+                    if not items:
+                        _note("◇ no items yet this session")
+                    for i in items[-6:]:
+                        _note(f"{status_label(i.status).lower()}"
+                              f" {i.lane.value} · {i.text}")
+                    org = _organism_state().get("organism") or {}
+                    if org.get("chat_sessions"):
+                        _note(f"▦ {org['chat_sessions']} saved "
+                              "chat sessions · session resume "
+                              "in the GUI session list")
+                    if org.get("sessions"):
+                        _note(f"▦ {org['sessions']} stored "
+                              "organism sessions · resume: "
+                              "neugi-mothership session list")
+                    return False
+                if cmd == "/browser":
+                    status = _browser_state()
+                    if status.get("available"):
+                        _note(
+                            "● browser provider ready · "
+                            f"{status.get('provider')} "
+                            f"({status.get('browser') or 'local'})"
+                            " · the GUI drawer drives it"
+                            + (" · experimental control ON"
+                               if status.get("experimental_on")
+                               else " · experimental control "
+                                    "OFF in GUI Settings")
+                            + " · external actions need an "
+                              "approval card · the TUI itself "
+                              "does not drive pages")
                     else:
-                        say(_queued_note(item))
+                        _note("○ browser off · "
+                              + str(status.get("reason")
+                                    or "no provider found")
+                              + " · nothing can run")
+                    return False
+                if cmd in ("/organism", "/memory", "/checkpoint"):
+                    facts = _organism_state()
+                    org = facts.get("organism")
+                    if cmd == "/checkpoint":
+                        # Tiga sistem, tiga nama manusia yang
+                        # tidak bertabrakan (checkpoint_systems).
+                        ck = facts.get("checkpoint") or {}
+                        if ck.get("project_count"):
+                            _note(
+                                f"⚑ {ck['project_count']} "
+                                "project checkpoint timeline(s) "
+                                "on disk · rewind in the GUI, "
+                                "restore needs an approval card")
+                        else:
+                            _note("⚑ no project checkpoints on "
+                                  "disk yet · snapshot from the "
+                                  "GUI checkpoint panel")
+                        if ck.get("count"):
+                            import datetime
+                            when = datetime.datetime.fromtimestamp(
+                                ck["latest"]).strftime("%Y-%m-%d")
+                            _note(f"⚑ {ck['count']} evolution "
+                                  "checkpoint"
+                                  + ("s" if ck["count"] != 1
+                                     else "")
+                                  + f" · latest {when} "
+                                  "· rollback stays in the "
+                                  "evolution gate, not the TUI")
+                        else:
+                            _note("⚑ no evolution checkpoints "
+                                  "on disk yet")
+                        org_now = org or {}
+                        _note(
+                            f"▦ {org_now.get('chat_sessions', 0)} "
+                            "saved chat sessions · session "
+                            "resume continues a conversation, "
+                            "it is not a file checkpoint")
+                        return False
+                    if not org:
+                        _note("○ no organism home yet · "
+                              "memory/organism start with the "
+                              "GUI or evolve commands")
+                        return False
+                    if cmd == "/memory":
+                        if "memory" in org:
+                            _note(f"▤ {org['memory']} active "
+                                  "memories · browse: "
+                                  "neugi-mothership memory list")
+                        else:
+                            _note("▤ no memory store yet")
+                        return False
+                    _note(("⊘ organism stopped (kill switch)"
+                           if org["engaged"] else
+                           "● organism alive")
+                          + (f" · ▤ {org['memory']} memories"
+                             if "memory" in org else "")
+                          + (f" · ▦ {org['sessions']} sessions"
+                             if org.get("sessions") else ""))
+                    return False
+                if cmd == "/clear":
+                    view["from"] = len(session.items())
+                    notices.clear()
+                    return False
+                if cmd != "/build":
+                    _note(f"Unknown command {cmd}. /help lists them.")
+                    return False
+                if not arg:
+                    _note("Usage: /build <what to build>")
+                    return False
+                text, direct = arg, True
+            try:
+                item = session.submit(text, direct=direct)
+            except CoreError as exc:
+                _note(f"Not queued: {exc}")
+                return False
+            if item.lane is Lane.BUILD:
+                _mint_build_card(item)
+            _save()
+            return False
+
+        def _size():
+            size = shutil.get_terminal_size((80, 24))
+            return max(24, size.columns), max(10, size.lines)
+
+        if getattr(args, "once", False):
+            width, height = _size()
+            lines, _row, _col = render_tui_prompt(
+                "", 0, tui_left_width(width), ansi=ansi,
+                mode=session.mode.value,
+                placeholder="Type a message, or / for commands")
+            sys.stdout.write(render_tui(
+                _state(), width=width, height=height, ansi=ansi,
+                interactive=interactive, notices=notices,
+                prompt_lines=lines))
+            return 0
+
+        if not interactive:
+            # Pipe / file / NO_COLOR: calm line mode, no ANSI,
+            # no redraw stack. Same commands, same honesty.
+            width, height = _size()
+            sys.stdout.write(render_tui(
+                _state(), width=width, height=height, ansi=False,
+                notices=notices, view_from=view["from"],
+                rail=False))  # pipe: plain transcript, no rail
+            notices.clear()  # sudah tampil di render awal
+            try:
+                while True:
+                    sys.stdout.write("❯ ")
+                    sys.stdout.flush()
+                    line = sys.stdin.readline()
+                    if not line:
+                        break
+                    before = {i.item_id: (i.status, i.reply)
+                              for i in session.items()}
+                    pending_before = _approval_pending_count()
+                    if _handle(line):
+                        break
+                    width, height = _size()
+                    state = _state()
+                    # Item baru DAN item lama yang berubah
+                    # (reply /run, verdict kartu) tampil; sisanya
+                    # tidak diulang.
+                    state["items"] = [
+                        i for i in state["items"]
+                        if before.get(i["item_id"]) is None
+                        or before[i["item_id"]][0].value
+                        != i["status"]
+                        or before[i["item_id"]][1] != i["reply"]]
+                    if _approval_pending_count() <= pending_before:
+                        state["approval_pending"] = []
+                    out = render_tui(
+                        state, width=width, height=height,
+                        ansi=False, notices=notices,
+                        view_from=0, rail=False)
+                    # Only the new transcript + notices, not the
+                    # whole welcome screen again.
+                    body = out.split("\n\n", 1)[-1]
+                    body_lines = body.rstrip("\n").split("\n")
+                    if len(body_lines) >= 2:
+                        body_lines = body_lines[:-2]  # footer once
+                    if any(line.strip() for line in body_lines):
+                        sys.stdout.write(
+                            "\n".join(body_lines).rstrip() + "\n")
+                    notices.clear()
+            except KeyboardInterrupt:
+                sys.stdout.write("\n")
+            return 0
+
+        # Interactive: raw terminal, alternate screen, prompt
+        # pinned under the transcript. Resize is read on every
+        # draw; SIGWINCH just wakes the read.
+        import select
+        try:
+            import termios
+            import tty
+        except ImportError:  # Windows: line mode stays honest
+            args._tui_line_mode = True
+            return cmd_massive(args)
+        editor = TuiEditor()
+        fd = sys.stdin.fileno()
+        old = termios.tcgetattr(fd)
+        out = sys.stdout
+
+        drawn_size = [None]
+        prev_lines = [None]  # diff redraw: repaint changed rows
+
+        def _draw(force=False):
+            width, height = _size()
+            resized = (width, height) != drawn_size[0]
+            drawn_size[0] = (width, height)
+            prompt, row, col = render_tui_prompt(
+                editor.buffer, editor.cursor, tui_left_width(width),
+                ansi=True, mode=session.mode.value,
+                menu_at=editor.menu_at,
+                placeholder="Type a message, or / for commands")
+            screen = render_tui(
+                _state(), width=width, height=height, ansi=True,
+                interactive=True, notices=notices,
+                view_from=view["from"], prompt_lines=prompt)
+            lines = screen.rstrip("\n").split("\n")
+            prev = prev_lines[0]
+            if force or resized or prev is None:
+                frame = "\x1b[H" + "\r\n".join(
+                    line + "\x1b[K" for line in lines) + "\x1b[J"
+            else:
+                parts = []
+                for at, line in enumerate(lines):
+                    if at >= len(prev) or prev[at] != line:
+                        parts.append(
+                            f"\x1b[{at + 1};1H{line}\x1b[K")
+                if len(prev) > len(lines):
+                    parts.append(f"\x1b[{len(lines) + 1};1H\x1b[J")
+                frame = "".join(parts)
+            prev_lines[0] = lines
+            cursor_row = len(lines) - len(prompt) + row + 1
+            frame += f"\x1b[{cursor_row};{col + 1}H"
+            out.write(frame)
+            out.flush()
+
+        try:
+            tty.setraw(fd)
+            out.write("\x1b[?1049h\x1b[?2004h\x1b[H\x1b[2J")
+            _draw()
+            while True:
+                ready, _, _ = select.select([fd], [], [], 0.5)
+                if not ready:
+                    if _size() != drawn_size[0]:
+                        _draw()  # resize only; idle stays still
+                    continue
+                data = os.read(fd, 65536)
+                if not data:
+                    break
+                quit_now = False
+                for event in parse_tui_input(data):
+                    if _approval_pending_count() \
+                            and not editor.buffer and \
+                            event.kind == "text" and \
+                            event.text in ("y", "n"):
+                        _decide(event.text == "y")
+                        continue
+                    action = editor.handle(event)
+                    if action == "quit":
+                        quit_now = True
+                    elif action == "cycle_mode":
+                        session.set_mode(next_mode(session.mode.value))
+                        _save()
+                        _note(f"mode {session.mode.value}")
+                    elif action == "clear_screen":
+                        out.write("\x1b[H\x1b[2J")
+                        prev_lines[0] = None
+                    elif action == "menu_accept":
+                        editor.accept_menu()
+                    elif action in ("submit", "submit_direct"):
+                        text = editor.take()
+                        if _handle(text,
+                                   direct=action == "submit_direct"):
+                            quit_now = True
+                    if quit_now:
+                        break
+                if quit_now:
+                    break
                 _draw()
         except KeyboardInterrupt:
-            sys.stdout.write("\n")
+            pass
+        finally:
+            out.write("\x1b[?2004l\x1b[?1049l")
+            out.flush()
+            termios.tcsetattr(fd, termios.TCSADRAIN, old)
         return 0
     if args.command == "hybrid":
         if getattr(args, "discuss", None):
@@ -4167,6 +5052,7 @@ def cmd_massive(args):
             except CoreError as exc:
                 return _human_fail(str(exc),
                                    "check --mode and retry")
+            error = _persist()
             say(json.dumps({
                 "lane": item.lane.value,
                 "mode": session.mode.value,
@@ -4175,27 +5061,39 @@ def cmd_massive(args):
                 "approval_required": item.lane is Lane.BUILD,
                 "scope_hash": session.scope_hash,
                 "write_tools": item.lane is Lane.BUILD,
+                "saved": error is None,
+                "save_error": error,
                 "version": __version__}, indent=2))
             return 0
         say(json.dumps(_state(), indent=2, default=str))
         return 0
     if args.command == "browser":
-        # Gate-first browser use: no provider is bundled, so a
-        # proposal is recorded and honestly labelled unavailable
-        # instead of pretending a browser ran. Approval is still
-        # required before any future provider may act.
+        # Gate-first browser use: the proposal is recorded and
+        # labelled with the real provider status the GUI drawer
+        # uses. This CLI gate does not drive pages itself;
+        # approval is still required before the drawer may act
+        # on an external action.
         try:
             proposal = session.browser_propose(
                 getattr(args, "action", "navigate"), args.url)
         except Exception as exc:
             return _human_fail(str(exc),
                                "use an https URL on an allowed origin")
-        say(json.dumps({"proposal": str(proposal),
-                        "provider": "unavailable",
-                        "executed": False,
-                        "note": "gate recorded; no browser provider "
-                                "bundled in this package"},
-                       indent=2))
+        status = _tui_browser_status(home)
+        say(json.dumps({
+            "proposal": str(proposal),
+            "provider": status.get("provider") or "unavailable",
+            "available": bool(status.get("available")),
+            "experimental_on": bool(
+                status.get("experimental_on")),
+            "executed": False,
+            "note": ("gate recorded; the GUI drawer drives "
+                     "the real browser, this CLI does not"
+                     if status.get("available") else
+                     "gate recorded; no browser provider "
+                     "found on this machine: "
+                     + str(status.get("reason") or ""))},
+            indent=2))
         return 0
     return 2
 
@@ -5448,15 +6346,34 @@ def _main_impl():
     # keys or stores.
     parser = argparse.ArgumentParser(
         prog="neugi-mothership",
-        description="NeuGI MotherShip: a proof-carrying mothership. "
-                    "Captain: SubQ Savant (text+image native) "
-                    "+ Snap reflex; Kilo fallback audio/video "
-                    "only. Fleet: MotherShip captain, Drone "
-                    "background one-shot, Wingman persistent "
-                    "lane.")
+        usage="neugi-mothership [-h] [--version] command ...",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        description="NeuGI MotherShip: your local companion "
+                    "and agent gate.",
+        epilog="""Start here:
+  app        open the local app
+  tui        terminal UI (transcript + boxed prompt)
+  fix        plan, approve, apply and test a repo fix
+  doctor     plain-language health check
+  init       write a starter config
+
+Work:
+  assist route models research scan ingest cache demo
+  hybrid browser desktop settings
+
+Memory and organism:
+  memory skill session evolve claims ledger patterns
+  coding proactive domains evolution
+
+Proof and wiring:
+  mcp wiring snap budget decision-audit
+
+Run 'neugi-mothership <command> --help' for one command.""")
     parser.add_argument("--version", action="version",
                         version=f"neugi-mothership {__version__}")
-    sub = parser.add_subparsers(dest="command", required=True)
+    sub = parser.add_subparsers(dest="command", required=True,
+                                metavar="command")
+    sub.help = argparse.SUPPRESS
     fix = sub.add_parser(
         "fix", help="Plan, approve, apply and test a fix in your repo")
     fix.add_argument("--repo", default=None,
@@ -6225,21 +7142,35 @@ def _main_impl():
     for _name, _help in (
             ("hybrid", "Core session state ("
              + "/".join(MODE_VALUES) + ") as JSON"),
-            ("tui", "Terminal UI on the same core session "
-                    "(Enter sends, /build queues for approval, "
-                    "q quits; queued items do not run here)"),
+            ("tui", "Terminal UI: transcript, boxed prompt, "
+                    "slash commands, inline approval; queue "
+                    "and mode/model/effort persist in the "
+                    "shared app home, /run sends discuss "
+                    "items through the app chat transport"),
             ("browser", "Browser-use gate (provider honest label)")):
         _cmd = sub.add_parser(_name, help=_help)
-        _cmd.add_argument("--model", default=None)
+        _cmd.add_argument("--home", default=None,
+                          help="MotherShip home shared with the "
+                               "GUI (default: "
+                               "NEUGI_MOTHERSHIP_HOME or "
+                               "~/.neugi-mothership)")
+        _cmd.add_argument("--model", default=None,
+                          help="model name shown in the session "
+                               "(default: saved choice, else "
+                               "none selected)")
         _cmd.add_argument("--effort",
-                          default=Effort.DEFAULT.value,
-                          choices=tuple(e.value for e in Effort))
-        _cmd.add_argument("--mode", default=Mode.HYBRID.value,
+                          default=None,
+                          choices=tuple(e.value for e in Effort),
+                          help="effort budget for the session "
+                               "(default: saved choice)")
+        _cmd.add_argument("--mode", default=None,
                           choices=MODE_VALUES,
                           help="session mode; build queues build "
                                "items for approval, plan/discuss "
-                               "are read-only")
-        _cmd.add_argument("--scope", default=None)
+                               "are read-only (default: saved "
+                               "choice, else hybrid)")
+        _cmd.add_argument("--scope", default=None,
+                          help="frozen scope label for this turn")
         if _name == "hybrid":
             _cmd.add_argument("--discuss", default=None,
                               help="queue one item in the current "

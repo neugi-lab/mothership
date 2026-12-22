@@ -5,18 +5,27 @@ ui/mothership-app.js. theme.js only transports/applies the
 I18N.frame dictionary inside Proof/Editor frames; it holds no
 dictionary of its own. This gate counts coverage honestly:
 
-* static app shell: 441/458 raw; the 17 uncovered strings are
-  proper names, sample/command/protocol text and theme names,
-  pinned exactly below, so eligible coverage is 441/441 and
-  any new untranslated shell string fails,
+* static app shell: 652/672 raw; the 20 uncovered strings are
+  proper names, sample/command/protocol text, keyboard
+  notation and theme names, pinned exactly below, so
+  eligible coverage is 652/652 and any new untranslated
+  shell string fails,
 * toast literals: 0 (was 83); every toast goes via uiText,
 * server-rendered lists/cards: labels via uiText/msg parity
   plus connector label/help/setup in I18N.connectors,
 * iframe static chrome (editor/feed/index/inspector/memory/
-  meter/v050/workspace): 615/681 occurrences translated via
-  I18N.frame exact-match; the 66 remaining occurrences are
-  the 43 proper/sample/code/theme strings pinned below, so
-  eligible frame coverage is 615/615.
+  meter/v050/workspace): 704/747 occurrences translated via
+  I18N.frame exact-match; the 43 remaining occurrences are
+  the 30 proper/sample/keyboard/theme strings pinned below
+  (FRAME_EXCLUDED), so eligible frame coverage is 696/696.
+  Front-door lane A 22 Dec 2026 added 35 frame entries
+  (index CTA/tabs, feed tabs/actions) and 4 covered app
+  strings (technical-detail summaries/hints, wizard face
+  tagged): 704/747 frame, 652/672 shell, uncovered sets
+  unchanged. Human-language lane added 205 frame entries
+  (editor Code/Preview/Team, workspace checked claims,
+  memory/inspector proof face, nav Editor/Past work/Proof/
+  Usage/Progress) instead of pinning the new face away.
 
 Explicitly NOT covered (do not overclaim "full"): chat
 replies, recorded/sample content, text sent by the server
@@ -159,6 +168,17 @@ class DictionaryParity(unittest.TestCase):
             "editorStateUnmodified",
             # module-gate dynamic strings, applied via uiText
             "modulesEmpty", "moduleOutcomes", "moduleOpenPanel",
+            # module install-consent dynamic strings (lane D),
+            # applied via uiText, not data-i18n
+            "moduleInstallTitle", "moduleInstallHint",
+            "moduleManifestLabel", "moduleYourNameLabel",
+            "modulePreviewBtn", "moduleInstallBtn",
+            "moduleConsentRead", "moduleConsentWrite",
+            "moduleConsentHuman", "moduleConsentOrigin",
+            "moduleConsentHash", "moduleProbeWarning",
+            "moduleNameFirst", "modulePreviewFailed",
+            "moduleInstallFailed", "moduleInstalled",
+            "moduleReloadBtn", "modulePanelTitle",
             "lessonCandidate", "lessonPromoted",
             # UX shell dynamic strings, applied via uiText
             "paletteRecent", "paletteActions", "paletteChat",
@@ -171,7 +191,23 @@ class DictionaryParity(unittest.TestCase):
             "emptyApprovals", "emptyApprovalsAction",
             "emptyMemory", "emptyMemoryAction",
             "emptySessions", "emptySessionsAction",
-            "uxApplied", "layoutReset"})
+            "uxApplied", "layoutReset",
+            # visual-iteration rail/checklist dynamic strings,
+            # applied via uiText in uxRenderRailSummary and
+            # uxRenderChecklist, not data-i18n
+            "checklistShortConnect", "checklistShortProject",
+            "checklistShortOrganism", "checklistShortChat",
+            "checklistShortPalette", "checklistExpand",
+            "railNextConnect", "railNextApproval",
+            "railNextChat", "railNextChatAction",
+            "railSavedSessions", "railMessages",
+            "railMemorySaved", "railMemoryNone",
+            "railMemoryPreview", "railHelperOnSub",
+            "railHelperOffSub", "railApprovalNoneSub",
+            "railApprovalSomeSub", "railConnected",
+            "railNotConnected", "railDrawerOpen",
+            "railDrawerClosed", "railCheckpointSummary",
+            "railCheckpointNone"})
         self.assertIn('data-state-key="editorStateUnmodified"', HTML)
 
     def test_dictionary_orientation_not_swapped(self):
@@ -185,10 +221,10 @@ class DictionaryParity(unittest.TestCase):
         # (the authored shell copy is English).
         self.assertEqual(ID["headings"]["chatTitle"], "Obrolan")
         self.assertEqual(EN["headings"]["chatTitle"], "Chat")
-        self.assertEqual(ID["headings"]["previewSetup"],
-                         "Penyiapan pratinjau")
-        self.assertEqual(EN["headings"]["previewSetup"],
-                         "Preview setup")
+        self.assertEqual(ID["headings"]["tabApproval"],
+                         "Persetujuan")
+        self.assertEqual(EN["headings"]["tabApproval"],
+                         "Approval")
         self.assertTrue(ID["msg"]["savedMachine"]
                         .startswith("Tersimpan"))
         self.assertTrue(EN["msg"]["savedMachine"]
@@ -392,7 +428,13 @@ STATE_IDS = {"demo-badge", "demo-detail", "wizard-1-copy",
              "connect-state", "persona-state", "connectors-hint",
              "mcp-mode", "egress-mode", "egress-status",
              "skills-mode", "channels-hint", "raw-config-hint",
-             "memory-hint"}
+             "memory-hint",
+             # Composer human labels: option/lane text is
+             # relabelled by syncComposerLane via uiText
+             # msg keys (composerMode*/composerEffort*/
+             # lane*), values stay exact API strings.
+             "composer-mode", "composer-effort",
+             "composer-lane"}
 
 
 class StaticCoverageCount(unittest.TestCase):
@@ -515,12 +557,36 @@ class StaticCoverageCount(unittest.TestCase):
         # Chat toolbar (lamp/sticky tab/session popup) +
         # organism kill icons add 23 covered static
         # strings: 565/587 raw, uncovered set unchanged.
-        self.assertEqual(len(candidates), 587)
-        self.assertEqual(len(hit), 565)
+        # Icon simplification v0.10.23 adds 28 covered
+        # aria/tip strings, 1 uncovered keyboard string
+        # pinned below: 594/615 raw.
+        # P0 rail overhaul adds 23 covered strings (rail
+        # tabs/panes, details summaries, About update,
+        # project manage): 617/638 raw, uncovered unchanged.
+        # Visual iteration adds 20 covered strings (rail
+        # summary tiles/next step/facts, checklist toggle,
+        # project icon popover): 637/658 raw.
+        # Integration adds 1 covered string (rail next-step
+        # CTA static default label, data-i18n
+        # checklistConnect): 638/659 raw.
+        # Human composer/app-chrome lane: HYBRID face became
+        # Chat + build / Plan only / Build (asks first) /
+        # Chat only plus effort labels (Normal/Quick/Deep/
+        # Deepest thinking); all 9 strings are relabelled
+        # by syncComposerLane via uiText msg keys with
+        # ID/EN parity (STATE_IDS owner ids above), and
+        # the checkpoint
+        # empty CTA adds 1 covered string: 648/668 raw.
+        # Uncovered shrinks 21 -> 20 (HYBRID gone); the rest
+        # is proper/sample/protocol/keyboard/theme only.
+        # Front-door lane A: +4 covered strings (2 technical
+        # summaries, 2 technical hints; wizard face tagged).
+        self.assertEqual(len(candidates), 672)
+        self.assertEqual(len(hit), 652)
         uncovered = {r[2] for r in candidates
                      if not covered(r[0], r[1])}
         self.assertEqual(uncovered, {
-            "HYBRID", "Drone", "Wingman", "notes.md",
+            "Drone", "Wingman", "notes.md",
             "mothership>",
             "help Commands: help \u00b7 status \u00b7 roles "
             "\u00b7 clear", "help", "path/to/report.md",
@@ -529,7 +595,7 @@ class StaticCoverageCount(unittest.TestCase):
             "Black Monogram", "stdio", "http",
             'Steps JSON, e.g. [{"tool":"browser_navigate",'
             '"arguments":{"url":"https://example.com/"}}]',
-            "Ctrl K", "Ctrl/\u2318 K", "Alt 1-5",
+            "Ctrl/\u2318 K", "Alt 1-5",
             "Enter", "Esc",
         })
         # State/dynamic ids counted above must have a JS owner.
@@ -540,12 +606,24 @@ class StaticCoverageCount(unittest.TestCase):
 
 FRAME_PAGES = ["editor", "feed", "index", "inspector",
                "memory", "meter", "v050", "workspace"]
+# The only frame strings allowed untranslated: proper names
+# (MotherShip/Git, theme names), keyboard
+# notation, shell prompt/path samples, and recorded/sample
+# content (feed/inspector example text, never chrome).
+# Human-language lane 22 Dec 2026 dropped the stale
+# "NeuGI MotherShip Workspace IDE", planner-chain,
+# "Python LSP" and ls-serve sample pins: those strings no
+# longer exist on any face.
 FRAME_EXCLUDED = {
-    "MotherShip", "NeuGI MotherShip Workspace IDE", "Cruiser",
-    "Frigate", "Ctrl+P", "workspace $",
-    "ls \u00b7 git status \u00b7 serve python3 -m "
-    "http.server 8810 (approval)", "Python LSP", "Git",
-    "Ctrl+S", "Ctrl+Space", "Alt+click",
+    # proper names + theme names
+    "MotherShip", "NeuGI MotherShip",
+    "NeuGI MotherShip / workspace",
+    "Git", "Hull Signal", "Graphite Deck",
+    "Daylight Manifest", "Beacon Contrast", "Black Monogram",
+    # keyboard notation + shell prompt samples
+    "Ctrl P", "Ctrl K", "Ctrl B", "Ctrl J", "Ctrl ,", "Esc",
+    "/ workspace", "workspace $",
+    # recorded/sample content, not chrome
     "\"Local news and things worth my time, every morning.\"",
     "Harbour festival opens Friday",
     "The festival gates open Friday morning, with ferries "
@@ -558,13 +636,7 @@ FRAME_EXCLUDED = {
     "Morning brief",
     "A one-page summary of your day, ready before breakfast.",
     "Book the nine o'clock train?", "Yes, book it", "Not yet",
-    "Pay EUR 12.50 for a train ticket?", "NeuGI MotherShip",
-    "Planner", "Reviewer", "Critic",
-    "NeuGI MotherShip / workspace", "/ workspace", "Ctrl K",
-    "Ctrl P", "Ctrl ,",
-    "Planner \u2192 Reviewer \u2192 Critic \u2192 Executor",
-    "Ctrl B", "Ctrl J", "Esc", "Hull Signal", "Graphite Deck",
-    "Daylight Manifest", "Beacon Contrast", "Black Monogram",
+    "Pay EUR 12.50 for a train ticket?",
 }
 
 
@@ -636,23 +708,43 @@ class FrameAndConnectorCoverage(unittest.TestCase):
         self.assertGreaterEqual(len(frame), 440)
         for en_text, id_text in frame.items():
             self.assertTrue(id_text.strip(), en_text)
+            # "Editor" is the same word in Indonesian; the
+            # nav label stays Editor in both languages.
             if en_text not in ("Vibe", "Terminal", "terminal",
                                "stage, commit, push",
                                "Status", "Commit", "Push",
                                "Debugger", "Ledger",
-                               "Cache", "Prompt"):
+                               "Cache", "Prompt", "Editor"):
                 self.assertNotEqual(id_text, en_text, en_text)
         # Orientation anchors: ID values are Indonesian.
-        self.assertEqual(frame["Explorer"], "Penjelajah")
+        # Editor and workspace panels both say "Files" now
+        # (one human name, 22 Dec 2026 visual QA).
+        self.assertEqual(frame["Files"], "Berkas")
+        self.assertEqual(frame["files"], "berkas")
+        self.assertEqual(frame["Past work"], "Kerja lalu")
+        self.assertEqual(frame["Usage"], "Pemakaian")
+        self.assertEqual(frame["Progress"], "Kemajuan")
         self.assertEqual(frame["Overview"], "Ringkasan")
         self.assertEqual(frame["Memory"], "Memori")
         self.assertEqual(frame["Settings"], "Pengaturan")
         candidates = frame_candidates()
         hit = [r for r in candidates if r[2] in frame]
-        # 615/681 raw; remaining 66 occurrences are exactly
-        # the 43 proper/sample/code/theme strings pinned here.
-        self.assertEqual(len(candidates), 681)
-        self.assertEqual(len(hit), 615)
+        # Text-trim P0 v0.10.23: 666/722 raw (feed banner,
+        # hint and footer shortened; new fragments translated,
+        # two stale exclusions dropped).
+        # Human-language lane 22 Dec 2026: +17 candidates
+        # (new face strings + aligned nav on every page),
+        # 205 new frame entries translate the whole new
+        # face, so 690/739 raw. Visual QA same day renamed
+        # the workspace switch to Code/Preview/Team and
+        # Explorer to Files: 20 new frame entries, the
+        # Cruiser/Frigate exclusions gone, 696/739 raw and
+        # uncovered is only the 30 proper/sample/keyboard/
+        # theme strings in FRAME_EXCLUDED (43 occurrences).
+        # Front-door lane A: +8 candidates, all translated
+        # (35 new frame entries; old jargon strings gone).
+        self.assertEqual(len(candidates), 747)
+        self.assertEqual(len(hit), 704)
         uncovered = {r[2] for r in candidates
                      if r[2] not in frame}
         self.assertEqual(uncovered, FRAME_EXCLUDED)

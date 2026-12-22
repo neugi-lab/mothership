@@ -71,10 +71,12 @@ class ReauditV096Residuals(unittest.TestCase):
                 (ROOT/f"ui/{page}.html").read_text(encoding="utf-8"),page)
     def test_copy_drift_meter_and_titles(self):
         meter=(ROOT/"ui/meter.html").read_text(encoding="utf-8")
-        self.assertIn("<title>NeuGI MotherShip, Routing &amp; Meter</title>",meter)
-        self.assertIn("<h2>Routing &amp; Meter</h2>",meter)
+        # Nav alignment 22 Dec 2026: Meter->Usage and
+        # Measured leaps->Progress on every page, titles too.
+        self.assertIn("<title>NeuGI MotherShip, Usage</title>",meter)
+        self.assertIn("<h2>Usage</h2>",meter)
         v050=(ROOT/"ui/v050.html").read_text(encoding="utf-8")
-        self.assertIn("<title>NeuGI MotherShip, Measured leaps</title>",v050)
+        self.assertIn("<title>NeuGI MotherShip, Progress</title>",v050)
     def test_decision_form_icon_submits(self):
         for label in ("Request approval card","Save persona",
                       "Register artifact (hash-pin)",

@@ -44,12 +44,14 @@ class HeaderDesignTest(unittest.TestCase):
                       'aria-controls="about-popover"',
                       'data-tip="About"'):
             self.assertIn(token, visible)
-        # Version is a check-for-updates button (21 Dec update
-        # arrow): id and exact version text, attributes between.
+        # Version is plain text (P0: update check lives in
+        # About + palette, header carries <=6 icons).
         self.assertRegex(
             visible,
-            r'<button[^>]*id="hdr-version"[^>]*>v0\.10\.22'
-            r'</button>')
+            r'<span[^>]*id="hdr-version"[^>]*>v0\.10\.23'
+            r'</span>')
+        self.assertNotIn('id="hdr-update"', visible)
+        self.assertIn('id="about-update-check"', head)
         # Info icon is a custom svg with a tooltip, not text.
         btn = re.search(r'<button[^>]*id="about-open"[^>]*>(.*?)'
                         r"</button>", head, re.S)

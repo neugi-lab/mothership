@@ -440,7 +440,7 @@ class ProofRenderNodeTest(unittest.TestCase):
               "await loadReview();"
               "console.log(box.innerHTML);})();\n")
         with tempfile.TemporaryDirectory() as tmp:
-            harness_path = pathlib.Path(tmp) / "harness.js"
+            harness_path = pathlib.Path(tmp) / "harness.cjs"
             spec_path = pathlib.Path(tmp) / "spec.json"
             harness_path.write_text(harness, encoding="utf-8")
             spec_path.write_text(json.dumps(spec),

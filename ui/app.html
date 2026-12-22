@@ -15,6 +15,48 @@
 <style>:root{--radius:16px;--motion-fast:120ms;--motion-med:220ms;--motion-slow:280ms;--ease-out:cubic-bezier(.2,.7,.2,1);--ease-inout:cubic-bezier(.4,0,.2,1);}*{box-sizing:border-box}html,body{margin:0;padding:0}body{font-family:var(--font-body);background:var(--bg);color:var(--text);line-height:1.5;padding-bottom:76px}header{display:flex;align-items:center;gap:12px;padding:14px 16px;border-bottom:1px solid var(--border);background:var(--bg)}header img{height:44px;width:auto}header h1{font-size:1.15rem;margin:0}.subtitle{color:var(--muted);font-size:.8rem;margin:0}main{max-width:1100px;margin:0 auto;padding:16px}.view{display:none}.view.active{display:block}.card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:16px;margin:0 0 14px}.card h2,.card h3{margin-top:0}.hint{color:var(--muted);font-size:.9rem}button,.btn{background:var(--surface2);color:var(--text);border:1px solid var(--border);border-radius:12px;padding:12px 16px;font-size:1rem;cursor:pointer;min-height:48px}button.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);font-weight:700}button:active{transform:scale(.98)}.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}.grid{display:grid;gap:14px;grid-template-columns:1fr}@media(min-width:760px){.grid{grid-template-columns:1fr 1fr}body{padding-bottom:0;padding-left:84px}nav.thumb{top:0;bottom:0;left:0;right:auto;width:84px;flex-direction:column;justify-content:flex-start;padding-top:18px}}nav.thumb{position:fixed;bottom:0;left:0;right:0;display:flex;background:var(--surface);border-top:1px solid var(--border);z-index:10;padding-bottom:env(safe-area-inset-bottom)}nav.thumb button{flex:1;background:none;border:none;border-radius:0;color:var(--muted);font-size:.72rem;padding:10px 2px;min-height:60px}nav.thumb button[aria-pressed="true"]{color:var(--accent);font-weight:700;box-shadow:inset 0 3px 0 var(--accent)}nav.thumb .ico{display:block;font-size:1.25rem;line-height:1.2}.chat-log{display:flex;flex-direction:column;gap:10px;margin-bottom:12px}.msg{max-width:88%;padding:12px 14px;border-radius:16px;background:var(--surface2)}.msg.me{align-self:flex-end;background:var(--accent);color:var(--accent-ink)}.msg .proof{font-size:.78rem;color:var(--ok);margin-top:6px}.msg.me .proof{color:var(--accent-ink)}.composer{display:flex;gap:8px}.composer input{flex:1;padding:14px;border-radius:12px;border:1px solid var(--border);background:var(--surface);color:var(--text);font-size:1rem;min-height:52px}.decision{border:2px solid var(--warn)}.tree{list-style:none;padding-left:18px;margin:0}.tree button{background:none;border:none;min-height:44px;padding:8px 6px;text-align:left;width:100%}.tree button:hover{color:var(--accent)}.editor{display:flex;background:var(--code-bg);border:1px solid var(--border);border-radius:12px;overflow:hidden}.editor .lines{padding:12px 8px;text-align:right;color:var(--muted);font-family:var(--font-mono);font-size:.9rem;line-height:1.5;border-right:1px solid var(--border);user-select:none;overflow:hidden;white-space:pre}.editor textarea{flex:1;background:none;border:none;color:var(--text);font-family:var(--font-mono);font-size:.9rem;line-height:1.5;padding:12px;min-height:280px;resize:vertical;white-space:pre;overflow:auto}.terminal{background:var(--terminal-bg);border:1px solid var(--border);border-radius:12px;padding:14px;font-family:var(--font-mono);font-size:.88rem;white-space:pre-wrap;min-height:220px}.terminal .prompt{color:var(--accent)}.toggle{position:relative;width:58px;height:34px;flex:none}.toggle input{opacity:0;width:100%;height:100%;position:absolute;margin:0;cursor:pointer}.toggle span{position:absolute;inset:0;background:var(--surface2);border:1px solid var(--border);border-radius:999px;pointer-events:none}.toggle span::after{content:"";position:absolute;top:3px;left:3px;width:26px;height:26px;border-radius:50%;background:var(--muted);transition:transform 150ms ease-out,background-color 150ms ease-out}.toggle input:checked+span{background:var(--accent)}.toggle input:checked+span::after{transform:translateX(24px);background:var(--preview-bg)}.setting{display:flex;justify-content:space-between;gap:14px;align-items:center;padding:12px 0;border-bottom:1px solid var(--border)}.setting:last-child{border-bottom:none}select,input[type="password"]{padding:12px;border-radius:12px;border:1px solid var(--border);background:var(--surface2);color:var(--text);font-size:1rem;min-height:48px}.badge{display:inline-block;padding:2px 10px;border-radius:999px;background:var(--surface2);border:1px solid var(--border);font-size:.78rem;color:var(--muted)}.badge.on{color:var(--ok);border-color:var(--ok)}.steps{display:flex;gap:6px;margin-bottom:14px}.steps i{flex:1;height:6px;border-radius:3px;background:var(--surface2)}.steps i.done{background:var(--accent)}details{margin-top:12px}summary{cursor:pointer;color:var(--muted);padding:10px 0}pre.advanced{background:var(--code-bg);padding:12px;border-radius:12px;overflow:auto;font-size:.8rem}.role-dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--ok);margin-right:8px}.toast{position:fixed;left:16px;right:16px;bottom:88px;background:var(--surface2);border:1px solid var(--accent);border-radius:12px;padding:14px;display:none;z-index:20}@media(min-width:760px){.toast{left:auto;max-width:420px;bottom:24px}}:focus-visible{outline:2px solid var(--accent);outline-offset:2px}.toggle input:focus-visible+span{outline:2px solid var(--accent);outline-offset:2px}body.ms-connected [data-still-demo]{display:none}.demo-badge{display:inline-block;padding:2px 10px;border-radius:999px;border:1px solid var(--warn);color:var(--warn);font-size:.78rem;font-weight:700}.diff{background:var(--code-bg);padding:12px;border-radius:12px;overflow:auto;font-size:.85rem;white-space:pre-wrap}.skip-link{position:absolute;left:-9999px;top:0;z-index:30;background:var(--accent);color:var(--accent-ink);font-weight:700;padding:12px 18px;border-radius:0 0 12px 0}.skip-link:focus{left:0}.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}.surfaces{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}.surfaces a{color:var(--muted);border:1px solid var(--border);border-radius:999px;padding:8px 14px;text-decoration:none;min-height:44px;display:inline-flex;align-items:center}.surfaces a:hover{color:var(--accent);border-color:var(--accent)}.surfaces a[aria-current="page"]{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);font-weight:700}.wizard-progress{color:var(--muted);font-size:.9rem;margin:0 0 8px}@media(min-width:1100px){body{padding-left:196px}nav.thumb{width:196px;align-items:stretch;padding:18px 10px;gap:4px}nav.thumb button{flex:none;display:flex;align-items:center;gap:12px;text-align:left;font-size:.95rem;padding:12px 14px;border-radius:12px;min-height:52px}nav.thumb .ico{display:inline;font-size:1.15rem}nav.thumb button[aria-pressed="true"]{background:var(--surface2);box-shadow:inset 3px 0 0 var(--accent)}main{max-width:1280px}#view-chat.active,#view-roles.active{display:grid;gap:14px;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start}#view-chat .decision{grid-column:1/-1}#view-ide.active{display:block}.editor textarea{min-height:420px}}.live-dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--muted);margin-right:8px}.live-dot.on{background:var(--ok)}.role-status{font-weight:700;text-transform:capitalize}.role-card.flash{border-color:var(--accent)}.event-stream{list-style:none;margin:0;padding:0;max-height:320px;overflow:auto}.event-stream li{padding:8px 0;border-bottom:1px solid var(--border)}.event-stream li:last-child{border-bottom:none}.evidence{background:var(--code-bg);border:1px solid var(--ok);border-radius:12px;padding:14px;white-space:pre-wrap;word-break:break-word}.decision-form{display:grid;gap:10px}.decision-form input{padding:12px;border-radius:12px;border:1px solid var(--border);background:var(--surface2);color:var(--text);font-size:1rem;min-height:48px;width:100%}@media(max-width:759px){nav.thumb button{min-height:64px}main{padding:12px}.decision-form input{min-height:52px}}/* desktop IDE layout */@media(min-width:1100px){#view-roles.active{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}#view-settings.active{display:grid;gap:14px;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start}#view-settings .card{margin:0}}body{background:var(--bg)}.card{background:var(--surface);box-shadow:var(--shadow)}button,.btn{transition:background-color var(--motion-fast),border-color var(--motion-fast),transform var(--motion-fast)}@keyframes pulse{50%{opacity:.35}}@media(max-width:759px){.ev-summary{white-space:normal}.rollup span{flex:1 1 42%}.ev-head{min-height:52px}}@media(min-width:1100px){.card{padding:20px}}@media(forced-colors:active){.status-chip,.ttl{border-color:ButtonText}.ttl i{background:Highlight}}@media(forced-colors:active){button,a,input,select,textarea{forced-color-adjust:auto}nav.thumb button[aria-pressed="true"]{outline:2px solid Highlight}}@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}button:active{transform:none}}</style>
 <link rel="stylesheet" href="styles.css">
 <link rel="stylesheet" href="app-shell.css">
+<style>/* Human-language chrome (Rangga, 22 Dec 2026): rail icons
+   keep a small visible label, never tooltip-only guessing on
+   touch screens; panel tabs and the browser empty-state
+   action read as words too. */
+body.app-shell.sidebar-collapsed nav.thumb button{
+  flex-direction:column;gap:2px;padding:8px 2px}
+body.app-shell.sidebar-collapsed nav.thumb .nav-text{
+  opacity:1;transform:none;position:static;pointer-events:auto;
+  font-size:.6rem;line-height:1.15;text-align:center;
+  overflow-wrap:anywhere}
+/* Longest rail label: shrink only Workspace so it fits the
+   60px collapsed rail whole; other labels keep .6rem. */
+body.app-shell.sidebar-collapsed nav.thumb
+  button[data-nav-key="workspace"] .nav-text{
+  font-size:.52rem;letter-spacing:-.04em;white-space:normal;
+  overflow-wrap:normal;max-width:100%}
+@media(max-width:759px){
+  body.app-shell nav.thumb button{display:flex;
+    flex-direction:column;align-items:center;gap:2px}
+  body.app-shell nav.thumb .nav-text{display:block;
+    font-size:.62rem;line-height:1.15}}
+body.app-shell .right-panel .right-tab-icon{display:inline-flex;
+  flex-direction:column;align-items:center;gap:2px}
+body.app-shell .right-panel .rail-tab-label{font-size:.62rem;
+  line-height:1.15}
+body.app-shell #browser-jump{width:auto;padding:0 14px;gap:8px}
+/* Custom-app panel embed (lane D): panel of an installed+
+   consented loopback module inside the workspace card. */
+.module-panel-frame{display:block;width:100%;max-width:100%;
+  height:min(72vh,680px);border:1px solid var(--border);
+  border-radius:12px;background:var(--surface);margin-top:10px}
+.module-consent{border:1px solid var(--border);border-radius:12px;
+  padding:12px;margin-top:10px;overflow-wrap:anywhere}
+#module-install textarea{width:100%;min-height:110px;padding:12px;
+  border-radius:12px;border:1px solid var(--border);
+  background:var(--surface2);color:var(--text);
+  font-family:var(--font-mono);font-size:.85rem}
+#module-install input[type="text"]{width:100%;padding:12px;
+  border-radius:12px;border:1px solid var(--border);
+  background:var(--surface2);color:var(--text);font-size:1rem;
+  min-height:48px}
+</style>
 </head>
 <body class="app-shell">
 <a class="skip-link" id="skip-link" href="#main">Skip to main content</a>
@@ -24,24 +66,15 @@
   <h1 class="sr-only">NeuGI MotherShip</h1>
   <div class="hdr-meta">
     <span class="hdr-state" id="hdr-state" role="status">Preview</span>
-    <button type="button" class="hdr-version" id="hdr-version"
-      aria-label="Check for updates" data-tip="Check for updates"
-      data-i18n-aria="updateCheckNow" data-i18n-tip="updateCheckNow">v0.10.22</button>
-    <button type="button" class="hdr-update" id="hdr-update" hidden
-      aria-haspopup="dialog" aria-expanded="false"
-      aria-controls="update-popover"
-      aria-label="Update available" data-tip="Update available"
-      data-i18n-aria="updateAvailableTitle" data-i18n-tip="updateAvailableTitle">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0 5-5m-5 5-5-5M5 20h14"/></svg>
-    </button>
+    <span class="hdr-version" id="hdr-version">v0.10.23</span>
   </div>
   <div class="header-actions">
     <button type="button" class="hdr-icon-btn organism-btn" id="organism-open"
       aria-expanded="false" aria-controls="right-panel"
-      aria-label="Organism status" data-tip="Organism: background helper, jobs, approvals"
+      aria-label="Background helper status" data-tip="Background helper, jobs, approvals"
       data-i18n-aria="organismStatus" data-i18n-tip="organismTip">
       <span class="organism-dot" id="organism-dot" aria-hidden="true"></span>
-      <span class="hdr-icon-label" data-i18n="organism">Organism</span>
+      <span class="sr-only" data-i18n="organism">Background helper</span>
       <span class="action-badge" id="organism-badge" hidden></span>
     </button>
     <button type="button" class="hdr-icon-btn" id="palette-open"
@@ -49,7 +82,15 @@
       aria-label="Command palette" data-tip="Command palette (Ctrl+K)"
       data-i18n-aria="paletteTitle" data-i18n-tip="paletteTip">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-      <kbd class="hdr-kbd" aria-hidden="true">Ctrl K</kbd>
+      <span class="sr-only" data-i18n="paletteTitle">Command palette</span>
+    </button>
+    <button type="button" class="hdr-icon-btn project-open"
+      id="project-open" aria-haspopup="dialog"
+      aria-expanded="false" aria-controls="project-popover"
+      aria-label="Active project" data-tip="Active project"
+      data-i18n-aria="projectActive" data-i18n-tip="projectActive">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+      <span class="sr-only" data-i18n="projectActive">Active project</span>
     </button>
     <div class="project-switcher" id="project-switcher-wrap">
       <label class="sr-only" for="project-switcher" data-i18n="projectActive">Active project</label>
@@ -59,20 +100,6 @@
         disabled>
         <option value="" data-i18n="projectNone">No project</option>
       </select>
-      <button type="button" class="hdr-icon-btn" id="project-add-open"
-        aria-expanded="false" aria-controls="project-popover"
-        aria-haspopup="dialog" aria-label="Add project"
-        data-tip="Add project folder" data-i18n-aria="projectAdd"
-        data-i18n-tip="projectAddTip" disabled>
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
-      </button>
-      <button type="button" class="hdr-icon-btn" id="project-remove"
-        aria-label="Remove active project from switcher"
-        data-tip="Remove active project (files stay on disk)"
-        data-i18n-aria="projectRemoveAria"
-        data-i18n-tip="projectRemoveTip" disabled>
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg>
-      </button>
     </div>
     <button type="button" class="hdr-icon-btn" id="about-open"
       aria-expanded="false" aria-controls="about-popover"
@@ -89,9 +116,10 @@
     </button>
     <button type="button" class="hdr-icon-btn" id="drawer-open"
       aria-expanded="false" aria-controls="browser-drawer"
-      aria-label="Open browser drawer" data-tip="Browser drawer">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16M18 9h.01M18 13h.01"/></svg>
-      <span class="hdr-icon-label">Browser</span>
+      aria-label="Open browser" data-tip="Browser"
+      data-i18n-aria="browserJump" data-i18n-tip="tabBrowser">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.7 3.8 9S14.5 18.4 12 21c-2.5-2.6-3.8-5.7-3.8-9S9.5 5.6 12 3z"/></svg>
+      <span class="sr-only" data-i18n="tabBrowser">Browser</span>
     </button>
   </div>
   <div class="about-popover" id="about-popover" role="dialog"
@@ -104,19 +132,21 @@
       </button>
     </div>
     <p class="about-tagline">A proof-carrying mothership powered by
-    SubQ Savant + Snap reflex · <span id="about-version">v0.10.22</span></p>
+    SubQ Savant + Snap reflex · <span id="about-version">v0.10.23</span></p>
     <div class="status-line" id="status-line">
       <p class="about-status"><span class="status-dot" aria-hidden="true"></span><span id="demo-badge">Not connected, nothing here is stored, connected, or sent.</span></p>
-      <p id="demo-detail">Opened as a file this page is a labelled preview. Run
-      the MotherShip shortcut (or <code>neugi-mothership desktop</code>); it connects automatically to make
-      settings, vault, connector consent, live state and events, blackboard
-      evidence, and single-use approval cards real on this machine
-      (loopback only). Chat is wired once connected (labelled dummy
-      until your SubQ key is connected); real files, editor and
-      terminal live in the Workspace IDE inside this app, and
-      artifacts are a real hash-pinned registry once connected.
-      Chat channels are wired and start OFF (allowlist
-      plus secrets required for each).</p>
+      <p id="demo-detail">Preview: launch MotherShip (or run
+      <code>neugi-mothership desktop</code>) and this page connects
+      automatically, loopback only. Chat stays dummy-labelled until
+      your SubQ key connects; chat channels start OFF.</p>
+    </div>
+    <div class="row about-actions">
+      <button type="button" id="about-update-check"
+        data-i18n="updateCheckNow">Check for updates</button>
+      <button type="button" class="primary" id="hdr-update" hidden
+        aria-haspopup="dialog" aria-expanded="false"
+        aria-controls="update-popover"
+        data-i18n="updateAvailableTitle">Update available</button>
     </div>
   </div>
   <div class="update-popover" id="update-popover" role="dialog"
@@ -147,6 +177,31 @@
       </button>
     </div>
     <p class="hint" data-i18n="projectHint">A project is one folder on this machine. Files, editor and terminal stay confined inside the active project folder; switching never restarts MotherShip and the active project is remembered across reloads and restarts.</p>
+    <div class="project-current">
+      <label for="project-switcher-mobile"
+        data-i18n="projectActive">Active project</label>
+      <select id="project-switcher-mobile"
+        aria-label="Active project"
+        data-i18n-aria="projectActive" disabled>
+        <option value="" data-i18n="projectNone">No project</option>
+      </select>
+    </div>
+    <div class="row project-manage" role="group" aria-label="Manage projects" data-i18n-aria="projectManage">
+      <button type="button" class="hdr-icon-btn" id="project-add-open"
+        aria-expanded="false" aria-controls="project-popover"
+        aria-haspopup="dialog" aria-label="Add project"
+        data-tip="Add project folder" data-i18n-aria="projectAdd"
+        data-i18n-tip="projectAddTip" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+      </button>
+      <button type="button" class="hdr-icon-btn" id="project-remove"
+        aria-label="Remove active project from switcher"
+        data-tip="Remove active project (files stay on disk)"
+        data-i18n-aria="projectRemoveAria"
+        data-i18n-tip="projectRemoveTip" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg>
+      </button>
+    </div>
     <div id="project-recent" class="project-recent"></div>
     <div class="decision-form">
       <label><span data-i18n="projectFolderPath">Folder path</span>
@@ -168,13 +223,13 @@
       <div class="fp-head">
         <button type="button" class="hdr-icon-btn" id="fp-up"
           aria-label="Up one folder" data-i18n-aria="folderUp"
-          data-tip="Up one folder" data-i18n-tip="folderUp">↑</button>
+          data-tip="Up one folder" data-i18n-tip="folderUp"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V6m0 0-6 6m6-6 6 6"/></svg><span class="sr-only" data-i18n="folderUp">Up one folder</span></button>
         <span id="fp-path" class="fp-path" aria-live="polite"></span>
         <label class="fp-hidden"><input type="checkbox" id="fp-show-hidden">
           <span data-i18n="hiddenFolders">Show hidden folders</span></label>
         <button type="button" class="hdr-icon-btn" id="fp-close"
           aria-label="Close folder picker" data-i18n-aria="closePicker"
-          data-tip="Close" data-i18n-tip="closeTip">✕</button>
+          data-tip="Close" data-i18n-tip="closeTip"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg><span class="sr-only" data-i18n="closeTip">Close</span></button>
       </div>
       <ul id="fp-list" role="listbox" aria-label="Folders" data-i18n-aria="folders"></ul>
       <p class="hint" id="fp-empty" hidden data-i18n="folderEmpty">No subfolders here.</p>
@@ -214,7 +269,7 @@
       </div>
     </div>
     <div id="checkpoint-list" aria-live="polite">
-      <p class="hint" data-i18n="checkpointConnect">Connect the local app and open a project to see its checkpoint timeline.</p>
+      <p class="hint" data-i18n="checkpointConnect">Connect the local app and open a project to see its checkpoint timeline.</p><div class="row"><button type="button" class="primary" data-checkpoint-empty-action="connect" data-i18n="checkpointConnectAction">Connect this machine</button></div>
     </div>
   </aside>
 <div id="project-tabs" class="project-tabs" hidden></div>
@@ -231,28 +286,29 @@
     </div>
     <div id="wizard-1">
       <h2 id="welcome-title">Connect this machine</h2>
-      <p><span class="demo-badge" data-still-demo data-i18n="previewSetup">Preview setup</span></p>
-      <p id="wizard-1-copy">MotherShip is a team of specialist helpers
-      that share one memory, and every fact they remember carries
-      its proof. Opened as a file this page is a labelled preview and
-      connects nothing. Launch MotherShip from its shortcut or run <code>neugi-mothership desktop</code> and this page connects automatically, no token to copy. Manual paste below is only a fallback.</p>
+      <p class="wizard-preview-once"><span class="demo-badge" data-still-demo data-i18n="preview">Preview</span></p>
+      <p id="wizard-1-copy">Nothing connects here yet. Launch
+      MotherShip (or run <code>neugi-mothership desktop</code>) and
+      this page connects automatically.</p>
       <details><summary data-i18n="manualToken">Manual token fallback</summary><div class="row"><label><span data-i18n="localToken">Local token
         </span><input id="wizard-token" type="password" autocomplete="off"
          placeholder="Manual fallback only" data-i18n-placeholder="manualFallbackOnly">
       </label><button class="primary" id="wizard-connect">Connect</button></div></details>
-      <p class="hint" id="wizard-connect-state" role="status">Not connected, preview mode.</p>
+      <p class="hint" id="wizard-connect-state" role="status">Not connected.</p>
       <div class="row">
         <button data-wizard="2">Start setup</button>
         <button data-view-link="chat">Skip, just chat</button>
       </div>
     </div>
     <div id="wizard-2" hidden>
-      <h2 id="wizard-2-title">Connector consent: scopes and hosts</h2>
-      <p><span class="demo-badge" data-still-demo data-i18n="preview">Preview</span></p>
-      <p class="hint" id="wizard-2-hint">Each row shows the scopes offered and provider hosts before
-      you enable anything. Enable grants read-only by default;
-      send/write are separate opt-ins. In preview mode nothing is
-      enabled or stored.</p>
+      <h2 id="wizard-2-title" data-i18n="wizardUseTitle">Choose what MotherShip may use</h2>
+      <p class="wizard-preview-once"><span class="demo-badge" data-still-demo data-i18n="preview">Preview</span></p>
+      <p class="hint" id="wizard-2-hint" data-i18n="wizardUseHint">Each service shows exactly what
+      it may see and where it connects, before you turn anything on.
+      Reading is the default; sending or changing things is a separate
+      choice you make yourself. Nothing is on yet.</p>
+      <details><summary data-i18n="technicalDetail">Technical detail</summary>
+      <p class="hint" data-i18n="wizardUseTech">This is connector consent: the scopes (what it may do) and hosts (where it connects) for each connector.</p></details>
       <div class="conn-list" id="wizard-connectors"></div>
       <div class="row">
         <button data-wizard="1">Back</button>
@@ -260,17 +316,15 @@
       </div>
     </div>
     <div id="wizard-3" hidden>
-      <h2 id="wizard-3-title">Granted scopes: review and finish</h2>
-      <p><span class="demo-badge" data-still-demo data-i18n="preview">Preview</span></p>
-      <p class="hint" id="wizard-3-hint">What consent was actually recorded. In preview mode nothing is
-      granted; when connected this list comes from the server
-      payload, never guessed from the offered scopes.</p>
+      <h2 id="wizard-3-title" data-i18n="wizardReviewTitle">Review your choices</h2>
+      <p class="wizard-preview-once"><span class="demo-badge" data-still-demo data-i18n="preview">Preview</span></p>
+      <p class="hint" id="wizard-3-hint" data-i18n="wizardReviewHint">What you allowed so far. Nothing new is allowed on this step.</p>
       <div id="wizard-granted" aria-live="polite"></div>
       <h3 data-i18n="wizardChannelsTitle">Chat channels</h3>
-      <p class="hint" data-i18n="wizardChannelsHint">Chat channels are wired and start OFF: each needs its allowlist plus secrets before anything connects (Telegram polling; Slack/WhatsApp signed webhooks via your HTTPS tunnel or proxy).</p>
+      <p class="hint" data-i18n="wizardChannelsHint">Chat channels start OFF; each needs its allowlist plus secrets first.</p>
       <div class="conn-list" id="channel-cards"></div>
-      <h3 data-i18n="wizardOrganismTitle">Wake the organism?</h3>
-      <p class="hint" data-i18n="wizardOrganismHint">Traditional harnesses wait for your next prompt. MotherShip can also keep watch between prompts: heartbeat changes, schedules, goal signals, and a digest, checked locally on this machine within anti-spam limits. It sends nothing anywhere by itself, and approval gates still decide risky actions. This starts OFF; turn it on only if you want that. You can change it any time in Settings, Background helper.</p>
+      <h3 data-i18n="wizardOrganismTitle">Keep watch between chats?</h3>
+      <p class="hint" data-i18n="wizardOrganismHint">MotherShip can quietly check for things worth your attention between chats, on this computer only, sending nothing by itself. Risky actions still need your approval. This starts OFF; change it any time in Settings, Background helper.</p>
       <p class="hint" id="wizard-organism-state" role="status">Background helper is OFF. Nothing checks in the background until you turn it on.</p>
       <div class="row">
         <button type="button" class="primary" id="wizard-organism-on" aria-pressed="false" data-i18n="wizardOrganismOn">Turn on background helper</button>
@@ -292,13 +346,24 @@
 <section id="view-chat" aria-labelledby="chat-title" class="view">
   <h2 id="chat-title" class="sr-only" data-i18n="chatTitle">Chat</h2>
   <div class="card checklist" id="onboarding-checklist" hidden>
-    <div class="checklist-head"><h3 data-i18n="checklistTitle">Getting started</h3>
+    <div class="checklist-head">
+      <span class="checklist-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m4 6 2 2 3-3M4 12l2 2 3-3M4 18l2 2 3-3M13 6h7M13 12h7M13 18h7"/></svg></span>
+      <h3 data-i18n="checklistTitle">Getting started</h3>
       <span class="hint" id="checklist-progress" role="status"></span>
-      <button type="button" id="checklist-skip" data-i18n="checklistSkip">Skip</button></div>
+      <button type="button" class="icon-btn ghost-btn checklist-toggle"
+        id="checklist-toggle" aria-expanded="true"
+        aria-controls="checklist-items"
+        aria-label="Collapse getting started"
+        data-tip="Collapse getting started"
+        data-i18n-aria="checklistCollapse"
+        data-i18n-tip="checklistCollapse"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg><span class="sr-only" data-i18n="checklistCollapse">Collapse getting started</span></button>
+      <button type="button" id="checklist-skip" data-i18n="checklistSkip">Hide for good</button></div>
     <div class="checklist-bar" aria-hidden="true"><i id="checklist-bar-fill"></i></div>
     <ul class="checklist-items" id="checklist-items"></ul>
   </div>
-  <div class="card chat-card">
+  <div class="chat-layout">
+  <div class="chat-col">
+<div class="card chat-card">
     <!-- Chat toolbar (Rangga 22 Dec 2026): the chatbox was too
          narrow under a text badge plus a permanent session list.
          Status is one lamp (full text in tooltip/aria/sr-only),
@@ -365,33 +430,60 @@
         <button type="button" class="icon-btn ghost-btn danger" id="composer-stop" aria-label="Stop" data-tip="Stop" hidden data-i18n-aria="stop" data-i18n-tip="stop"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1"/></svg><span class="sr-only" data-i18n="stop">Stop</span></button>
       </span>
     </form>
-    <div class="composer-controls" id="composer-controls"><select class="ctl-select ctl-model" id="composer-model" aria-label="Model" data-tip="Model from connected key" data-i18n-aria="modelLabel" data-i18n-tip="modelTip"><option value="" data-i18n="modelDefault">Default</option></select><select class="ctl-select" id="composer-effort" aria-label="Effort" data-tip="Thinking budget" data-i18n-aria="effortLabel" data-i18n-tip="effortTip"><option>default</option><option>low</option><option>high</option><option>max</option></select><select class="ctl-select" id="composer-mode" aria-label="Mode" data-tip="Enter discuss, Ctrl+Enter build with approval" data-i18n-aria="modeLabel" data-i18n-tip="modeTip"><option>hybrid</option><option>plan</option><option>build</option><option>discuss</option></select><span class="ctl-spacer"></span><span class="ctl-lane" id="composer-lane">HYBRID</span></div>
+    <div class="composer-controls" id="composer-controls"><select class="ctl-select ctl-model" id="composer-model" aria-label="Model" data-tip="Model from connected key" data-i18n-aria="modelLabel" data-i18n-tip="modelTip"><option value="" data-i18n="modelDefault">Default model</option></select><select class="ctl-select" id="composer-effort" aria-label="Effort" data-tip="How hard MotherShip thinks before answering" data-i18n-aria="effortLabel" data-i18n-tip="effortTip"><option value="default">Normal thinking</option><option value="low">Quick answer</option><option value="high">Deep thinking</option><option value="max">Deepest thinking</option></select><select class="ctl-select" id="composer-mode" aria-label="Mode" data-tip="Chat only, plan only, or build with your approval" data-i18n-aria="modeLabel" data-i18n-tip="modeTip"><option value="hybrid">Chat + build (asks first)</option><option value="plan">Plan only</option><option value="build">Build (asks first)</option><option value="discuss">Chat only</option></select><span class="ctl-spacer"></span><span class="ctl-lane" id="composer-lane">Chat + build</span></div>
     </div>
-    <p class="hint sr-only" id="chat-hint">Preview: replies here are
+    <p class="hint sr-only" id="chat-hint">Replies here are
     local previews and nothing is sent. Connect the local app and
     this chat streams for real: labelled dummy until your SubQ key
     is connected, then Savant answers on your key.</p>
   </div>
-  <div class="card decision" id="decision-live">
-    <h3><span data-i18n="approvalCards">Approval cards </span><span class="badge" id="decision-mode">Sample simulation, not connected</span></h3>
-    <p class="hint" id="decision-live-hint" data-i18n="decisionLiveHint">Request an approval
-    card for an action. Cards show the exact scope, work once,
-    and expire in five minutes. Connected, approving runs the
-    exact held action once on this machine and records the
-    outcome; rejecting runs nothing. In preview mode the card
-    is a local simulation and nothing leaves this page.</p>
-    <div class="decision-form">
-      <label><span data-i18n="actionLabel">Action </span><input id="decision-action" type="text"
-        placeholder="e.g. Send email" autocomplete="off" data-i18n-placeholder="decisionActionPh"></label>
-      <label><span data-i18n="detailLabel">Detail </span><input id="decision-detail" type="text"
-        placeholder="e.g. To team@example.com, Summary" autocomplete="off" data-i18n-placeholder="decisionDetailPh"></label>
-      <label><span data-i18n="scopeLabel">Scope </span><input id="decision-scope" type="text"
-        placeholder="e.g. email:send" autocomplete="off" data-i18n-placeholder="decisionScopePh"></label>
-      <div class="row form-actions"><button class="primary icon-btn" id="decision-create" aria-label="Request approval card" data-tip="Request approval card (single-use, expiring)" data-i18n-aria="requestApprovalCard" data-i18n-tip="requestApprovalCardTip"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z"/><path d="M12 8v6M9 11h6"/></svg><span class="sr-only" data-i18n="requestApprovalCard">Request approval card</span></button></div>
-    </div>
-    <div id="decision-list" aria-live="polite"></div>
   </div>
-  <div class="card" id="discuss-card">
+  <aside class="chat-rail" id="chat-rail" aria-label="Panel" data-i18n-aria="rightPanelTitle">
+    <div class="right-tabs rail-tabs" role="tablist" aria-label="Panel sections" data-i18n-aria="rightTabs">
+      <button type="button" role="tab" class="right-tab-icon" id="rail-tab-activity" data-rail-tab="activity" aria-selected="true" aria-controls="rail-pane-activity" aria-label="Activity" data-tip="Activity" data-i18n-aria="tabActivity" data-i18n-tip="tabActivity"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3 8 4-16 3 8h4"/></svg><span class="rail-tab-label" data-i18n="tabActivity">Activity</span></button>
+      <button type="button" role="tab" class="right-tab-icon" id="rail-tab-approval" data-rail-tab="approval" aria-selected="false" aria-controls="rail-pane-approval" tabindex="-1" aria-label="Approval" data-tip="Approval" data-i18n-aria="tabApproval" data-i18n-tip="tabApproval"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z"/><path d="m9 12 2 2 4-4"/></svg><span class="rail-tab-label" data-i18n="tabApproval">Approval</span><span class="action-badge" id="rail-approval-badge" hidden></span></button>
+      <button type="button" role="tab" class="right-tab-icon" id="rail-tab-checkpoint" data-rail-tab="checkpoint" aria-selected="false" aria-controls="rail-pane-checkpoint" tabindex="-1" aria-label="Checkpoint" data-tip="Checkpoint" data-i18n-aria="tabCheckpoint" data-i18n-tip="tabCheckpoint"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5v5h5"/><path d="M4.5 10a8 8 0 1 1-.6 5"/><path d="M12 8v5l3 2"/></svg><span class="rail-tab-label" data-i18n="tabCheckpoint">Checkpoint</span></button>
+      <button type="button" role="tab" class="right-tab-icon" id="rail-tab-browser" data-rail-tab="browser" aria-selected="false" aria-controls="rail-pane-browser" tabindex="-1" aria-label="Browser" data-tip="Browser" data-i18n-aria="tabBrowser" data-i18n-tip="tabBrowser"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.7 3.8 9S14.5 18.4 12 21c-2.5-2.6-3.8-5.7-3.8-9S9.5 5.6 12 3z"/></svg><span class="rail-tab-label" data-i18n="tabBrowser">Browser</span></button>
+    </div>
+    <section class="rail-pane" id="rail-pane-activity" role="tabpanel" aria-labelledby="rail-tab-activity">
+      <p class="rail-status" id="rail-status" role="status"></p>
+      <div class="rail-summary" role="group"
+        aria-label="Session, memory, helper and approvals"
+        data-i18n-aria="railSummaryAria">
+        <button type="button" class="rail-tile"
+          data-rail-action="session">
+          <span class="rail-tile-label" data-i18n="railSession">Session</span>
+          <strong class="rail-tile-value" id="rail-session-value" data-i18n="chatSessionUntitled">Untitled chat</strong>
+          <span class="rail-tile-sub" id="rail-session-sub"></span>
+        </button>
+        <button type="button" class="rail-tile"
+          data-rail-action="memory">
+          <span class="rail-tile-label" data-i18n="railMemory">Memory</span>
+          <strong class="rail-tile-value" id="rail-memory-value"></strong>
+          <span class="rail-tile-sub" id="rail-memory-sub"></span>
+        </button>
+        <button type="button" class="rail-tile"
+          data-rail-action="helper">
+          <span class="rail-tile-label" data-i18n="activityHelper">Background helper</span>
+          <strong class="rail-tile-value" id="rail-helper-value"></strong>
+          <span class="rail-tile-sub" id="rail-helper-sub"></span>
+        </button>
+        <button type="button" class="rail-tile"
+          data-rail-action="approval">
+          <span class="rail-tile-label" data-i18n="activityApprovals">Approvals waiting</span>
+          <strong class="rail-tile-value" id="rail-approval-value">0</strong>
+          <span class="rail-tile-sub" id="rail-approval-sub"></span>
+        </button>
+      </div>
+      <div class="rail-next" id="rail-next">
+        <p class="rail-next-title" data-i18n="railNextTitle">Next step</p>
+        <p class="rail-next-text" id="rail-next-text" role="status"></p>
+        <button type="button" class="primary rail-next-action"
+          id="rail-next-action"
+          data-i18n="checklistConnect">Connect this machine</button>
+      </div>
+<details class="rail-details"><summary data-i18n="discussTitle">Discuss first, then choose what runs</summary>
+<div class="card" id="discuss-card">
     <h3 data-i18n="discussTitle">Discuss first, then choose what runs</h3>
     <p class="hint" id="discuss-hint" data-i18n="discussHint">Chat through an idea
     here; nothing runs while you discuss. When options appear,
@@ -409,7 +501,9 @@
     <div id="discuss-options" aria-live="polite"></div>
     <div id="discuss-tasks" aria-live="polite"></div>
   </div>
-  <div class="card" id="fleet-card">
+</details>
+<details class="rail-details"><summary data-i18n="fleetTitle">Fleet: MotherShip, Drone, Wingman</summary>
+<div class="card" id="fleet-card">
     <h3 data-i18n="fleetTitle">Fleet: MotherShip, Drone, Wingman</h3>
     <p class="hint"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 15l3-6h12l3 6-4 3H7z"/><path d="M9 9V5h6v4M12 18v2"/></svg>
     <strong>MotherShip</strong><span data-i18n="fleetMotherShipSeg"> captain, Savant brain, one door.
@@ -447,7 +541,32 @@
     <div id="fleet-list" aria-live="polite"></div>
     <div id="fleet-tasks" aria-live="polite"></div>
   </div>
-  <div class="card decision" id="decision-card">
+</details>
+      <p class="rail-foot" id="rail-activity-foot" role="status"></p>
+    </section>
+    <section class="rail-pane" id="rail-pane-approval" role="tabpanel" aria-labelledby="rail-tab-approval" hidden>
+      <p class="rail-summary-line" id="rail-approval-summary" role="status"></p>
+<div class="card decision" id="decision-live">
+    <h3><span data-i18n="approvalCards">Approval cards </span><span class="badge" id="decision-mode">Sample simulation, not connected</span></h3>
+    <details class="rail-how"><summary data-i18n="approvalHow">How approval works</summary><p class="hint" id="decision-live-hint" data-i18n="decisionLiveHint">Request an approval
+    card for an action. Cards show the exact scope, work once,
+    and expire in five minutes. Connected, approving runs the
+    exact held action once on this machine and records the
+    outcome; rejecting runs nothing. In preview mode the card
+    is a local simulation and nothing leaves this page.</p></details>
+    <div class="decision-form">
+      <label><span data-i18n="actionLabel">Action </span><input id="decision-action" type="text"
+        placeholder="e.g. Send email" autocomplete="off" data-i18n-placeholder="decisionActionPh"></label>
+      <label><span data-i18n="detailLabel">Detail </span><input id="decision-detail" type="text"
+        placeholder="e.g. To team@example.com, Summary" autocomplete="off" data-i18n-placeholder="decisionDetailPh"></label>
+      <label><span data-i18n="scopeLabel">Scope </span><input id="decision-scope" type="text"
+        placeholder="e.g. email:send" autocomplete="off" data-i18n-placeholder="decisionScopePh"></label>
+      <div class="row form-actions"><button class="primary icon-btn" id="decision-create" aria-label="Request approval card" data-tip="Request approval card (single-use, expiring)" data-i18n-aria="requestApprovalCard" data-i18n-tip="requestApprovalCardTip"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z"/><path d="M12 8v6M9 11h6"/></svg><span class="sr-only" data-i18n="requestApprovalCard">Request approval card</span></button></div>
+    </div>
+    <div id="decision-list" aria-live="polite"></div>
+  </div>
+<details class="rail-details"><summary data-i18n="exampleApprovalCard">Example approval card</summary>
+<div class="card decision" id="decision-card">
     <h3><span data-i18n="exampleApprovalCard">Example approval card </span><span class="demo-badge" data-i18n="preview">Preview</span></h3>
     <p data-i18n="exampleApprovalHint">You did not ask for this, it is only an example. In the
     live app, approval cards appear only for actions you
@@ -461,7 +580,9 @@
     </div>
     <p class="hint" id="decision-result" aria-live="polite"></p>
   </div>
-  <div class="card" id="approval-rules-card">
+</details>
+<details class="rail-details"><summary data-i18n="alwaysAllowTitle">Always-allow rules</summary>
+<div class="card" id="approval-rules-card">
     <h3 data-i18n="alwaysAllowTitle">Always-allow rules</h3>
     <p class="hint" data-i18n="alwaysAllowHint">Rules you granted with "Always allow" on an
     approval card. They persist on this machine until you revoke
@@ -472,7 +593,9 @@
       always-allow rules.</p></div>
     <div class="row"><button type="button" class="icon-btn " id="approval-rules-refresh" aria-label="Refresh rules" data-tip="Refresh rules" data-i18n-aria="refreshRules" data-i18n-tip="refreshRules"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg><span class="sr-only" data-i18n="refreshRules">Refresh rules</span></button></div>
   </div>
-  <div class="card" id="approval-history-card">
+</details>
+<details class="rail-details"><summary data-i18n="approvalHistoryTitle">Approval history</summary>
+<div class="card" id="approval-history-card">
     <h3 data-i18n="approvalHistoryTitle">Approval history</h3>
     <p class="hint" data-i18n="approvalHistoryHint">Every approval card on this machine, pending
     and resolved, newest first. Single-use: a resolved card can
@@ -482,6 +605,26 @@
       history.</p></div>
     <div class="row"><button type="button" class="icon-btn " id="approval-history-refresh" aria-label="Refresh history" data-tip="Refresh history" data-i18n-aria="refreshHistory" data-i18n-tip="refreshHistory"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg><span class="sr-only" data-i18n="refreshHistory">Refresh history</span></button></div>
   </div>
+</details>
+    </section>
+    <section class="rail-pane" id="rail-pane-checkpoint" role="tabpanel" aria-labelledby="rail-tab-checkpoint" hidden>
+      <p class="rail-summary-line" id="rail-checkpoint-summary" role="status"></p>
+      <div id="rail-checkpoint-host"></div>
+      <p class="rail-foot" id="rail-checkpoint-foot" role="status"></p>
+    </section>
+    <section class="rail-pane" id="rail-pane-browser" role="tabpanel" aria-labelledby="rail-tab-browser" hidden>
+      <p class="hint" data-i18n="browserPaneHint">No page is shown here yet. Open the browser to watch pages MotherShip visits; closing it returns here.</p>
+      <dl class="rail-facts">
+        <div><dt data-i18n="railConnection">Connection</dt><dd id="rail-browser-connection"></dd></div>
+        <div><dt data-i18n="railDrawer">Drawer</dt><dd id="rail-browser-drawer-state"></dd></div>
+        <div><dt data-i18n="checklistShortProject">Project</dt><dd id="rail-browser-project"></dd></div>
+        <div><dt data-i18n="activityApprovals">Approvals waiting</dt><dd id="rail-browser-approvals"></dd></div>
+      </dl>
+      <div class="row"><button type="button" class="primary rail-browser-btn" id="rail-browser-open" aria-label="Open browser" data-tip="Open browser" data-i18n-aria="browserJump" data-i18n-tip="browserJump"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.7 3.8 9S14.5 18.4 12 21c-2.5-2.6-3.8-5.7-3.8-9S9.5 5.6 12 3z"/></svg><span data-i18n="browserJump">Open browser</span></button></div>
+      <p class="rail-foot" id="rail-browser-foot" role="status"></p>
+    </section>
+  </aside>
+</div>
 </section>
 
 <!-- Files / Editor / Terminal: ONE Workspace IDE view.
@@ -577,8 +720,8 @@ Commands: help · status · roles · clear
 
 <!-- Roles / blackboard -->
 <section id="view-roles" aria-labelledby="roles-title" class="view">
-  <h2 id="roles-title" class="sr-only" data-i18n="rolesTitle">Roles and blackboard</h2>
-  <p><span class="demo-badge" id="roles-badge">Preview, roles and blackboard are sample data; connect the local app for real state</span></p>
+  <h2 id="roles-title" class="sr-only" data-i18n="rolesTitle">Team and shared notes</h2>
+  <p><span class="demo-badge" id="roles-badge">Preview: the team and shared notes are sample data; connect the local app for the real thing</span></p>
   <div class="card" data-panel="live-state">
     <h2><span class="live-dot" id="live-dot" aria-hidden="true"></span><span data-i18n="liveStateTitle">Live state</span></h2>
     <p class="hint" id="live-state" role="status">Preview mode, no
@@ -601,23 +744,26 @@ Commands: help · status · roles · clear
   </div>
   <div class="grid" id="role-cards"></div>
   <div class="card" id="proactive-card">
-    <h2 data-i18n="proactiveTitle">Proactive daemon</h2>
-    <p class="hint" id="proactive-status" role="status" data-i18n="proactiveStatusStatic">Connect the local app for daemon status. The daemon ticks locally, delta-only, anti-spam; it sends nothing anywhere.</p>
-    <div class="row"><button type="button" class="icon-btn " id="proactive-tick" aria-label="Tick now" data-tip="Tick proactive daemon now" data-i18n-aria="tickNow" data-i18n-tip="tickNowTip"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2L4 14h6l-1 8 9-12h-6z"/></svg><span class="sr-only" data-i18n="tickNow">Tick now</span></button>
-    <button type="button" class="icon-btn" id="proactive-kill" aria-label="Kill switch: stop organism" data-tip="Kill switch: stop organism ticks now" data-i18n-aria="organismKillWord" data-i18n-tip="organismKillTip"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 8v5"/></svg><span class="sr-only" data-i18n="organismKillWord">Kill switch: stop organism</span></button>
-    <button type="button" class="icon-btn" id="proactive-rearm" aria-label="Re-arm organism" data-tip="Re-arm organism after a kill" data-i18n-aria="organismRearmWord" data-i18n-tip="organismRearmTip"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg><span class="sr-only" data-i18n="organismRearmWord">Re-arm organism</span></button>
-    <button type="button" class="icon-btn " id="surfaces-refresh" aria-label="Refresh surfaces" data-tip="Refresh surfaces" data-i18n-aria="refreshSurfaces" data-i18n-tip="refreshSurfaces"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg><span class="sr-only" data-i18n="refreshSurfaces">Refresh surfaces</span></button></div>
+    <h2 data-i18n="proactiveTitle">Background helper</h2>
+    <p class="hint" id="proactive-status" role="status" data-i18n="proactiveStatusStatic">Connect the local app to see the helper. It only checks on this computer, only speaks up when something changed, and sends nothing anywhere. It stays off until you turn it on.</p>
+    <div class="row"><button type="button" class="icon-btn " id="proactive-tick" aria-label="Check now" data-tip="Check now, once" data-i18n-aria="tickNow" data-i18n-tip="tickNowTip"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2L4 14h6l-1 8 9-12h-6z"/></svg><span class="btn-label" data-i18n="tickNow">Check now</span></button>
+    <button type="button" class="icon-btn" id="proactive-kill" aria-label="Stop background helper now (kill switch)" data-tip="Stop background helper now (kill switch)" data-i18n-aria="organismKillWord" data-i18n-tip="organismKillTip"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 8v5"/></svg><span class="btn-label" data-i18n="organismKillShort">Stop now</span></button>
+    <button type="button" class="icon-btn" id="proactive-rearm" aria-label="Allow background helper again" data-tip="Allow background helper again after stopping it" data-i18n-aria="organismRearmWord" data-i18n-tip="organismRearmTip"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg><span class="btn-label" data-i18n="organismRearmShort">Allow again</span></button>
+    <button type="button" class="icon-btn " id="surfaces-refresh" aria-label="Refresh" data-tip="Refresh" data-i18n-aria="refreshSurfaces" data-i18n-tip="refreshSurfaces"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg><span class="btn-label" data-i18n="refreshSurfaces">Refresh</span></button></div>
+    <details><summary data-i18n="technicalDetail">Technical detail</summary>
+    <p class="hint" data-i18n="helperTech">Internally this is the proactive daemon: each check is a tick, and Stop now is its kill switch. Stopping is instant and stays stopped until you allow it again.</p></details>
   </div>
   <div class="card" id="modules-card">
     <h2 data-i18n="modulesTitle">Custom apps</h2>
     <p class="hint" data-i18n="modulesHint">Clean apps behind the MotherShip gate. Destructive actions always ask you first; lessons stay candidates until you promote them.</p>
     <div id="module-list" aria-live="polite"><p class="hint" data-i18n="modulesConnect">Connect the local app to see installed custom apps.</p></div>
+    <div id="module-install"></div>
   </div>
   <div class="card" id="goals-card">
     <h2 data-i18n="goalsTitle">Goals and tracking</h2>
     <div id="goal-list" aria-live="polite"><p class="hint" data-i18n="goalsConnect">
-    Connect the local app: real GoalStore, progress and
-    completion need verbatim evidence.</p></div>
+    Connect the local app to use real goals. Progress and
+    finishing a goal need proof you can check.</p></div>
     <form class="decision-form" id="goal-form">
       <label><span data-i18n="goalTitleLabel">Goal title </span><input id="goal-title" type="text"
         maxlength="300" autocomplete="off"></label>
@@ -633,8 +779,8 @@ Commands: help · status · roles · clear
   <div class="card" id="ideas-card">
     <h2 data-i18n="ideasTitle">Ideas</h2>
     <div id="idea-list" aria-live="polite"><p class="hint" data-i18n="ideasConnect">
-    Connect the local app: real IdeaStore. Saving executes
-    nothing; act/dismiss is your tap.</p></div>
+    Connect the local app to use real ideas. Saving runs
+    nothing; acting or dismissing is always your tap.</p></div>
     <form class="decision-form" id="idea-form">
       <label><span data-i18n="ideaTitleLabel">Idea title </span><input id="idea-title" type="text"
         maxlength="300" autocomplete="off"></label>
@@ -645,7 +791,7 @@ Commands: help · status · roles · clear
   </div>
   <div class="card" id="feed-card">
     <h2 data-i18n="feedTitle">Feed</h2>
-    <p class="hint" id="feed-status" role="status" data-i18n="feedStatusStatic">Connect the local app: real FeedStore. Units enter only with verbatim citations against a source you pin; no edition is fabricated.</p>
+    <p class="hint" id="feed-status" role="status" data-i18n="feedStatusStatic">Connect the local app to use your real feed. Stories appear only with an exact quote from a source you chose; nothing is made up.</p>
     <div id="feed-list" aria-live="polite"></div>
     <form class="decision-form" id="feed-prompt-form">
       <label><span data-i18n="feedPromptLabel">Feed prompt </span><input id="feed-prompt" type="text"
@@ -670,21 +816,23 @@ Commands: help · status · roles · clear
     </form>
   </div>
   <div class="card" data-panel="blackboard">
-    <h2 data-i18n="blackboardTitle">Blackboard</h2>
-    <p class="hint" data-i18n="blackboardHint">Shared memory. Tap an entry to see its
-    verbatim evidence.</p>
+    <h2 data-i18n="blackboardTitle">Shared notes</h2>
+    <p class="hint" data-i18n="blackboardHint">Notes the team shares.
+    Tap one to see its exact proof.</p>
     <div id="blackboard"></div>
     <h3 data-i18n="verbatimEvidenceTitle">Verbatim evidence</h3>
-    <div class="evidence" id="evidence-panel" aria-live="polite" data-i18n="evidencePlaceholder">Tap a blackboard entry and its exact evidence line appears here.</div>
+    <div class="evidence" id="evidence-panel" aria-live="polite" data-i18n="evidencePlaceholder">Tap a shared note and its exact proof appears here.</div>
   </div>
   <div class="card" data-panel="events">
     <h2 data-i18n="eventStreamTitle">Event stream</h2>
     <p class="hint" id="event-hint" data-i18n="eventHint">Real server events only
-    (settings, connector consent, vault names, approval cards),
+    (settings, permissions, key names, approval cards),
     in order. Nothing here is simulated progress.</p>
     <p class="sr-only" id="event-summary" role="status"></p>
     <ul class="event-stream" id="event-stream" role="log" aria-live="off" aria-label="Recorded server events" data-i18n-aria="recordedEvents"></ul>
-    <button id="new-events" hidden data-i18n="newEvents">↓ new events</button>
+    <button type="button" class="icon-btn ghost-btn" id="new-events" hidden
+      aria-label="↓ new events" data-tip="↓ new events"
+      data-i18n-aria="newEvents" data-i18n-tip="newEvents"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14m0 0 6-6m-6 6-6-6"/></svg><span class="sr-only" data-i18n="newEvents">↓ new events</span></button>
   </div>
 </section>
 
@@ -817,7 +965,7 @@ Commands: help · status · roles · clear
     connected, Enable saves the key in the locked key store
     on this computer (the encrypted vault, never shown,
     removable any time) and records your permission
-    (connector consent) here. Connectors whose provider is
+    (your permission) here. Connectors whose provider is
     not connected yet are empty placeholder slots (seams):
     there is no Enable button and no key is asked for or
     stored.</p>
@@ -1084,7 +1232,7 @@ Commands: help · status · roles · clear
       <a class="btn" id="proof-expand" href="index.html"
         data-tip="Open full page">Expand</a>
       <button type="button" class="icon-btn ghost-btn" id="proof-close"
-        aria-label="Close proof panel" data-i18n-aria="closeProofPanel" data-tip="Close" data-i18n-tip="closeWord">✕</button>
+        aria-label="Close proof panel" data-i18n-aria="closeProofPanel" data-tip="Close" data-i18n-tip="closeWord"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg><span class="sr-only" data-i18n="closeWord">Close</span></button>
     </div>
     <div id="review-strip" aria-live="polite">
       <p class="hint" data-i18n="reviewHint">Review: pending approvals, history and
@@ -1104,10 +1252,7 @@ Commands: help · status · roles · clear
 </section>
 </main>
 <footer class="app-footer">
-  <p id="app-footer-text">NeuGI MotherShip: the model proposes, deterministic code
-  disposes. Sample surfaces are labelled preview until you
-  connect the local app; connected, real files, editor and
-  terminal live in the Workspace IDE.</p>
+  <p id="app-footer-text">NeuGI MotherShip.</p>
 </footer>
 
 <aside class="right-panel" id="right-panel" role="dialog" aria-modal="false"
@@ -1122,10 +1267,10 @@ Commands: help · status · roles · clear
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
     </button></div>
   <div class="right-tabs" role="tablist" aria-label="Panel sections" data-i18n-aria="rightTabs">
-    <button type="button" role="tab" id="right-tab-activity" data-right-tab="activity" aria-selected="true" aria-controls="right-pane-activity" data-i18n="tabActivity">Activity</button>
-    <button type="button" role="tab" id="right-tab-approval" data-right-tab="approval" aria-selected="false" aria-controls="right-pane-approval" tabindex="-1"><span data-i18n="tabApproval">Approval</span><span class="action-badge" id="approval-badge" hidden></span></button>
-    <button type="button" role="tab" id="right-tab-checkpoint" data-right-tab="checkpoint" aria-selected="false" aria-controls="right-pane-checkpoint" tabindex="-1" data-i18n="tabCheckpoint">Checkpoint</button>
-    <button type="button" role="tab" id="right-tab-browser" data-right-tab="browser" aria-selected="false" aria-controls="right-pane-browser" tabindex="-1" data-i18n="tabBrowser">Browser</button>
+    <button type="button" role="tab" class="right-tab-icon" id="right-tab-activity" data-right-tab="activity" aria-selected="true" aria-controls="right-pane-activity" aria-label="Activity" data-tip="Activity" data-i18n-aria="tabActivity" data-i18n-tip="tabActivity"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3 8 4-16 3 8h4"/></svg><span class="rail-tab-label" data-i18n="tabActivity">Activity</span></button>
+    <button type="button" role="tab" class="right-tab-icon" id="right-tab-approval" data-right-tab="approval" aria-selected="false" aria-controls="right-pane-approval" tabindex="-1" aria-label="Approval" data-tip="Approval" data-i18n-aria="tabApproval" data-i18n-tip="tabApproval"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z"/><path d="m9 12 2 2 4-4"/></svg><span class="rail-tab-label" data-i18n="tabApproval">Approval</span><span class="action-badge" id="approval-badge" hidden></span></button>
+    <button type="button" role="tab" class="right-tab-icon" id="right-tab-checkpoint" data-right-tab="checkpoint" aria-selected="false" aria-controls="right-pane-checkpoint" tabindex="-1" aria-label="Checkpoint" data-tip="Checkpoint" data-i18n-aria="tabCheckpoint" data-i18n-tip="tabCheckpoint"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5v5h5"/><path d="M4.5 10a8 8 0 1 1-.6 5"/><path d="M12 8v5l3 2"/></svg><span class="rail-tab-label" data-i18n="tabCheckpoint">Checkpoint</span></button>
+    <button type="button" role="tab" class="right-tab-icon" id="right-tab-browser" data-right-tab="browser" aria-selected="false" aria-controls="right-pane-browser" tabindex="-1" aria-label="Browser" data-tip="Browser" data-i18n-aria="tabBrowser" data-i18n-tip="tabBrowser"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.7 3.8 9S14.5 18.4 12 21c-2.5-2.6-3.8-5.7-3.8-9S9.5 5.6 12 3z"/></svg><span class="rail-tab-label" data-i18n="tabBrowser">Browser</span></button>
   </div>
   <section class="right-pane" id="right-pane-activity" role="tabpanel" aria-labelledby="right-tab-activity">
     <p class="organism-summary"><span class="organism-dot" id="activity-dot" aria-hidden="true"></span>
@@ -1135,21 +1280,21 @@ Commands: help · status · roles · clear
       <div><dt data-i18n="activityApprovals">Approvals waiting</dt><dd id="activity-approvals"></dd></div>
       <div><dt data-i18n="activityChecked">Status checked</dt><dd id="activity-checked"></dd></div>
     </dl>
-    <p class="hint" data-i18n="activityHint">The organism only ticks in the background when you turn the helper on. Risky actions still wait for your approval.</p>
-    <div class="row"><button type="button" id="activity-settings" data-i18n="activityOpenSettings">Helper settings</button>
-    <button type="button" id="activity-checklist" data-i18n="checklistTitle">Getting started</button></div>
+    <p class="hint" data-i18n="activityHint">The helper only checks in the background when you turn it on. Risky actions still wait for your approval.</p>
+    <div class="row icon-row"><button type="button" class="icon-btn" id="activity-settings" aria-label="Helper settings" data-tip="Helper settings" data-i18n-aria="activityOpenSettings" data-i18n-tip="activityOpenSettings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg><span class="sr-only" data-i18n="activityOpenSettings">Helper settings</span></button>
+    <button type="button" class="icon-btn" id="activity-checklist" aria-label="Getting started" data-tip="Getting started" data-i18n-aria="checklistTitle" data-i18n-tip="checklistTitle"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 6 2 2 3-3M4 12l2 2 3-3M4 18l2 2 3-3M13 6h7M13 12h7M13 18h7"/></svg><span class="sr-only" data-i18n="checklistTitle">Getting started</span></button></div>
   </section>
   <section class="right-pane" id="right-pane-approval" role="tabpanel" aria-labelledby="right-tab-approval" hidden>
     <p id="approval-summary" role="status"></p>
     <p class="hint" data-i18n="approvalPaneHint">Approval cards live with the chat so the request and its context stay together.</p>
-    <button type="button" class="primary" id="approval-jump" data-i18n="approvalJump">Review approval cards</button>
+    <div class="row icon-row"><button type="button" class="primary icon-btn" id="approval-jump" aria-label="Review approval cards" data-tip="Review approval cards" data-i18n-aria="approvalJump" data-i18n-tip="approvalJump"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z"/><path d="m9 12 2 2 4-4"/></svg><span class="sr-only" data-i18n="approvalJump">Review approval cards</span></button></div>
   </section>
   <section class="right-pane" id="right-pane-checkpoint" role="tabpanel" aria-labelledby="right-tab-checkpoint" hidden>
     <div id="right-checkpoint-host"></div>
   </section>
   <section class="right-pane" id="right-pane-browser" role="tabpanel" aria-labelledby="right-tab-browser" hidden>
-    <p class="hint" data-i18n="browserPaneHint">The browser drawer opens over this panel; closing it returns here.</p>
-    <button type="button" class="primary" id="browser-jump" data-i18n="browserJump">Open browser drawer</button>
+    <p class="hint" data-i18n="browserPaneHint">No page is shown here yet. Open the browser to watch pages MotherShip visits; closing it returns here.</p>
+    <div class="row icon-row"><button type="button" class="primary icon-btn" id="browser-jump" aria-label="Open browser" data-tip="Open browser" data-i18n-aria="browserJump" data-i18n-tip="browserJump"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.7 3.8 9S14.5 18.4 12 21c-2.5-2.6-3.8-5.7-3.8-9S9.5 5.6 12 3z"/></svg><span data-i18n="browserJump">Open browser</span></button></div>
   </section>
 </aside>
 
@@ -1200,11 +1345,11 @@ Commands: help · status · roles · clear
       <a href="index.html" data-proof="index.html">Overview</a>
       <a href="app.html" aria-current="page">App</a>
       <a href="feed.html" data-proof="feed.html">Feed</a>
-      <a href="editor.html" data-proof="editor.html">Workspace IDE</a><a href="workspace.html" data-proof="workspace.html">Recorded workspace</a>
-      <a href="inspector.html" data-proof="inspector.html">Evidence inspector</a>
+      <a href="editor.html" data-proof="editor.html">Editor</a><a href="workspace.html" data-proof="workspace.html">Past work</a>
+      <a href="inspector.html" data-proof="inspector.html">Proof</a>
       <a href="memory.html" data-proof="memory.html">Memory</a>
-      <a href="meter.html" data-proof="meter.html">Meter</a>
-      <a href="v050.html" data-proof="v050.html">Measured leaps</a>
+      <a href="meter.html" data-proof="meter.html">Usage</a>
+      <a href="v050.html" data-proof="v050.html">Progress</a>
     </div>
   </div>
 </nav>
@@ -1224,10 +1369,10 @@ Commands: help · status · roles · clear
       spellcheck="false"
       placeholder="Hidden while typing; Enter sends" data-i18n-placeholder="drawerHumanPlaceholder"></span></label>
   <div class="drawer-controls">
-    <button type="button" class="primary" id="drawer-human-send" data-i18n="sendToPage">Send to page</button>
-    <button type="button" id="drawer-human-enter" data-i18n="enterKey">Enter key</button>
-    <button type="button" id="drawer-human-tab" data-i18n="tabKey">Tab</button>
-    <button type="button" id="drawer-human-backspace" aria-label="Backspace key" data-i18n-aria="backspaceKey" data-i18n="backspace">Backspace</button>
+    <button type="button" class="primary icon-btn" id="drawer-human-send" aria-label="Send to page" data-tip="Send to page" data-i18n-aria="sendToPage" data-i18n-tip="sendToPage"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 3 10 14M21 3l-7 18-4-7-7-4z"/></svg><span class="sr-only" data-i18n="sendToPage">Send to page</span></button>
+    <button type="button" class="icon-btn" id="drawer-human-enter" aria-label="Enter key" data-tip="Enter key" data-i18n-aria="enterKey" data-i18n-tip="enterKey"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 5v6a4 4 0 0 1-4 4H5m0 0 5-5m-5 5 5 5"/></svg><span class="sr-only" data-i18n="enterKey">Enter key</span></button>
+    <button type="button" class="icon-btn" id="drawer-human-tab" aria-label="Tab" data-tip="Tab" data-i18n-aria="tabKey" data-i18n-tip="tabKey"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h13m0 0-5-5m5 5-5 5M20 5v14"/></svg><span class="sr-only" data-i18n="tabKey">Tab</span></button>
+    <button type="button" class="icon-btn" id="drawer-human-backspace" aria-label="Backspace key" data-tip="Backspace key" data-i18n-aria="backspaceKey" data-i18n-tip="backspaceKey"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5h11a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H9l-6-7z"/><path d="m12 9.5 5 5m0-5-5 5"/></svg><span class="sr-only" data-i18n="backspace">Backspace</span></button>
     <label class="drawer-check"><input type="checkbox"
       id="drawer-human-show"><span data-i18n="showLabel"> show</span></label>
   </div>

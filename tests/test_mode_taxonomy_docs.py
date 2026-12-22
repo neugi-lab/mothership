@@ -110,15 +110,20 @@ class WorkspaceModeSwitch(unittest.TestCase):
         cls.ws = read("ui/workspace.html")
 
     def test_visible_sublabels(self):
-        for name, sub in (("Cruiser", "Code"),
-                          ("Frigate", "Vibe"),
-                          ("MotherShip", "Orchestrate")):
+        # One human name on every face (22 Des 2026 visual
+        # QA): workspace matches the editor switch exactly.
+        for name, sub, aria in (
+                ("Code", "edit files",
+                 "Code mode, edit files yourself"),
+                ("Preview", "describe it",
+                 "Preview mode, describe a change and see it"),
+                ("Team", "agents help",
+                 "Team mode, agents help and you approve")):
             self.assertIn(
                 f'<span class="mode-name">{name}</span>'
                 f'<small class="mode-sub">{sub}</small>',
                 self.ws, name)
-            # Accessible name carries the sublabel too.
-            self.assertIn(f'aria-label="{name} mode, {sub}"',
+            self.assertIn(f'aria-label="{aria}"',
                           self.ws, name)
 
     def test_narrow_keeps_text_not_icons(self):
@@ -140,11 +145,22 @@ class WorkspaceModeSwitch(unittest.TestCase):
                        "Arrow keys on mode switch"):
             self.assertIn(needle, self.ws, needle)
 
-    def test_editor_workspace_same_interface_names(self):
+    def test_editor_human_face_workspace_taxonomy_names(self):
+        # 22 Dec 2026 visual QA: editor and workspace share
+        # one face name set, Code/Preview/Team (what you do).
+        # The docs glossary keeps the taxonomy names for the
+        # URL hashes and history; no face shows them.
         editor = read("ui/editor.html")
-        for name in ("Cruiser", "Frigate", "MotherShip"):
-            self.assertIn(f"{name} mode", editor, name)
-            self.assertIn(f"{name} mode", self.ws, name)
+        for label in ("Code mode, edit files yourself",
+                      "Preview mode, describe a change and see it",
+                      "Team mode, agents help and you approve"):
+            self.assertIn(f'aria-label="{label}"', editor, label)
+            self.assertIn(f'aria-label="{label}"', self.ws, label)
+        for name in ("Cruiser", "Frigate", "Orchestrate",
+                     "Explorer"):
+            self.assertNotIn(name, self.ws, name)
+        self.assertIn('const MODE_LABEL={developer:"Code",',
+                      self.ws)
 
 
 if __name__ == "__main__":

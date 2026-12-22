@@ -19,11 +19,12 @@ class OnboardingOrganismOptin(unittest.TestCase):
         for needle in ('id="wizard-organism-on"',
                        'id="wizard-organism-off"',
                        'id="wizard-organism-state"',
-                       "Wake the organism?",
+                       # Lane A 22 Dec: human label, same opt-in.
+                       "Keep watch between chats?",
                        "Turn on background helper",
                        "Keep it off",
-                       "Traditional harnesses wait for your "
-                       "next prompt",
+                       "quietly check for things worth your "
+                       "attention between chats",
                        "starts OFF",
                        "Settings, Background helper"):
             self.assertIn(needle, html)
@@ -42,9 +43,10 @@ class OnboardingOrganismOptin(unittest.TestCase):
         self.assertIn("proactive_daemon:false", js)
         self.assertNotIn("proactive_daemon:true", js)
         # Settings toggle remains the same one setting.
+        # Lane A 22 Dec: jargon dropped from the label face.
         self.assertIn(
             '{key:"proactive_daemon",label:"Background '
-            'helper (proactive daemon)"', js)
+            'helper"', js)
 
     def test_choice_persists_same_setting_preview_honest(self):
         js = read("ui/mothership-app.js")
@@ -70,7 +72,7 @@ class OnboardingOrganismOptin(unittest.TestCase):
                     "wizardOrganismOffState",
                     "wizardOrganismPreviewState"):
             self.assertGreaterEqual(js.count(key), 2, key)
-        self.assertIn("Bangunkan organismenya?", js)
+        self.assertIn("Berjaga di antara obrolan?", js)
         self.assertIn("Biarkan mati", js)
 
 

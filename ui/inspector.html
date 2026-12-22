@@ -8,10 +8,10 @@
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#f97002">
 
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-lynupRxQNQkF5Kv1cvuDU5pKM46HgTJYtEY5jyGkhOM='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'"><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-xRehkQDx0+9F5YxKgiSBdHSJbYdYhvRvVsnkJvbyszk='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="description" content="Evidence inspector and counterfactual replay audit: click any claim or pivotal fact to see its exact verbatim quote. Recorded run data.">
-<title>NeuGI MotherShip, Evidence Inspector</title>
+<meta name="description" content="Recorded past run, honestly labelled. Tap a checked point to see the exact words behind it.">
+<title>NeuGI MotherShip, Evidence and approvals</title>
 <link rel="stylesheet" href="theme.css">
 <link rel="stylesheet" href="styles.css">
 <link rel="stylesheet" href="app-shell.css">
@@ -104,63 +104,63 @@ font-size:15px}
 <body>
 <a class="skip-link" href="#main">Skip to main content</a>
 <header class="ms-proof-header">
-  <div class="brand"><video class="header-logo header-logo-video" autoplay loop muted playsinline preload="auto" poster="assets/mothership-header-64.png" width="512" height="64" role="img" aria-label="MotherShip"><source src="assets/mothership-header-dot-pixel.webm" type="video/webm"></video><img class="header-logo header-logo-static" src="assets/mothership-header-64.png" srcset="assets/mothership-header-64.png 521w, assets/mothership-header-96.png 781w" sizes="(max-width:759px) 192px, 224px" alt="MotherShip" width="521" height="64" decoding="async"><h1 class="sr-only">NeuGI MotherShip</h1><span class="ms-page-name">Evidence inspector</span></div>
+  <div class="brand"><video class="header-logo header-logo-video" autoplay loop muted playsinline preload="auto" poster="assets/mothership-header-64.png" width="512" height="64" role="img" aria-label="MotherShip"><source src="assets/mothership-header-dot-pixel.webm" type="video/webm"></video><img class="header-logo header-logo-static" src="assets/mothership-header-64.png" srcset="assets/mothership-header-64.png 521w, assets/mothership-header-96.png 781w" sizes="(max-width:759px) 192px, 224px" alt="MotherShip" width="521" height="64" decoding="async"><h1 class="sr-only">NeuGI MotherShip</h1><span class="ms-page-name">Evidence and approvals</span></div>
   <span class="ms-status">Recorded run</span>
-  <span class="ms-version">v0.10.22</span>
+  <span class="ms-version">v0.10.23</span>
   <div class="ms-header-actions"></div>
   <nav class="site-nav" aria-label="MotherShip surfaces">
     <a href="index.html">Overview</a><a href="app.html">App</a>
       <a href="feed.html">Feed</a>
-    <a href="editor.html">Workspace IDE</a><a href="workspace.html">Recorded workspace</a>
-    <a href="inspector.html" aria-current="page">Evidence inspector</a>
-    <a href="memory.html">Memory</a><a href="meter.html">Meter</a>
-    <a href="v050.html">Measured leaps</a>
+    <a href="editor.html">Editor</a><a href="workspace.html">Past work</a>
+    <a href="inspector.html" aria-current="page">Proof</a>
+    <a href="memory.html">Memory</a><a href="meter.html">Usage</a>
+    <a href="v050.html">Progress</a>
   </nav>
 </header>
 <main id="main" tabindex="-1">
-  <section class="wide" aria-label="Live evidence from this machine">
-    <h2>Live evidence from this machine</h2>
-    <p><button type="button" data-proof-refresh>Refresh from this machine</button>
-    <span class="hint" data-proof-live-status aria-live="polite">Recorded run shown until live refresh.</span></p>
-    <div id="proof-live-items"><p class="hint">Connect in the App, then refresh: real approval and task evidence from this machine appears here. The recorded run below stays labelled recorded.</p></div>
+  <section class="wide" aria-label="Live, from this machine">
+    <h2>Live, from this machine</h2>
+    <p><button type="button" class="icon-btn" data-proof-refresh aria-label="Refresh from this machine" data-tip="Refresh from this machine"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 3v6h-6"/></svg><span class="sr-only">Refresh from this machine</span></button>
+    <span class="hint" data-proof-live-status aria-live="polite">Recorded past run below until you refresh.</span></p>
+    <div id="proof-live-items"><p class="hint">Connect in the App, then refresh. Your real approvals and tasks appear here. Below stays a recorded past run.</p></div>
   </section>
-<div class="ms-run-labels"><span class="badge" id="run-label">Run: loading…</span>
+<div class="ms-run-labels"><span class="badge" id="run-label">Past run: loading…</span>
   <span class="badge" id="data-kind">Data: loading…</span>
-  <span class="badge" id="consensus-label">Consensus: loading…</span>
-  <details class="payload"><summary>Payload label: recorded run data</summary><span id="payload-label">loading…</span></details></div>
+  <span class="badge" id="consensus-label">Agreement: loading…</span>
+  <details class="payload"><summary>Technical details</summary><span id="payload-label">loading…</span></details></div>
 
-  <section class="wide" aria-label="Roles"><h2>Roles</h2><div class="roles" id="roles"></div></section>
-  <section aria-label="Blackboard">
-    <h2>Blackboard, click a claim for proof</h2>
-    <div class="filters" id="filters" role="group" aria-label="Filter claims by badge"></div>
+  <section class="wide" aria-label="Who did what"><h2>Who did what</h2><div class="roles" id="roles"></div></section>
+  <section aria-label="Checked points">
+    <h2>Checked points, tap one for proof</h2>
+    <div class="filters ms-seg" id="filters" role="group" aria-label="Filter checked points"></div>
     <div id="rows"></div>
   </section>
   <section aria-label="Evidence" aria-live="polite">
     <h2>Evidence</h2>
-    <p id="hint"><small>Select a claim to highlight its exact source span or image region.</small></p>
+    <p id="hint"><small>Pick a point to see the exact words behind it.</small></p>
     <div class="evidence" id="evidence"></div>
     <div id="image-evidence"></div>
   </section>
-  <section class="wide audit-panel" aria-label="Counterfactual replay decision audit">
-    <h2>Counterfactual replay, time-travel audit</h2>
+  <section class="wide audit-panel" aria-label="Earlier decision, checked again">
+    <h2>Earlier decision, checked again</h2>
     <div id="audit-badges"></div>
-    <p id="audit-label"><small>Loading decision audit…</small></p>
+    <p id="audit-label"><small>Loading…</small></p>
     <div class="audit-verdicts" id="audit-verdicts"></div>
-    <h3>Pivotal facts, click for the exact quote</h3>
+    <h3>Facts that mattered most, tap for the exact quote</h3>
     <div id="audit-pivotal"></div>
-    <h3>Late-learned leakage facts</h3>
+    <h3>Facts learned later</h3>
     <div id="audit-leakage"></div>
-    <div class="evidence audit-evidence" id="audit-evidence"><small>Select a pivotal or leakage fact to see its exact quote and source.</small></div>
+    <div class="evidence audit-evidence" id="audit-evidence"><small>Pick a fact to see its exact quote and source.</small></div>
     <div id="audit-notes"></div>
   </section>
-  <section class="wide" aria-label="Executor diff">
-    <h2>Executor diff, before / after</h2>
+  <section class="wide" aria-label="What changed">
+    <h2>What changed, before and after</h2>
     <div id="diffs"></div>
   </section>
 </main>
-<footer class="site-footer"><p>NeuGI MotherShip v0.10.22, recorded data, honest labels.
-Accepting a diff here applies nothing.</p></footer>
-<noscript><p style="padding:16px">This inspector needs JavaScript to show the recorded evidence. Nothing is sent anywhere.</p></noscript>
+<footer class="site-footer"><p>NeuGI MotherShip v0.10.23. Recorded past run.
+Accepting a change here applies nothing.</p></footer>
+<noscript><p style="padding:16px">This page needs JavaScript to show the recorded evidence. Nothing is sent anywhere.</p></noscript>
 <script src="data.js"></script>
 <script src="inspector-data.js"></script>
 <script>
@@ -200,17 +200,37 @@ const data={run_label:typeof raw.run_label==="string"&&raw.run_label?raw.run_lab
  roles:asArr(raw.roles).filter(r=>r&&typeof r==="object"),
  claims:asArr(raw.claims).filter(c=>c&&typeof c==="object"),
  diffs:asArr(raw.diffs).filter(d=>d&&typeof d==="object")};
-const KIND_LABEL={recorded:"Recorded run data, not a live run",
- planted:"Planted test facts, labelled demo data",
- real:"Real-corpus run data",
- unlabelled:"Unlabelled payload, data_kind missing, not claimed recorded"};
-document.getElementById("run-label").textContent="Run: "+data.run_label;
+/* Human face, technical words in closed details/tooltips
+   (22 Dec 2026): blackboard/planner/reviewer/critic, badge
+   and verdict codes, payload and token counts stay off the
+   face. Recorded stays short and honest. Data unchanged. */
+const KIND_LABEL={recorded:"Recorded past run, not live",
+ planted:"Planted test facts, demo data",
+ real:"Real past run",
+ unlabelled:"Unlabelled data, not claimed recorded"};
+function humanTokens(n){
+ if(typeof n!=="number"||!Number.isFinite(n)||n<0)return "";
+ if(n>=1000000)return "about "+(n/1000000).toFixed(1).replace(/\.0$/,"")+" million tokens";
+ if(n>=1000)return "about "+Math.round(n/1000)+" thousand tokens";
+ return n+" tokens";
+}
+document.getElementById("run-label").textContent="Past run: "+
+ data.run_label.replace(/\s*\(recorded live run\)\s*$/,"");
 document.getElementById("data-kind").textContent=KIND_LABEL[data.data_kind]||("Data kind: "+data.data_kind);
-document.getElementById("payload-label").textContent=data.label?data.label.replace(/\s*\u2014\s*/g,", "):"none carried in this payload, treat the consensus as unlabelled beyond the data kind";
+document.getElementById("payload-label").textContent=
+ (data.label?data.label.replace(/\s*\u2014\s*/g,", "):
+  "none carried in this payload, treat the consensus as unlabelled beyond the data kind")+
+ (humanTokens(rawMain.total_tokens)?
+  " Token use in that run: "+humanTokens(rawMain.total_tokens)+
+  " ("+rawMain.total_tokens.toLocaleString("en-US")+" exact).":"");
 (function(){const el=document.getElementById("consensus-label");
  const ok=data.claims.filter(c=>c.badge==="approved"||c.badge==="applied").length;
- const label=data.consensus_label||(data.claims.length?("approved/applied "+ok+"/"+data.claims.length+" claims"):"no claims in this run");
- el.textContent="Consensus: "+label;
+ const agreed=/^approved (\d+)\/(\d+) steps$/.exec(data.consensus_label||"");
+ const label=agreed?(agreed[1]+" of "+agreed[2]+" steps agreed"):
+  (data.consensus_label||(data.claims.length?(ok+" of "+data.claims.length+" points agreed or used"):"nothing checked in this run"));
+ el.textContent="Agreement: "+label;
+ el.setAttribute("data-tip","Technical: consensus "+
+  (data.consensus_label||"not labelled"));
  el.className="badge "+(data.claims.length&&ok===data.claims.length?"b-approved":"b-quarantined");})();
 // v0.6.9 lane B: unknown badge text rendered raw (e.g.
 // "VERIFIED") in a not-approved pill; normalize to quarantined.
@@ -218,8 +238,14 @@ data.claims.forEach(c=>{if(!["approved","applied","quarantined","not approved"].
 const badgeClass=b=>b==="approved"?"b-approved":b==="applied"?"b-applied":b==="quarantined"?"b-quarantined":"b-not";
 const badgeIcon=b=>"";
 const esc=s=>String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const ROLE_FACE={Planner:"Planned it",Reviewer:"Checked it",
+ Critic:"Questioned it",Executor:"Did the work"};
+const statusFace=v=>String(v==null?"":v)
+ .replace(/\s*\u2014\s*/g,", ").replace(/^Complete\b/,"Done")
+ .replace(/no defects found/i,"no problems found");
 document.getElementById("roles").innerHTML=data.roles.map(r=>
- `<div class="card"><strong>${esc(r.name)}</strong><br>${esc(String(r.status).replace(/\s*\u2014\s*/g,", "))}<br><small>${esc(r.last_action)}</small></div>`).join("");
+ `<div class="card"><strong>${esc(ROLE_FACE[r.name]||r.name)}</strong><br>${esc(statusFace(r.status))}`+
+ `<details><summary>Technical details</summary><small>${esc(r.name)} · ${esc(r.last_action)}</small></details></div>`).join("");
 const filters=["all","approved","not approved","applied","quarantined"];
 const fEl=document.getElementById("filters"),rowsEl=document.getElementById("rows");
 const evEl=document.getElementById("evidence"),hintEl=document.getElementById("hint"),imgEl=document.getElementById("image-evidence");
@@ -228,42 +254,59 @@ function claimIdUnique(id){return id!==""&&data.claims.filter(c=>String(c.id==nu
 function showEvidence(c){
  openedEvidence.add(String(c.id==null?"":c.id));
  document.querySelectorAll("[data-accept-for]").forEach(b=>{const id=b.getAttribute("data-accept-for");if(claimIdUnique(id)&&openedEvidence.has(id))b.disabled=false;});
- hintEl.innerHTML="<small>Evidence for: "+esc(c.text)+" · run "+esc(data.run_label)+" ("+esc(data.data_kind)+")</small>";
+ hintEl.innerHTML="<small>Proof for: "+esc(claimFace(c.text))+"</small>";
  imgEl.innerHTML="";
  if(c.image_region&&typeof c.image_region==="object"){
   const num=v=>{const n=Number(v);return Number.isFinite(n)?Math.min(1,Math.max(0,n)):0;};
   const r={x:num(c.image_region.x),y:num(c.image_region.y),w:0,h:0};
   r.w=Math.min(num(c.image_region.w),1-r.x);r.h=Math.min(num(c.image_region.h),1-r.y);
-  evEl.textContent=typeof c.image_region.caption==="string"&&c.image_region.caption?c.image_region.caption:"Image evidence";
+  evEl.textContent=typeof c.image_region.caption==="string"&&c.image_region.caption?c.image_region.caption:"Cited area in the image";
   if(typeof c.image_region.image==="string"&&/^images\/IMG-\d+\.png$/.test(c.image_region.image)){
    imgEl.innerHTML=`<div style="position:relative;max-width:640px"><img src="${esc(c.image_region.image)}" alt="Evidence image with cited region highlighted" style="width:100%;display:block;border:1px solid var(--line);border-radius:10px"><div aria-hidden="true" style="position:absolute;left:${r.x*100}%;top:${r.y*100}%;width:${r.w*100}%;height:${r.h*100}%;border:3px solid var(--hl);box-sizing:border-box"></div></div>`;
   }else{
    imgEl.innerHTML=`<svg viewBox="0 0 400 240" role="img" aria-label="Demo image with highlighted evidence region">
    <rect width="400" height="240" style="fill:var(--evidence-bg)"/><rect x="30" y="30" width="150" height="180" style="fill:var(--evidence-panel)"/>
    <rect x="${r.x*400}" y="${r.y*240}" width="${r.w*400}" height="${r.h*240}" fill="none" style="stroke:var(--hl)" stroke-width="4"/>
-   <text x="${r.x*400+8}" y="${r.y*240+22}" style="fill:var(--hl)" font-size="14">evidence region</text></svg>`;
+   <text x="${r.x*400+8}" y="${r.y*240+22}" style="fill:var(--hl)" font-size="14">cited area</text></svg>`;
   }
  }else if(typeof c.span==="string"&&c.span&&typeof c.source_text==="string"&&c.source_text.includes(c.span)){
   const at=c.source_text.indexOf(c.span);
   evEl.innerHTML=esc(c.source_text.slice(0,at))+"<mark>"+esc(c.span)+"</mark>"+esc(c.source_text.slice(at+c.span.length));
  }else{
-  evEl.innerHTML="No evidence attached. Treat this claim as unverified, quarantined claims are rejected, not guessed.";
+  evEl.innerHTML="No proof attached. Treat this as unchecked; held-back points are not guessed.";
  }
 }
+const BADGE_FACE={approved:"Agreed",applied:"Used",
+ quarantined:"Held back","not approved":"Not agreed"};
+/* Face text drops the "(role, tier X)" suffix; the full
+   recorded text stays in the row tooltip and the data. */
+const claimFace=t=>String(t==null?"":t).replace(/\s*\([^()]*,\s*tier\s+[^()]*\)\s*$/i,"");
 function renderRows(filter){
  rowsEl.innerHTML="";
  data.claims.filter(c=>filter==="all"||c.badge===filter).forEach(c=>{
   const b=document.createElement("button");b.className="row";b.setAttribute("aria-pressed","false");
-  b.innerHTML=`<span class="badge ${badgeClass(c.badge)}">${badgeIcon(c.badge)} ${esc(c.badge)}</span> ${esc(c.text)}<br><small>Run: ${esc(data.run_label)} · ${esc(data.data_kind)} · click for evidence</small>`;
+  b.setAttribute("data-tip","Technical: "+String(c.text==null?"":c.text)+", blackboard claim, badge "+
+   c.badge+" · run "+data.run_label+" ("+data.data_kind+")");
+  b.innerHTML=`<span class="badge ${badgeClass(c.badge)}">${badgeIcon(c.badge)} ${esc(BADGE_FACE[c.badge]||c.badge)}</span> ${esc(claimFace(c.text))}`;
   b.onclick=()=>{rowsEl.querySelectorAll(".row").forEach(r=>r.setAttribute("aria-pressed","false"));
    b.setAttribute("aria-pressed","true");showEvidence(c);};
   b.onkeydown=e=>{if(e.key==="Escape")b.blur();};
   rowsEl.appendChild(b);
  });
- if(!rowsEl.children.length)rowsEl.innerHTML="<small>No claims with this badge in this run.</small>";
+ if(!rowsEl.children.length)rowsEl.innerHTML="<small>Nothing here with this filter.</small>";
 }
+const FILTER_META={
+ "all":{label:"All claims",icon:'<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3l9 5-9 5-9-5z"/><path d="M3.5 12.5L12 17l8.5-4.5"/></svg>'},
+ "approved":{label:"Approved claims",icon:'<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M8.5 12.5l2.5 2.5 4.5-5"/></svg>'},
+ "not approved":{label:"Not approved claims",icon:'<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M9 9l6 6M15 9l-6 6"/></svg>'},
+ "applied":{label:"Applied claims",icon:'<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8.5 12.5l2.5 2.5 4.5-5"/></svg>'},
+ "quarantined":{label:"Quarantined claims",icon:'<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3l7 2.8V11c0 4.6-3 7.7-7 9.2C8 18.7 5 15.6 5 11V5.8z"/><path d="M12 8v5M12 16.5h.01"/></svg>'}};
 filters.forEach((f,i)=>{
- const b=document.createElement("button");b.textContent=f==="all"?"All":f;
+ const b=document.createElement("button");b.type="button";
+ const meta=FILTER_META[f]||{label:f,icon:""};
+ b.setAttribute("aria-label",meta.label);
+ b.setAttribute("data-tip",meta.label);
+ b.innerHTML=meta.icon+'<span class="sr-only">'+esc(meta.label)+"</span>";
  b.setAttribute("aria-pressed",i===0?"true":"false");
  b.onclick=()=>{fEl.querySelectorAll("button").forEach(x=>x.setAttribute("aria-pressed","false"));
   b.setAttribute("aria-pressed","true");renderRows(f);};
@@ -271,12 +314,12 @@ filters.forEach((f,i)=>{
 });
 renderRows("all");
 document.getElementById("diffs").innerHTML=data.diffs.map(d=>
- `<p><strong>${esc(d.file)}</strong> <small>${d.claim_id?"from claim "+esc(d.claim_id)+" · ":""}open the linked evidence before accepting</small></p>
+ `<p><strong>${esc(d.file)}</strong> <small data-tip="Technical: executor diff${d.claim_id?", from claim "+esc(d.claim_id):""}">open its proof first</small></p>
   <div class="diff"><pre class="before">− ${esc(d.before)}</pre><pre class="after">+ ${esc(d.after)}</pre></div>
   <p><button type="button" data-accept-for="${esc(d.claim_id)}" disabled>Accept</button>
-  <small>Disabled until its evidence is opened. This is a recorded run: accepting here applies nothing.</small></p>`).join("")
- ||"<small>No executor changes in this run.</small>";
-document.querySelectorAll("[data-accept-for]").forEach(b=>{b.onclick=()=>{b.textContent="Recorded run, nothing applied";b.disabled=true;};});
+  <small>Recorded past run: accepting here changes nothing.</small></p>`).join("")
+ ||"<small>No changes in this run.</small>";
+document.querySelectorAll("[data-accept-for]").forEach(b=>{b.onclick=()=>{b.textContent="Recorded run, nothing changed";b.disabled=true;};});
 /* Counterfactual replay panel (v0.5.9 wiring, v0.5.9 hardening). Data comes from
    raw.decision_audit (validated again here, fail-closed: malformed
    or internally inconsistent audits render quarantined, with no
@@ -390,32 +433,43 @@ const auditLeakageEl=document.getElementById("audit-leakage");
 const auditEvidenceEl=document.getElementById("audit-evidence");
 const auditNotesEl=document.getElementById("audit-notes");
 const verdictClass=v=>AUDIT_VERDICTS.includes(v)?"v-"+v:"v-none";
+const VERDICT_FACE={allow:"Allow",deny:"Refuse",
+ escalate:"Ask a person"};
+const PROOF_FACE={proven:"Proven",unproven:"Not proven",
+ rejected:"Rejected"};
 function showAuditEvidence(f){
  const ref=f.source_ref?(String(f.source_ref)+
   (f.line_no!=null?":"+String(f.line_no):"")):"no source recorded";
  auditEvidenceEl.innerHTML=
-  `<small>${esc(f.fact_id)} · ${esc(f.key)} = ${esc(f.value)}`+
-  (f.proof?" · proof: "+esc(f.proof):"")+
-  (f.hypothetical?" · hypothetical (no proof inherited)":"")+
+  `<small>${esc(f.key)} = ${esc(f.value)}`+
+  (f.proof?" · "+esc(PROOF_FACE[f.proof]||f.proof):"")+
   "</small><br>"+
   (f.quote?`<mark>${esc(f.quote)}</mark>`:
-   "No quote attached, treat this fact as unproven.")+
-  `<br><small>Source: ${esc(ref)}`+
-  (f.quote_redacted?" · secret-looking text was redacted":"")+
+   "No quote attached. Treat this fact as not proven.")+
+  `<br><small>From ${esc(ref)}`+
+  (f.quote_redacted?" · secret-looking text was hidden":"")+
   (f.verdict_without?
-   " · without this fact: "+esc(f.verdict_without):"")+
-  "</small>";
+   " · without this fact: "+
+   esc(VERDICT_FACE[f.verdict_without]||f.verdict_without):"")+
+  "</small>"+
+  `<details><summary>Technical details</summary><small>`+
+  esc(f.fact_id)+" · proof: "+esc(f.proof||"not recorded")+
+  (f.hypothetical?" · hypothetical (no proof inherited)":"")+
+  (f.verdict_without?
+   " · verdict without: "+esc(f.verdict_without):"")+
+  "</small></details>";
 }
 function renderAuditFacts(el,facts,emptyText){
  el.innerHTML="";
  (facts||[]).forEach(f=>{
   const b=document.createElement("button");
   b.className="row audit-fact";b.setAttribute("aria-pressed","false");
-  b.innerHTML=`<span class="badge b-accent">${esc(f.fact_id)}</span> `+
-   `${esc(f.key)} = ${esc(f.value)}`+
+  b.setAttribute("data-tip","Technical: fact "+f.fact_id+
+   " · proof "+(f.proof||"not recorded"));
+  b.innerHTML=`${esc(f.key)} = ${esc(f.value)}`+
    (f.verdict_without?
-    ` <small>without it: ${esc(f.verdict_without)}</small>`:"")+
-   `<br><small>${esc(f.proof||"proof state not recorded")} · click for quote</small>`;
+    ` <small>without it: ${esc(VERDICT_FACE[f.verdict_without]||f.verdict_without)}</small>`:"")+
+   `<br><small>${esc(PROOF_FACE[f.proof]||"Proof state not recorded")} · tap for quote</small>`;
   b.onclick=()=>{el.querySelectorAll(".audit-fact").forEach(
     r=>r.setAttribute("aria-pressed","false"));
    b.setAttribute("aria-pressed","true");showAuditEvidence(f);};
@@ -426,55 +480,55 @@ function renderAuditFacts(el,facts,emptyText){
 }
 if(audit.status!=="ok"){
  auditBadgesEl.innerHTML=
-  `<span class="badge b-quarantined">⛨ Decision audit quarantined</span>`;
+  `<span class="badge b-quarantined">Held back: this check could not be trusted</span>`;
  auditLabelEl.innerHTML=`<small>${esc(audit.reason)}. `+
-  `No verdict is claimed from this data.</small>`;
+  `No decision is claimed from this data.</small>`;
  auditVerdictsEl.innerHTML="";auditPivotalEl.innerHTML="";
  auditLeakageEl.innerHTML="";
  auditEvidenceEl.innerHTML=
-  "<small>Quarantined audit data is shown as quarantined, not guessed.</small>";
+  "<small>Held-back data is shown as held back, not guessed.</small>";
  auditNotesEl.innerHTML="";
 }else{
  const kindLabel=KIND_LABEL[audit.data_kind]||audit.data_kind;
  auditBadgesEl.innerHTML=
   `<span class="badge b-accent">${esc(kindLabel)}</span> `+
   (audit.hindsight_leakage?
-   `<span class="badge b-hindsight" id="audit-hindsight-badge">Warning: Hindsight leakage</span> `:
-   `<span class="badge b-no-hindsight" id="audit-hindsight-badge">No hindsight leakage</span> `)+
+   `<span class="badge b-hindsight" id="audit-hindsight-badge" data-tip="Technical: hindsight leakage">Later facts would change it</span> `:
+   `<span class="badge b-no-hindsight" id="audit-hindsight-badge" data-tip="Technical: no hindsight leakage">Later facts change nothing</span> `)+
   (audit.justified_ex_ante==null?
-   `<span class="badge">Justified ex-ante: not judged</span> `:
+   `<span class="badge" data-tip="Technical: justified ex-ante not judged">Fair at the time: not judged</span> `:
    audit.justified_ex_ante?
-   `<span class="badge b-approved">Justified ex-ante</span> `:
-   `<span class="badge b-not">✗ Not justified ex-ante</span> `)+
+   `<span class="badge b-approved" data-tip="Technical: justified ex-ante">Fair at the time</span> `:
+   `<span class="badge b-not" data-tip="Technical: not justified ex-ante">Not fair at the time</span> `)+
   // The browser does not verify proof certificates (C-08):
   // proven:true in the payload is a claim by the report, never
   // a green "proven" badge from this page.
   (audit.proven?
-   `<span class="badge">Report claims proven, verify offline</span>`:
-   `<span class="badge b-quarantined">Unproven, labelled, not proof</span>`);
+   `<span class="badge">Report says proven, check offline</span>`:
+   `<span class="badge b-quarantined">Not proven, labelled as such</span>`);
  auditLabelEl.innerHTML=
-  `<small>${esc(audit.label||"Decision audit")}`+
+  `<small>${esc(audit.label||"Earlier decision")}`+
   (audit.decision_at!=null?
    " · decided at "+esc(audit.decision_at):"")+
   (audit.audit_at!=null?
-   " · audited at "+esc(audit.audit_at):"")+"</small>";
+   " · checked again at "+esc(audit.audit_at):"")+"</small>";
  const card=(title,verdict,note)=>
   `<div class="verdict-card"><small>${esc(title)}</small><br>`+
-  `<strong class="${esc(verdictClass(verdict))}">${esc(verdict||"not recorded")}</strong>`+
+  `<strong class="${esc(verdictClass(verdict))}" data-tip="Technical: verdict ${esc(verdict||"not recorded")}">${esc(VERDICT_FACE[verdict]||verdict||"Not recorded")}</strong>`+
   `<br><small>${esc(note)}</small></div>`;
  auditVerdictsEl.innerHTML=
-  card("Recorded verdict",audit.recorded_verdict,
+  card("Decided then",audit.recorded_verdict,
        "what was decided at the time")+
-  card("Ex-ante verdict",audit.ex_ante_verdict,
+  card("Known then only",audit.ex_ante_verdict,
        "only facts known and valid then")+
-  card("Ex-post verdict",audit.ex_post_verdict,
-       "with later-learned facts admitted");
+  card("Knowing later facts",audit.ex_post_verdict,
+       "with facts learned later included");
  renderAuditFacts(auditPivotalEl,audit.pivotal_facts,
-  "No single fact flips this verdict.");
+  "No single fact changes this decision.");
  renderAuditFacts(auditLeakageEl,audit.leakage_facts,
   audit.hindsight_leakage?
-   "Leakage detected, but no leakage fact was named.":
-   "No late-learned fact changes this verdict.");
+   "Later facts matter, but none was named.":
+   "No fact learned later changes this decision.");
  const notes=[];
  if((audit.late_learned_fact_ids||[]).length)
   notes.push("Late-learned facts: "+
@@ -488,8 +542,10 @@ if(audit.status!=="ok"){
  notes.push("This panel renders a labelled summary; the browser "+
   "does not verify proof certificates. Re-run offline: "+
   "neugi-mothership decision-audit hindsight --input decision.json");
- auditNotesEl.innerHTML=notes.map(n=>
-  `<p><small>${esc(n)}</small></p>`).join("");
+ auditNotesEl.innerHTML=
+  "<details><summary>Technical details</summary>"+
+  notes.map(n=>`<p><small>${esc(n)}</small></p>`).join("")+
+  "</details>";
 }
 
 

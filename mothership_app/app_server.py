@@ -310,9 +310,9 @@ _CSP_WORKER = ("default-src 'self'; script-src 'self'; "
                "frame-ancestors 'self'")
 
 
-def _static_csp(target, raw):
+def _static_csp(target, raw, frame_origins=()):
     if target.suffix.lower() == ".html":
-        return _page_csp(raw)
+        return _page_csp(raw, frame_origins)
     if target.name == "sw.js":
         return _CSP_WORKER
     return _CSP_API
@@ -320,15 +320,36 @@ _CSP_META_RE = re.compile(
     r'Content-Security-Policy" content="([^"]+)"')
 
 
-def _page_csp(raw):
+def _frame_src(frame_origins):
+    """frame-src for the app shell: 'self' plus ONLY the exact
+    loopback origins of installed+consented custom-app panels
+    (module gate panel_origins, revalidated loopback). Never a
+    wildcard, never a general https allowance; with no module
+    installed this is exactly frame-src 'self'."""
+    origins = [o for o in frame_origins
+               if re.fullmatch(
+                   r"http://(127\.0\.0\.1|localhost|\[::1\])"
+                   r":\d{1,5}", o or "")]
+    return "frame-src 'self'" + (
+        " " + " ".join(origins) if origins else "")
+
+
+def _page_csp(raw, frame_origins=()):
     """Header CSP for one static HTML page: its meta policy
     (hash-pinned inline scripts stay allowed on that page
-    only) plus frame-ancestors 'self'."""
+    only) plus frame-ancestors 'self'. On the app shell the
+    frame-src directive additionally names the exact loopback
+    origins of installed+consented module panels so their
+    panel can embed in the workspace; every other page and
+    origin stays frame-src 'self'."""
     match = _CSP_META_RE.search(raw[:8192].decode(
         "utf-8", "replace"))
     if not match:
         return _CSP_PAGE_FALLBACK
     policy = match.group(1).strip().rstrip(";")
+    if frame_origins:
+        policy = re.sub(r"frame-src [^;]+",
+                        _frame_src(frame_origins), policy, count=1)
     if "frame-ancestors" not in policy:
         policy += "; frame-ancestors 'self'"
     return policy
@@ -8217,11 +8238,39 @@ def make_server(app, port=0):
         def _send_static(self, target, head_only=False):
             ctype = _static_mime(target.name)
             raw = target.read_bytes()
-            csp = _static_csp(target, raw)
-            body, etag, encoding = _static_repr(
-                target, raw,
-                _accepts_gzip(
-                    self.headers.get("Accept-Encoding")))
+            frame_origins = ()
+            if target.name == "app.html":
+                # Installed+consented module panels embed in
+                # the workspace: widen frame-src to their
+                # exact loopback origins in BOTH the header
+                # policy and the page meta policy (browsers
+                # intersect the two). Fail closed: a broken
+                # registry serves the plain 'self' policy.
+                try:
+                    frame_origins = tuple(
+                        app.module_gate.panel_origins())
+                except Exception:
+                    frame_origins = ()
+                if frame_origins:
+                    raw = raw.replace(
+                        b"frame-src 'self';",
+                        (_frame_src(frame_origins) + ";")
+                        .encode(), 1)
+            csp = _static_csp(target, raw, frame_origins)
+            if target.name == "app.html":
+                # Body varies with the installed-module set,
+                # so the file-keyed repr cache (etag/gzip)
+                # must not answer for it; hash the exact
+                # bytes served. app.html is no-cache anyway.
+                import hashlib as _hashlib
+                body, encoding = raw, None
+                etag = '"' + _hashlib.sha256(raw).hexdigest() \
+                    + '"'
+            else:
+                body, etag, encoding = _static_repr(
+                    target, raw,
+                    _accepts_gzip(
+                        self.headers.get("Accept-Encoding")))
             vary = ("Accept-Encoding"
                     if target.suffix.lower()
                     in _STATIC_GZIP_EXT else None)

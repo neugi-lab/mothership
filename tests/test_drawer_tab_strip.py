@@ -168,7 +168,7 @@ class StripRenderProbe(unittest.TestCase):
                     "/* Re-render connected/demo")}
         with tempfile.TemporaryDirectory() as tmp:
             spec_path = pathlib.Path(tmp) / "spec.json"
-            harness = pathlib.Path(tmp) / "harness.js"
+            harness = pathlib.Path(tmp) / "harness.cjs"
             spec_path.write_text(json.dumps(spec),
                                  encoding="utf-8")
             harness.write_text(NODE_PROBE, encoding="utf-8")

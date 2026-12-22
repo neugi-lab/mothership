@@ -7,11 +7,11 @@
 <link rel="apple-touch-icon" sizes="180x180" href="neugi-mothership-icon-180.png">
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#f97002">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-XunOC9DdcmS8dx8NQJn1RJWH8arMc9cIqDEo0No32kY='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-ElyguR5EDb7JOL+zgjevqe+mV6X50awcNFEjYCaBS/E='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>NeuGI MotherShip, Your Feed</title>
-<meta name="description" content="Your personal feed, ideas, spaces and decision cards. NeuGI MotherShip v0.10.22 demo surface: sample content, nothing leaves this page.">
+<meta name="description" content="Your personal feed, ideas, spaces and decision cards. NeuGI MotherShip v0.10.23 demo surface: sample content, nothing leaves this page.">
 <link rel="stylesheet" href="styles.css">
 <link rel="stylesheet" href="theme.css">
 <link rel="stylesheet" href="app-shell.css">
@@ -32,36 +32,34 @@
 <header class="ms-proof-header">
   <div class="brand"><video class="header-logo header-logo-video" autoplay loop muted playsinline preload="auto" poster="assets/mothership-header-64.png" width="512" height="64" role="img" aria-label="MotherShip"><source src="assets/mothership-header-dot-pixel.webm" type="video/webm"></video><img class="header-logo header-logo-static" src="assets/mothership-header-64.png" srcset="assets/mothership-header-64.png 521w, assets/mothership-header-96.png 781w" sizes="(max-width:759px) 192px, 224px" alt="MotherShip" width="521" height="64" decoding="async"><h1 class="sr-only">NeuGI MotherShip, Your Feed</h1><span class="ms-page-name">Your Feed</span></div>
   <span class="ms-status">Demo surface</span>
-  <span class="ms-version">v0.10.22</span>
+  <span class="ms-version">v0.10.23</span>
   <div class="ms-header-actions"></div>
-  <nav class="site-nav" aria-label="MotherShip surfaces"><a href="index.html">Overview</a><a href="app.html">App</a><a href="feed.html" aria-current="page">Feed</a><a href="editor.html">Workspace IDE</a><a href="workspace.html">Recorded workspace</a><a href="inspector.html">Evidence inspector</a><a href="memory.html">Memory</a><a href="meter.html">Meter</a><a href="v050.html">Measured leaps</a></nav>
+  <nav class="site-nav" aria-label="MotherShip surfaces"><a href="index.html">Overview</a><a href="app.html">App</a><a href="feed.html" aria-current="page">Feed</a><a href="editor.html">Editor</a><a href="workspace.html">Past work</a><a href="inspector.html">Proof</a><a href="memory.html">Memory</a><a href="meter.html">Usage</a><a href="v050.html">Progress</a></nav>
 </header>
 <main class="wrap" id="main" tabindex="-1">
-  <p class="demo-banner" id="feed-banner"><strong>Demo surface.</strong> Sample
-  content until this page is served by the local app with a connected token
-  (connect in <a href="app.html">App</a> first): then Feed and Ideas below are
-  your real FeedStore/IdeaStore data from this machine. Decide/spaces/voice/
-  wallet tabs stay labelled demo; no payment can happen here.</p>
+  <p class="demo-banner" id="feed-banner"><strong>Demo surface.</strong>
+  Sample content; connect in <a href="app.html">App</a> for your real
+  Feed and Ideas. Other tabs stay demo; no payment here.</p>
 
-  <div class="tabs" role="tablist" aria-label="Feed surfaces">
-    <button role="tab" id="tab-feed" aria-selected="true" aria-controls="panel-feed" data-panel="panel-feed">Feed</button>
-    <button role="tab" id="tab-ideas" aria-selected="false" aria-controls="panel-ideas" data-panel="panel-ideas" tabindex="-1">Ideas</button>
-    <button role="tab" id="tab-decide" aria-selected="false" aria-controls="panel-decide" data-panel="panel-decide" tabindex="-1">Decide</button>
-    <button role="tab" id="tab-more" aria-selected="false" aria-controls="panel-more" data-panel="panel-more" tabindex="-1">Spaces, voice, devices, wallet</button>
+  <div class="tabs ms-seg" role="tablist" aria-label="Feed surfaces">
+    <button role="tab" id="tab-feed" aria-selected="true" aria-controls="panel-feed" data-panel="panel-feed" aria-label="Feed" data-tip="Feed"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="3" y="4" width="15" height="16" rx="2"/><path d="M18 8h2a1 1 0 0 1 1 1v9a2 2 0 0 1-2 2"/><path d="M7 8h7M7 12h7M7 16h5"/></svg><span class="seg-label">Feed</span></button>
+    <button role="tab" id="tab-ideas" aria-selected="false" aria-controls="panel-ideas" data-panel="panel-ideas" tabindex="-1" aria-label="Ideas" data-tip="Ideas"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3a6 6 0 0 1 3.5 10.9c-.7.5-1 1.2-1.1 2.1H9.6c-.1-.9-.4-1.6-1.1-2.1A6 6 0 0 1 12 3z"/><path d="M9.5 19h5M10.5 21.5h3"/></svg><span class="seg-label">Ideas</span></button>
+    <button role="tab" id="tab-decide" aria-selected="false" aria-controls="panel-decide" data-panel="panel-decide" tabindex="-1" aria-label="Decide" data-tip="Decide"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 4v16M8 20h8M5 7h14"/><path d="M5 7l-2.3 5.5a3.4 3.4 0 0 0 4.6 0L5 7zM19 7l-2.3 5.5a3.4 3.4 0 0 0 4.6 0L19 7z"/></svg><span class="seg-label">Decide</span></button>
+    <button role="tab" id="tab-more" aria-selected="false" aria-controls="panel-more" data-panel="panel-more" tabindex="-1" aria-label="More: spaces, voice, devices, wallet" data-tip="More: spaces, voice, devices, wallet"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/></svg><span class="seg-label">More</span></button>
   </div>
 
   <section class="panel" id="panel-feed" role="tabpanel" aria-labelledby="tab-feed" tabindex="0">
     <h2>Today's edition</h2>
     <p class="hint">Your feed prompt: <em>"Local news and things worth my time, every morning."</em>
-    Every story carries its proof, tap <strong>Show proof</strong> to see the exact quote it rests on.</p>
+    Tap <strong>Proof</strong> under a story for the exact quote.</p>
     <article class="unit">
       <h3>Harbour festival opens Friday</h3>
       <p>The festival gates open Friday morning, with ferries running hourly.</p>
       <p class="proof" id="proof-festival" hidden>Proof: "the harbour festival opens on friday morning", note.md</p>
       <div class="row">
-        <button class="proof-btn" aria-expanded="false" aria-controls="proof-festival">Show proof</button>
-        <button class="react-btn" aria-pressed="false">Useful</button>
-        <button class="save-btn" aria-pressed="false" data-title="Harbour festival opens Friday">Save idea</button>
+        <button class="proof-btn icon-btn ms-icon-toggle" aria-expanded="false" aria-controls="proof-festival" aria-label="Show proof" data-tip="Show proof"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3l7 2.8V11c0 4.6-3 7.7-7 9.2C8 18.7 5 15.6 5 11V5.8z"/><path d="M9 11.5l2 2 4-4"/></svg><span class="btn-label">Proof</span></button>
+        <button class="react-btn icon-btn ms-icon-toggle" aria-pressed="false" aria-label="Useful" data-tip="Useful"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M7 11v10H4V11z"/><path d="M7 11l4.5-7.5c1.8.3 2.7 1.6 2.3 3.5L13.3 10H19a2 2 0 0 1 2 2.4l-1.1 6.1A2 2 0 0 1 17.9 20H7"/></svg><span class="btn-label">Useful</span></button>
+        <button class="save-btn icon-btn ms-icon-toggle" aria-pressed="false" data-title="Harbour festival opens Friday" aria-label="Save idea" data-tip="Save idea"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 3h12v18l-6-4.5L6 21z"/></svg><span class="btn-label">Save</span></button>
       </div>
     </article>
     <article class="unit">
@@ -69,9 +67,9 @@
       <p>Hourly harbour crossings all weekend.</p>
       <p class="proof" id="proof-ferry" hidden>Proof: "ferries cross the harbour hourly", note.md</p>
       <div class="row">
-        <button class="proof-btn" aria-expanded="false" aria-controls="proof-ferry">Show proof</button>
-        <button class="react-btn" aria-pressed="false">Useful</button>
-        <button class="save-btn" aria-pressed="false" data-title="Ferry times this weekend">Save idea</button>
+        <button class="proof-btn icon-btn ms-icon-toggle" aria-expanded="false" aria-controls="proof-ferry" aria-label="Show proof" data-tip="Show proof"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3l7 2.8V11c0 4.6-3 7.7-7 9.2C8 18.7 5 15.6 5 11V5.8z"/><path d="M9 11.5l2 2 4-4"/></svg><span class="btn-label">Proof</span></button>
+        <button class="react-btn icon-btn ms-icon-toggle" aria-pressed="false" aria-label="Useful" data-tip="Useful"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M7 11v10H4V11z"/><path d="M7 11l4.5-7.5c1.8.3 2.7 1.6 2.3 3.5L13.3 10H19a2 2 0 0 1 2 2.4l-1.1 6.1A2 2 0 0 1 17.9 20H7"/></svg><span class="btn-label">Useful</span></button>
+        <button class="save-btn icon-btn ms-icon-toggle" aria-pressed="false" data-title="Ferry times this weekend" aria-label="Save idea" data-tip="Save idea"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 3h12v18l-6-4.5L6 21z"/></svg><span class="btn-label">Save</span></button>
       </div>
     </article>
     <p class="result" id="feed-result" aria-live="polite"></p>
@@ -89,6 +87,7 @@
       </div>
     </article>
     <div id="saved-ideas"></div>
+    <p class="hint" id="saved-empty">Nothing saved yet. Tap <strong>Save</strong> on a feed story and it waits here.</p>
     <p class="result" id="idea-result" aria-live="polite"></p>
   </section>
 
@@ -115,27 +114,27 @@
   </section>
 
   <section class="panel" id="panel-more" role="tabpanel" aria-labelledby="tab-more" tabindex="0" hidden>
-    <h2>More surfaces</h2>
+    <h2>More</h2>
     <article class="unit"><h3>Spaces</h3>
       <p>Living documents with versions: every edit is kept, rollback never erases history,
       sharing is a permission you grant and can revoke.</p></article>
     <article class="unit"><h3>Voice</h3>
-      <p><span class="seam">Demo seam, no real provider.</span> A voice note would arrive as a
-      transcript treated as untrusted data (it can never approve anything), and a voice call
-      is a session state machine until a provider is connected.</p></article>
+      <p><span class="seam">Demo only.</span> A voice note would arrive as
+      text that can never approve anything by itself. Voice calls need a
+      provider connected first.</p></article>
     <article class="unit"><h3>Paired devices</h3>
       <p>Each device gets exactly the permissions you grant, nothing by default, and you can
-      unpair it at any time. <span class="seam">Registry demo; no device is reachable from here.</span></p></article>
+      unpair it at any time. <span class="seam">Demo only; no device is reachable from here.</span></p></article>
     <article class="unit"><h3>Side chats, background work, reminders</h3>
       <p>Each topic keeps its own thread, background jobs report back only with proof, and
       scheduled checks speak only when something actually changed.</p></article>
     <article class="unit"><h3>Persona, library, memory</h3>
       <p>Your assistant's name and tone are settings only you can change. Saved files are
-      hash-checked, and every memory can show where it came from.</p></article>
+      checked for tampering, and every memory can show where it came from.</p></article>
   </section>
 </main>
 <footer class="wrap site-footer">
-  <p>NeuGI MotherShip v0.10.22, the model proposes, deterministic code disposes. Demo page: sample content only.</p>
+  <p>NeuGI MotherShip v0.10.23. Demo: sample content only.</p>
 </footer>
 <noscript><p class="wrap label-note">This demo page needs JavaScript for its buttons. Nothing is sent anywhere.</p></noscript>
 <script>
@@ -167,10 +166,17 @@
       if (next) { event.preventDefault(); selectTab(next, true); }
     });
   });
+  function setBtnLabel(btn, label, short) {
+    btn.setAttribute("aria-label", label);
+    btn.setAttribute("data-tip", label);
+    var vis = btn.querySelector(".btn-label");
+    if (vis) vis.textContent = short || label;
+  }
   function toggle(btn, onText, offText, resultId, doneText) {
     var on = btn.getAttribute("aria-pressed") === "true";
     btn.setAttribute("aria-pressed", on ? "false" : "true");
-    btn.textContent = on ? offText : onText;
+    setBtnLabel(btn, on ? offText : onText,
+      on ? offText : onText.replace(" (marked)", ""));
     if (resultId) document.getElementById(resultId).textContent = on ? "" : doneText;
     return !on;
   }
@@ -181,17 +187,18 @@
       proof.hidden = !proof.hidden;
       btn.setAttribute("aria-expanded",
         proof.hidden ? "false" : "true");
-      btn.textContent = proof.hidden ? "Show proof" : "Hide proof";
+      setBtnLabel(btn, proof.hidden ? "Show proof" : "Hide proof",
+        proof.hidden ? "Proof" : "Hide");
     });
   });
   document.querySelectorAll(".react-btn").forEach(function (btn) {
     btn.addEventListener("click", function () {
-      toggle(btn, "Useful ✓", "Useful", "feed-result", "Thanks, noted. A reaction is a signal, never an approval.");
+      toggle(btn, "Useful (marked)", "Useful", "feed-result", "Thanks, noted. A reaction is a signal, never an approval.");
     });
   });
   document.querySelectorAll(".save-btn").forEach(function (btn) {
     btn.addEventListener("click", function () {
-      var saved = toggle(btn, "Saved ✓", "Save idea", "feed-result",
+      var saved = toggle(btn, "Saved", "Save", "feed-result",
         "Saved to Ideas. Nothing runs until you tap Do this.");
       // "Saved to Ideas" must be true on this page (C-19): the
       // idea appears in the Ideas panel, unsaving removes it.
@@ -212,6 +219,9 @@
       } else if (!saved && existing) {
         existing.remove();
       }
+      var emptyNote = document.getElementById("saved-empty");
+      if (emptyNote)
+        emptyNote.hidden = !!list.querySelector(".unit");
     });
   });
   // Decisions are recorded once (C-19): after one tap the whole
@@ -261,12 +271,13 @@
         var units = (data.feed && data.feed.units) || [];
         var html = "<h2>Your feed (real)</h2><p class=\"hint\">" +
           ((data.feed && data.feed.config)
-            ? "Prompt: " + data.feed.config.prompt
-            : "No feed prompt set yet (set it in App, Roles).") +
+            ? "Your prompt: " + data.feed.config.prompt
+            : "No feed prompt yet. Set one in the App, under Team.") +
           "</p>";
         if (!units.length)
           html += "<p class=\"hint\">No units published yet; " +
-            "units enter only with verbatim citations.</p>";
+            "stories appear only with an exact quote as proof. " +
+            "Set your feed prompt in the App to get started.</p>";
         units.forEach(function (u) {
           var cit = (u.citations || [])[0] || {};
           var art = document.createElement("article");

@@ -98,17 +98,17 @@ class AppShellTest(unittest.TestCase):
         en = render_tui({"model": None, "items": [
             {"chip": "ANTRE", "lane": "discuss", "text": "hi"}]},
             ansi=False)
-        self.assertIn("model=not selected", en)
-        self.assertIn("[QUEUED]", en)
-        self.assertIn("Enter: Discuss", en)
+        self.assertIn("no model yet", en)
+        self.assertIn("queued, not running", en)
+        self.assertIn("enter send", en)
         self.assertNotIn("Diskusi", en)
         self.assertNotIn("belum terpasang", en)
         idn = render_tui({"model": None, "language": "id",
                           "items": []}, ansi=False)
-        self.assertIn("model=belum dipilih", idn)
-        self.assertIn("Enter: Diskusi", idn)
+        self.assertIn("belum dipilih", idn)
+        self.assertIn("enter kirim", idn)
         cli = (ROOT / "neugi_cli.py").read_text(encoding="utf-8")
-        self.assertIn('text in ("q", "quit", "exit", "/quit")', cli)
+        self.assertIn('text in ("q", "quit", "exit")', cli)
 
     def test_embedded_ide_framing_headers(self):
         # Reaudit 0c098d2 P1: DENY blocked the shell's own
@@ -156,7 +156,10 @@ class AppShellTest(unittest.TestCase):
             self.assertNotIn("outline:3px solid", text, page)
             self.assertNotIn("outline-offset:-2px", text, page)
         memory = (UI / "memory.html").read_text(encoding="utf-8")
-        self.assertIn("<h2>Memory Inspector</h2>", memory)
+        # Human face 22 Dec 2026: plain "Memory", the
+        # Inspector jargon left the heading.
+        self.assertIn("<h2>Memory</h2>", memory)
+        self.assertNotIn("Memory Inspector", memory)
 
     def test_footer_alignment_compact(self):
         # Rangga 21 Dec 2026: footer stacked into 3 lines with

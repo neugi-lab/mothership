@@ -51,14 +51,19 @@ class DrawerSlider(unittest.TestCase):
         # tooltip layer never sees. Every icon button must carry
         # data-tip; native title on a button is a regression.
         js = read("ui/theme.js")
-        self.assertIn('btn.setAttribute("data-tip", spec.tip)', js)
+        # Float panels are gone (P0 overhaul): Activity,
+        # Approval, Checkpoint and Browser are rail tabs in
+        # app.html, each carrying data-tip in markup; theme.js
+        # must not resurrect float openers or native titles.
+        self.assertNotIn("float-open", js)
         self.assertNotIn("btn.title", js)
         self.assertNotIn('title="Close"', js)
-        for tip in ("Activity: live state", "Discuss: options",
-                    "Approvals: single-use", "Fleet: Wingman",
-                    "Collapse background progress",
-                    "Hide background progress"):
-            self.assertIn(tip, js)
+        app = read("ui/app.html")
+        for tab in ("rail-tab-activity", "rail-tab-approval",
+                    "rail-tab-checkpoint", "rail-tab-browser"):
+            self.assertRegex(
+                app,
+                r'id="%s"[^>]*data-tip="' % tab)
         self.assertIn('data-tip="Dismiss"', read("ui/app.html"))
         self.assertIn('data-tip="Close settings"',
                       read("ui/workspace.html"))
@@ -74,8 +79,8 @@ class DrawerSlider(unittest.TestCase):
         self.assertNotIn("M9 6h12M9 12h12M9 18h12", js)
         self.assertIn("M8 5h11a2 2 0 0 1 2 2v6", js)
     def test_version(self):
-        self.assertIn('__version__ = "0.10.22"', read("version.py"))
-        self.assertIn("shell-v0.10.22", read("ui/sw.js"))
+        self.assertIn('__version__ = "0.10.23"', read("version.py"))
+        self.assertIn("shell-v0.10.23", read("ui/sw.js"))
 
 if __name__ == "__main__":
     unittest.main()
