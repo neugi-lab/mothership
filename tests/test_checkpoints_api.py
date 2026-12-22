@@ -384,22 +384,24 @@ class ChatFirstUiTest(unittest.TestCase):
                             marker)
             self.assertLess(
                 composer, section.index(marker), marker)
-        # Checkpoint timeline: one owner, right after the
-        # chat card and before the live approval cards a
-        # restore mints.
-        timeline = section.index('id="checkpoint-card"')
-        self.assertLess(chat, timeline)
-        self.assertLess(
-            timeline, section.index('id="decision-live"'))
+        # Checkpoint timeline: one owner, right slide-in panel
+        # behind the header icon left of Browser (Rangga
+        # 22 Dec), not a long card under chat.
+        self.assertNotIn('id="checkpoint-card"', section)
         self.assertEqual(
             APP_HTML.count('id="checkpoint-card"'), 1)
         self.assertEqual(
             APP_HTML.count('id="checkpoint-list"'), 1)
+        self.assertLess(APP_HTML.index('id="checkpoint-open"'),
+                        APP_HTML.index('id="drawer-open"'))
+        self.assertIn('class="checkpoint-panel"', APP_HTML)
+        self.assertIn('aria-controls="checkpoint-card"', APP_HTML)
         for marker in ('id="checkpoint-form"',
                        'id="checkpoint-label"',
                        'id="checkpoint-snapshot"',
-                       'id="checkpoint-refresh"'):
-            self.assertIn(marker, section)
+                       'id="checkpoint-refresh"',
+                       'id="checkpoint-close"'):
+            self.assertIn(marker, APP_HTML)
 
     def test_js_wiring_and_i18n_keys(self):
         for marker in ('"/api/checkpoints"',
@@ -409,6 +411,13 @@ class ChatFirstUiTest(unittest.TestCase):
                        "renderCheckpoints",
                        "checkpointRestoreProposed"):
             self.assertIn(marker, APP_JS, marker)
+        # Destructive rollback confirm: Restore only arms the
+        # inline confirm; the API call lives behind Confirm.
+        for marker in ("checkpoint-confirm",
+                       "setCheckpointConfirm",
+                       "pendingCheckpointRestore",
+                       "checkpointConfirmText"):
+            self.assertIn(marker, APP_JS + APP_HTML, marker)
         # Restore button mints + scrolls to the card; the
         # resolve endpoint stays the only execution path.
         self.assertIn('$("#decision-live")', APP_JS)

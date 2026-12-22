@@ -446,8 +446,12 @@ neugi-mothership evolve kill --by <your-name> --reason "stop organism"
 neugi-mothership evolve rearm --by <your-name>
 ```
 
-The proactive daemon is born OFF. Opt in with the
-`proactive_daemon` setting in the app; the app server then
+The proactive daemon is born OFF. First-run setup asks once,
+with an explicit Turn on / Keep it off choice (the difference
+from a traditional prompt-only harness), and the same
+`proactive_daemon` setting stays in Settings, Background
+helper, to change any time. Opt in either way and the app
+server then
 ticks locally (delta-only, anti-spam budgets, sends nothing
 anywhere by itself). The kill switch above stops ticks even
 while opted in.

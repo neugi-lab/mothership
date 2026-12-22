@@ -730,7 +730,10 @@ document.addEventListener("DOMContentLoaded", function () {
     btn.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true">'
       + ICONS[spec.key] + '</svg><span class="hdr-icon-label">'
       + spec.label + '</span><span class="float-badge" hidden></span>';
-    var browserBtn = $("#drawer-open", actions);
+    /* Float icons go before Checkpoint so Checkpoint stays
+       immediately left of Browser (Rangga 22 Dec). */
+    var browserBtn = $("#checkpoint-open", actions)
+      || $("#drawer-open", actions);
     actions.insertBefore(btn, browserBtn || null);
 
     var panel = document.createElement("aside");
@@ -1611,19 +1614,46 @@ document.addEventListener("keydown", function (e) {
     }
     return false;
   }
+  /* Idempotent apply (22 Dec 2026 flicker fix): the observer
+     below re-applies on our own characterData writes, so a
+     translated node must be recognised as already translated.
+     The old code saw "Aplikasi" (not a dict key) plus a stored
+     original and restored "App"; the observer then translated
+     again, oscillating every flush (~60 ms) on every static
+     node only this walker owns, visibly the rail App link.
+     Records keep {orig, applied}: raw === applied is stable
+     unless the dict changed under us; raw neither orig nor
+     applied is new content and is evaluated fresh. */
+  function translated(raw, key) {
+    var lead = raw.match(/^\s*/)[0];
+    var tail = raw.match(/\s*$/)[0];
+    return lead + dict[key] + tail;
+  }
   function applyText(node) {
     if (skipNode(node)) return;
     var raw = node.nodeValue;
     var key = norm(raw);
     if (!key) return;
+    var rec = origText.get(node);
+    if (rec && raw === rec.applied) {
+      var origKey = norm(rec.orig);
+      if (Object.prototype.hasOwnProperty.call(dict, origKey)) {
+        var want = translated(rec.orig, origKey);
+        if (want !== raw) {
+          rec.applied = want;
+          node.nodeValue = want;
+        }
+      } else {
+        origText.delete(node);
+        node.nodeValue = rec.orig;
+      }
+      return;
+    }
+    if (rec) origText.delete(node);
     if (Object.prototype.hasOwnProperty.call(dict, key)) {
-      if (!origText.has(node)) origText.set(node, raw);
-      var lead = raw.match(/^\s*/)[0];
-      var tail = raw.match(/\s*$/)[0];
-      node.nodeValue = lead + dict[key] + tail;
-    } else if (origText.has(node)) {
-      node.nodeValue = origText.get(node);
-      origText.delete(node);
+      var applied = translated(raw, key);
+      origText.set(node, {orig: raw, applied: applied});
+      if (applied !== raw) node.nodeValue = applied;
     }
   }
   function applyAttrs(el) {
@@ -1632,12 +1662,25 @@ document.addEventListener("keydown", function (e) {
       var raw = el.getAttribute(a);
       var key = norm(raw);
       var store = origAttr.get(el) || {};
+      var rec = store[a];
+      if (rec && raw === rec.applied) {
+        var origKey = norm(rec.orig);
+        if (Object.prototype.hasOwnProperty.call(dict, origKey)) {
+          if (dict[origKey] !== raw) {
+            rec.applied = dict[origKey];
+            el.setAttribute(a, rec.applied);
+          }
+        } else {
+          delete store[a];
+          el.setAttribute(a, rec.orig);
+        }
+        origAttr.set(el, store);
+        return;
+      }
+      if (rec) delete store[a];
       if (Object.prototype.hasOwnProperty.call(dict, key)) {
-        if (!(a in store)) store[a] = raw;
-        el.setAttribute(a, dict[key]);
-      } else if (a in store) {
-        el.setAttribute(a, store[a]);
-        delete store[a];
+        store[a] = {orig: raw, applied: dict[key]};
+        if (dict[key] !== raw) el.setAttribute(a, dict[key]);
       }
       origAttr.set(el, store);
     });

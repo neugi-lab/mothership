@@ -1224,3 +1224,27 @@ body.app-shell .setting-details .hint{margin:2px 0 0}
 @media(max-width:760px){
   body.app-shell .composer-controls{flex-wrap:wrap;row-gap:6px}
   body.app-shell .composer-controls > *{min-width:0;max-width:100%}}
+
+/* Checkpoint: right slide-in panel behind the header icon left
+   of Browser, not a long card under chat (Rangga 22 Dec). */
+.checkpoint-panel{position:fixed;top:0;right:0;bottom:0;z-index:26;
+  width:min(400px,96vw);display:flex;flex-direction:column;gap:12px;
+  padding:16px;overflow-y:auto;background:var(--panel,var(--surface));
+  color:var(--text);border-left:1px solid var(--line2,var(--border));
+  box-shadow:var(--shadow-side);transform:translateX(102%);
+  visibility:hidden;
+  transition:transform 240ms cubic-bezier(.2,.7,.2,1),visibility 0s linear 240ms}
+.checkpoint-panel.open{transform:none;visibility:visible;
+  transition:transform 240ms cubic-bezier(.2,.7,.2,1)}
+.checkpoint-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.checkpoint-head h2{font-size:1rem;margin:0}
+.checkpoint-panel .hint{margin:0}
+.checkpoint-panel #checkpoint-form{display:grid;gap:8px}
+.checkpoint-panel #checkpoint-label{width:100%;min-width:0}
+.checkpoint-panel #checkpoint-list{display:grid;gap:8px}
+@media(prefers-reduced-motion:reduce){.checkpoint-panel{transition:none}}
+.checkpoint-confirm{border:1px solid var(--warn,var(--accent));
+  border-radius:8px;padding:12px;display:grid;gap:8px}
+.checkpoint-confirm[hidden]{display:none}
+.checkpoint-confirm .row{justify-content:flex-end}
+.checkpoint-confirm .danger{border-color:var(--warn,var(--accent));font-weight:700}

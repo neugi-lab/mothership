@@ -366,7 +366,8 @@ CHROME_IDS = {"skip-link", "hdr-state", "about-open",
 # dynamic owners in mothership-app.js.
 STATE_IDS = {"demo-badge", "demo-detail", "wizard-1-copy",
              "wizard-2-hint", "wizard-3-hint", "wizard-connect",
-             "wizard-connect-state", "decision-expiry",
+             "wizard-connect-state", "wizard-organism-state",
+             "decision-expiry",
              "decision-mode", "chat-mode-badge", "chat-hint",
              "voice-pill", "voice-pill-text", "fleet-label",
              "ide-title", "ide-hint", "editor-state",
@@ -481,8 +482,16 @@ class StaticCoverageCount(unittest.TestCase):
         # Auditor UI overhaul adds 16 covered strings
         # (folder picker, settings search/groups, proof
         # panel): 482/499 raw, uncovered set unchanged.
-        self.assertEqual(len(candidates), 499)
-        self.assertEqual(len(hit), 482)
+        # First-run organism opt-in adds 5 covered strings
+        # (title, hint, dynamic state, both choices):
+        # 487/504 raw, uncovered set unchanged.
+        # Checkpoint right panel adds 4 covered strings
+        # (open aria/tip, close aria, panel title):
+        # 491/508 raw, uncovered set unchanged.
+        # Checkpoint rollback confirm adds 3 covered strings
+        # (title, cancel, roll back): 494/511 raw.
+        self.assertEqual(len(candidates), 511)
+        self.assertEqual(len(hit), 494)
         uncovered = {r[2] for r in candidates
                      if not covered(r[0], r[1])}
         self.assertEqual(uncovered, {
@@ -631,6 +640,27 @@ class FrameAndConnectorCoverage(unittest.TestCase):
         self.assertNotIn("Penjelajah", THEME)
         self.assertNotIn("Pengaturan", THEME)
         self.assertEqual(THEME.count("ms-frame-language"), 1)
+
+    def test_frame_apply_is_idempotent_no_flicker(self):
+        # 22 Dec 2026: the rail App link flickered App/Aplikasi
+        # because applyText restored the stored original when
+        # the translated text was not itself a dict key, and
+        # the MutationObserver re-applied on its own writes,
+        # oscillating every flush. Records must keep
+        # {orig, applied} and recognise the applied state as
+        # stable; the restore-on-unknown branch must not
+        # return. Behaviour proven in Chromium: 99 characterData
+        # mutations in 3 s before, 1 after.
+        self.assertIn("rec.applied", THEME)
+        self.assertIn("raw === rec.applied", THEME)
+        self.assertNotIn("node.nodeValue = origText.get(node)",
+                         THEME)
+        self.assertNotIn("el.setAttribute(a, store[a])", THEME)
+        # The App rail link stays a plain current-page link:
+        # data-proof would load app.html inside the proof frame.
+        self.assertIn(
+            '<a href="app.html" aria-current="page">App</a>',
+            HTML)
 
     def test_connector_labels_covered(self):
         block = JS.split("const CONNECTORS=[", 1)[1]

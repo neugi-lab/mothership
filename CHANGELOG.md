@@ -1,5 +1,27 @@
 # Changelog
 
+## v0.10.21 (first-run organism opt-in, PARTIAL)
+
+- First-run setup now asks once, explicitly, whether to wake
+  the organism: Turn on background helper or Keep it off.
+  Default stays OFF (born OFF, no pre-ticked consent); the
+  copy states what runs locally between prompts (heartbeat,
+  schedules, goal signals, digest, anti-spam limits), that
+  nothing is sent anywhere by itself, and that approval
+  gates still decide risky actions. Preview mode never
+  claims a saved choice. The same setting remains in
+  Settings, Background helper, to change any time.
+- Bahasa Indonesia rail no longer flickers App/Aplikasi:
+  the frame translator in theme.js now recognises its own
+  applied translation as stable instead of restoring the
+  English original on every observer flush. Same fix covers
+  every static surface label only that walker owns.
+- Checkpoint panel: right-side slide-in from the header
+  icon beside Browser, restore asks for confirmation first.
+- Label remains PARTIAL. Physical mic/ear, Mac/Gatekeeper,
+  SmartScreen/signing, AppContainer/sandbox-exec, live
+  TUN/provider-key, and same-UID residuals are not claimed.
+
 ## v0.10.20 (RustXNG experimental loopback, PARTIAL)
 
 - Private local search setting (default OFF) now also accepts a
@@ -14,7 +36,7 @@
   SmartScreen/signing, AppContainer/sandbox-exec, live
   TUN/provider-key, and same-UID residuals are not claimed.
 
-## v0.10.20 (macOS CI best-known config, PARTIAL)
+## v0.10.19 (macOS CI best-known config, PARTIAL)
 
 - Both workflows restored exactly to the last known-green
   macOS CI configuration (v0.10.14/v0.10.15, commit

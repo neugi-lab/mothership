@@ -26,7 +26,7 @@
     <span class="hdr-state" id="hdr-state" role="status">Preview</span>
     <button type="button" class="hdr-version" id="hdr-version"
       aria-label="Check for updates" data-tip="Check for updates"
-      data-i18n-aria="updateCheckNow" data-i18n-tip="updateCheckNow">v0.10.20</button>
+      data-i18n-aria="updateCheckNow" data-i18n-tip="updateCheckNow">v0.10.21</button>
     <button type="button" class="hdr-update" id="hdr-update" hidden
       aria-haspopup="dialog" aria-expanded="false"
       aria-controls="update-popover"
@@ -65,6 +65,13 @@
       data-tip="About">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.5h.01"/></svg>
     </button>
+    <button type="button" class="hdr-icon-btn" id="checkpoint-open"
+      aria-expanded="false" aria-controls="checkpoint-card"
+      aria-haspopup="dialog" aria-label="Open checkpoints"
+      data-tip="Checkpoints" data-i18n-aria="checkpointOpen"
+      data-i18n-tip="checkpointOpenTip">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5v5h5"/><path d="M4.5 10a8 8 0 1 1-.6 5"/><path d="M12 8v5l3 2"/></svg>
+    </button>
     <button type="button" class="hdr-icon-btn" id="drawer-open"
       aria-expanded="false" aria-controls="browser-drawer"
       aria-label="Open browser drawer" data-tip="Browser drawer">
@@ -82,7 +89,7 @@
       </button>
     </div>
     <p class="about-tagline">A proof-carrying mothership powered by
-    SubQ Savant + Snap reflex · <span id="about-version">v0.10.20</span></p>
+    SubQ Savant + Snap reflex · <span id="about-version">v0.10.21</span></p>
     <div class="status-line" id="status-line">
       <p class="about-status"><span class="status-dot" aria-hidden="true"></span><span id="demo-badge">Not connected, nothing here is stored, connected, or sent.</span></p>
       <p id="demo-detail">Opened as a file this page is a labelled preview. Run
@@ -168,6 +175,33 @@
     </div>
   </div>
 </header>
+  <aside class="checkpoint-panel" id="checkpoint-card" role="dialog" aria-modal="false" aria-labelledby="checkpoint-title" aria-hidden="true" inert>
+    <div class="checkpoint-head"><h2 id="checkpoint-title" data-i18n="checkpointTitle">Checkpoints</h2><button type="button" class="hdr-icon-btn" id="checkpoint-close" aria-label="Close checkpoints" data-tip="Close" data-i18n-aria="checkpointClose" data-i18n-tip="closeTip"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+    <p class="hint" data-i18n="checkpointHint">Rewind the active project. Restore always asks first.</p>
+    <form class="composer" id="checkpoint-form">
+      <input id="checkpoint-label" type="text" maxlength="200"
+        autocomplete="off" placeholder="Snapshot label (optional)"
+        aria-label="Snapshot label"
+        data-i18n-placeholder="checkpointLabelPh"
+        data-i18n-aria="checkpointLabelAria">
+      <button class="primary" type="submit"
+        id="checkpoint-snapshot"
+        data-i18n="checkpointSnapshot">Snapshot</button>
+      <button type="button" id="checkpoint-refresh"
+        data-i18n="checkpointRefresh">Refresh</button>
+    </form>
+    <div class="checkpoint-confirm" id="checkpoint-confirm" role="alertdialog" aria-labelledby="checkpoint-confirm-title" aria-describedby="checkpoint-confirm-text" hidden>
+      <strong id="checkpoint-confirm-title" data-i18n="checkpointConfirmTitle">Roll back this project?</strong>
+      <p class="hint" id="checkpoint-confirm-text"></p>
+      <div class="row">
+        <button type="button" id="checkpoint-confirm-cancel" data-i18n="checkpointConfirmCancel">Cancel</button>
+        <button type="button" class="danger" id="checkpoint-confirm-go" data-i18n="checkpointConfirmGo">Roll back</button>
+      </div>
+    </div>
+    <div id="checkpoint-list" aria-live="polite">
+      <p class="hint" data-i18n="checkpointConnect">Connect the local app and open a project to see its checkpoint timeline.</p>
+    </div>
+  </aside>
 <div id="project-tabs" class="project-tabs" hidden></div>
 
 
@@ -220,6 +254,13 @@
       <h3 data-i18n="wizardChannelsTitle">Chat channels</h3>
       <p class="hint" data-i18n="wizardChannelsHint">Chat channels are wired and start OFF: each needs its allowlist plus secrets before anything connects (Telegram polling; Slack/WhatsApp signed webhooks via your HTTPS tunnel or proxy).</p>
       <div class="conn-list" id="channel-cards"></div>
+      <h3 data-i18n="wizardOrganismTitle">Wake the organism?</h3>
+      <p class="hint" data-i18n="wizardOrganismHint">Traditional harnesses wait for your next prompt. MotherShip can also keep watch between prompts: heartbeat changes, schedules, goal signals, and a digest, checked locally on this machine within anti-spam limits. It sends nothing anywhere by itself, and approval gates still decide risky actions. This starts OFF; turn it on only if you want that. You can change it any time in Settings, Background helper.</p>
+      <p class="hint" id="wizard-organism-state" role="status">Background helper is OFF. Nothing checks in the background until you turn it on.</p>
+      <div class="row">
+        <button type="button" class="primary" id="wizard-organism-on" aria-pressed="false" data-i18n="wizardOrganismOn">Turn on background helper</button>
+        <button type="button" id="wizard-organism-off" aria-pressed="true" data-i18n="wizardOrganismOff">Keep it off</button>
+      </div>
       <div class="row">
         <button data-wizard="2">Back</button>
         <button class="primary" data-view-link="chat">
@@ -230,8 +271,8 @@
 </section>
 
 <!-- Chat: chat-first. The composer/chat card opens the
-     view; the checkpoint timeline (one owner: this panel)
-     follows, then live approval cards, discuss, fleet, and
+     view; the checkpoint timeline lives in the right panel
+     behind the header icon; then live approval cards, discuss, fleet, and
      the preview-only example approval card last. -->
 <section id="view-chat" aria-labelledby="chat-title" class="view">
   <h2 id="chat-title" class="sr-only" data-i18n="chatTitle">Chat</h2>
@@ -279,25 +320,6 @@
     local previews and nothing is sent. Connect the local app and
     this chat streams for real: labelled dummy until your SubQ key
     is connected, then Savant answers on your key.</p>
-  </div>
-  <div class="card" id="checkpoint-card">
-    <h3 data-i18n="checkpointTitle">Checkpoints: rewind this project</h3>
-    <p class="hint" data-i18n="checkpointHint">Snapshot the active project into a shadow timeline outside the workspace, automatically before an editor save and after a chat turn when the tree moved. Ignored and secret files (.env, keys) never enter a snapshot. Restore rewinds the project and always asks with an approval card first; a safety checkpoint is taken before anything is rewound.</p>
-    <form class="composer" id="checkpoint-form">
-      <input id="checkpoint-label" type="text" maxlength="200"
-        autocomplete="off" placeholder="Snapshot label (optional)"
-        aria-label="Snapshot label"
-        data-i18n-placeholder="checkpointLabelPh"
-        data-i18n-aria="checkpointLabelAria">
-      <button class="primary" type="submit"
-        id="checkpoint-snapshot"
-        data-i18n="checkpointSnapshot">Snapshot</button>
-      <button type="button" id="checkpoint-refresh"
-        data-i18n="checkpointRefresh">Refresh</button>
-    </form>
-    <div id="checkpoint-list" aria-live="polite">
-      <p class="hint" data-i18n="checkpointConnect">Connect the local app and open a project to see its checkpoint timeline.</p>
-    </div>
   </div>
   <div class="card decision" id="decision-live">
     <h3><span data-i18n="approvalCards">Approval cards </span><span class="badge" id="decision-mode">Sample simulation, not connected</span></h3>
