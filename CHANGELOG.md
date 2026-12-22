@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.10.18 (macOS CI runner fix, PARTIAL)
+
+- Root cause of the 15-minute macOS cancellations was not
+  job timeout: hosted `macos-latest` (macOS 26 arm64) jobs
+  are cancelled queued with no runner acquired under current
+  GitHub capacity constraints, which `timeout-minutes`
+  cannot fix. Both workflows now pin `macos-15`.
+- The test workflow no longer also triggers on release
+  tags: a tag points at the main head already tested (same
+  SHA/tree/SBOM), and the duplicate run only queued a second
+  macOS job against scarce capacity. Desktop still builds
+  on the tag; `workflow_dispatch` added for manual re-runs.
+- Label remains PARTIAL. Physical mic/ear, Mac/Gatekeeper,
+  SmartScreen/signing, AppContainer/sandbox-exec, live
+  TUN/provider-key, and same-UID residuals are not claimed.
+
 ## v0.10.17 (CI fix-all, PARTIAL)
 
 - Windows memory-revoke test closes its verification SQLite

@@ -33,10 +33,11 @@ jobs:
         include:
           - os: ubuntu-22.04
             args: ""
-          - os: macos-latest
+          - os: macos-15
             args: "--target universal-apple-darwin"
           - os: windows-latest
             args: ""
+    # macos-15 pinned for runner acquisition (see test.yml).
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     # Job-scoped: provenance attestation needs an OIDC token
@@ -69,7 +70,7 @@ jobs:
           restore-keys: ${{ runner.os }}-cargo-
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.os == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+          targets: ${{ matrix.os == 'macos-15' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
 
       - uses: actions/setup-node@v4
         with:

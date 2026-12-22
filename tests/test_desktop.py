@@ -388,7 +388,7 @@ class TauriScaffold(unittest.TestCase):
     def test_workflow_matrix_unsigned(self):
         text = (ROOT / ".github" / "workflows"
                 / "desktop.yml").read_text(encoding="utf-8")
-        for needle in ("ubuntu-22.04", "macos-latest",
+        for needle in ("ubuntu-22.04", "macos-15",
                        "windows-latest", "tauri-action",
                        "workflow_dispatch", "unsigned"):
             self.assertIn(needle, text)

@@ -3,11 +3,14 @@ name: test
 on:
   push:
     branches: [main]
-    # Tags too, so every release tag gets a checked SBOM
-    # artifact from the exact tagged tree (docs/SIGNING.md).
+    # No tag trigger: a release tag points at the main head
+    # already tested here (same SHA, same tree, same SBOM),
+    # and a duplicate tag run only queues a second macOS job
+    # against scarce hosted-mac capacity. The desktop
+    # workflow still builds on the tag itself.
     # This workflow never publishes a release.
-    tags: ["v*"]
   pull_request:
+  workflow_dispatch:
 
 concurrency:
   group: test-${{ github.ref }}
@@ -18,7 +21,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest, macos-15]
+    # macos-15 pinned, not macos-latest: since Nov 2026
+    # macos-latest (macOS 26 arm64) jobs are cancelled after
+    # ~15 min queued with no runner acquired (capacity), which
+    # no timeout-minutes can fix; macos-15 acquires reliably.
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:

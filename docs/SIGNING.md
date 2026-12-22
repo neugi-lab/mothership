@@ -35,7 +35,8 @@ build as signed, notarized, or verified by the OS.
 4. CI (`.github/workflows/test.yml`, `provenance` job) generates
    the CycloneDX SBOM from the exact tree, validates it with
    `tools/sbom.py --check`, and uploads it as a workflow
-   artifact on `main` pushes, pull requests, and `v*` tags.
+   artifact on `main` pushes and pull requests (a release
+   tag points at the tested main head, same SHA/tree).
 
 Honest limit: the `.sha256` sidecar comes from the same origin
 as the archive, so it proves the download is intact, not who
@@ -53,7 +54,7 @@ attestation proves origin. That is the gap signing closes.
 | Tauri updater plugin + keypair | Not installed; no updater endpoint, no public key in config | `tauri-plugin-updater`, keypair held offline/CI secret |
 | Build provenance attestation (SLSA / GitHub attestations) | Wired in CI for desktop bundles; proven by completed desktop runs (macOS attestation finder fixed after v0.10.6, green in v0.10.7 CI) | `.github/workflows/desktop.yml` (job-scoped `id-token: write`, `attestations: write`) |
 | Signature over `SHA256SUMS` / release archive | None | Release assets (`.minisig` or Sigstore bundle) |
-| SBOM in release assets | Generated, `--check`-validated, uploaded as a CI artifact per push/PR/tag, and attached to published GitHub releases (since v0.10.2) | Release asset `mothership-vX.Y.Z.sbom.cdx.json` |
+| SBOM in release assets | Generated, `--check`-validated, uploaded as a CI artifact per push/PR, and attached to published GitHub releases (since v0.10.2) | Release asset `mothership-vX.Y.Z.sbom.cdx.json` |
 | Immutable release enforcement | Policy below; not yet enforced by repo settings we can verify from here | GitHub release settings + tag protection |
 
 ## Windows: Authenticode, step by step
@@ -171,7 +172,7 @@ attested desktop bundles do not yet:
    with `python3 tools/sbom.py --check <file>`. The `provenance`
    job in `.github/workflows/test.yml` already generates,
    checks, and uploads it as the `mothership-sbom` workflow
-   artifact (including on `v*` tags); copying that artifact
+   artifact for that exact tree; copying that artifact
    onto the GitHub release remains part of the manual,
    immutable-release publish step, deliberately not automated
    so CI can never race or replace a published asset. An SBOM

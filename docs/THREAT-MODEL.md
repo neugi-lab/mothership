@@ -1,6 +1,6 @@
 # Threat Model
 
-Status: written against v0.10.17. This document states what MotherShip defends, what it
+Status: written against v0.10.18. This document states what MotherShip defends, what it
 does not, and where the residual risk sits. A control is only
 listed as present if it exists in the code at that version;
 anything planned is labelled planned. If this document and the
