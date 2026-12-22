@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased (fix-all v9, PARTIAL, not pushed)
+## v0.10.16 (fix-all v10 + auditor UI overhaul, PARTIAL)
 
 - Approval reconciliation: `/api/state` carries
   `pending_count` and newest-first pending cards;
@@ -17,6 +17,11 @@
   `POST /api/memory/revoke` / `revoke-source` require a named
   actor, use a human stamp, purge chat FTS, and exclude
   revoked records from recall/search.
+
+- Applied the auditor UI overhaul patch on v0.10.15: one Workspace rail and Files/Editor/Terminal tabs, floating Proof panel and sidebar, Settings search/groups, project folder picker with read-only `/api/fs/list`, recent projects, EN/ID strings, and the artifact PatternError import fix.
+- Desktop footer fixed at 1440x900: the chat card now reserves the full chrome stack (header, main padding, footer) and the footer clears the floating sidebar, so it renders whole inside the viewport with no page scroll or overlap; mobile layout unchanged.
+- Static accessibility gate (`tests/test_a11y_static.py`, no new dependency): landmarks, skip link, accessible names, focus-visible outline, duplicate-id/aria-reference checks, and measured WCAG contrast for all five theme token sets. Live screen-reader/axe proof remains a residual.
+- Label remains PARTIAL. Physical mic/ear, Mac/Gatekeeper, SmartScreen/signing, AppContainer/sandbox-exec, live TUN/provider-key, and same-UID residuals are not claimed.
 
 ## v0.10.15 (totalitas residual fix-all, PARTIAL)
 

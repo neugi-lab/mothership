@@ -48,7 +48,7 @@ class HeaderDesignTest(unittest.TestCase):
         # arrow): id and exact version text, attributes between.
         self.assertRegex(
             visible,
-            r'<button[^>]*id="hdr-version"[^>]*>v0\.10\.15'
+            r'<button[^>]*id="hdr-version"[^>]*>v0\.10\.16'
             r'</button>')
         # Info icon is a custom svg with a tooltip, not text.
         btn = re.search(r'<button[^>]*id="about-open"[^>]*>(.*?)'

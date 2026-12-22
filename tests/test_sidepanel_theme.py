@@ -32,7 +32,11 @@ class SidepanelThemeTest(unittest.TestCase):
             self.assertIn(f'href="{target}" data-proof="{target}"',
                           html, target)
         self.assertIn('a[data-proof]', js)
-        self.assertIn('show("proof")', js)
+        # Reaudit 21 Dec 2026 (UI request): Proof opens as a
+        # floating side panel, never replacing the view under it.
+        self.assertNotIn('show("proof")', js)
+        self.assertIn('proofView.classList.add("open")', js)
+        self.assertIn('id="proof-close"', html)
 
     def test_proof_loading_indicator(self):
         # Reaudit 21 Dec 2026: proof surfaces take 1-2.5s in

@@ -1,4 +1,4 @@
-"""i18n coverage gate (Lane B totalitas, 21 Dec 2026).
+﻿"""i18n coverage gate (Lane B totalitas, 21 Dec 2026).
 
 One owner only: the I18N dictionary + applyLanguage/uiText in
 ui/mothership-app.js. theme.js only transports/applies the
@@ -478,8 +478,11 @@ class StaticCoverageCount(unittest.TestCase):
         # Chat sessions panel adds 6 covered strings and
         # checkpoint timeline adds 7 covered strings:
         # 466/483 raw, uncovered set unchanged (17 pinned).
-        self.assertEqual(len(candidates), 483)
-        self.assertEqual(len(hit), 466)
+        # Auditor UI overhaul adds 16 covered strings
+        # (folder picker, settings search/groups, proof
+        # panel): 482/499 raw, uncovered set unchanged.
+        self.assertEqual(len(candidates), 499)
+        self.assertEqual(len(hit), 482)
         uncovered = {r[2] for r in candidates
                      if not covered(r[0], r[1])}
         self.assertEqual(uncovered, {
@@ -656,3 +659,10 @@ class FrameAndConnectorCoverage(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+
+
+
+
+
