@@ -89,18 +89,19 @@ class ShortNoteTest(unittest.TestCase):
         # Visual QA 22 Dec 2026: no allowlist wall on open;
         # the detail stays in the closed Why details.
         self.assertIn(
-            'termPrint("Safe commands run here. Anything '
-            'risky asks you first. Type help.\\n");', EDITOR)
+            'termPrint("Agent runs commands here; risky ones '
+            'ask first. Manual input is behind the sliders '
+            'icon.\\n");', EDITOR)
         self.assertNotIn("Allowlisted terminal", EDITOR)
         self.assertNotIn("paths confined to the root", EDITOR)
-        self.assertIn("Only listed commands run here", EDITOR)
+        self.assertIn("Safe commands run at once; running code asks first.", EDITOR)
 
     def test_connect_and_terminal_notes(self):
         self.assertIn('id="tree-note">Connect to see your files.',
                       EDITOR)
         self.assertIn("How connecting works", EDITOR)
-        self.assertIn("safe commands, asks first", EDITOR)
-        self.assertIn("<summary>Why?</summary>", EDITOR)
+        self.assertIn("Safe commands run at once", EDITOR)
+        self.assertIn('id="term-status"', EDITOR)
 
 
 class SectionNavTest(unittest.TestCase):

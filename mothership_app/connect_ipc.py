@@ -777,13 +777,26 @@ def exchange_via_ipc(path, code, timeout=5, *,
                        socket.SOCK_STREAM) as sock:
         sock.settimeout(timeout)
         sock.connect(str(path))
-        sock.sendall(json.dumps({"code": code}).encode()
-                     + b"\n")
+        try:
+            sock.sendall(json.dumps({"code": code}).encode()
+                         + b"\n")
+        except (BrokenPipeError, ConnectionResetError):
+            # Server rejected the peer (e.g. pinned PID
+            # mismatch) and closed before reading: that is
+            # a refusal, not a client crash.
+            return None
         buf = b""
         while b"\n" not in buf and len(buf) <= _MAX_MESSAGE:
-            chunk = sock.recv(_MAX_MESSAGE + 1 - len(buf))
+            try:
+                chunk = sock.recv(
+                    _MAX_MESSAGE + 1 - len(buf))
+            except (BrokenPipeError,
+                    ConnectionResetError):
+                break
             if not chunk:
                 break
             buf += chunk
+    if not buf.strip():
+        return None
     reply = json.loads(buf.split(b"\n", 1)[0].decode())
     return reply.get("token") if reply.get("ok") else None

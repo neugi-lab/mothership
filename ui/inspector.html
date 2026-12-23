@@ -8,7 +8,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#f97002">
 
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-xRehkQDx0+9F5YxKgiSBdHSJbYdYhvRvVsnkJvbyszk='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'"><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-NkLv82nJOol+RFo+pDmH3vnPb36EWDosguJnNatPq5Q='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="description" content="Recorded past run, honestly labelled. Tap a checked point to see the exact words behind it.">
 <title>NeuGI MotherShip, Evidence and approvals</title>
@@ -106,7 +106,7 @@ font-size:15px}
 <header class="ms-proof-header">
   <div class="brand"><video class="header-logo header-logo-video" autoplay loop muted playsinline preload="auto" poster="assets/mothership-header-64.png" width="512" height="64" role="img" aria-label="MotherShip"><source src="assets/mothership-header-dot-pixel.webm" type="video/webm"></video><img class="header-logo header-logo-static" src="assets/mothership-header-64.png" srcset="assets/mothership-header-64.png 521w, assets/mothership-header-96.png 781w" sizes="(max-width:759px) 192px, 224px" alt="MotherShip" width="521" height="64" decoding="async"><h1 class="sr-only">NeuGI MotherShip</h1><span class="ms-page-name">Evidence and approvals</span></div>
   <span class="ms-status">Recorded run</span>
-  <span class="ms-version">v0.10.23</span>
+  <span class="ms-version">v0.10.24</span>
   <div class="ms-header-actions"></div>
   <nav class="site-nav" aria-label="MotherShip surfaces">
     <a href="index.html">Overview</a><a href="app.html">App</a>
@@ -158,7 +158,7 @@ font-size:15px}
     <div id="diffs"></div>
   </section>
 </main>
-<footer class="site-footer"><p>NeuGI MotherShip v0.10.23. Recorded past run.
+<footer class="site-footer"><p>NeuGI MotherShip v0.10.24. Recorded past run.
 Accepting a change here applies nothing.</p></footer>
 <noscript><p style="padding:16px">This page needs JavaScript to show the recorded evidence. Nothing is sent anywhere.</p></noscript>
 <script src="data.js"></script>
@@ -280,10 +280,19 @@ const BADGE_FACE={approved:"Agreed",applied:"Used",
  quarantined:"Held back","not approved":"Not agreed"};
 /* Face text drops the "(role, tier X)" suffix; the full
    recorded text stays in the row tooltip and the data. */
-const claimFace=t=>String(t==null?"":t).replace(/\s*\([^()]*,\s*tier\s+[^()]*\)\s*$/i,"");
+const claimFace=t=>String(t==null?"":t)
+ .replace(/\s*\([^()]*,\s*tier\s+[^()]*\)\s*$/i,"")
+ .replace(/\b[a-z]+(?:_[a-z0-9]+)+\b/g,m=>m.replace(/_/g," "));
 function renderRows(filter){
  rowsEl.innerHTML="";
- data.claims.filter(c=>filter==="all"||c.badge===filter).forEach(c=>{
+ const shown=data.claims.filter(c=>filter==="all"||c.badge===filter);
+ let fold=null;
+ shown.forEach((c,idx)=>{
+  if(idx===10){
+   fold=document.createElement("details");
+   const sum=document.createElement("summary");
+   sum.textContent="Show all "+shown.length+" points";
+   fold.appendChild(sum);rowsEl.appendChild(fold);}
   const b=document.createElement("button");b.className="row";b.setAttribute("aria-pressed","false");
   b.setAttribute("data-tip","Technical: "+String(c.text==null?"":c.text)+", blackboard claim, badge "+
    c.badge+" · run "+data.run_label+" ("+data.data_kind+")");
@@ -291,16 +300,16 @@ function renderRows(filter){
   b.onclick=()=>{rowsEl.querySelectorAll(".row").forEach(r=>r.setAttribute("aria-pressed","false"));
    b.setAttribute("aria-pressed","true");showEvidence(c);};
   b.onkeydown=e=>{if(e.key==="Escape")b.blur();};
-  rowsEl.appendChild(b);
+  (fold||rowsEl).appendChild(b);
  });
  if(!rowsEl.children.length)rowsEl.innerHTML="<small>Nothing here with this filter.</small>";
 }
 const FILTER_META={
- "all":{label:"All claims",icon:'<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3l9 5-9 5-9-5z"/><path d="M3.5 12.5L12 17l8.5-4.5"/></svg>'},
- "approved":{label:"Approved claims",icon:'<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M8.5 12.5l2.5 2.5 4.5-5"/></svg>'},
- "not approved":{label:"Not approved claims",icon:'<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M9 9l6 6M15 9l-6 6"/></svg>'},
- "applied":{label:"Applied claims",icon:'<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8.5 12.5l2.5 2.5 4.5-5"/></svg>'},
- "quarantined":{label:"Quarantined claims",icon:'<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3l7 2.8V11c0 4.6-3 7.7-7 9.2C8 18.7 5 15.6 5 11V5.8z"/><path d="M12 8v5M12 16.5h.01"/></svg>'}};
+ "all":{label:"All points",icon:'<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3l9 5-9 5-9-5z"/><path d="M3.5 12.5L12 17l8.5-4.5"/></svg>'},
+ "approved":{label:"Agreed points",icon:'<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M8.5 12.5l2.5 2.5 4.5-5"/></svg>'},
+ "not approved":{label:"Not agreed points",icon:'<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M9 9l6 6M15 9l-6 6"/></svg>'},
+ "applied":{label:"Used points",icon:'<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8.5 12.5l2.5 2.5 4.5-5"/></svg>'},
+ "quarantined":{label:"Held back points",icon:'<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3l7 2.8V11c0 4.6-3 7.7-7 9.2C8 18.7 5 15.6 5 11V5.8z"/><path d="M12 8v5M12 16.5h.01"/></svg>'}};
 filters.forEach((f,i)=>{
  const b=document.createElement("button");b.type="button";
  const meta=FILTER_META[f]||{label:f,icon:""};
@@ -313,12 +322,14 @@ filters.forEach((f,i)=>{
  fEl.appendChild(b);
 });
 renderRows("all");
-document.getElementById("diffs").innerHTML=data.diffs.map(d=>
+document.getElementById("diffs").innerHTML=
+ (data.diffs.length?"<p><small>Recorded past run: accepting here changes nothing.</small></p>":"")+
+ "<details><summary>What changed ("+data.diffs.length+
+ " values)</summary>"+data.diffs.map(d=>
  `<p><strong>${esc(d.file)}</strong> <small data-tip="Technical: executor diff${d.claim_id?", from claim "+esc(d.claim_id):""}">open its proof first</small></p>
   <div class="diff"><pre class="before">− ${esc(d.before)}</pre><pre class="after">+ ${esc(d.after)}</pre></div>
-  <p><button type="button" data-accept-for="${esc(d.claim_id)}" disabled>Accept</button>
-  <small>Recorded past run: accepting here changes nothing.</small></p>`).join("")
- ||"<small>No changes in this run.</small>";
+  <p><button type="button" data-accept-for="${esc(d.claim_id)}" disabled>Accept</button></p>`).join("")+
+ "</details>"||"<small>No changes in this run.</small>";
 document.querySelectorAll("[data-accept-for]").forEach(b=>{b.onclick=()=>{b.textContent="Recorded run, nothing changed";b.disabled=true;};});
 /* Counterfactual replay panel (v0.5.9 wiring, v0.5.9 hardening). Data comes from
    raw.decision_audit (validated again here, fail-closed: malformed
@@ -329,7 +340,7 @@ document.querySelectorAll("[data-accept-for]").forEach(b=>{b.onclick=()=>{b.text
    summary only; it does not verify proof certificates or report
    hashes, that is `neugi-mothership decision-audit` offline. */
 const DEMO_AUDIT={status:"ok",data_kind:"planted",
- label:"Planted demo decision, credit approval (not a recorded run)",
+ label:"Separate example: credit approval. Not part of this recorded run",
  recorded_verdict:"allow",ex_ante_verdict:"allow",
  ex_post_verdict:"escalate",proven:false,justified_ex_ante:true,
  hindsight_leakage:true,decision_at:100,audit_at:300,
@@ -466,7 +477,7 @@ function renderAuditFacts(el,facts,emptyText){
   b.className="row audit-fact";b.setAttribute("aria-pressed","false");
   b.setAttribute("data-tip","Technical: fact "+f.fact_id+
    " · proof "+(f.proof||"not recorded"));
-  b.innerHTML=`${esc(f.key)} = ${esc(f.value)}`+
+  b.innerHTML=`${esc(String(f.key).replace(/_/g," "))} = ${esc(f.value)}`+
    (f.verdict_without?
     ` <small>without it: ${esc(VERDICT_FACE[f.verdict_without]||f.verdict_without)}</small>`:"")+
    `<br><small>${esc(PROOF_FACE[f.proof]||"Proof state not recorded")} · tap for quote</small>`;
@@ -509,9 +520,9 @@ if(audit.status!=="ok"){
  auditLabelEl.innerHTML=
   `<small>${esc(audit.label||"Earlier decision")}`+
   (audit.decision_at!=null?
-   " · decided at "+esc(audit.decision_at):"")+
+   " · decision point "+esc(audit.decision_at)+" (example clock)":"")+
   (audit.audit_at!=null?
-   " · checked again at "+esc(audit.audit_at):"")+"</small>";
+   " · recheck point "+esc(audit.audit_at)+" (example clock)":"")+"</small>";
  const card=(title,verdict,note)=>
   `<div class="verdict-card"><small>${esc(title)}</small><br>`+
   `<strong class="${esc(verdictClass(verdict))}" data-tip="Technical: verdict ${esc(verdict||"not recorded")}">${esc(VERDICT_FACE[verdict]||verdict||"Not recorded")}</strong>`+

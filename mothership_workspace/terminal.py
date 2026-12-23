@@ -48,7 +48,7 @@ import threading
 import socket
 import time
 
-from mothership_process import run_capped
+from mothership_process import run_capped, terminate_tree
 
 from .confined_fs import (WorkspaceError, alias_component,
                           is_secret_name, is_skip_dir_name)
@@ -58,6 +58,9 @@ OUTPUT_CAP = 32 * 1024
 APPROVAL_TTL_SECONDS = 300
 MAX_PENDING_APPROVALS = 20
 MAX_SERVERS = 4
+MAX_ACTIVE_RUNS = 4
+RUN_ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
+RUN_TOMBSTONE_SECONDS = 120
 SERVER_OUTPUT_CAP = 16 * 1024
 # Approval-tier commands that need network or a loopback
 # listener; the no-network fence would only break them, so
@@ -104,7 +107,7 @@ _GIT_SAFE_FLAGS = {
                "--no-ahead-behind"},
     "diff": {"--stat", "--name-only", "--name-status",
              "--shortstat", "--numstat", "--cached",
-             "--staged", "--check"},
+             "--staged"},
     "log": {"--oneline", "--stat", "--name-only",
             "--name-status", "--shortstat", "--decorate",
             "--no-decorate", "--graph", "--all",
@@ -190,6 +193,9 @@ class WorkspaceTerminal:
         self.history = []
         self._servers = {}
         self._server_lock = threading.Lock()
+        self._runs = {}
+        self._run_tombstones = {}
+        self._run_lock = threading.Lock()
         atexit.register(self.stop_all_servers)
 
     # -- classification ---------------------------------------
@@ -241,6 +247,21 @@ class WorkspaceTerminal:
         return self._resolve_program(
             "git", ("git.exe", "git") if os.name == "nt"
             else ("git",))
+
+    def _git_exec(self, rest):
+        """Git argv with repo-config execution neutralised.
+
+        Audit v0.10.23 P1: a workspace repo could set
+        diff.external/core.fsmonitor/hooks and execute code
+        in the read-only tier. -c overrides beat repo config.
+        """
+        no_hooks = str(self.workspace.root
+                       / ".mothership-no-hooks")
+        return [self._resolve_git(),
+                "-c", "core.fsmonitor=",
+                "-c", "core.hooksPath=" + no_hooks,
+                "-c", "core.pager=cat",
+                "-c", "protocol.ext.allow=never"] + list(rest)
 
     def _resolve_program(self, label, names):
         """Absolute executable from PATH, never one inside
@@ -349,8 +370,22 @@ class WorkspaceTerminal:
                     self._confined_arg(path_part)
                 continue
             self._confined_arg(arg)
-        return ("safe", "read-only git",
-                [self._resolve_git()] + argv[1:])
+        # Audit v0.10.23 #19: bare `git diff` IS a patch and
+        # prints file contents (tracked .env included); safe
+        # tier is stat-only unless a content-free flag was
+        # named. --no-ext-diff/--no-textconv neutralise repo
+        # config drivers without breaking diff.
+        rest = list(argv[1:])
+        content_free = {"--stat", "--name-only",
+                        "--name-status", "--shortstat",
+                        "--numstat"}
+        if subcommand == "diff" and not (
+                content_free & set(argv[2:])):
+            rest = ["diff", "--stat"] + rest[1:]
+        if subcommand in ("diff", "log"):
+            rest = [rest[0], "--no-ext-diff",
+                    "--no-textconv"] + rest[1:]
+        return ("safe", "read-only git", self._git_exec(rest))
 
     # -- full-stack dev loop (approval tier) ----------------
     def _plain_args(self, args):
@@ -375,7 +410,7 @@ class WorkspaceTerminal:
                     "git init takes no arguments here")
             return ("approval",
                     "creates a git repository in the "
-                    "workspace root (policy-only)", [git, "init"])
+                    "workspace root (policy-only)", self._git_exec(["init"]))
         if sub == "add":
             paths = argv[2:]
             if not paths:
@@ -394,7 +429,7 @@ class WorkspaceTerminal:
             return ("approval",
                     "stages exactly these files for the "
                     "next commit (policy-only)",
-                    [git, "add", "--"] + paths)
+                    self._git_exec(["add", "--"] + paths))
         if sub == "commit":
             if len(argv) < 4 or argv[2] != "-m":
                 raise WorkspaceError(
@@ -412,7 +447,7 @@ class WorkspaceTerminal:
                     "commits the staged files with this "
                     "exact message (policy-only; hooks "
                     "may run)",
-                    [git, "commit", "-m", message])
+                    self._git_exec(["commit", "-m", message]))
         if sub == "push":
             rest = argv[2:]
             if rest and not (len(rest) == 2
@@ -429,7 +464,7 @@ class WorkspaceTerminal:
                     "pushes to origin over the network with "
                     "your git credentials; policy-only, "
                     "outside the no-network fence",
-                    [git, "push"] + rest)
+                    self._git_exec(["push"] + rest))
         raise WorkspaceError(
             "git is allowlisted as: status, diff, log, "
             "branch (read-only), and approved init, "
@@ -542,7 +577,7 @@ class WorkspaceTerminal:
             return "safe", "stops dev servers", argv
         if rest[:3] == ["python3", "-m", "http.server"] or \
                 rest[:3] == ["python", "-m", "http.server"]:
-            port, directory = 8000, None
+            port, directory = None, None
             i = 3
             while i < len(rest):
                 arg = rest[i]
@@ -551,7 +586,7 @@ class WorkspaceTerminal:
                     directory = rest[i + 1]
                     self._confined_arg(directory)
                     i += 2
-                elif arg.isdigit() and port == 8000:
+                elif arg.isdigit() and port is None:
                     port = int(arg)
                     i += 1
                 else:
@@ -560,6 +595,8 @@ class WorkspaceTerminal:
                         "serve python3 -m http.server "
                         "[port] [--directory dir] (bind is "
                         "forced to 127.0.0.1)")
+            if port is None:
+                port = 8000
             if not 1024 <= port <= 65535:
                 raise WorkspaceError(
                     "dev server port must be 1024-65535")
@@ -1002,8 +1039,11 @@ class WorkspaceTerminal:
             port = None
             if argv[1:4] in (["python3", "-m", "http.server"],
                              ["python", "-m", "http.server"]):
-                digits = [x for x in argv[4:] if x.isdigit()]
-                port = int(digits[0]) if digits else 8000
+                # One parse owner: classify already built
+                # exec_argv [..., str(port), directory];
+                # reparsing user argv read --directory's
+                # value as the port (audit #26).
+                port = int(exec_argv[-2])
                 if any(r["port"] == port for r in alive):
                     raise WorkspaceError(
                         f"a dev server already uses port "
@@ -1014,7 +1054,8 @@ class WorkspaceTerminal:
                     env=env, stdin=subprocess.DEVNULL,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT, text=True,
-                    encoding="utf-8", errors="replace")
+                    encoding="utf-8", errors="replace",
+                    start_new_session=True)
             except OSError as exc:
                 raise WorkspaceError(
                     f"could not start dev server: {exc}")
@@ -1128,12 +1169,9 @@ class WorkspaceTerminal:
                 continue
             proc = record["proc"]
             if proc.poll() is None:
-                proc.terminate()
-                try:
-                    proc.wait(timeout=3)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
-                    proc.wait(timeout=3)
+                # Tree kill, not leader-only: a grandchild
+                # holding the port must not survive "stop".
+                terminate_tree(proc, grace=3.0)
                 stopped.append(record["id"])
         text = (f"stopped {len(stopped)} dev server(s)\n"
                 if stopped else
@@ -1153,7 +1191,74 @@ class WorkspaceTerminal:
             pass
 
     # -- execution --------------------------------------------
-    def run(self, command_line, approval_id=None):
+    def cancel_run(self, run_id):
+        """Set the cancel event for one active run.
+
+        Only the owning run thread signals the process
+        group; this endpoint never touches a process, so a
+        late cancel cannot kill a reused PID. Idempotent:
+        unknown/finished ids report cancelling=False.
+        Approval already consumed is never refunded.
+        """
+        if not isinstance(run_id, str) or \
+                not RUN_ID_RE.match(run_id):
+            raise WorkspaceError("invalid run_id", status=400)
+        with self._run_lock:
+            record = self._runs.get(run_id)
+            if record is None:
+                return {"run_id": run_id, "cancelling": False,
+                        "state": "unknown-or-finished"}
+            record["event"].set()
+            record["state"] = "cancelling"
+            return {"run_id": run_id, "cancelling": True,
+                    "state": "cancelling"}
+
+    def run(self, command_line, approval_id=None, run_id=None):
+        if run_id is None:
+            return self._run_inner(command_line, approval_id,
+                                   None)
+        if not isinstance(run_id, str) or \
+                not RUN_ID_RE.match(run_id):
+            raise WorkspaceError("invalid run_id", status=400)
+        now = time.monotonic()
+        event = threading.Event()
+        with self._run_lock:
+            self._run_tombstones = {
+                k: v for k, v in
+                self._run_tombstones.items()
+                if now - v < RUN_TOMBSTONE_SECONDS}
+            if run_id in self._runs or \
+                    run_id in self._run_tombstones:
+                raise WorkspaceError(
+                    "run_id already used; mint a fresh one",
+                    status=409)
+            if len(self._runs) >= MAX_ACTIVE_RUNS:
+                raise WorkspaceError(
+                    "too many terminal runs active; "
+                    "cancel or wait first", status=409)
+            self._runs[run_id] = {
+                "event": event, "state": "running",
+                "started": now}
+        try:
+            result = self._run_inner(command_line,
+                                     approval_id, event)
+            if isinstance(result, dict):
+                result.setdefault("run_id", run_id)
+                result.setdefault(
+                    "cancelled", bool(event.is_set()
+                                      and result.get(
+                                          "status") == "ran"
+                                      and result.get(
+                                          "exit_code") is None))
+            return result
+        finally:
+            with self._run_lock:
+                self._runs.pop(run_id, None)
+                self._run_tombstones[run_id] = \
+                    time.monotonic()
+
+    def _run_inner(self, command_line, approval_id=None,
+                   cancel_event=None):
         argv = self.parse(command_line)
         tier, reason, exec_argv = self.classify(argv)
         cwd_rel = "."
@@ -1178,6 +1283,14 @@ class WorkspaceTerminal:
         env["PYTHONDONTWRITEBYTECODE"] = "1"
         env["PYTHONUTF8"] = "1"  # explicit: never locale/cp1252
         env["NO_COLOR"] = "1"
+        if argv[:1] == ["git"]:
+            # Repo/global config must not execute or redirect.
+            if tier == "safe":
+                env["GIT_CONFIG_NOSYSTEM"] = "1"
+                env["GIT_CONFIG_GLOBAL"] = os.devnull
+            env["GIT_TERMINAL_PROMPT"] = "0"
+            env.pop("GIT_DIR", None)
+            env.pop("GIT_WORK_TREE", None)
         packages = self.workspace.root / \
             ".mothership-packages"
         if packages.is_dir():
@@ -1203,9 +1316,11 @@ class WorkspaceTerminal:
             # Windows, no shell, no stdin.
             output, exit_code = self._run_builtin(argv)
             timed_out = False
+            cancelled = False
             entry = {
                 "status": "ran", "tier": tier, "argv": argv,
                 "exit_code": exit_code, "timed_out": timed_out,
+                "cancelled": cancelled,
                 "isolation": isolation,
                 "seconds": round(time.monotonic() - started, 3),
                 "output": redact(output[-OUTPUT_CAP:]),
@@ -1224,10 +1339,12 @@ class WorkspaceTerminal:
             captured = run_capped(
                 exec_argv, cwd=str(self.workspace.root), env=env,
                 timeout=self._timeout_for(argv),
-                spool_cap=max(OUTPUT_CAP, 256 * 1024))
+                spool_cap=max(OUTPUT_CAP, 256 * 1024),
+                cancel_event=cancel_event)
             output = captured["output"]
             exit_code = captured["exit_code"]
             timed_out = captured["timed_out"]
+            cancelled = captured.get("cancelled", False)
             total_bytes = captured["total_bytes"]
             if captured["spawn_error"]:
                 output = (f"could not start: "
@@ -1241,6 +1358,7 @@ class WorkspaceTerminal:
         entry = {
             "status": "ran", "tier": tier, "argv": argv,
             "exit_code": exit_code, "timed_out": timed_out,
+            "cancelled": cancelled,
             "isolation": isolation,
             "seconds": round(time.monotonic() - started, 3),
             "output": redact(output[-OUTPUT_CAP:]),

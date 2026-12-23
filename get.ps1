@@ -28,10 +28,10 @@
 # Re-running is safe: the installer is idempotent and keeps
 # a rollback checkpoint. Your data folder is never touched.
 # Uninstall later with uninstall.bat from the installed
-# copy under %LOCALAPPDATA%\NeuGI\MotherShip\app\0.10.23
+# copy under %LOCALAPPDATA%\NeuGI\MotherShip\app\0.10.24
 # (data kept unless --purge-data).
 #
-# Overrides: NEUGI_VERSION (default v0.10.23), NEUGI_REPO
+# Overrides: NEUGI_VERSION (default v0.10.24), NEUGI_REPO
 # (default neugi-lab/mothership), NEUGI_BASE_URL (release
 # download base, for mirrors), NEUGI_EXPECTED_SHA256,
 # NEUGI_SKIP_SMOKE=1, NEUGI_NO_OPEN=1, NEUGI_NO_SHORTCUT=1.
@@ -47,7 +47,7 @@ $ErrorActionPreference = "Stop"
     [Net.ServicePointManager]::SecurityProtocol -bor
     [Net.SecurityProtocolType]::Tls12
 
-$Version = if ($env:NEUGI_VERSION) { $env:NEUGI_VERSION } else { "v0.10.23" }
+$Version = if ($env:NEUGI_VERSION) { $env:NEUGI_VERSION } else { "v0.10.24" }
 $Repo = if ($env:NEUGI_REPO) { $env:NEUGI_REPO } else { "neugi-lab/mothership" }
 $Base = if ($env:NEUGI_BASE_URL) { $env:NEUGI_BASE_URL }
         else { "https://github.com/$Repo/releases/download/$Version" }

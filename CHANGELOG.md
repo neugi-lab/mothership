@@ -1,5 +1,25 @@
 # Changelog
 
+## v0.10.24 (audit hardening, PARTIAL candidate)
+
+- Reaudit v0.10.23 findings classified and fixed with
+  regression tests: approval queue has one sealed owner
+  across TUI/GUI, MCP secret shapes and registry mode,
+  claim-graph writer lock, channel singleton lock, junction
+  pruning in LSP/repo-map/sandbox, confined editor fd I/O,
+  stat-only safe git diff, process-group kill, rollback
+  allowlist, dev-server port single owner, module registry
+  deep validation, static-file race 404, origin/host port
+  binding, spent-nonce pruning, rollback branch honesty,
+  revoked-citation birth gate, skill snapshot load, and
+  kill-switch generation lock.
+- Kilo live brain is explicit opt-in; Savant stays default.
+- One right drawer (Activity/Approval/Checkpoint/Browser),
+  360-520px resizable, footer anchored, animated logo in
+  the header only.
+- PARTIAL: physical Windows junction/suite, macOS signing,
+  and microphone gates remain unverified on real hardware.
+
 ## v0.10.23 (icon simplification, PARTIAL)
 
 - Main UI speaks one icon language: header, right-panel tabs,

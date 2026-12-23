@@ -257,13 +257,27 @@
         "No notes match. Clear the search or pick another helper."));
       return;
     }
-    visible.forEach(function (entry) {
+    var fold = null;
+    visible.forEach(function (entry, idx) {
+      if (idx === 10) {
+        fold = el("li");
+        var det = document.createElement("details");
+        var sum = document.createElement("summary");
+        sum.textContent = "Show all " + visible.length + " notes";
+        det.appendChild(sum);
+        var sub = el("ul", "entry-list");
+        det.appendChild(sub);
+        fold.appendChild(det);
+        fold._sub = sub;
+        list.appendChild(fold);
+      }
       var item = el("li");
       var button = el("button");
       button.type = "button";
       button.setAttribute("aria-pressed",
         entry.id === selectedId ? "true" : "false");
-      button.appendChild(el("span", "key", entry.key));
+      button.appendChild(el("span", "key",
+        String(entry.key || "").replace(/_/g, " ")));
       button.appendChild(el("span", "meta",
         roleFace(entry.role, entry.role) + " · " +
         (entry.region ? "points to part of a picture"
@@ -274,13 +288,14 @@
         renderDetail(entry);
       });
       item.appendChild(button);
-      list.appendChild(item);
+      (fold && idx >= 10 ? fold._sub : list).appendChild(item);
     });
   }
 
   function renderDetail(entry) {
     detail.textContent = "";
-    detail.appendChild(el("h3", null, entry.key));
+    detail.appendChild(el("h3", null,
+      String(entry.key || "").replace(/_/g, " ")));
     detail.appendChild(el("p", "hint",
       roleFace(entry.role, entry.role) +
       (entry.citation_status === "exact"

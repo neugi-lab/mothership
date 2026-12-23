@@ -179,7 +179,23 @@ class SessionStore:
                 "meta_verified": False,
                 "decisions_withheld": True,
             }
-        events = self.events(session_id)
+        try:
+            events = self.events(session_id)
+        except (ValueError, UnicodeDecodeError, OSError,
+                KeyError, TypeError):
+            # Audit v0.10.23 P1: corrupt event JSON reads as
+            # unverified with decisions withheld, never crash.
+            return {
+                "id": session_id,
+                "workspace": meta.get("workspace"),
+                "task": meta.get("task"),
+                "parent": meta.get("parent"),
+                "created_at": meta.get("created_at"),
+                "event_count": 0, "last_event": None,
+                "decisions": [], "chain_verified": False,
+                "meta_verified": False,
+                "decisions_withheld": True,
+            }
         chain_verified = HashChainLog(
             self._dir(session_id) / "events.jsonl").verify()
         meta_verified = chain_verified and \

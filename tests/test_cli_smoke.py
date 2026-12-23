@@ -16,7 +16,7 @@ def _run(argv, cwd, env_extra=None):
         env.update(env_extra)
     return subprocess.run(
         [sys.executable, *argv], cwd=cwd, env=env,
-        capture_output=True, text=True, timeout=120)
+        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
 
 
 class CliSmoke(unittest.TestCase):

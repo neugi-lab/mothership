@@ -50,7 +50,7 @@ class Predator2AzTest(unittest.TestCase):
         self.assertTrue(result["created"])
         self.assertEqual(
             (self.ws / "notes" / "deep" / "lane.txt")
-            .read_text(), "halo\n")
+            .read_text(encoding="utf-8"), "halo\n")
 
     def test_docs_name_current_version(self):
         current = version_mod.__version__

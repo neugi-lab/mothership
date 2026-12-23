@@ -26,7 +26,7 @@ import shutil
 import stat
 import tempfile
 
-from mothership_portable_lock import ConfinedDir
+from mothership_portable_lock import ConfinedDir, is_reparse_point
 
 _KEY_RE = re.compile(r"^[a-z0-9_.-]+$")
 MAX_VALUE_CHARS = 512
@@ -68,9 +68,32 @@ class SandboxExecutor:
         cursor = self.root
         for part in pathlib.PurePosixPath(rel).parts:
             cursor = cursor / part
-            if cursor.is_symlink():
+            if is_reparse_point(cursor):
                 raise SandboxError(f"symlink in sandbox path: {rel!r}")
         return candidate
+
+    def _walk(self, root):
+        """Files/dirs/reparse-dirs under root, never
+        descending a symlink or Windows junction (audit
+        v0.10.23 #21: rglob copied outside files into the
+        snapshot and rollback deleted the originals)."""
+        files, dirs, reparse = [], [], []
+        for dirpath, dirnames, filenames in os.walk(root):
+            keep = []
+            for name in sorted(dirnames):
+                path = pathlib.Path(dirpath) / name
+                if is_reparse_point(path):
+                    reparse.append(path)
+                else:
+                    keep.append(name)
+                    dirs.append(path)
+            dirnames[:] = keep
+            for name in sorted(filenames):
+                path = pathlib.Path(dirpath) / name
+                if not is_reparse_point(path) \
+                        and path.is_file():
+                    files.append(path)
+        return files, dirs, reparse
 
     # -------------------------------------------------------- transaction --
     def begin(self):
@@ -79,11 +102,10 @@ class SandboxExecutor:
             raise SandboxError("transaction already open")
         self._snapshot_dir = pathlib.Path(
             tempfile.mkdtemp(prefix="neugi-sandbox-snapshot-"))
-        for path in sorted(self.root.rglob("*")):
-            if path.is_file() and not path.is_symlink():
-                dest = self._snapshot_dir / path.relative_to(self.root)
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(path, dest)
+        for path in self._walk(self.root)[0]:
+            dest = self._snapshot_dir / path.relative_to(self.root)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(path, dest)
         self._audit("begin", {})
         return self
 
@@ -97,16 +119,25 @@ class SandboxExecutor:
         """Restore the exact pre-transaction tree (audit log included)."""
         if self._snapshot_dir is None:
             raise SandboxError("no open transaction to roll back")
-        for path in sorted(self.root.rglob("*"), reverse=True):
-            if path.is_file() or path.is_symlink():
-                path.unlink()
-            elif path.is_dir() and path != self.root:
+        files, dirs, reparse = self._walk(self.root)
+        for path in files:
+            path.unlink()
+        for path in reparse:
+            # Remove the link/junction itself, never contents.
+            try:
+                path.rmdir()
+            except OSError:
                 try:
-                    path.rmdir()
+                    path.unlink()
                 except OSError:
                     pass
-        for path in sorted(self._snapshot_dir.rglob("*")):
-            if path.is_file() and not path.is_symlink():
+        for path in sorted(dirs, reverse=True):
+            try:
+                path.rmdir()
+            except OSError:
+                pass
+        for path in self._walk(self._snapshot_dir)[0]:
+            if True:
                 rel = path.relative_to(
                     self._snapshot_dir).as_posix()
                 # Restore through the confined-parent atomic
@@ -130,6 +161,9 @@ class SandboxExecutor:
         # O_NOFOLLOW: a planted audit.jsonl symlink must not
         # redirect the append outside the sandbox (same class
         # as the _atomic_write swap below).
+        if is_reparse_point(self.audit_path):
+            raise SandboxError(
+                "audit log is a symlink/junction; refusing")
         fd = os.open(self.audit_path,
                      os.O_WRONLY | os.O_CREAT | os.O_APPEND
                      | getattr(os, "O_NOFOLLOW", 0), 0o600)

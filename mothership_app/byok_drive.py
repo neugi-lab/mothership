@@ -670,3 +670,82 @@ def live_local_stream(catalog, config, messages, persona=None,
                 "local_not_ready", persona) from None
         raise chat_transport.ChatError(
             "generic", persona, retryable=True) from None
+
+
+# -- Kilo keyless live brain (opt-in) ---------------------------
+# Explicit brain choice only: model_provider "Kilo keyless (no
+# key)". Savant stays the default core brain; nothing routes to
+# Kilo unless the human chose it. Pinned host+path, no key, no
+# Authorization header, redirects refused via credential_opener,
+# 429 is a hard stop (never retried). Prompts leave this machine
+# to Kilo; the free router alias may serve varying models and
+# provider logging/retention follows Kilo terms (not private).
+KILO_HOST = "ai-gateway.kilo.ai"
+KILO_PATH = "/api/v1/chat/completions"
+KILO_MODEL = "kilo-auto/free"
+KILO_LABEL = "Kilo keyless (no key)"
+KILO_TIMEOUT_SECONDS = 180
+
+
+def kilo_config():
+    return {"host": KILO_HOST, "path": KILO_PATH,
+            "model": KILO_MODEL, "provider_label": KILO_LABEL,
+            "base_url": f"https://{KILO_HOST}/api/v1"}
+
+
+def live_kilo_stream(config, messages, persona=None,
+                     transport=None, effort="default"):
+    """One capped Kilo keyless call, typed-chunk shape.
+
+    ``transport`` is a test seam only; production egress is the
+    pinned https request below. No vault key is read or sent."""
+    config = config or kilo_config()
+    if config.get("host") != KILO_HOST or \
+            config.get("path") != KILO_PATH or \
+            config.get("model") != KILO_MODEL:
+        raise chat_transport.ChatError("generic", persona)
+    payload = json.dumps({
+        "model": KILO_MODEL, "temperature": 0,
+        "max_tokens": max(256, chat_transport.EFFORT_MAX_TOKENS.get(
+            effort, chat_transport.MAX_OUTPUT_TOKENS)),
+        "stream": True,
+        "stream_options": {"include_usage": True},
+        "messages": messages}).encode()
+    if transport is not None:
+        raw = transport({
+            "host": KILO_HOST, "method": "POST",
+            "path": KILO_PATH,
+            "headers": {"Content-Type": "application/json"},
+            "body": payload})
+        if not isinstance(raw, dict) or "status" not in raw:
+            raise chat_transport.ChatError("unreadable", persona)
+        if raw["status"] != 200:
+            raise chat_transport.error_for_status(
+                int(raw["status"]), persona)
+        if "lines" in raw:
+            yield from chat_transport._sse_delta_events(raw["lines"])
+        else:
+            body = raw.get("body") or b""
+            if isinstance(body, (bytes, bytearray)):
+                body = bytes(body).decode("utf-8", "replace")
+            yield from chat_transport._sse_delta_events(
+                body.splitlines(True))
+        return
+    opener = credential_opener()
+    req = urllib.request.Request(
+        f"https://{KILO_HOST}{KILO_PATH}", data=payload,
+        method="POST",
+        headers={"Content-Type": "application/json"})
+    try:
+        resp = opener.open(req, timeout=KILO_TIMEOUT_SECONDS)
+    except urllib.error.HTTPError as exc:
+        try:
+            exc.read(4096)
+        except Exception:  # best effort drain; status error below is authoritative
+            pass
+        raise chat_transport.error_for_status(
+            exc.code, persona) from None
+    except (urllib.error.URLError, TimeoutError, OSError):
+        raise chat_transport.ChatError(
+            "unreachable", persona, retryable=True) from None
+    yield from chat_transport._sse_delta_events(_lines(resp))

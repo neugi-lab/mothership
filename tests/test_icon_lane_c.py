@@ -123,9 +123,10 @@ class IconLaneCTest(unittest.TestCase):
                       'aria-label="Refresh from this machine"',
                       ins)
         self.assertIn('class="filters ms-seg" id="filters"', ins)
-        for label in ("All claims", "Approved claims",
-                      "Not approved claims", "Applied claims",
-                      "Quarantined claims"):
+        # Proof canon 23 Dec: claims face is "points".
+        for label in ("All points", "Agreed points",
+                      "Not agreed points", "Used points",
+                      "Held back points"):
             self.assertIn(f'label:"{label}"', ins)
         self.assertIn('b.setAttribute("data-tip",meta.label)',
                       ins)

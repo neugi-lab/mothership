@@ -168,6 +168,9 @@ class DictionaryParity(unittest.TestCase):
             "editorStateUnmodified",
             # module-gate dynamic strings, applied via uiText
             "modulesEmpty", "moduleOutcomes", "moduleOpenPanel",
+            # floating panel chrome, applied via uiText
+            "floatMin", "floatDock", "floatRestore",
+            "floatClose", "floatResize",
             # module install-consent dynamic strings (lane D),
             # applied via uiText, not data-i18n
             "moduleInstallTitle", "moduleInstallHint",
@@ -557,7 +560,7 @@ class StaticCoverageCount(unittest.TestCase):
         # Chat toolbar (lamp/sticky tab/session popup) +
         # organism kill icons add 23 covered static
         # strings: 565/587 raw, uncovered set unchanged.
-        # Icon simplification v0.10.23 adds 28 covered
+        # Icon simplification v0.10.24 adds 28 covered
         # aria/tip strings, 1 uncovered keyboard string
         # pinned below: 594/615 raw.
         # P0 rail overhaul adds 23 covered strings (rail
@@ -581,11 +584,20 @@ class StaticCoverageCount(unittest.TestCase):
         # is proper/sample/protocol/keyboard/theme only.
         # Front-door lane A: +4 covered strings (2 technical
         # summaries, 2 technical hints; wizard face tagged).
-        self.assertEqual(len(candidates), 672)
-        self.assertEqual(len(hit), 652)
+        # All-pages QA 23 Dec: rail next-step CTA lost its
+        # static data-i18n (it overwrote the dynamic label,
+        # Connected showed Connect); label stays i18n via
+        # uiText step.action, covered 663 -> 662.
+        # Custom-apps preview example 23 Dec: +4 covered
+        # static strings (example title/hint/badge/button).
+        self.assertEqual(len(candidates), 686)
+        self.assertEqual(len(hit), 665)
         uncovered = {r[2] for r in candidates
                      if not covered(r[0], r[1])}
         self.assertEqual(uncovered, {
+            # dynamic rail CTA default; runtime label via
+            # uiText step.action (all-pages QA 23 Dec)
+            "Connect this machine",
             "Drone", "Wingman", "notes.md",
             "mothership>",
             "help Commands: help \u00b7 status \u00b7 roles "
@@ -625,18 +637,21 @@ FRAME_EXCLUDED = {
     "/ workspace", "workspace $",
     # recorded/sample content, not chrome
     "\"Local news and things worth my time, every morning.\"",
-    "Harbour festival opens Friday",
-    "The festival gates open Friday morning, with ferries "
-    "running hourly.",
-    "Proof: \"the harbour festival opens on friday "
-    "morning\", note.md",
-    "Ferry times this weekend",
-    "Hourly harbour crossings all weekend.",
-    "Proof: \"ferries cross the harbour hourly\", note.md",
+    "Sample edition",
+    "Sample story: market opens in the morning",
+    "Example only, not today's news. A real feed replaces "
+    "this with your own sources.",
+    "Proof: \"the market opens in the morning\", "
+    "sample-note.md",
+    "Sample story: library hours",
+    "Example only. Times here are sample text, never a "
+    "schedule to rely on.",
+    "Proof: \"the library keeps morning hours\", "
+    "sample-note.md",
     "Morning brief",
     "A one-page summary of your day, ready before breakfast.",
     "Book the nine o'clock train?", "Yes, book it", "Not yet",
-    "Pay EUR 12.50 for a train ticket?",
+    "Pay for a train ticket?",
 }
 
 
@@ -729,7 +744,7 @@ class FrameAndConnectorCoverage(unittest.TestCase):
         self.assertEqual(frame["Settings"], "Pengaturan")
         candidates = frame_candidates()
         hit = [r for r in candidates if r[2] in frame]
-        # Text-trim P0 v0.10.23: 666/722 raw (feed banner,
+        # Text-trim P0 v0.10.24: 666/722 raw (feed banner,
         # hint and footer shortened; new fragments translated,
         # two stale exclusions dropped).
         # Human-language lane 22 Dec 2026: +17 candidates
@@ -743,8 +758,10 @@ class FrameAndConnectorCoverage(unittest.TestCase):
         # theme strings in FRAME_EXCLUDED (43 occurrences).
         # Front-door lane A: +8 candidates, all translated
         # (35 new frame entries; old jargon strings gone).
-        self.assertEqual(len(candidates), 747)
-        self.assertEqual(len(hit), 704)
+        # Settings-fold/proof-canon 23 Dec: +1 candidate
+        # (folded proof summary), translated in frame dict.
+        self.assertEqual(len(candidates), 751)
+        self.assertEqual(len(hit), 708)
         uncovered = {r[2] for r in candidates
                      if r[2] not in frame}
         self.assertEqual(uncovered, FRAME_EXCLUDED)

@@ -51,6 +51,7 @@ Stdlib saja, tanpa dependency baru. Python 3.10+.
 
 from __future__ import annotations
 
+import codecs
 import contextlib
 import hashlib
 import ipaddress
@@ -1275,6 +1276,11 @@ class CoreSession:
                         "approved" if status in ("approved", "consumed")
                         else "rejected")
             if status in ("approved", "consumed"):
+                # Discuss items never reach APPROVED/RUNNING.
+                if item.lane == Lane.DISCUSS or \
+                        item.kind == "discuss_msg":
+                    item.provenance["decision_status"] = status
+                    return item
                 item.status = ItemStatus.DONE if executed \
                     else ItemStatus.DISETUJUI
             elif status in ("rejected", "expired"):
@@ -1573,8 +1579,15 @@ class SharedSessionStore:
         items = {i["item_id"]: i
                  for i in old_s.get("items") or []
                  if isinstance(i, dict) and i.get("item_id")}
+        _terminal = {"selesai", "ditolak", "dibatalkan",
+                     "done", "rejected", "cancelled"}
         for item in new_s.get("items") or []:
             if isinstance(item, dict) and item.get("item_id"):
+                old_item = items.get(item["item_id"])
+                if old_item and str(old_item.get("status")) \
+                        in _terminal and str(item.get("status")) \
+                        not in _terminal:
+                    continue
                 items[item["item_id"]] = item
         new_s["items"] = sorted(
             items.values(),
@@ -1586,8 +1599,26 @@ class SharedSessionStore:
         for approval in new_s.get("approvals") or []:
             if isinstance(approval, dict) \
                     and approval.get("approval_id"):
+                old_a = approvals.get(approval["approval_id"])
+                if old_a and old_a.get("consumed") \
+                        and not approval.get("consumed"):
+                    continue
                 approvals[approval["approval_id"]] = approval
         new_s["approvals"] = list(approvals.values())
+        options = {o["option_id"]: o
+                   for o in old_s.get("options") or []
+                   if isinstance(o, dict) and o.get("option_id")}
+        for option in new_s.get("options") or []:
+            if isinstance(option, dict) and option.get("option_id"):
+                old_o = options.get(option["option_id"])
+                if old_o and old_o.get("consumed") \
+                        and not option.get("consumed"):
+                    continue
+                options[option["option_id"]] = option
+        new_s["options"] = list(options.values())
+        new_s["promoted"] = sorted(
+            set(old_s.get("promoted") or [])
+            | set(new_s.get("promoted") or []))
         new_s["seq"] = max(int(old_s.get("seq") or 0),
                            int(new_s.get("seq") or 0))
         merged["session"] = new_s
@@ -1607,7 +1638,7 @@ class SharedSessionStore:
             tmp = self.path.with_suffix(self.path.suffix + ".tmp")
             if tmp.is_symlink():
                 tmp.unlink()
-            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL
                          | getattr(os, "O_NOFOLLOW", 0), 0o600)
             with os.fdopen(fd, "w", encoding="utf-8",
                            newline="\n") as handle:
@@ -1704,6 +1735,13 @@ def decision_card_summary(view: Mapping[str, Any],
     if isinstance(restore, Mapping) and restore.get("label"):
         lines.append(
             f"project checkpoint: {restore['label']}")
+    expires = view.get("expires_at")
+    if isinstance(expires, (int, float)):
+        import time as _time
+        left = max(0, int(expires - _time.time()))
+        lines.append(
+            f"expires in {left // 60}:{left % 60:02d} · "
+            "single-use")
     effect = redact_text(str(view.get("effect") or "")).strip()
     if effect:
         lines.append(effect)
@@ -1844,6 +1882,46 @@ def parse_tui_input(data: "bytes | str") -> list[TuiEvent]:
     return events
 
 
+class TuiInputDecoder:
+    """Stateful TUI input decoder (audit v0.10.23).
+
+    Raw reads do not respect UTF-8 or escape-sequence
+    boundaries; feed() holds an incomplete tail (split
+    character, CSI prefix, bracketed paste) until the rest
+    arrives or flush() is called on idle.
+    """
+
+    _PASTE_CAP = 1024 * 1024
+
+    def __init__(self):
+        self._utf8 = codecs.getincrementaldecoder(
+            "utf-8")("replace")
+        self._pending = ""
+
+    def feed(self, data):
+        if isinstance(data, bytes):
+            text = self._pending + self._utf8.decode(data)
+        else:
+            text = self._pending + str(data)
+        hold = ""
+        start = text.find("\x1b[200~")
+        if start >= 0 and "\x1b[201~" not in text[start:]:
+            if len(text) - start <= self._PASTE_CAP:
+                hold, text = text[start:], text[:start]
+        else:
+            match = re.search(r"\x1b(?:\[[0-9;]*)?$", text)
+            if match:
+                hold, text = match.group(0), text[:match.start()]
+        self._pending = hold
+        return parse_tui_input(text) if text else []
+
+    def flush(self):
+        text = self._pending + self._utf8.decode(b"", True)
+        self._pending = ""
+        self._utf8.reset()
+        return parse_tui_input(text) if text else []
+
+
 # Slash commands the TUI loop actually implements. One list for
 # completion, /help and tests; a command not here is not promised.
 TUI_COMMANDS: tuple[tuple[str, str], ...] = (
@@ -1857,6 +1935,8 @@ TUI_COMMANDS: tuple[tuple[str, str], ...] = (
     ("/reject", "reject the pending approval card"),
     ("/status", "session, queue and approval summary"),
     ("/queue", "queued discuss/build items"),
+    ("/activity", "queue, approvals with expiry, helper"),
+    ("/modules", "installed custom apps"),
     ("/history", "this session's items"),
     ("/browser", "browser status"),
     ("/organism", "organism, memory, sessions status"),

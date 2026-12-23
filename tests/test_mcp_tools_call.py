@@ -340,7 +340,7 @@ class McpCallCli(unittest.TestCase):
                  "source_ref": "fixture",
                  "source_text": "proof carries weight"}),
              "--json", *extra],
-            capture_output=True, text=True, timeout=60,
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60,
             env=env, cwd=str(ROOT))
         return proc
 
@@ -374,7 +374,7 @@ class McpCallCli(unittest.TestCase):
                  "--server", "mothership-evidence",
                  "--tool", "mothership_verify_citation",
                  "--args", "not-json"],
-                capture_output=True, text=True, timeout=60,
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60,
                 env=env, cwd=str(ROOT))
             self.assertNotEqual(proc.returncode, 0)
             self.assertNotIn("Traceback",

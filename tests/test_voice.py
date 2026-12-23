@@ -511,7 +511,7 @@ class WorkerProtocol(unittest.TestCase):
         ]) + "\n"
         done = subprocess.run(
             [sys.executable, str(worker)], input=requests,
-            capture_output=True, text=True, timeout=30)
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30)
         self.assertEqual(done.returncode, 0, done.stderr)
         replies = [json.loads(line)
                    for line in done.stdout.splitlines()]

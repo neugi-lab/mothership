@@ -28,7 +28,7 @@ sys.path.insert(0, str(ROOT))
 def _run_cli(argv, cwd):
     return subprocess.run(
         [sys.executable, str(ROOT / "neugi_cli.py"), *argv],
-        cwd=cwd, capture_output=True, text=True, timeout=120)
+        cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
 
 
 class CliFastPath(unittest.TestCase):
@@ -78,7 +78,7 @@ class CliFastPath(unittest.TestCase):
             "print('LAZY-OK')\n")
         proc = subprocess.run(
             [sys.executable, "-c", code], cwd=str(ROOT),
-            capture_output=True, text=True, timeout=120)
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
         self.assertEqual(proc.returncode, 0,
                          proc.stdout + proc.stderr)
         self.assertIn("LAZY-OK", proc.stdout)

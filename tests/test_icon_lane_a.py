@@ -141,7 +141,9 @@ class IconLaneATest(unittest.TestCase):
         # Net 48.
         # Lane A 22 Dec: +4 labelled helper buttons
         # (Check now/Stop now/Allow again/Refresh).
-        self.assertEqual(52, len(visible))
+        # Custom-apps preview example 23 Dec: +1 disabled
+        # Open panel on the labelled sample card. Net 57.
+        self.assertEqual(57, len(visible))
         # Kept text is the allowed set: onboarding, approval,
         # destructive, nav, rail tabs.
         joined = " | ".join(visible_text(b) for b in visible)

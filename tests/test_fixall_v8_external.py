@@ -173,8 +173,8 @@ class CliTests(unittest.TestCase):
         proc = subprocess.run(
             [sys.executable,
              str(ROOT / "tools" / "external_gates_probe.py")],
-            cwd=ROOT, env=env, capture_output=True, text=True,
-            encoding="utf-8", errors="replace", timeout=60)
+            cwd=ROOT, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=60)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         result = json.loads(proc.stdout)
         self.assertFalse(result["all_proven"])

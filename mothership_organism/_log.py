@@ -76,7 +76,10 @@ class HashChainLog:
         if self.path.exists():
             last = self._last_line()
             if last:
-                self._prev = json.loads(last)["hash"]
+                try:
+                    self._prev = json.loads(last)["hash"]
+                except (ValueError, KeyError, TypeError):
+                    pass  # corrupt tail: verify() fails closed
 
     def _last_line(self):
         # Tail read: only the final record, not the whole log.
@@ -137,7 +140,10 @@ class HashChainLog:
         if self.path.exists():
             last = self._last_line()
             if last:
-                self._prev = json.loads(last)["hash"]
+                try:
+                    self._prev = json.loads(last)["hash"]
+                except (ValueError, KeyError, TypeError):
+                    pass  # corrupt tail: verify() fails closed
         record = {
             "ts": round(ts if ts is not None else time.time(), 3),
             "event": event,
@@ -188,9 +194,11 @@ class HashChainLog:
                 hashlib.sha256).hexdigest()
         anchor_path = self._anchor_path()
         tmp = anchor_path.with_suffix(".anchor.tmp")
-        if tmp.is_symlink():
+        try:
             tmp.unlink()
-        _fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC
+        except FileNotFoundError:
+            pass
+        _fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL
                       | O_NOFOLLOW, 0o600)
         with os.fdopen(_fd, "w", encoding="utf-8", newline="\n") as _h:
             _h.write(json.dumps(anchor))

@@ -22,7 +22,7 @@
 <header class="ms-proof-header">
   <div class="brand"><video class="header-logo header-logo-video" autoplay loop muted playsinline preload="auto" poster="assets/mothership-header-64.png" width="512" height="64" role="img" aria-label="MotherShip"><source src="assets/mothership-header-dot-pixel.webm" type="video/webm"></video><img class="header-logo header-logo-static" src="assets/mothership-header-64.png" srcset="assets/mothership-header-64.png 521w, assets/mothership-header-96.png 781w" sizes="(max-width:759px) 192px, 224px" alt="MotherShip" width="521" height="64" decoding="async"><h1 class="sr-only">NeuGI MotherShip</h1><span class="ms-page-name">Overview</span></div>
   <span class="ms-status">Recorded run</span>
-  <span class="ms-version">v0.10.23</span>
+  <span class="ms-version">v0.10.24</span>
   <div class="ms-header-actions"></div>
   <div class="site-nav" role="group" aria-label="MotherShip surfaces"><a href="index.html" aria-current="page">Overview</a><a href="app.html">App</a><a href="feed.html">Feed</a><a href="editor.html">Editor</a><a href="workspace.html">Past work</a><a href="inspector.html">Proof</a><a href="memory.html">Memory</a><a href="meter.html">Usage</a><a href="v050.html">Progress</a></div>
 </header>
@@ -45,7 +45,7 @@
   <section id="view-overview" class="view" aria-labelledby="overview-title">
     <h2 id="overview-title">At a glance</h2>
     <div id="summary-cards" class="cards"></div>
-    <h3>Roles</h3>
+    <h3>Helpers</h3>
     <p class="hint">Pick a helper to see only its shared notes.</p>
     <div id="role-cards" class="cards roles"></div>
     <p id="data-label" class="label-note"></p>
@@ -81,39 +81,41 @@
     <p class="hint">A step counts as done only when its proof
     checks out and another helper confirms it.</p>
     <div id="consensus-summary" class="cards"></div>
+    <details><summary>Every step, checked one by one</summary>
     <div class="table-wrap">
       <table id="consensus-table">
         <caption>Steps and whether the helpers agreed</caption>
         <thead><tr>
-          <th scope="col">#</th><th scope="col">Key</th>
-          <th scope="col">Action</th><th scope="col">Level</th>
+          <th scope="col">#</th><th scope="col">Point</th>
+          <th scope="col">Action</th><th scope="col">How sure</th>
           <th scope="col">Checked</th><th scope="col">Agreed</th>
           <th scope="col">Written</th>
         </tr></thead>
         <tbody></tbody>
       </table>
-    </div>
+    </div></details>
   </section>
 
   <section id="view-executor" class="view" hidden aria-labelledby="executor-title">
     <h2 id="executor-title">Files that changed</h2>
     <p class="hint">Agreed steps were written as real files in a safe
     test folder. Before: nothing. After: the values below.</p>
+    <details><summary>Every value written</summary>
     <div class="table-wrap">
       <table id="diff-table">
         <caption>Values before and after</caption>
         <thead><tr>
-          <th scope="col">Key</th><th scope="col">Before</th>
+          <th scope="col">Point</th><th scope="col">Before</th>
           <th scope="col">After</th>
         </tr></thead>
         <tbody></tbody>
       </table>
-    </div>
+    </div></details>
   </section>
 </main>
 
 <footer class="wrap site-footer">
-  <p>NeuGI MotherShip v0.10.23. The AI suggests; plain code checks
+  <p>NeuGI MotherShip v0.10.24. The AI suggests; plain code checks
   before anything counts. This page replays a recorded run, and its
   numbers come from that run, never typed in by hand.</p>
   <details class="tech-names"><summary>Technical names</summary>

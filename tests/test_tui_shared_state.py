@@ -44,7 +44,7 @@ def _tui(home, stdin, *argv, **env_extra):
     return subprocess.run(
         [sys.executable, str(ROOT / "neugi_cli.py"), "tui",
          *argv],
-        input=stdin, capture_output=True, text=True, cwd=ROOT,
+        input=stdin, capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=ROOT,
         env=_env(home, **env_extra), timeout=120)
 
 

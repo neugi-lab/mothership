@@ -795,7 +795,7 @@ body.app-shell .ide-launch .btn.primary{background:var(--accent);
    desktop (no scrim, chat stays usable beside it),
    overlays only on small screens. Drag the left edge to
    resize; width persists; session persists server-side. */
-:root{--drawer-w:560px}
+:root{--drawer-w:440px}
 .browser-drawer{width:min(var(--drawer-w),96vw)}
 .drawer-resize{position:absolute;left:-5px;top:0;bottom:0;
   width:10px;cursor:ew-resize;z-index:3;touch-action:none}
@@ -873,9 +873,7 @@ body.drawer-resizing{transition:none!important}
   .drawer-tab.is-active{outline:2px solid Highlight;
     outline-offset:-2px}
 }
-@media(min-width:1100px){
-  body.app-shell{transition:padding-right 280ms cubic-bezier(.2,.7,.2,1)}
-  body.app-shell.drawer-open{padding-right:var(--drawer-w)}
+@media(min-width:1280px){
   body.app-shell.drawer-open .drawer-scrim{display:none}
   body.app-shell.drawer-open .progress-dock{
     right:calc(var(--drawer-w) + 18px)}
@@ -910,3 +908,7 @@ body.drawer-resizing{transition:none!important}
 @media(min-width:1100px){
   body.app-shell.drawer-open .ms-palette{
     padding-right:calc(var(--drawer-w) + 16px)}}
+
+/* In-frame proof pages: no double chrome. */
+html.in-frame .ms-proof-header,
+html.in-frame .site-footer{display:none}

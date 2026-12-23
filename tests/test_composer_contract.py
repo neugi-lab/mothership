@@ -134,19 +134,15 @@ class SendStopSlot(unittest.TestCase):
         self.assertIn("send.hidden=chatInFlight", self.js)
 
     def test_send_icon_arrow_play_right(self):
-        # Rangga 20 Dec: send is a right-facing arrow/play,
-        # unique but in the same stroke family as the other
-        # icons. Not arrow-up, not the old hull trapezoid,
-        # not a copy of the Run triangle.
-        self.assertNotIn("M12 19V5", self.html)
-        self.assertNotIn("M3 16l4-8h10l4 8-4 3H7z", self.html)
+        # Rangga 23 Dec 05:50 supersedes 20 Dec: the play
+        # triangle read as ambiguous beside the Browser dock.
+        # Send is a firm arrow-up, never a play triangle.
         send = re.search(
             r'id="composer-send"[^>]*>(.*?)</button>',
             self.html, re.S).group(1)
-        # Shaft + play head pointing right.
-        self.assertIn("M3 12h4", send)
-        self.assertIn("M8.5 4.2v15.6L20.8 12z", send)
-        self.assertNotIn("M8 5v14l11-7z", send)
+        self.assertIn("M12 19V5", send)
+        self.assertIn("M5 12l7-7 7 7", send)
+        self.assertNotIn("M8.5 4.2v15.6L20.8 12z", send)
 
     def test_states_and_short_tips(self):
         send = re.search(r'<button[^>]*id="composer-send"[^>]*>',

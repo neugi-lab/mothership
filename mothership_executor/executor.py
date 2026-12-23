@@ -865,7 +865,9 @@ class GitSandbox:
                 "netns-only (same-uid residual; " \
                 "RLIMIT_NPROC not enforced: prlimit missing)"
         else:
-            isolation = "policy-only (same-uid residual)"
+            isolation = ("policy-only (same-uid residual; "
+                         "RLIMIT_NPROC not enforced outside "
+                         "a namespace)")
         out_path = self.tmp / "stdout.bin"
         err_path = self.tmp / "stderr.bin"
         policy = self.policy
@@ -890,13 +892,11 @@ class GitSandbox:
             resource.setrlimit(resource.RLIMIT_CPU, (policy.cpu_seconds, policy.cpu_seconds + 5))
             resource.setrlimit(resource.RLIMIT_FSIZE, (policy.max_file_bytes, policy.max_file_bytes))
             resource.setrlimit(resource.RLIMIT_NOFILE, (policy.max_open_files, policy.max_open_files))
-            if not nproc_inside:
-                try:
-                    resource.setrlimit(
-                        resource.RLIMIT_NPROC,
-                        (BWRAP_NPROC_LIMIT, BWRAP_NPROC_LIMIT))
-                except (ValueError, OSError):
-                    pass
+            # Audit v0.10.23 #23: no RLIMIT_NPROC here. It
+            # counts per real uid, so outside a namespace it
+            # is a false fence that breaks legitimate forks
+            # on a busy uid; namespace backends apply it
+            # inside via prlimit.
 
         timed_out = False
         output_capped = False

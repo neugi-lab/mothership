@@ -557,10 +557,14 @@ class SchemaAndEndpoint(unittest.TestCase):
         app.set_setting("experimental_browser_control", True)
         c, first, transport = make_controller()
         app._browser = c
+        # Loopback tab_open needs approval (audit v0.10.23).
+        held = app.browser_action(
+            {"action": "tab_open",
+             "url": "http://127.0.0.1:9/b"})
+        self.assertTrue(held["needs_approval"])
         with transport.patch():
             out = app.browser_action(
-                {"action": "tab_open",
-                 "url": "http://127.0.0.1:9/b"})
+                {"action": "tab_open", "url": "about:blank"})
         self.assertEqual(out["result"]["tab_id"], "t2")
         out = app.browser_action({"action": "tabs"})
         self.assertEqual(

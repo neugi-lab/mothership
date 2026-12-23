@@ -8,11 +8,11 @@
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#f97002">
 
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-lkCCE1zU9SAfoNRaejRMbiRjNMFiP0RiCVOs2viLhfE='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-1MlczpyHuKodDHUDnjz3ZrOImmwLfOfbicj83v3gJXY='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>NeuGI MotherShip, Progress</title>
-<meta name="description" content="Measured leaps, contested claims, minority reports and the outcome ledger from recorded MotherShip runs.">
+<meta name="description" content="Progress checks, disagreements kept in full, and the outcome record from recorded MotherShip runs.">
 <link rel="stylesheet" href="styles.css">
 <link rel="stylesheet" href="theme.css">
 <link rel="stylesheet" href="app-shell.css">
@@ -20,9 +20,9 @@
 <body>
 <a class="skip-link" href="#main">Skip to main content</a>
 <header class="ms-proof-header">
-  <div class="brand"><video class="header-logo header-logo-video" autoplay loop muted playsinline preload="auto" poster="assets/mothership-header-64.png" width="512" height="64" role="img" aria-label="MotherShip"><source src="assets/mothership-header-dot-pixel.webm" type="video/webm"></video><img class="header-logo header-logo-static" src="assets/mothership-header-64.png" srcset="assets/mothership-header-64.png 521w, assets/mothership-header-96.png 781w" sizes="(max-width:759px) 192px, 224px" alt="MotherShip" width="521" height="64" decoding="async"><h1 class="sr-only">NeuGI MotherShip <span id="version"></span></h1><span class="ms-page-name">Progress</span></div>
+  <div class="brand"><video class="header-logo header-logo-video" autoplay loop muted playsinline preload="auto" poster="assets/mothership-header-64.png" width="512" height="64" role="img" aria-label="MotherShip"><source src="assets/mothership-header-dot-pixel.webm" type="video/webm"></video><img class="header-logo header-logo-static" src="assets/mothership-header-64.png" srcset="assets/mothership-header-64.png 521w, assets/mothership-header-96.png 781w" sizes="(max-width:759px) 192px, 224px" alt="MotherShip" width="521" height="64" decoding="async"><h1 class="sr-only">NeuGI MotherShip, Progress</h1><span class="ms-page-name">Progress</span></div>
   <span class="ms-status">Recorded run</span>
-  <span class="ms-version">v0.10.23</span>
+  <span class="ms-version">v0.10.24</span>
   <div class="ms-header-actions"></div>
   <nav class="site-nav" aria-label="MotherShip surfaces"><a href="index.html">Overview</a><a href="app.html">App</a><a href="feed.html">Feed</a><a href="editor.html">Editor</a><a href="workspace.html">Past work</a><a href="inspector.html">Proof</a><a href="memory.html">Memory</a><a href="meter.html">Usage</a><a href="v050.html" aria-current="page">Progress</a></nav>
 </header>
@@ -30,22 +30,24 @@
   <h2>Progress</h2>
   <p><span class="eyebrow-demo">Recorded run data, labels travel with every number</span></p>
   <p id="kind"></p>
-  <section id="gates" aria-label="Measured gates"></section>
-  <section id="surfaces" aria-label="Contested, minority and ledger surfaces">
-    <h2>Contested claims <span id="contested-meta"></span></h2>
-    <div id="contested">Loading contested status…</div>
-    <h2>Minority reports (never collapsed)</h2>
+  <section id="gates" aria-label="Progress checks"></section>
+  <section id="surfaces" aria-label="Disagreements and outcome record">
+    <h2>Claims helpers disagreed on <span id="contested-meta"></span></h2>
+    <details id="contested-fold"><summary>Show the disagreements</summary><div id="contested">Loading…</div></details>
+    <h2>Dissent, kept in full (never collapsed)</h2>
     <div id="minority">Loading minority reports…</div>
-    <h2>Outcome ledger <span id="ledger-meta"></span></h2>
-    <div id="ledger">Loading outcome ledger…</div>
+    <h2>Outcome record <span id="ledger-meta"></span></h2>
+    <details id="ledger-fold"><summary>Show every recorded outcome</summary><div id="ledger">Loading…</div></details>
+    <details><summary>Technical details</summary>
     <p>Surfaces from the UI handoff, filled from the
     recorded core run by <code>build_v050_ui.py</code>. Missing fields
     render as unknown, nothing is inferred, demo rows never leak
     into recorded data. The ledger check verifies sequence ordering
-    only; it does not prove who wrote an entry.</p>
+    only; it does not prove who wrote an entry.</p></details>
   </section>
-  <section id="patterns" aria-label="personal-agent product patterns">
-    <h2>personal-agent product patterns</h2>
+  <section id="patterns" aria-label="Patterns adopted">
+    <h2>Patterns adopted</h2>
+    <details><summary>Technical details</summary>
     <p>Patterns adopted, implementations original, permission gate +
     proof-carrying core. Implemented: scoped connector grants
     (default-deny), curated persistent memory, scheduled delta-only
@@ -57,11 +59,11 @@
     transport, and payment execution, registries and gates are
     implemented, no live provider is connected.
     Detail: docs/INNOVATIONS.md; CLI: <code>neugi-mothership patterns
-    status</code>.</p>
+    status</code>.</p></details>
   </section>
 </main>
 <footer class="wrap site-footer">
-  <p>NeuGI MotherShip v0.10.23, the model proposes, deterministic code disposes.</p>
+  <p>NeuGI MotherShip v0.10.24, the model proposes, deterministic code disposes.</p>
 </footer>
 <noscript><p class="wrap label-note">This page needs JavaScript to show the recorded gates. Nothing is sent anywhere.</p></noscript>
 <script src="v050-data.js"></script>
@@ -69,19 +71,30 @@
 (function () {
   var data = window.V050_DATA || {gates: {}};
   if (!data.gates || typeof data.gates !== "object") data.gates = {};
-  document.getElementById("version").textContent =
-    "v" + (data.version || "?");
-  document.getElementById("kind").textContent = data.kind || "";
+  document.getElementById("kind").textContent =
+    "Checks run offline on labelled test data and real " +
+    "recorded runs. Every number keeps its label.";
   var host = document.getElementById("gates");
   Object.keys(data.gates).forEach(function (name) {
     var gate = data.gates[name];
     var card = document.createElement("article");
     var title = document.createElement("h3");
-    title.textContent = name.replace(/_/g, " ");
+    var GATE_FACE = {
+      temporal_claim_graph: "Memories that replace older ones",
+      outcome_ledger: "Outcome record keeps its order",
+      anti_collapse_consensus: "Dissent is not averaged away",
+      confused_deputy_firewall: "Fake authority is refused",
+      evidence_pinned_budget: "Proof costs less than raw notes"};
+    title.textContent = GATE_FACE[name] ||
+      name.replace(/_/g, " ");
     card.appendChild(title);
     var scenario = document.createElement("p");
     scenario.textContent = gate.scenario || "";
     card.appendChild(scenario);
+    var fold = document.createElement("details");
+    var foldSum = document.createElement("summary");
+    foldSum.textContent = "Measured numbers";
+    fold.appendChild(foldSum);
     var list = document.createElement("ul");
     Object.keys(gate).forEach(function (key) {
       if (key === "scenario" || key === "runs" ||
@@ -90,7 +103,8 @@
       item.textContent = key.replace(/_/g, " ") + ": " + gate[key];
       list.appendChild(item);
     });
-    card.appendChild(list);
+    fold.appendChild(list);
+    card.appendChild(fold);
     host.appendChild(card);
   });
 
@@ -153,8 +167,8 @@
       prev = n;
     });
     document.getElementById("ledger-meta").textContent =
-      ledger.length + " events · seq " +
-      (ledger.length ? (ok ? "monotonic" : "NOT monotonic") : "empty");
+      ledger.length + " events · order check " +
+      (ledger.length ? (ok ? "pass" : "FAIL") : "empty");
     lHost.textContent = "";
     if (!ledger.length) line(lHost, "Ledger is empty in this run.");
     ledger.forEach(function (e) {
@@ -163,7 +177,7 @@
            (e.claim_id || "") + " · " + (e.at || "") + " · " +
            (e.label || ""));
     });
-    line(lHost, "Append-only check (sequence strictly increasing): " +
+    line(lHost, "Order check (each step after the last): " +
          (ledger.length ? (ok ? "pass" :
            "FAIL, treat this ledger as unverified")
           : "unknown, no events") +

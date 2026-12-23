@@ -14,6 +14,7 @@ verified by reading the real lines. Content hashes invalidate the
 cache key when any file changes.
 """
 import ast
+import os
 import pathlib
 import re
 import shutil
@@ -104,24 +105,31 @@ def _pagerank(nodes, edges, personalization, damping=0.85, iters=60):
 def _scan_files(root, max_files=2000):
     """The one file census for repo map + code graph: same skip
     dirs, secret-name refusal, symlink refusal, language set."""
+    from mothership_portable_lock import is_reparse_point
     from mothership_workspace.confined_fs import (
         alias_component, is_secret_name, is_skip_dir_name)
     files, skipped = [], 0
-    for path in sorted(root.rglob("*")):
-        parts = path.relative_to(root).parts
-        if any(is_skip_dir_name(part)
-               or alias_component(part) for part in parts):
-            continue
-        if is_secret_name(path.name):
-            continue
-        if not path.is_file() or path.is_symlink():
-            continue
-        if path.suffix.lower() not in _PY | _GENERIC:
-            continue
-        if len(files) >= max_files:
-            skipped += 1
-            continue
-        files.append(path)
+    # os.walk with pruning: rglob descends into Windows
+    # junctions (is_symlink False) and indexed outside files
+    # (audit v0.10.23 #16).
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = sorted(
+            d for d in dirnames
+            if not is_skip_dir_name(d)
+            and not alias_component(d)
+            and not is_reparse_point(pathlib.Path(dirpath) / d))
+        for name in sorted(filenames):
+            path = pathlib.Path(dirpath) / name
+            if alias_component(name) or is_secret_name(name):
+                continue
+            if is_reparse_point(path) or not path.is_file():
+                continue
+            if path.suffix.lower() not in _PY | _GENERIC:
+                continue
+            if len(files) >= max_files:
+                skipped += 1
+                continue
+            files.append(path)
     return files, skipped
 
 

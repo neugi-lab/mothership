@@ -44,6 +44,19 @@
         detail.textContent = item.detail;
         card.appendChild(detail);
       }
+      /* Human face first; kind/outcome/hash and raw
+         evidence JSON live in Technical details. */
+      if (item.test_evidence &&
+          typeof item.test_evidence === "string") {
+        var ev = document.createElement("p");
+        ev.className = "proof";
+        ev.textContent = "Evidence: " + item.test_evidence;
+        card.appendChild(ev);
+      }
+      var tech = document.createElement("details");
+      var techSum = document.createElement("summary");
+      techSum.textContent = "Technical details";
+      tech.appendChild(techSum);
       var meta = document.createElement("p");
       meta.className = "hint";
       meta.textContent = "kind " + (item.kind || "unknown") +
@@ -52,17 +65,13 @@
         (item.call_hash
           ? " · call hash " +
             String(item.call_hash).slice(0, 16) + "…"
-          : "");
-      card.appendChild(meta);
-      if (item.test_evidence) {
-        var ev = document.createElement("p");
-        ev.className = "proof";
-        ev.textContent = "Evidence: " +
-          (typeof item.test_evidence === "string"
-            ? item.test_evidence
-            : JSON.stringify(item.test_evidence));
-        card.appendChild(ev);
-      }
+          : "") +
+        (item.test_evidence &&
+         typeof item.test_evidence !== "string"
+          ? " · evidence " +
+            JSON.stringify(item.test_evidence) : "");
+      tech.appendChild(meta);
+      card.appendChild(tech);
       host.appendChild(card);
     });
   }
@@ -88,9 +97,8 @@
           "neugi-proof-live", {detail: data}));
         var pill = document.querySelector(".ms-status");
         if (pill) pill.textContent = "Live";
-        setStatus("Live from this machine · refreshed " +
-          (data.generated_at || "just now") +
-          ". Past sections stay labelled as past.");
+        setStatus("Live from this machine, refreshed just " +
+          "now. Past sections stay labelled as past.");
         return true;
       })
       .catch(function () {

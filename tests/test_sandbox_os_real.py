@@ -28,8 +28,8 @@ class SandboxExecReal(unittest.TestCase):
         wrapped = isolation.build_sandbox_exec_argv(
             argv, sandbox_dir, sandbox_dir, sandbox_dir)
         return subprocess.run(
-            wrapped, capture_output=True, text=True,
-            timeout=30, encoding="utf-8", errors="replace")
+            wrapped, capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=30)
 
     def test_probe_agrees_with_platform(self):
         self.assertTrue(isolation.sandbox_exec_available())

@@ -447,7 +447,7 @@ class ProofRenderNodeTest(unittest.TestCase):
                                  encoding="utf-8")
             out = subprocess.run(
                 [node, str(harness_path), str(spec_path)],
-                capture_output=True, text=True, timeout=30)
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30)
         self.assertEqual(out.returncode, 0, out.stderr)
         html = out.stdout
         # Diff +/- counts, truncation flag, escaped diff.

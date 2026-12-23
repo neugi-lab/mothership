@@ -25,7 +25,9 @@ Rules (deterministic, fail-closed):
 - Consensus may only use active claims. ``consensus_view`` returns
   active claims plus the contested set, displayed, never hidden.
 """
+import contextlib
 import tempfile
+import threading
 import hashlib
 import json
 import math
@@ -129,7 +131,10 @@ class ClaimGraph:
                 "claims db path is a symlink; refusing to "
                 "open a database through a link")
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.db = sqlite3.connect(str(self.path))
+        self._rlock = threading.RLock()
+        self._lock_depth = 0
+        self.db = sqlite3.connect(str(self.path), timeout=5.0)
+        self.db.execute("PRAGMA busy_timeout = 5000")
         self.db.row_factory = sqlite3.Row
         self._closed = False
         # WinError 32 hygiene (reaudit v0.10.14): an open
@@ -142,7 +147,8 @@ class ClaimGraph:
         self._finalizer = weakref.finalize(
             self, self.db.close)
         try:
-            self._init_schema()
+            with self._mutation_lock():
+                self._init_schema()
         except BaseException:
             # A refused load (tampered anchor) must not
             # leak the handle it just opened.
@@ -298,6 +304,57 @@ class ClaimGraph:
             self._write_db_anchor()
 
     # -- proof gate ---------------------------------------------------
+    @contextlib.contextmanager
+    def _mutation_lock(self):
+        """Audit v0.10.23 #12: one writer at a time across
+        instances/processes, held across read-rivals +
+        commit + anchor write. Without it two conflicting
+        claims both stayed active and a stale anchor could
+        brick reopen. Instance stays thread-affine for its
+        sqlite connection (check_same_thread default)."""
+        with self._rlock:
+            if self._lock_depth:
+                self._lock_depth += 1
+                try:
+                    yield
+                finally:
+                    self._lock_depth -= 1
+                return
+            from mothership_portable_lock import flock_exclusive
+            lock_path = self.path.with_suffix(
+                self.path.suffix + ".lock")
+            fd = os.open(lock_path, os.O_RDWR | os.O_CREAT,
+                         0o600)
+            try:
+                flock_exclusive(fd)
+                self._lock_depth = 1
+                try:
+                    yield
+                finally:
+                    self._lock_depth = 0
+            finally:
+                os.close(fd)
+
+    def add_claim(self, *args, **kwargs):
+        with self._mutation_lock():
+            return self._add_claim_locked(*args, **kwargs)
+
+    def resolve_contest(self, *args, **kwargs):
+        with self._mutation_lock():
+            return self._resolve_contest_locked(*args, **kwargs)
+
+    def activate_due(self, *args, **kwargs):
+        with self._mutation_lock():
+            return self._activate_due_locked(*args, **kwargs)
+
+    def revoke_claim(self, *args, **kwargs):
+        with self._mutation_lock():
+            return self._revoke_claim_locked(*args, **kwargs)
+
+    def revoke_source(self, *args, **kwargs):
+        with self._mutation_lock():
+            return self._revoke_source_locked(*args, **kwargs)
+
     def _verify_citation(self, citation):
         if not isinstance(citation, dict):
             raise ClaimGateError("citation must be an object")
@@ -341,7 +398,7 @@ class ClaimGraph:
                     source_text.encode()).hexdigest()}
 
     # -- write --------------------------------------------------------
-    def add_claim(self, subject, predicate, value, claim_text, citations,
+    def _add_claim_locked(self, subject, predicate, value, claim_text, citations,
                   valid_from, valid_to=None, learned_at=None,
                   supersede=False, claim_id=None, provenance=None):
         if not isinstance(supersede, bool):
@@ -487,7 +544,7 @@ class ClaimGraph:
         self._write_db_anchor()
         return self.get(cid)
 
-    def resolve_contest(self, winner_id, actor, citation,
+    def _resolve_contest_locked(self, winner_id, actor, citation,
                         resolved_at=None, actor_provenance=None):
         """Human-only contest resolution with verified proof.
 
@@ -609,7 +666,7 @@ class ClaimGraph:
             "ORDER BY valid_from, learned_at",
             (normalize_key(subject), normalize_key(predicate)))]
 
-    def activate_due(self, at=None):
+    def _activate_due_locked(self, at=None):
         """Activate scheduled claims whose validity has begun.
 
         A due claim with a live rival becomes contested (both
@@ -832,7 +889,7 @@ class ClaimGraph:
             self._write_db_anchor()
         return revoked
 
-    def revoke_claim(self, claim_id, actor=None, reason="",
+    def _revoke_claim_locked(self, claim_id, actor=None, reason="",
                      provenance=None):
         """Human-stamped hard revocation; history stays, blocked."""
         actor, reason = self._check_revoke(actor, reason)
@@ -854,7 +911,7 @@ class ClaimGraph:
         return {"claim_id": claim_id,
                 "already_revoked": False, "revoked": revoked}
 
-    def revoke_source(self, source_ref, actor=None, reason="",
+    def _revoke_source_locked(self, source_ref, actor=None, reason="",
                       provenance=None):
         """Revoke every claim whose citations are all from source.
 

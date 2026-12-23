@@ -329,7 +329,7 @@ class SampleAddressLogicTest(unittest.TestCase):
                                     encoding="utf-8")
             proc = subprocess.run(
                 [node, str(harness_path), str(spec_path)],
-                capture_output=True, text=True, timeout=60)
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         out = json.loads(proc.stdout)
 

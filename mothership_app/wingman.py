@@ -109,11 +109,13 @@ class Fleet:
                 data.setdefault("wingmen", {})
                 data.setdefault("tasks", {})
                 data.setdefault("global_stopped", False)
+                data.setdefault("stop_generation", 0)
                 return data
         except (OSError, ValueError):
             pass
         return {"wingmen": {}, "tasks": {},
-                "global_stopped": False}
+                "global_stopped": False,
+                "stop_generation": 0}
 
     def _save(self, data):
         tmp = self.path.with_name(
@@ -243,6 +245,11 @@ class Fleet:
     def global_stop(self):
         def fn(data):
             data["global_stopped"] = True
+            # Generation: a task dispatched before this stop
+            # stays discarded even if resume happens before
+            # it finishes (stop->resume race).
+            data["stop_generation"] = int(
+                data.get("stop_generation") or 0) + 1
             cancelled = 0
             for task in data["tasks"].values():
                 if task["status"] == "queued":
@@ -260,6 +267,36 @@ class Fleet:
                          "runs until you resume; running "
                          "calls may finish but results are "
                          "discarded."}
+
+    def cancel_task(self, task_id):
+        """Stop one Drone/Wingman task; the lane stays alive.
+
+        Queued cancels immediately. Running sets
+        cancel_requested: finish discards the result and
+        writes no handoff. An in-flight provider call may
+        still finish and bill; that bound is labelled.
+        """
+        def fn(data):
+            task = data["tasks"].get(task_id)
+            if task is None:
+                raise FleetError("unknown task")
+            if task["status"] == "queued":
+                task["status"] = "cancelled"
+                task["stage"] = "cancelled"
+                task["finished_at"] = time.time()
+                task["error"] = "cancelled before it ran"
+            elif task["status"] == "running":
+                task["cancel_requested"] = True
+                task["stage"] = "cancelling"
+            return dict(task)
+        task = self._mutate(fn)
+        self._emit("fleet.task_cancelled",
+                   f"Task cancelled: {task_id}")
+        return {"task": self._task_view(task),
+                "label": "Task stopped: result will be "
+                         "discarded, no handoff. A provider "
+                         "call already sent may still finish "
+                         "and bill. The lane stays alive."}
 
     def resume(self):
         self._mutate(lambda data: data.update(
@@ -330,6 +367,9 @@ class Fleet:
                 "session_saved": None,
                 "session_error": None,
                 "status": "queued", "stage": "queued",
+                "stop_generation": int(
+                    data.get("stop_generation") or 0),
+                "cancel_requested": False,
                 "progress": 10, "created_at": time.time(),
                 "finished_at": None, "result": None,
                 "error": None}
@@ -409,7 +449,10 @@ class Fleet:
                 return "gone"
             wingman = data["wingmen"].get(
                 current.get("wingman_id") or "")
-            killed = data["global_stopped"] or (
+            killed = data["global_stopped"] or \
+                current.get("cancel_requested") or \
+                int(current.get("stop_generation") or 0) < \
+                int(data.get("stop_generation") or 0) or (
                 wingman is not None
                 and wingman["status"] == "killed")
             current["finished_at"] = time.time()

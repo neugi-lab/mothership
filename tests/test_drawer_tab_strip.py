@@ -111,7 +111,7 @@ class StripWiring(unittest.TestCase):
         for f in ("ui/mothership-app.js", "ui/theme.js"):
             proc = subprocess.run(
                 [node, "--check", str(ROOT / f)],
-                capture_output=True, text=True, timeout=60)
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
             self.assertEqual(proc.returncode, 0,
                              f + ": " + proc.stderr)
 
@@ -174,7 +174,7 @@ class StripRenderProbe(unittest.TestCase):
             harness.write_text(NODE_PROBE, encoding="utf-8")
             proc = subprocess.run(
                 [node, str(harness), str(spec_path)],
-                capture_output=True, text=True, timeout=60)
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         out = json.loads(proc.stdout)
         self.assertEqual(out["short"], [

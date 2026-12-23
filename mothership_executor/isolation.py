@@ -967,7 +967,8 @@ class WindowsAppContainerRunner:
         if not handle or handle == -1:
             raise AppContainerError(
                 f"CreateFileW failed for {path} "
-                f"(error {ctypes.get_last_error()})")
+                f"(error "
+                f"{getattr(ctypes, 'get_last_error', lambda: 0)()})")
         if not kernel32.SetHandleInformation(
                 handle, _HANDLE_FLAG_INHERIT,
                 _HANDLE_FLAG_INHERIT):
@@ -1015,15 +1016,19 @@ class WindowsAppContainerRunner:
                     "(SECURITY_CAPABILITIES) failed; "
                     "refusing to launch without the "
                     "container token")
-            stdin_h = self._open_handle(
-                kernel32, "NUL", _GENERIC_READ, _OPEN_EXISTING)
-            stdout_h = self._open_handle(
+            # Append as opened (audit #27): a failure on the
+            # second/third handle must still close the first.
+            handles.append(self._open_handle(
+                kernel32, "NUL", _GENERIC_READ, _OPEN_EXISTING))
+            stdin_h = handles[-1]
+            handles.append(self._open_handle(
                 kernel32, stdout_path, _GENERIC_WRITE,
-                _CREATE_ALWAYS)
-            stderr_h = self._open_handle(
+                _CREATE_ALWAYS))
+            stdout_h = handles[-1]
+            handles.append(self._open_handle(
                 kernel32, stderr_path, _GENERIC_WRITE,
-                _CREATE_ALWAYS)
-            handles = [stdin_h, stdout_h, stderr_h]
+                _CREATE_ALWAYS))
+            stderr_h = handles[-1]
             startup = _StartupInfoExW()
             startup.StartupInfo.cb = ctypes.sizeof(startup)
             startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES

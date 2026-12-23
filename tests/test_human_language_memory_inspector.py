@@ -38,9 +38,12 @@ ID_FACE = {
     "Sample data": "Data contoh",
     "Sample data until you refresh from this machine.":
         "Data contoh sampai kamu segarkan dari mesin ini.",
-    "Sample memories from 13 Dec 2026, not yours. Read-only.":
+    "Sample memories from 13 Dec 2026, not yours. "
+    "Versions inside are sample history, not the current "
+    "version. Read-only.":
         "Memori contoh dari 13 Des 2026, bukan milikmu. "
-        "Hanya-baca.",
+        "Versi di dalam adalah sejarah contoh, bukan versi "
+        "sekarang. Hanya-baca.",
     "Memories in use": "Memori yang dipakai",
     "Replaced memories": "Memori yang digantikan",
     "Technical details": "Detail teknis",
@@ -66,9 +69,9 @@ ID_FACE = {
         "Ketuk memori untuk melihat kata persis asalnya. "
         "Memori yang digantikan dan terarsip tetap terlihat. "
         "Tidak ada yang ditimpa atau dihapus diam-diam.",
-    "NeuGI MotherShip v0.10.23. Sample data, honestly "
+    "NeuGI MotherShip v0.10.24. Sample data, honestly "
     "labelled.":
-        "NeuGI MotherShip v0.10.23. Data contoh, berlabel jujur.",
+        "NeuGI MotherShip v0.10.24. Data contoh, berlabel jujur.",
     "Sample data (seed export, 2026-12-13), not your "
     "memories. Replaced means superseded; decay is how fresh "
     "a memory still is; proof quotes are verbatim. Refresh "
@@ -92,9 +95,9 @@ ID_FACE = {
     "Pick a fact to see its exact quote and source.":
         "Pilih fakta untuk melihat kutipan dan sumber persisnya.",
     "What changed": "Yang berubah",
-    "NeuGI MotherShip v0.10.23. Recorded past run. Accepting "
+    "NeuGI MotherShip v0.10.24. Recorded past run. Accepting "
     "a change here applies nothing.":
-        "NeuGI MotherShip v0.10.23. Run lalu terekam. "
+        "NeuGI MotherShip v0.10.24. Run lalu terekam. "
         "Menerima perubahan di sini tidak menerapkan apa pun.",
 }
 
@@ -124,7 +127,9 @@ class MemoryFace(unittest.TestCase):
         for text in ("<h2>Memory</h2>",
                      'class="ms-status">Sample data</span>',
                      "Sample memories from 13 Dec 2026, "
-                     "not yours. Read-only.",
+                     "not yours. Versions inside are sample "
+                     "history, not the current version. "
+                     "Read-only.",
                      "Tap a memory to see the exact words "
                      "it came from.",
                      "Replaced and archived memories stay "
@@ -277,7 +282,7 @@ class InspectorFace(unittest.TestCase):
             "humanDate('')].join('|'));\n")
         out = subprocess.run(
             ["node", "-e", script], capture_output=True,
-            text=True, timeout=30, check=True).stdout.strip()
+            text=True, encoding="utf-8", errors="replace", timeout=30, check=True).stdout.strip()
         self.assertEqual(
             out,
             "about 3.6 million tokens|"

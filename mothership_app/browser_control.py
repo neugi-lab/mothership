@@ -540,6 +540,8 @@ def _url_shape_refused(url):
 _DATA_SCRIPT_RE = re.compile(
     r"<\s*script\b|\bon[a-z]+\s*=|javascript\s*:|"
     r"<\s*(iframe|object|embed|form|base)\b|"
+    r"<\s*(img|link|video|audio|source|track)\b[^>]*"
+    r"(?:src|href)\s*=\s*[\"']?\s*https?:|"
     r"<\s*meta[^>]+http-equiv\s*=\s*[\"']?refresh|"
     r"srcdoc\s*=", re.IGNORECASE)
 
@@ -596,6 +598,22 @@ def is_external_url(url):
     if _is_plain_loopback_host(host):
         return False
     return True
+
+
+def is_loopback_url(url):
+    """Plain loopback http(s): local for egress purposes,
+    but agent navigation there still needs approval
+    (audit v0.10.23: another local service, not harmless)."""
+    if not isinstance(url, str) or not url:
+        return False
+    try:
+        parsed = urlparse(url)
+    except ValueError:
+        return False
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        return False
+    return _is_plain_loopback_host(
+        _normalised_hostname(parsed.hostname))
 
 
 def validate_navigate_url(url):

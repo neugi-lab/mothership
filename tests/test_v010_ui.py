@@ -22,7 +22,7 @@ class McpCard(unittest.TestCase):
         self.assertIn('<option value="http">http</option>', html)
         # honest warning: Test lists only; a tool runs only
         # behind its approval card, never from this card
-        self.assertIn("Test runs the command you chose", html)
+        self.assertIn("approve the exact", html)
         self.assertIn("approval", html.split('id="mcp-card"')[1]
                       .split('id="mcp-list"')[0])
 
@@ -194,7 +194,7 @@ class NoRegressions(unittest.TestCase):
         # version text stays, check stays reachable.
         self.assertRegex(
             html,
-            r'<span[^>]*id="hdr-version"[^>]*>v0\.10\.23'
+            r'<span[^>]*id="hdr-version"[^>]*>v0\.10\.24'
             r'</span>')
         self.assertIn('id="about-update-check"', html)
         self.assertIn("mothership-header-dot-pixel.webm", html)

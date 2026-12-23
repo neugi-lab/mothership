@@ -112,13 +112,19 @@ class ShadowCheckpoints:
         env = {k: os.environ[k] for k in
                ("PATH", "HOME", "LANG", "TMPDIR") if k in os.environ}
         env.update({"GIT_CONFIG_NOSYSTEM": "1",
+                    "GIT_CONFIG_GLOBAL": os.devnull,
+                    "GIT_TERMINAL_PROMPT": "0",
                     "GIT_AUTHOR_NAME": "NeuGI MotherShip",
                     "GIT_AUTHOR_EMAIL": "mothership@localhost",
                     "GIT_COMMITTER_NAME": "NeuGI MotherShip",
                     "GIT_COMMITTER_EMAIL": "mothership@localhost"})
-        cmd = ["git"] if raw else [
+        neutral = ["-c", "core.hooksPath=" + os.devnull,
+                   "-c", "diff.external=", "-c", "core.fsmonitor=",
+                   "-c", "core.pager=cat",
+                   "-c", "protocol.ext.allow=never"]
+        cmd = ["git"] + neutral if raw else [
             "git", f"--git-dir={self.shadow}",
-            f"--work-tree={self.workspace}"]
+            f"--work-tree={self.workspace}"] + neutral
         proc = subprocess.run(cmd + list(args), capture_output=True,
                               text=True, env=env, timeout=120,
                               input=stdin,
@@ -332,13 +338,17 @@ class ShadowCheckpoints:
                     self.workspace):
                 rel_dir = pathlib.Path(dirpath).relative_to(
                     self.workspace)
+                from mothership_portable_lock import (
+                    is_reparse_point)
                 dirnames[:] = [d for d in dirnames
                                if d not in (".git", "__pycache__",
                                             "node_modules", ".venv",
-                                            ".aws", ".ssh")]
+                                            ".aws", ".ssh")
+                               and not is_reparse_point(
+                                   pathlib.Path(dirpath) / d)]
                 for name in list(dirnames) + list(filenames):
                     cand = pathlib.Path(dirpath) / name
-                    if cand.is_symlink():
+                    if cand.is_symlink() or is_reparse_point(cand):
                         rel = ((rel_dir / name).as_posix()
                                if str(rel_dir) != "."
                                else name)
@@ -362,14 +372,33 @@ class ShadowCheckpoints:
                        for seg in extra.split("/")):
                     continue
                 target = self.workspace / extra
-                if target.is_symlink() or target.is_file():
-                    target.unlink()
+                from mothership_portable_lock import (
+                    is_reparse_point)
+                if is_reparse_point(target) \
+                        and not target.is_symlink():
+                    # Junction: remove the link itself only,
+                    # never descend into its target.
+                    try:
+                        target.rmdir()
+                    except OSError:
+                        pass
+                elif target.is_symlink() or target.is_file():
+                    # Never unlink through a reparse ancestor.
+                    if not self._through_reparse([extra]):
+                        target.unlink()
             # A path that is a symlink now but a file in the
             # checkpoint must not be written through.
             for rel in checkout_files:
                 target = self.workspace / rel
+                from mothership_portable_lock import (
+                    is_reparse_point)
                 if target.is_symlink():
                     target.unlink()
+                elif is_reparse_point(target):
+                    try:
+                        target.rmdir()
+                    except OSError:
+                        pass
             for at in range(0, len(checkout_files), 200):
                 self._git("checkout", cid, "--",
                           *checkout_files[at:at + 200])

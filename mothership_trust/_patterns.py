@@ -425,9 +425,11 @@ class JsonStore:
         body["anchor_hmac"] = hmac_seal(
             self._key, f"jsonstore-anchor:{self.kind}", body)
         tmp = self._anchor_path().with_suffix(".tmp")
-        if tmp.is_symlink():
+        try:
             tmp.unlink()
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC
+        except FileNotFoundError:
+            pass
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL
                      | O_NOFOLLOW, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
             handle.write(json.dumps(body, sort_keys=True))
@@ -522,6 +524,32 @@ class JsonStore:
         self._verify_anchor()
         self._snapshot_base()
 
+    def reload_from_disk(self):
+        """Re-read the sealed document under the store lock.
+
+        Cross-surface owner support (audit v0.10.23 X2): a
+        long-lived instance must see cards another surface
+        minted/resolved, instead of serving its constructor
+        snapshot forever. Returns True when disk state changed.
+        Malformed/tampered disk state raises, fail-closed.
+        """
+        with self._locked():
+            before = self.data.get("content_sha256")
+            if self.path.exists():
+                try:
+                    doc = json.loads(
+                        self.path.read_text(encoding="utf-8"))
+                except (OSError, ValueError,
+                        UnicodeDecodeError) as exc:
+                    raise SealedStoreError(
+                        f"tampered {self.kind} store on "
+                        f"reload: {exc}") from exc
+                if not isinstance(doc, dict):
+                    raise SealedStoreError(
+                        f"tampered {self.kind} store on reload")
+            self._reload()
+            return self.data.get("content_sha256") != before
+
     # -- R10: reload-under-lock without losing local mutation --
     def _snapshot_base(self):
         self._base_data = copy.deepcopy(self.data)
@@ -604,10 +632,12 @@ class JsonStore:
             {k: v for k, v in body.items() if k != "content_hmac"})
         self.data = body
         tmp = self.path.with_suffix(self.path.suffix + ".tmp")
-        if tmp.is_symlink():
+        try:
             tmp.unlink()
+        except FileNotFoundError:
+            pass
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT
-                     | os.O_TRUNC | O_NOFOLLOW, 0o600)
+                     | os.O_EXCL | O_NOFOLLOW, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
             handle.write(json.dumps(self.data, indent=1,
                                     sort_keys=True))

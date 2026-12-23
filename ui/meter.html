@@ -8,7 +8,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#f97002">
 
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-UG1o2fQrWKLzYrNSjw18pYY5aSzXEwJWlkI9ropH6ZU='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-s6mbtlwfJqCpIX2hM/R9HLk0DjIYagR/bp7L7IGg4iI='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>NeuGI MotherShip, Usage</title>
@@ -21,7 +21,7 @@
 <header class="ms-proof-header">
   <div class="brand"><video class="header-logo header-logo-video" autoplay loop muted playsinline preload="auto" poster="assets/mothership-header-64.png" width="512" height="64" role="img" aria-label="MotherShip"><source src="assets/mothership-header-dot-pixel.webm" type="video/webm"></video><img class="header-logo header-logo-static" src="assets/mothership-header-64.png" srcset="assets/mothership-header-64.png 521w, assets/mothership-header-96.png 781w" sizes="(max-width:759px) 192px, 224px" alt="MotherShip" width="521" height="64" decoding="async"><h1 class="sr-only">NeuGI MotherShip</h1><span class="ms-page-name">Usage</span></div>
   <span class="ms-status">Recorded benchmark</span>
-  <span class="ms-version">v0.10.23</span>
+  <span class="ms-version">v0.10.24</span>
   <div class="ms-header-actions"></div>
   <nav class="site-nav" aria-label="MotherShip surfaces"><a href="index.html">Overview</a><a href="app.html">App</a><a href="feed.html">Feed</a><a href="editor.html">Editor</a><a href="workspace.html">Past work</a><a href="inspector.html">Proof</a><a href="memory.html">Memory</a><a href="meter.html" aria-current="page">Usage</a><a href="v050.html">Progress</a></nav>
 </header>
@@ -39,15 +39,15 @@
 
   <h2>Usage</h2>
   <p><span class="eyebrow-demo">Recorded benchmark data, not a live bill</span></p>
-  <section id="summary" aria-live="polite" aria-label="Meter summary"></section>
-  <section id="roles" aria-live="polite" aria-label="Per role and provider"></section>
+  <section id="summary" aria-live="polite" aria-label="Usage summary"></section>
+  <section id="roles" aria-live="polite" aria-label="Who used what"></section>
   <section id="calls" aria-live="polite" aria-label="Calls"></section>
   <section id="cache" aria-live="polite" aria-label="Cache"></section>
 </main>
 <footer class="wrap site-footer">
-  <p>NeuGI MotherShip v0.10.23, the model proposes, deterministic code disposes.</p>
+  <p>NeuGI MotherShip v0.10.24, the model proposes, deterministic code disposes.</p>
 </footer>
-<noscript><p class="wrap label-note">This meter needs JavaScript to show the recorded calls. Nothing is sent anywhere.</p></noscript>
+<noscript><p class="wrap label-note">This page needs JavaScript to show the recorded calls. Nothing is sent anywhere.</p></noscript>
 <script src="meter-data.js"></script>
 <script>
 (function () {
@@ -57,44 +57,74 @@
     node.textContent = text;
     return node;
   }
+  var ROLE_FACE = {helper: "Small helper",
+    "helper-baseline": "Small helper (comparison)",
+    planner: "Planned it", reviewer: "Checked it",
+    critic: "Questioned it", executor: "Did the work"};
+  function face(name) {
+    return ROLE_FACE[name] || String(name || "")
+      .replace(/_/g, " ");
+  }
   function fmt(bucket) {
     if (!bucket) return "no calls recorded";
     var tokens = bucket.total_tokens != null
       ? bucket.total_tokens.toLocaleString("en-US") + " tokens"
       : "tokens unknown";
-    var cost = typeof bucket.cost_usd === "number"
-      ? "$" + bucket.cost_usd.toFixed(4) : "cost unknown (never invented)";
-    var latency = bucket.latency_s != null ? bucket.latency_s + "s" : "?s";
+    /* Honest cost: a partial known cost is never shown as
+       a total. "$0.0000" for 11 of 28 known calls lied. */
+    var cost;
+    if (bucket.cost_known_calls != null &&
+        bucket.calls != null &&
+        bucket.cost_known_calls < bucket.calls) {
+      cost = "cost known for " + bucket.cost_known_calls +
+        " of " + bucket.calls + " calls" +
+        (typeof bucket.cost_usd === "number"
+          ? " ($" + bucket.cost_usd.toFixed(4) + " so far)" : "");
+    } else {
+      cost = typeof bucket.cost_usd === "number"
+        ? "$" + bucket.cost_usd.toFixed(4)
+        : "cost unknown (never invented)";
+    }
+    var latency = bucket.latency_s != null
+      ? "about " + Math.round(bucket.latency_s) + " seconds total"
+      : "time unknown";
     var cached = bucket.cached_prompt_tokens
       ? ", " + bucket.cached_prompt_tokens.toLocaleString("en-US") +
-        " prompt-cached tokens" : "";
+        " reused prompt tokens" : "";
     var hits = bucket.cache_hits
-      ? ", " + bucket.cache_hits + " local cache hit(s)" : "";
-    return bucket.calls + " call(s), " + tokens + ", " + cost + ", " +
-      latency + cached + hits;
+      ? ", " + bucket.cache_hits + " answered from local memory"
+      : "";
+    return bucket.calls + " calls, " + tokens + ", " + cost +
+      ", " + latency + cached + hits;
   }
   var totals = data.totals || {};
   var summary = document.getElementById("summary");
-  summary.appendChild(el("h2", "Run meter"));
+  summary.appendChild(el("h2", "This recorded run"));
   summary.appendChild(el("p", "Overall: " + fmt(totals.overall)));
   (data.warnings || []).forEach(function (warning) {
     summary.appendChild(el("p", warning));
   });
   var roles = document.getElementById("roles");
-  roles.appendChild(el("h2", "By role / provider"));
+  roles.appendChild(el("h2", "Who used what"));
   Object.keys(totals.by_role || {}).forEach(function (role) {
-    roles.appendChild(el("p", "role " + role + ": " +
+    roles.appendChild(el("p", face(role) + ": " +
       fmt(totals.by_role[role])));
   });
   Object.keys(totals.by_provider || {}).forEach(function (provider) {
-    roles.appendChild(el("p", "provider " + provider + ": " +
-      fmt(totals.by_provider[provider])));
+    var pp = el("p", "Service " + provider + ": " +
+      fmt(totals.by_provider[provider]));
+    roles.appendChild(pp);
   });
   var calls = document.getElementById("calls");
-  calls.appendChild(el("h2", "Calls"));
+  var callsFold = document.createElement("details");
+  var callsSum = document.createElement("summary");
+  callsSum.textContent = "Every call (" +
+    (data.calls || []).length + "), technical names inside";
+  callsFold.appendChild(callsSum);
+  calls.appendChild(callsFold);
   (data.calls || []).forEach(function (call) {
-    calls.appendChild(el("p",
-      call.role + " · " + (call.kind || "") + " · " + call.provider +
+    callsFold.appendChild(el("p",
+      face(call.role) + " · " + (call.kind || "") + " · " + call.provider +
       "/" + call.model + " · " +
       (call.total_tokens != null ? call.total_tokens + " tokens"
                                  : "tokens unknown") +
@@ -105,12 +135,13 @@
     calls.appendChild(el("p", "No calls recorded yet."));
   }
   var cache = document.getElementById("cache");
-  cache.appendChild(el("h2", "Local content-hash cache"));
+  cache.appendChild(el("h2", "Answered from local memory"));
   var c = data.cache || {};
   cache.appendChild(el("p",
-    (c.hits || 0) + " hit(s), " + (c.misses || 0) + " miss(es)" +
+    (c.hits || 0) + " reused, " + (c.misses || 0) +
+    " fetched fresh" +
     (c.hit_rate != null
-      ? ", hit rate " + Math.round(c.hit_rate * 100) + "%" : "")));
+      ? ", " + Math.round(c.hit_rate * 100) + "% reused" : "")));
 })();
 
 

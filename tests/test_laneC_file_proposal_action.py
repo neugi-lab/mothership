@@ -67,7 +67,7 @@ class FileProposalActionTest(unittest.TestCase):
                                         "approve")
         self.assertTrue(resolved["agent_result"]["saved"])
         self.assertEqual(
-            (ws / "notes" / "a.md").read_text(), "hello\n")
+            (ws / "notes" / "a.md").read_text(encoding="utf-8"), "hello\n")
         # Proof receipt rides the resolved card view.
         self.assertTrue(resolved["proof_ledger"])
         # Replay: single-use, executes nothing again.
@@ -75,7 +75,7 @@ class FileProposalActionTest(unittest.TestCase):
         with self.assertRaises(AppServerError):
             app.resolve_decision(card["id"], "approve")
         self.assertEqual(
-            (ws / "notes" / "a.md").read_text(), "changed\n")
+            (ws / "notes" / "a.md").read_text(encoding="utf-8"), "changed\n")
 
     def test_reject_writes_nothing(self):
         app, ws = self.make_app()

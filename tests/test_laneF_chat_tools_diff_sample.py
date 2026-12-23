@@ -443,7 +443,7 @@ class ProposalDiffTest(unittest.TestCase):
         resolved = app.resolve_decision(card["id"],
                                         "approve")
         self.assertTrue(resolved["agent_result"]["saved"])
-        self.assertEqual(target.read_text(),
+        self.assertEqual(target.read_text(encoding="utf-8"),
                          "satu\nDUA\ntiga\n")
 
     def test_new_file_diff_and_reject_writes_nothing(self):
@@ -471,7 +471,7 @@ class ProposalDiffTest(unittest.TestCase):
         resolved = app.resolve_decision(card["id"],
                                         "approve")
         self.assertFalse(resolved["agent_result"]["saved"])
-        self.assertEqual((ws / "a.txt").read_text(),
+        self.assertEqual((ws / "a.txt").read_text(encoding="utf-8"),
                          "diubah orang lain\n")
         # New-file proposal whose path appears meanwhile
         # also refuses instead of overwriting blind.
@@ -481,7 +481,7 @@ class ProposalDiffTest(unittest.TestCase):
         resolved = app.resolve_decision(card["id"],
                                         "approve")
         self.assertFalse(resolved["agent_result"]["saved"])
-        self.assertEqual((ws / "b.txt").read_text(),
+        self.assertEqual((ws / "b.txt").read_text(encoding="utf-8"),
                          "sudah ada\n")
 
     def test_escape_secret_and_binary_still_refused(self):
@@ -663,7 +663,7 @@ class DisconnectSampleTest(unittest.TestCase):
                                encoding="utf-8")
             proc = subprocess.run(
                 [node, str(harness), str(spec_path)],
-                capture_output=True, text=True, timeout=60)
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         out = json.loads(proc.stdout)
         # Connected: zero sample labels visible, example

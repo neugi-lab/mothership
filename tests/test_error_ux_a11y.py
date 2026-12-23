@@ -134,7 +134,7 @@ class TamperHumanMessage(unittest.TestCase):
     def run_cli(self, argv):
         return subprocess.run(
             [sys.executable, *argv], capture_output=True,
-            text=True, timeout=120, cwd=str(ROOT))
+            text=True, encoding="utf-8", errors="replace", timeout=120, cwd=str(ROOT))
 
     def assert_human_refusal(self, proc, settings):
         self.assertEqual(proc.returncode, 2, proc.stderr)

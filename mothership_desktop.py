@@ -56,7 +56,9 @@ from mothership_http_transport import open_credential
 try:
     from version import __version__
 except ImportError:  # pragma: no cover - packaged tree has it
-    __version__ = "0.10.23"
+    # version.py is the one owner; never lie with a stale
+    # hardcoded version when it is missing.
+    __version__ = "unknown"
 
 APP_NAME = "NeuGI MotherShip"
 WINDOW_SIZE = "1440,920"

@@ -326,7 +326,7 @@ class SettingsAndCliSurface(unittest.TestCase):
             out = subprocess.run(
                 [sys.executable, str(ROOT / "neugi_cli.py"),
                  command, "--help"],
-                capture_output=True, text=True, timeout=60)
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
             self.assertEqual(out.returncode, 0, out.stderr)
             self.assertIn("--allow-fake-ip-host", out.stdout,
                           command)

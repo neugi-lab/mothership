@@ -31,7 +31,7 @@ Security shape (fail-closed):
 
 Core brain: SubQ Savant giant context + Snap reflex. Savant
 takes text+image input natively (measured 18 Dec 2026); Kilo
-keyless is only a fallback sense. Default API is SubQ; other
+keyless is an explicit opt-in live brain. Default API is SubQ; other
 models are BYOK in Settings. This server
 needs no key to run; the vault stores keys the user chooses
 to save, and local models are a privacy opt-in.
@@ -97,7 +97,7 @@ from . import (chat_actions, chat_transport, telegram_channel,
                webhook_channels)
 from .browser_control import (
     BROWSER_TOOL_SCHEMA, BrowserController, BrowserError,
-    is_external_url, validate_navigate_url)
+    is_external_url, is_loopback_url, validate_navigate_url)
 from . import byok_drive
 from .discuss_flow import DiscussFlow
 from .wingman import Fleet, FleetError
@@ -515,10 +515,10 @@ def _host_ok(host_header, port):
         name = name[1:]
         rest = rest[1:] if rest.startswith(":") else rest
         return name in _LOOPBACK_HOSTS and (
-            rest == "" or rest == str(port))
+            rest == str(port) or (rest == "" and port == 80))
     name, sep, rest = host.partition(":")
     return name in _LOOPBACK_HOSTS and (
-        not sep or rest == str(port))
+        rest == str(port) or (not sep and port == 80))
 
 
 def _origin_ok(origin, port):
@@ -534,7 +534,8 @@ def _origin_ok(origin, port):
         return False
     return (parsed.scheme == "http"
             and (parsed.hostname or "") in _LOOPBACK_HOSTS
-            and origin_port in (None, port)
+            and (origin_port == port
+                 or (origin_port is None and port == 80))
             and parsed.path in ("", "/")
             and not parsed.query and not parsed.fragment
             and not parsed.username and not parsed.password)
@@ -637,6 +638,7 @@ class MotherShipApp:
                  chat_transport_seam=None, snap_client=None,
                  byok_transport=None, telegram_transport=None,
                  telegram_environ=None, local_transport=None,
+                 kilo_transport=None,
                  slack_transport=None, slack_environ=None,
                  whatsapp_transport=None,
                  whatsapp_environ=None,
@@ -670,8 +672,10 @@ class MotherShipApp:
             "whatsapp": (whatsapp_transport,
                          whatsapp_environ)}
         self._webhook_channels = {}
+        self._channels_lock = threading.Lock()
         self._channels_serving = False
         self._local_transport = local_transport
+        self._kilo_transport = kilo_transport
         self.home = pathlib.Path(home).expanduser()
         self.home.mkdir(parents=True, exist_ok=True)
         root = pathlib.Path(__file__).resolve().parent.parent
@@ -1155,7 +1159,7 @@ class MotherShipApp:
                              "key for live runs); Savant takes "
                              "text+image input natively "
                              "(measured 18 Dec 2026), Kilo "
-                             "keyless is only a fallback sense; "
+                             "keyless is an explicit opt-in live brain; "
                              "offline demo/ingest/scan need "
                              "no key"},
                 "frigate_agent": self.frigate_status(),
@@ -2226,6 +2230,10 @@ class MotherShipApp:
                                   local["missing"]) + "); "
                               "dummy only, nothing sent "
                               "to Savant")
+        elif provider == "Kilo keyless (no key)":
+            # Explicit opt-in live brain; Savant stays default
+            # and is never silently substituted either way.
+            mode = "kilo"
         elif provider != "SubQ Savant":
             if requested == "live":
                 raise chat_transport.ChatError(
@@ -2241,7 +2249,7 @@ class MotherShipApp:
             mode = "dummy"
         snap_client = self._snap_client
         if snap_client is None and mode in (
-                "dummy", "byok", "local"):
+                "dummy", "byok", "local", "kilo"):
             # Snap is a SubQ reflex: on BYOK/local/dummy it
             # must not
             # send anything to SubQ, so the labelled dummy
@@ -2305,6 +2313,7 @@ class MotherShipApp:
                     local_transport=self._local_transport,
                     local_use_key=bool(
                         local["key_will_be_sent"]),
+                    kilo_transport=self._kilo_transport,
                     workspace_open=self.workspace is not None,
                     workspace_root_name=(
                         self.workspace.root.name
@@ -2474,32 +2483,39 @@ class MotherShipApp:
     # -- chat channels: Telegram polling, Slack/WhatsApp
     # signed webhooks; all three wired, all born DISABLED --
     def _telegram_obj(self):
-        if self._telegram is None:
-            self._telegram = telegram_channel.TelegramChannel(
-                catalog=self.catalog,
-                transport=self._telegram_transport,
-                chat_turn=lambda text, peer, history,
-                request_id=None: self._channel_chat_turn(
-                    "telegram", text, peer, history,
-                    request_id=request_id),
-                emit=self._emit,
-                environ=self._telegram_environ)
-        return self._telegram
+        # Audit v0.10.23 #13: one construction under lock;
+        # racing handler threads minted orphan channels that
+        # polled forever and were never stopped.
+        with self._channels_lock:
+            if self._telegram is None:
+                self._telegram = \
+                    telegram_channel.TelegramChannel(
+                        catalog=self.catalog,
+                        transport=self._telegram_transport,
+                        chat_turn=lambda text, peer, history,
+                        request_id=None:
+                        self._channel_chat_turn(
+                            "telegram", text, peer, history,
+                            request_id=request_id),
+                        emit=self._emit,
+                        environ=self._telegram_environ)
+            return self._telegram
 
     def _webhook_obj(self, name):
-        if name not in self._webhook_channels:
-            transport, environ = self._webhook_seams[name]
-            self._webhook_channels[name] = \
-                webhook_channels.WebhookChannel(
-                    name, catalog=self.catalog,
-                    transport=transport,
-                    chat_turn=lambda text, peer, history,
-                    request_id=None, _name=name:
-                    self._channel_chat_turn(
-                        _name, text, peer, history,
-                        request_id=request_id),
-                    emit=self._emit, environ=environ)
-        return self._webhook_channels[name]
+        with self._channels_lock:
+            if name not in self._webhook_channels:
+                transport, environ = self._webhook_seams[name]
+                self._webhook_channels[name] = \
+                    webhook_channels.WebhookChannel(
+                        name, catalog=self.catalog,
+                        transport=transport,
+                        chat_turn=lambda text, peer, history,
+                        request_id=None, _name=name:
+                        self._channel_chat_turn(
+                            _name, text, peer, history,
+                            request_id=request_id),
+                        emit=self._emit, environ=environ)
+            return self._webhook_channels[name]
 
     def _telegram_config(self):
         return {
@@ -2567,8 +2583,10 @@ class MotherShipApp:
 
     def stop_channels(self):
         self._channels_serving = False
-        if self._telegram is not None:
-            self._telegram.stop()
+        with self._channels_lock:
+            channel = self._telegram
+        if channel is not None:
+            channel.stop()
 
     def telegram_poll_once(self):
         """One deterministic poll round (tests/doctor)."""
@@ -2842,6 +2860,8 @@ class MotherShipApp:
                         "idempotency_key"),
                     provider_pin=body.get("provider_pin"),
                     session_id=session_id)
+            if action == "cancel_task":
+                return fleet.cancel_task(body.get("task_id"))
             if action == "global_stop":
                 return fleet.global_stop()
             if action == "resume":
@@ -2851,7 +2871,7 @@ class MotherShipApp:
         raise SettingsError(
             "fleet action must be create_wingman, "
             "rename_wingman, kill_wingman, dispatch, "
-            "global_stop, or resume")
+            "cancel_task, global_stop, or resume")
 
     # -- MCP registry (default evidence + custom servers) -----
     def _mcp_stamp(self, scope, payload, target):
@@ -3486,12 +3506,19 @@ class MotherShipApp:
         now = int(time.time())
         expired = []
         with self._event_lock:
+            try:
+                self._refresh_decisions_locked()
+            except AppServerError:
+                pass  # warning recorded; expiry still safe
             for record in self._decisions.values():
                 if record["status"] == "pending" \
                         and now >= record["expires_at"]:
                     record["status"] = "expired"
                     record["outcome_state"] = "not_executed"
                     record.pop("_computer_action", None)
+                    record.pop("_browser_action", None)
+                    record.pop("_mcp_call", None)
+                    record.pop("_file_write", None)
                     expired.append(record["action"])
             if expired and self._decision_store is not None:
                 try:
@@ -3640,6 +3667,54 @@ class MotherShipApp:
                 is not None:
             changed = True
         return changed
+
+    def _refresh_decisions_locked(self):
+        """Reload cards minted/resolved by another surface.
+
+        Caller holds _event_lock. One owner (the sealed store
+        on disk); this instance's snapshot is a cache, never a
+        second truth (audit v0.10.23 X2: TUI-minted cards were
+        invisible to a long-lived server, and a stale server
+        could resolve a card another surface already spent).
+        Records this process is executing keep their local
+        record; everything else follows disk.
+        """
+        if self._decision_store is None:
+            return
+        try:
+            changed = self._decision_store.reload_from_disk()
+        except (PatternError, OSError) as exc:
+            self._decision_store_warning = (
+                "approval card store could not be refreshed "
+                f"({exc}); showing last known cards, no new "
+                "verdict will execute from a stale snapshot")
+            raise AppServerError(
+                self._decision_store_warning, 500) from exc
+        if not changed:
+            return
+        items = self._decision_store.data.get("items")
+        if not isinstance(items, dict):
+            raise AppServerError(
+                "approval card store is malformed (items is "
+                "not an object); refusing to guess", 500)
+        now = int(time.time())
+        fresh = {}
+        for key, record in items.items():
+            if not self._valid_loaded_decision(key, record):
+                raise AppServerError(
+                    f"approval card {key!r} in the store is "
+                    "malformed; refusing a partial proof "
+                    "ledger", 500)
+            record = json.loads(json.dumps(record))
+            local = self._decisions.get(key)
+            if local is not None and local.get(
+                    "outcome_state") == "executing":
+                fresh[key] = local
+                continue
+            if record.get("outcome_state") != "executing":
+                self._normalize_loaded_decision(record, now)
+            fresh[key] = record
+        self._decisions = fresh
 
     def _persist_decisions(self):
         """Write-through snapshot of the card set. Caller
@@ -4267,6 +4342,7 @@ class MotherShipApp:
         elif record["status"] == "rejected":
             record["outcome_state"] = "not_executed"
         with self._event_lock:
+            self._refresh_decisions_locked()
             if len(self._decisions) >= MAX_DECISIONS:
                 # Uncertain proof is never evicted to make
                 # room: it is spent, unproven, and owed a
@@ -4328,6 +4404,7 @@ class MotherShipApp:
                 "{line, comment}")
         self._expire_decisions()
         with self._event_lock:
+            self._refresh_decisions_locked()
             record = self._decisions.get(decision_id) \
                 if isinstance(decision_id, str) else None
             if record is None:
@@ -4488,6 +4565,10 @@ class MotherShipApp:
         self._require_decision_store()
         self._expire_decisions()
         with self._event_lock:
+            # Refresh inside the lock, before the status
+            # check: a verdict from another surface must make
+            # this resolve a 409, never a second execution.
+            self._refresh_decisions_locked()
             record = self._decisions.get(decision_id)
             if record is None:
                 raise SettingsError("unknown approval card")
@@ -5305,7 +5386,9 @@ class MotherShipApp:
             target = judged_url
         else:
             return None
-        if not is_external_url(judged_url):
+        if not is_external_url(judged_url) and not (
+                action in ("navigate", "tab_open")
+                and is_loopback_url(judged_url)):
             return None
         if source == "manual":
             recorded = self._record_manual_egress(
@@ -5350,7 +5433,25 @@ class MotherShipApp:
                 + "; change the rule in browser egress "
                 "policy to allow it. Nothing was executed.",
                 403, code="browser.egress_denied")
+        # Audit v0.10.23 P1: bind card to judged tab URL,
+        # not just selector/text/xy, so navigation to
+        # another host invalidates the approval.
+        _bound = dict(body)
+        _bound["url"] = judged_url
+        fingerprint = self._browser_fingerprint(_bound)
         if decision["decision"] == "allow":
+            # An allow rule must not leave a supplied card
+            # spendable a second time: consume it here.
+            if body.get("approval_id"):
+                with self._event_lock:
+                    record = self._decisions.get(
+                        body["approval_id"])
+                    if record is not None and record.get(
+                            "_binding") == fingerprint and \
+                            record.get("status") == "approved":
+                        record["status"] = "consumed"
+                        record.pop("_browser_action", None)
+                        self._persist_decisions()
             self._emit(
                 "browser.egress",
                 f"Egress allow rule {decision['rule_id']} "
@@ -5358,7 +5459,6 @@ class MotherShipApp:
                 f"({decision['method']}) on "
                 f"{decision['host']}")
             return None
-        fingerprint = self._browser_fingerprint(body)
         approval_id = body.get("approval_id")
         if approval_id:
             self._expire_decisions()
@@ -5421,7 +5521,7 @@ class MotherShipApp:
             "browser:external", connector="browser",
             policy_action=f"browser_{action}", risk="send",
             binding=fingerprint,
-            browser_action={k: body.get(k) for k in
+            browser_action={k: _bound.get(k) for k in
                             self._BROWSER_ACTION_FIELDS})
         if card["status"] == "approved":
             # Remembered always-allow: consume at once.
@@ -7661,15 +7761,24 @@ class MotherShipApp:
                 self._persist_decisions()
         return view
 
-    def ws_terminal_run(self, command, approval_id=None):
+    def ws_terminal_run(self, command, approval_id=None,
+                        run_id=None):
         self._require_workspace()
-        result = self.ws_terminal.run(command, approval_id)
+        # Capture the owning terminal: a project switch
+        # mid-run must not redirect cancel to another bundle.
+        terminal = self.ws_terminal
+        result = terminal.run(command, approval_id,
+                              run_id=run_id)
         if result.get("status") == "ran":
             self._emit(
                 "workspace.terminal",
                 "Terminal ran: "
                 + " ".join(result["argv"])[:160])
         return result
+
+    def ws_terminal_cancel(self, run_id):
+        self._require_workspace()
+        return self.ws_terminal.cancel_run(run_id)
 
     def ws_terminal_reject(self, approval_id):
         self._require_workspace()
@@ -8237,7 +8346,14 @@ def make_server(app, port=0):
 
         def _send_static(self, target, head_only=False):
             ctype = _static_mime(target.name)
-            raw = target.read_bytes()
+            try:
+                raw = target.read_bytes()
+            except OSError:
+                # Vanished/unreadable between check and read:
+                # honest 404, never a dropped connection.
+                return self._send(
+                    404, {"error": "not found"},
+                    head_only=head_only)
             frame_origins = ()
             if target.name == "app.html":
                 # Installed+consented module panels embed in
@@ -8769,7 +8885,12 @@ def make_server(app, port=0):
                             return self._send(
                                 200, app.ws_terminal_run(
                                     body.get("command"),
-                                    body.get("approval_id")))
+                                    body.get("approval_id"),
+                                    body.get("run_id")))
+                        if path == "/api/ws/terminal/cancel":
+                            return self._send(
+                                200, app.ws_terminal_cancel(
+                                    body.get("run_id")))
                         if path == "/api/ws/terminal/reject":
                             return self._send(
                                 200, app.ws_terminal_reject(

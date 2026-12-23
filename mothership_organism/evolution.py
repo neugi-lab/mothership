@@ -22,6 +22,8 @@ import secrets
 import shutil
 import time
 
+from mothership_portable_lock import flock_exclusive
+
 from ._log import HashChainLog
 
 
@@ -84,33 +86,51 @@ class OrganismKillSwitch:
                 "kill switch engage/re-arm needs a named human "
                 "(--by <your-name>); anonymous state changes "
                 "are refused")
-        current = self.status()
-        doc = {"engaged": bool(engaged),
-               "generation": int(current["generation"]) + 1,
-               "by": by, "reason": str(reason or "")[:300],
-               "ts": time.time()}
         self.home.mkdir(parents=True, exist_ok=True)
         if self.path.is_symlink():
             raise OrganismKilledError(
                 "kill-switch state path is a symlink; refusing "
                 "to write through it")
-        tmp = self.home / f".kill-switch-{secrets.token_hex(6)}.tmp"
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL,
-                     0o600)
+        # Audit v0.10.23 #37: read-generation-replace under a
+        # cross-process lock, re-reading inside it, so two
+        # writers cannot both mint generation+1 and silently
+        # lose an engage (or a rearm).
+        lock_fd = os.open(
+            self.home / ".organism-kill-switch.lock",
+            os.O_CREAT | os.O_RDWR, 0o600)
         try:
-            with os.fdopen(fd, "w", encoding="utf-8",
-                           newline="\n") as handle:
-                handle.write(json.dumps(doc, indent=1))
-                handle.flush()
-                os.fsync(handle.fileno())
-            os.replace(tmp, self.path)
-        except BaseException:
+            flock_exclusive(lock_fd)
+            if self.path.is_symlink():
+                raise OrganismKilledError(
+                    "kill-switch state path is a symlink; "
+                    "refusing to write through it")
+            current = self.status()
+            doc = {"engaged": bool(engaged),
+                   "generation": int(current["generation"]) + 1,
+                   "by": by,
+                   "reason": str(reason or "")[:300],
+                   "ts": time.time()}
+            tmp = self.home / (
+                f".kill-switch-{secrets.token_hex(6)}.tmp")
+            fd = os.open(tmp,
+                         os.O_WRONLY | os.O_CREAT | os.O_EXCL,
+                         0o600)
             try:
-                tmp.unlink()
-            except OSError:
-                pass
-            raise
-        return self.status()
+                with os.fdopen(fd, "w", encoding="utf-8",
+                               newline="\n") as handle:
+                    handle.write(json.dumps(doc, indent=1))
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                os.replace(tmp, self.path)
+            except BaseException:
+                try:
+                    tmp.unlink()
+                except OSError:
+                    pass
+                raise
+            return self.status()
+        finally:
+            os.close(lock_fd)
 
     def engage(self, by, reason=""):
         return self._write(True, by, reason)
@@ -477,6 +497,16 @@ class EvolutionGate:
                                       time.gmtime())
                         + f"-{slug}-{suffix}")
         targets = [pathlib.Path(p) for p in target_paths]
+        # Audit v0.10.23 P1: a hash-chain log target must
+        # checkpoint its .anchor sibling too, otherwise
+        # rollback restores the log but not the anchor and
+        # every later append fails verify permanently.
+        for target in list(targets):
+            anchor = target.with_suffix(
+                target.suffix + ".anchor")
+            if target.suffix == ".jsonl" \
+                    and anchor not in targets:
+                targets.append(anchor)
         # D-08: an empty target list checkpoints nothing and
         # contains nothing; apply would mutate freely and the
         # cycle could still be "kept". Refuse.
@@ -838,9 +868,13 @@ def heartbeat(memory_store=None, skill_store=None, session_store=None,
         sessions = session_store.list()
         # v0.6.3 P1: count-only session health read "ok" over a
         # tampered event chain. Verify every chain.
-        chain_ok = all(
-            session_store.resume(s["id"])["chain_verified"]
-            for s in sessions)
+        def _chain_ok(entry):
+            try:
+                return bool(session_store.resume(
+                    entry["id"])["chain_verified"])
+            except Exception:
+                return False
+        chain_ok = all(_chain_ok(s) for s in sessions)
         status["sessions"] = {"count": len(sessions),
                               "latest": sessions[-1]["id"]
                               if sessions else None,
@@ -848,7 +882,7 @@ def heartbeat(memory_store=None, skill_store=None, session_store=None,
         if not chain_ok:
             status["health"] = "degraded"
     if evolution_gate is not None:
-        entries = evolution_gate.log.entries()
+        entries = evolution_gate.log.chain_entries() or []
         status["evolution"] = {
             "cycles": len(entries),
             "log_verified": evolution_gate.log.verify(),

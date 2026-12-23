@@ -6,8 +6,11 @@ def read(p): return (ROOT / p).read_text(encoding="utf-8")
 
 class DrawerSlider(unittest.TestCase):
     def test_drawer_push_resize_persistent(self):
-        css = read("ui/styles.css"); js = read("ui/theme.js")
-        self.assertIn("body.app-shell.drawer-open{padding-right:var(--drawer-w)}", css)
+        css = read("ui/styles.css") + read("ui/app-shell.css")
+        js = read("ui/theme.js")
+        # Drawer canon 23 Dec: push header/main, footer stable.
+        self.assertIn("body.app-shell.drawer-open header.app-header", css)
+        self.assertIn("body.app-shell.drawer-open main", css)
         self.assertIn(".drawer-resize", css)
         self.assertIn("ms-drawer-w", js)
         self.assertIn("ms-browser-open", js)
@@ -79,8 +82,8 @@ class DrawerSlider(unittest.TestCase):
         self.assertNotIn("M9 6h12M9 12h12M9 18h12", js)
         self.assertIn("M8 5h11a2 2 0 0 1 2 2v6", js)
     def test_version(self):
-        self.assertIn('__version__ = "0.10.23"', read("version.py"))
-        self.assertIn("shell-v0.10.23", read("ui/sw.js"))
+        self.assertIn('__version__ = "0.10.24"', read("version.py"))
+        self.assertIn("shell-v0.10.24", read("ui/sw.js"))
 
 if __name__ == "__main__":
     unittest.main()

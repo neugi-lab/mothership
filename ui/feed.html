@@ -7,11 +7,11 @@
 <link rel="apple-touch-icon" sizes="180x180" href="neugi-mothership-icon-180.png">
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#f97002">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-ElyguR5EDb7JOL+zgjevqe+mV6X50awcNFEjYCaBS/E='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-Z4D8l+TrKxXkFobPJ/HCJi7MDRAgJ0/59uDQnV3xJzo='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>NeuGI MotherShip, Your Feed</title>
-<meta name="description" content="Your personal feed, ideas, spaces and decision cards. NeuGI MotherShip v0.10.23 demo surface: sample content, nothing leaves this page.">
+<meta name="description" content="Your personal feed, ideas, spaces and decision cards. NeuGI MotherShip v0.10.24 demo surface: sample content, nothing leaves this page.">
 <link rel="stylesheet" href="styles.css">
 <link rel="stylesheet" href="theme.css">
 <link rel="stylesheet" href="app-shell.css">
@@ -32,7 +32,7 @@
 <header class="ms-proof-header">
   <div class="brand"><video class="header-logo header-logo-video" autoplay loop muted playsinline preload="auto" poster="assets/mothership-header-64.png" width="512" height="64" role="img" aria-label="MotherShip"><source src="assets/mothership-header-dot-pixel.webm" type="video/webm"></video><img class="header-logo header-logo-static" src="assets/mothership-header-64.png" srcset="assets/mothership-header-64.png 521w, assets/mothership-header-96.png 781w" sizes="(max-width:759px) 192px, 224px" alt="MotherShip" width="521" height="64" decoding="async"><h1 class="sr-only">NeuGI MotherShip, Your Feed</h1><span class="ms-page-name">Your Feed</span></div>
   <span class="ms-status">Demo surface</span>
-  <span class="ms-version">v0.10.23</span>
+  <span class="ms-version">v0.10.24</span>
   <div class="ms-header-actions"></div>
   <nav class="site-nav" aria-label="MotherShip surfaces"><a href="index.html">Overview</a><a href="app.html">App</a><a href="feed.html" aria-current="page">Feed</a><a href="editor.html">Editor</a><a href="workspace.html">Past work</a><a href="inspector.html">Proof</a><a href="memory.html">Memory</a><a href="meter.html">Usage</a><a href="v050.html">Progress</a></nav>
 </header>
@@ -49,27 +49,27 @@
   </div>
 
   <section class="panel" id="panel-feed" role="tabpanel" aria-labelledby="tab-feed" tabindex="0">
-    <h2>Today's edition</h2>
+    <h2>Sample edition</h2>
     <p class="hint">Your feed prompt: <em>"Local news and things worth my time, every morning."</em>
     Tap <strong>Proof</strong> under a story for the exact quote.</p>
     <article class="unit">
-      <h3>Harbour festival opens Friday</h3>
-      <p>The festival gates open Friday morning, with ferries running hourly.</p>
-      <p class="proof" id="proof-festival" hidden>Proof: "the harbour festival opens on friday morning", note.md</p>
+      <h3>Sample story: market opens in the morning</h3>
+      <p>Example only, not today's news. A real feed replaces this with your own sources.</p>
+      <p class="proof" id="proof-festival" hidden>Proof: "the market opens in the morning", sample-note.md</p>
       <div class="row">
         <button class="proof-btn icon-btn ms-icon-toggle" aria-expanded="false" aria-controls="proof-festival" aria-label="Show proof" data-tip="Show proof"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3l7 2.8V11c0 4.6-3 7.7-7 9.2C8 18.7 5 15.6 5 11V5.8z"/><path d="M9 11.5l2 2 4-4"/></svg><span class="btn-label">Proof</span></button>
         <button class="react-btn icon-btn ms-icon-toggle" aria-pressed="false" aria-label="Useful" data-tip="Useful"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M7 11v10H4V11z"/><path d="M7 11l4.5-7.5c1.8.3 2.7 1.6 2.3 3.5L13.3 10H19a2 2 0 0 1 2 2.4l-1.1 6.1A2 2 0 0 1 17.9 20H7"/></svg><span class="btn-label">Useful</span></button>
-        <button class="save-btn icon-btn ms-icon-toggle" aria-pressed="false" data-title="Harbour festival opens Friday" aria-label="Save idea" data-tip="Save idea"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 3h12v18l-6-4.5L6 21z"/></svg><span class="btn-label">Save</span></button>
+        <button class="save-btn icon-btn ms-icon-toggle" aria-pressed="false" data-title="Sample story: market opens in the morning" aria-label="Save idea" data-tip="Save idea"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 3h12v18l-6-4.5L6 21z"/></svg><span class="btn-label">Save</span></button>
       </div>
     </article>
     <article class="unit">
-      <h3>Ferry times this weekend</h3>
-      <p>Hourly harbour crossings all weekend.</p>
-      <p class="proof" id="proof-ferry" hidden>Proof: "ferries cross the harbour hourly", note.md</p>
+      <h3>Sample story: library hours</h3>
+      <p>Example only. Times here are sample text, never a schedule to rely on.</p>
+      <p class="proof" id="proof-ferry" hidden>Proof: "the library keeps morning hours", sample-note.md</p>
       <div class="row">
         <button class="proof-btn icon-btn ms-icon-toggle" aria-expanded="false" aria-controls="proof-ferry" aria-label="Show proof" data-tip="Show proof"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3l7 2.8V11c0 4.6-3 7.7-7 9.2C8 18.7 5 15.6 5 11V5.8z"/><path d="M9 11.5l2 2 4-4"/></svg><span class="btn-label">Proof</span></button>
         <button class="react-btn icon-btn ms-icon-toggle" aria-pressed="false" aria-label="Useful" data-tip="Useful"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M7 11v10H4V11z"/><path d="M7 11l4.5-7.5c1.8.3 2.7 1.6 2.3 3.5L13.3 10H19a2 2 0 0 1 2 2.4l-1.1 6.1A2 2 0 0 1 17.9 20H7"/></svg><span class="btn-label">Useful</span></button>
-        <button class="save-btn icon-btn ms-icon-toggle" aria-pressed="false" data-title="Ferry times this weekend" aria-label="Save idea" data-tip="Save idea"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 3h12v18l-6-4.5L6 21z"/></svg><span class="btn-label">Save</span></button>
+        <button class="save-btn icon-btn ms-icon-toggle" aria-pressed="false" data-title="Sample story: library hours" aria-label="Save idea" data-tip="Save idea"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 3h12v18l-6-4.5L6 21z"/></svg><span class="btn-label">Save</span></button>
       </div>
     </article>
     <p class="result" id="feed-result" aria-live="polite"></p>
@@ -102,7 +102,7 @@
       <p class="result" id="card-result" aria-live="polite"></p>
     </article>
     <article class="unit">
-      <h3>Pay EUR 12.50 for a train ticket?</h3>
+      <h3>Pay for a train ticket?</h3>
       <p><span class="seam">Spending always asks.</span> There is no "always approve"
       for money, and this demo has no payment provider, approving here pays nobody.</p>
       <div class="row">
@@ -115,26 +115,27 @@
 
   <section class="panel" id="panel-more" role="tabpanel" aria-labelledby="tab-more" tabindex="0" hidden>
     <h2>More</h2>
-    <article class="unit"><h3>Spaces</h3>
-      <p>Living documents with versions: every edit is kept, rollback never erases history,
-      sharing is a permission you grant and can revoke.</p></article>
-    <article class="unit"><h3>Voice</h3>
-      <p><span class="seam">Demo only.</span> A voice note would arrive as
-      text that can never approve anything by itself. Voice calls need a
-      provider connected first.</p></article>
-    <article class="unit"><h3>Paired devices</h3>
-      <p>Each device gets exactly the permissions you grant, nothing by default, and you can
-      unpair it at any time. <span class="seam">Demo only; no device is reachable from here.</span></p></article>
-    <article class="unit"><h3>Side chats, background work, reminders</h3>
-      <p>Each topic keeps its own thread, background jobs report back only with proof, and
-      scheduled checks speak only when something actually changed.</p></article>
-    <article class="unit"><h3>Persona, library, memory</h3>
-      <p>Your assistant's name and tone are settings only you can change. Saved files are
-      checked for tampering, and every memory can show where it came from.</p></article>
+    <ul>
+      <li>Spaces: living documents, every edit kept.</li>
+      <li>Voice: demo only, never approves anything.</li>
+      <li>Paired devices: demo only, nothing reachable.</li>
+      <li>Side chats and reminders: speak only on change.</li>
+      <li>Persona and memory: yours to change, proof kept.</li>
+    </ul>
+    <details><summary>Technical details</summary>
+    <p>Living documents with versions: every edit is kept, rollback never erases history,
+    sharing is a permission you grant and can revoke. A voice note would arrive as
+    text that can never approve anything by itself. Voice calls need a
+    provider connected first. Each device gets exactly the permissions you grant,
+    nothing by default, and you can unpair it at any time. Each topic keeps its
+    own thread, background jobs report back only with proof, and scheduled checks
+    speak only when something actually changed. Your assistant's name and tone are
+    settings only you can change. Saved files are checked for tampering, and every
+    memory can show where it came from.</p></details>
   </section>
 </main>
 <footer class="wrap site-footer">
-  <p>NeuGI MotherShip v0.10.23. Demo: sample content only.</p>
+  <p>NeuGI MotherShip v0.10.24. Demo: sample content only.</p>
 </footer>
 <noscript><p class="wrap label-note">This demo page needs JavaScript for its buttons. Nothing is sent anywhere.</p></noscript>
 <script>
@@ -269,7 +270,7 @@
           "machine. Decide/spaces/voice/wallet stay demo.";
         var feedPanel = document.getElementById("panel-feed");
         var units = (data.feed && data.feed.units) || [];
-        var html = "<h2>Your feed (real)</h2><p class=\"hint\">" +
+        var html = "<h2>Your feed</h2><p class=\"hint\">" +
           ((data.feed && data.feed.config)
             ? "Your prompt: " + data.feed.config.prompt
             : "No feed prompt yet. Set one in the App, under Team.") +

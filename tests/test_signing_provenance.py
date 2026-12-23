@@ -95,12 +95,12 @@ class SbomCiTest(unittest.TestCase):
             gen = subprocess.run(
                 [sys.executable, str(ROOT / "tools" / "sbom.py"),
                  "--root", tmp, "--out", str(out)],
-                capture_output=True, text=True)
+                capture_output=True, text=True, encoding="utf-8", errors="replace")
             self.assertEqual(gen.returncode, 0, gen.stderr)
             check = subprocess.run(
                 [sys.executable, str(ROOT / "tools" / "sbom.py"),
                  "--check", str(out)],
-                capture_output=True, text=True)
+                capture_output=True, text=True, encoding="utf-8", errors="replace")
             self.assertEqual(check.returncode, 0, check.stderr)
             self.assertIn("CycloneDX", out.read_text(
                 encoding="utf-8"))
@@ -128,7 +128,7 @@ class SbomCiTest(unittest.TestCase):
             gen = subprocess.run(
                 [sys.executable, str(ROOT / "tools" / "sbom.py"),
                  "--root", tmp, "--out", str(out)],
-                capture_output=True, text=True)
+                capture_output=True, text=True, encoding="utf-8", errors="replace")
             self.assertEqual(gen.returncode, 0, gen.stderr)
             names = {c["name"] for c in
                      json.loads(out.read_text(encoding="utf-8"))

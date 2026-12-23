@@ -30,11 +30,13 @@ class ChatToolbarIconsTest(unittest.TestCase):
     def test_session_icon_row_popup_sticky_tab(self):
         for needle in ('id="chat-toolbar"', 'id="chat-sticky-tab"',
                        'id="chat-sticky-title"',
-                       'id="chat-sessions-open"',
                        'id="chat-session-new"',
-                       'id="chat-search-open"',
                        'id="chat-sessions-close"'):
             self.assertIn(needle, HTML)
+        # Duplicate session/palette icons removed (deepening):
+        # sticky tab opens sessions, header opens palette.
+        self.assertNotIn('id="chat-sessions-open"', HTML)
+        self.assertNotIn('id="chat-search-open"', HTML)
         # Popup starts hidden; sticky tab is the always-on call.
         self.assertIn('id="chat-sessions" role="dialog"', HTML)
         self.assertRegex(HTML, r'id="chat-sessions"[^>]*hidden')

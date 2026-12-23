@@ -220,8 +220,8 @@ class MemoryRevokeTests(unittest.TestCase):
              "--by", "auditor"],
             cwd=ROOT,
             env={**os.environ,
-                 "NEUGI_MOTHERSHIP_HOME": str(self.home)}, capture_output=True, text=True,
-            encoding="utf-8", errors="replace", timeout=60)
+                 "NEUGI_MOTHERSHIP_HOME": str(self.home)}, capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=60)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         result = json.loads(proc.stdout)
         self.assertIn(memory_id, result["revoked"])

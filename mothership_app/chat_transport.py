@@ -697,13 +697,8 @@ class MemoryFTS:
         if not isinstance(scope, str) \
                 or not _SCOPE_RE.match(scope):
             raise ChatError("generic", persona)
-        source = source if isinstance(source, str) \
+        source = source.strip()[:80] if isinstance(source, str) \
             and source.strip() else "user"
-        with self._lock:
-            if self._conn.execute(
-                    "SELECT 1 FROM revoked_sources WHERE source=?",
-                    (source.strip(),)).fetchone():
-                raise ChatError("generic", persona)
         if idempotency_key is not None and (
                 not isinstance(idempotency_key, str)
                 or not idempotency_key.strip()
@@ -731,41 +726,44 @@ class MemoryFTS:
                   "FROM memories WHERE scope = ? "
                   "AND idempotency_key = ?")
         with self._lock:
-            if idempotency_key is not None:
-                # Retry of the same save (double tap, lost
-                # response) returns the first memory instead
-                # of minting a duplicate fact.
-                row = self._conn.execute(
-                    select, (scope, idempotency_key)).fetchone()
-                if row is not None:
-                    return {**self._memory_view(row),
-                            "deduplicated": True}
+            # Audit v0.10.23: revoked-source check, idempotency
+            # check and INSERT share one BEGIN IMMEDIATE write
+            # transaction, so a revoke committing in another
+            # process cannot slip between check and insert.
+            self._conn.execute("BEGIN IMMEDIATE")
             try:
-                with self._conn:
-                    self._conn.execute(
-                        "INSERT INTO memories (id, scope, text, "
-                        "source, status, learned_at, "
-                        "idempotency_key, version, valid_from, "
-                        "valid_until, relation, related_id) "
-                        "VALUES (?, ?, ?, ?, 'current', ?, ?, "
-                        "?, ?, ?, ?, ?)",
-                        (memory_id, scope, text, source[:80],
-                         learned_at, idempotency_key,
-                         *provenance))
-                    self._conn.execute(
-                        "INSERT INTO memories_fts (rowid, text, "
-                        "scope) VALUES ((SELECT rowid FROM "
-                        "memories WHERE id = ?), ?, ?)",
-                        (memory_id, text, scope))
-            except sqlite3.IntegrityError:
-                # Another process won the same idempotency key
-                # between the check and the insert.
-                row = self._conn.execute(
-                    select, (scope, idempotency_key)).fetchone()
-                if row is None:
-                    raise
-                return {**self._memory_view(row),
-                        "deduplicated": True}
+                if self._conn.execute(
+                        "SELECT 1 FROM revoked_sources "
+                        "WHERE source=?", (source,)).fetchone():
+                    raise ChatError("generic", persona)
+                if idempotency_key is not None:
+                    row = self._conn.execute(
+                        select,
+                        (scope, idempotency_key)).fetchone()
+                    if row is not None:
+                        self._conn.execute("COMMIT")
+                        return {**self._memory_view(row),
+                                "deduplicated": True}
+                self._conn.execute(
+                    "INSERT INTO memories (id, scope, text, "
+                    "source, status, learned_at, "
+                    "idempotency_key, version, valid_from, "
+                    "valid_until, relation, related_id) "
+                    "VALUES (?, ?, ?, ?, 'current', ?, ?, "
+                    "?, ?, ?, ?, ?)",
+                    (memory_id, scope, text, source,
+                     learned_at, idempotency_key,
+                     *provenance))
+                self._conn.execute(
+                    "INSERT INTO memories_fts (rowid, text, "
+                    "scope) VALUES ((SELECT rowid FROM "
+                    "memories WHERE id = ?), ?, ?)",
+                    (memory_id, text, scope))
+                self._conn.execute("COMMIT")
+            except BaseException:
+                if self._conn.in_transaction:
+                    self._conn.execute("ROLLBACK")
+                raise
         result = {"id": memory_id, "scope": scope,
                   "text": text, "source": source[:80],
                   "status": "current",
@@ -831,6 +829,11 @@ class MemoryFTS:
                         and isinstance(source, str)
                         and source.strip()
                         else "user-supersede")
+                    if self._conn.execute(
+                            "SELECT 1 FROM revoked_sources "
+                            "WHERE source=?",
+                            (new_source,)).fetchone():
+                        raise ChatError("generic", persona)
                     self._conn.execute(
                         "INSERT INTO memories (id, scope, text, "
                         "source, status, learned_at, version, "
@@ -2316,6 +2319,7 @@ def stream_chat_events(user_text, history=None, persona=None,
                        byok_transport=None,
                        local_config=None, local_transport=None,
                        local_use_key=False,
+                       kilo_config=None, kilo_transport=None,
                        workspace_open=False,
                        workspace_root_name=None,
                        browser_tools=None, mcp_tools=None):
@@ -2323,7 +2327,7 @@ def stream_chat_events(user_text, history=None, persona=None,
 
     Order: route (Snap reflex) -> recall (FTS5) ->
     (thought | token)* in stream order -> done | error.
-    ``mode`` is dummy | mock | live | byok | local; mock means
+    ``mode`` is dummy | mock | live | byok | local | kilo; mock means
     ``transport(messages)`` yields text chunks and/or typed
     {"thought": str} / {"text": str} dicts (test seam), live
     means the vault Savant path above, byok means the user's
@@ -2436,6 +2440,21 @@ def stream_chat_events(user_text, history=None, persona=None,
             chunks = make_chunks(safe_messages, comp_effort)
             model = local_config["model"]
             streaming = "chunk-holdback"
+        elif mode == "kilo":
+            from .byok_drive import kilo_config as _kilo_cfg
+            from .byok_drive import live_kilo_stream
+            kilo_config = kilo_config or _kilo_cfg()
+            safe_messages = [
+                {"role": m["role"],
+                 "content": chat_redact(m["content"])}
+                for m in messages]
+            def make_chunks(msgs, effort):
+                return live_kilo_stream(
+                    kilo_config, msgs, persona=persona,
+                    transport=kilo_transport, effort=effort)
+            chunks = make_chunks(safe_messages, comp_effort)
+            model = kilo_config["model"]
+            streaming = "chunk-holdback"
         elif mode == "live":
             if catalog is None:
                 raise ChatError("not_connected", persona)
@@ -2455,7 +2474,7 @@ def stream_chat_events(user_text, history=None, persona=None,
             streaming = "chunk-holdback"
         else:
             raise ChatError("generic", persona)
-        if mode not in ("live", "byok", "local"):
+        if mode not in ("live", "byok", "local", "kilo"):
             make_chunks = None
             safe_messages = messages
         first_token_ms = None
@@ -2738,7 +2757,7 @@ def stream_chat_events(user_text, history=None, persona=None,
                 raise ChatError(
                     "empty_reply_mock" if mode == "mock"
                     else "empty_reply_model"
-                    if mode in ("byok", "local")
+                    if mode in ("byok", "local", "kilo")
                     else "empty_reply",
                     persona, retryable=True)
             surfaced_reasoning = True
@@ -2800,6 +2819,14 @@ def stream_chat_events(user_text, history=None, persona=None,
                         "host; chunks streamed through the "
                         "vault holdback gate + redaction "
                         "holdback to this page"),
+               "kilo": ("Mock Kilo transport (test double): "
+                        "no real model ran, no tokens spent"
+                        if kilo_transport is not None else
+                        "Live Kilo keyless call "
+                        "(kilo-auto/free, no key; prompts "
+                        "left this machine to Kilo, served "
+                        "model may vary); chunks streamed "
+                        "through the redaction holdback"),
                "local": ("Mock local transport (test "
                         "double): no real model ran"
                         if local_transport is not None else

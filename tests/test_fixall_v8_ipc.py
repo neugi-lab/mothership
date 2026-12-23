@@ -400,14 +400,19 @@ class PosixMitigationTests(unittest.TestCase):
                     "tok")
             finally:
                 server.stop()
-        with tempfile.TemporaryDirectory() as td:
-            server, path = self._server(
-                td, expected_peer_pid=os.getpid() + 1)
-            try:
-                self.assertIsNone(
-                    connect_ipc.exchange_via_ipc(path, "abc"))
-            finally:
-                server.stop()
+        # Loop: rejection closes the socket, the client
+        # must return None, never BrokenPipe (race seen
+        # under parallel suite load, 23 Dec 2026).
+        for _ in range(10):
+            with tempfile.TemporaryDirectory() as td:
+                server, path = self._server(
+                    td, expected_peer_pid=os.getpid() + 1)
+                try:
+                    self.assertIsNone(
+                        connect_ipc.exchange_via_ipc(
+                            path, "abc"))
+                finally:
+                    server.stop()
 
     def test_max_attempts_one_shot(self):
         with tempfile.TemporaryDirectory() as td:
@@ -418,6 +423,13 @@ class PosixMitigationTests(unittest.TestCase):
                     "tok")
                 with self.assertRaises(OSError):
                     connect_ipc.exchange_via_ipc(path, "abc")
+                # Socket cleanup is async in the server
+                # thread; poll briefly instead of racing it
+                # under full-suite load (flaky 23 Dec).
+                for _ in range(50):
+                    if not pathlib.Path(path).exists():
+                        break
+                    time.sleep(0.04)
                 self.assertFalse(pathlib.Path(path).exists())
             finally:
                 server.stop()
@@ -447,6 +459,13 @@ class PosixMitigationTests(unittest.TestCase):
                 time.sleep(0.6)
                 with self.assertRaises(OSError):
                     connect_ipc.exchange_via_ipc(path, "abc")
+                # Socket cleanup is async in the server
+                # thread; poll briefly instead of racing it
+                # under full-suite load (flaky 23 Dec).
+                for _ in range(50):
+                    if not pathlib.Path(path).exists():
+                        break
+                    time.sleep(0.04)
                 self.assertFalse(pathlib.Path(path).exists())
             finally:
                 server.stop()

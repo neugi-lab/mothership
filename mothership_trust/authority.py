@@ -73,7 +73,7 @@ WILDCARD_OPT_IN_ENV = "NEUGI_ALLOW_WILDCARD_STAMP"
 WILDCARD_SCOPE = "*"
 WILDCARD_MAX_TTL_SECONDS = 300
 _KIND = "human_authority"
-_spent = set()  # nonces already consumed in-process (global)
+_spent = {}  # nonce -> expires_at, consumed in-process
 _spent_lock = threading.Lock()
 
 
@@ -717,12 +717,19 @@ def verify_human_stamp(stamp, scope=None, target=None, payload=None,
     # (every CLI invocation is a new process, so in-memory-only
     # single-use was replayable for the stamp's whole TTL).
     with _spent_lock:
-        if nonce in _spent:
+        now = time.time()
+        if _spent.get(nonce, 0) > now:
             return False  # replay, any scope
         if not _spend_nonce_persistent(nonce, expires_at, consume):
             return False
         if consume:
-            _spent.add(nonce)
+            if len(_spent) >= 512:
+                # Amortized prune (audit #42): the file store
+                # already pruned at expiry; memory must too.
+                for old in [n for n, exp in _spent.items()
+                            if exp <= now]:
+                    del _spent[old]
+            _spent[nonce] = expires_at
     return True
 
 

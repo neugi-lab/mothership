@@ -27,7 +27,7 @@ def _run_cli(argv, cwd, env_extra=None):
         env.update(env_extra)
     proc = subprocess.run(
         [sys.executable, str(ROOT / "neugi_cli.py"), *argv],
-        cwd=cwd, env=env, capture_output=True, text=True,
+        cwd=cwd, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace",
         timeout=120)
     # Auditor flaky (Windows suite): child Python died once with
     # 0xC0000005 under suite load, standalone PASS. Retry exactly
@@ -35,7 +35,7 @@ def _run_cli(argv, cwd, env_extra=None):
     if proc.returncode in (3221225477, -1073741819):
         proc = subprocess.run(
             [sys.executable, str(ROOT / "neugi_cli.py"), *argv],
-            cwd=cwd, env=env, capture_output=True, text=True,
+            cwd=cwd, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace",
             timeout=120)
     return proc
 

@@ -57,7 +57,7 @@ class PosixPathLine(unittest.TestCase):
             self.assertEqual(files, [str(home / ".profile")])
             self.assertEqual(created, files)
             self.assertEqual(skipped, [])
-            text = (home / ".profile").read_text()
+            text = (home / ".profile").read_text(encoding="utf-8")
             self.assertIn(MARKER, text)
             self.assertIn(str(home / ".local" / "bin"), text)
             self.assertFalse((home / ".bashrc").exists())
@@ -69,10 +69,10 @@ class PosixPathLine(unittest.TestCase):
                 "# mine\nexport PATH=\"/opt/mine:$PATH\"\n")
             installer.ensure_posix_path(
                 home / ".local" / "bin", home=home)
-            first = (home / ".bashrc").read_text()
+            first = (home / ".bashrc").read_text(encoding="utf-8")
             installer.ensure_posix_path(
                 home / ".local" / "bin", home=home)
-            self.assertEqual((home / ".bashrc").read_text(),
+            self.assertEqual((home / ".bashrc").read_text(encoding="utf-8"),
                              first)
             self.assertEqual(first.count(MARKER), 1)
             self.assertIn("/opt/mine", first)
@@ -80,7 +80,7 @@ class PosixPathLine(unittest.TestCase):
             # still exactly one, user line untouched.
             installer.ensure_posix_path(
                 home / "other-bin", home=home)
-            text = (home / ".bashrc").read_text()
+            text = (home / ".bashrc").read_text(encoding="utf-8")
             self.assertEqual(text.count(MARKER), 1)
             self.assertIn("other-bin", text)
             self.assertNotIn(".local", text)
@@ -99,9 +99,9 @@ class PosixPathLine(unittest.TestCase):
                     home / ".local" / "bin", home=home)
             self.assertEqual(len(files), 3)
             self.assertEqual(created, [])
-            self.assertIn("fish_add_path", fish.read_text())
+            self.assertIn("fish_add_path", fish.read_text(encoding="utf-8"))
             self.assertIn("export PATH=",
-                          (home / ".bashrc").read_text())
+                          (home / ".bashrc").read_text(encoding="utf-8"))
             self.assertFalse((home / ".profile").exists())
 
     def test_symlinked_rc_is_skipped_not_followed(self):
@@ -123,7 +123,7 @@ class PosixPathLine(unittest.TestCase):
                 installer.ensure_posix_path(
                     home / ".local" / "bin", home=home)
             self.assertEqual(skipped, [str(home / ".bashrc")])
-            self.assertEqual(outside.read_text(),
+            self.assertEqual(outside.read_text(encoding="utf-8"),
                              "# not an rc file\n")
             self.assertNotIn(str(home / ".bashrc"), files)
 
@@ -137,7 +137,7 @@ class PosixPathLine(unittest.TestCase):
             changed = installer.remove_posix_path(files, created)
             self.assertEqual(changed, files)
             self.assertEqual(
-                (home / ".bashrc").read_text(),
+                (home / ".bashrc").read_text(encoding="utf-8"),
                 "export PATH=\"/opt/mine:$PATH\"\n")
 
     def test_remove_deletes_created_profile_when_empty(self):
@@ -156,7 +156,7 @@ class PosixPathLine(unittest.TestCase):
             with open(home / ".profile", "a") as fh:
                 fh.write("export EDITOR=vi\n")
             installer.remove_posix_path(files, created)
-            text = (home / ".profile").read_text()
+            text = (home / ".profile").read_text(encoding="utf-8")
             self.assertIn("EDITOR=vi", text)
             self.assertNotIn(MARKER, text)
 
@@ -237,7 +237,7 @@ class UninstallShortcut(unittest.TestCase):
                 self.assertIn(str(path), out)
             for path in (launcher, entry, icon, data):
                 self.assertTrue(path.exists(), path)
-            self.assertIn(MARKER, rc_file.read_text())
+            self.assertIn(MARKER, rc_file.read_text(encoding="utf-8"))
 
     def test_uninstall_removes_shortcut_icon_rc_keeps_data(self):
         # Old-style manifest: no desktop_shortcut_files, the
@@ -252,7 +252,7 @@ class UninstallShortcut(unittest.TestCase):
             self.assertFalse(icon.exists())
             self.assertFalse(root.exists())
             self.assertTrue((data / "memory.db").exists())
-            text = rc_file.read_text()
+            text = rc_file.read_text(encoding="utf-8")
             self.assertNotIn(MARKER, text)
             self.assertIn("/opt/mine", text)
 
@@ -287,7 +287,7 @@ class UninstallShortcut(unittest.TestCase):
             self.assertEqual(rc, 0)
             self.assertFalse(entry.exists())
             self.assertFalse(icon.exists())
-            self.assertEqual(precious.read_text(), "keep me")
+            self.assertEqual(precious.read_text(encoding="utf-8"), "keep me")
 
     def test_mac_bundle_removed_as_whole(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -373,7 +373,7 @@ class FreshHomeInstallAz(unittest.TestCase):
                 # Fresh HOME: .profile created with one line.
                 profile = home / ".profile"
                 self.assertEqual(
-                    profile.read_text().count(MARKER), 1)
+                    profile.read_text(encoding="utf-8").count(MARKER), 1)
                 launcher = home / ".local" / "bin" \
                     / "neugi-mothership"
                 self.assertTrue(launcher.is_file())
@@ -388,7 +388,7 @@ class FreshHomeInstallAz(unittest.TestCase):
                 root = (home / ".local" / "share"
                         / "neugi-mothership")
                 manifest = json.loads(
-                    (root / "manifest.json").read_text())
+                    (root / "manifest.json").read_text(encoding="utf-8"))
                 self.assertEqual(
                     manifest["posix_path_rc_files"],
                     [str(profile)])
@@ -400,7 +400,7 @@ class FreshHomeInstallAz(unittest.TestCase):
                     rc = installer.cmd_install(_args())
                 self.assertEqual(rc, 0, out.getvalue())
                 self.assertEqual(
-                    profile.read_text().count(MARKER), 1)
+                    profile.read_text(encoding="utf-8").count(MARKER), 1)
                 # Data survives uninstall; shortcut, icon,
                 # launcher and our profile line do not.
                 data = home / ".neugi-mothership"

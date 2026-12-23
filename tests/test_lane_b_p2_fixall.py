@@ -67,7 +67,7 @@ class AbsolutePath403(unittest.TestCase):
         self.assertEqual(self._status(
             self.ws.write_file, "/notes.md", "x"), 403)
         self.assertEqual(
-            (self.root / "notes.md").read_text(), "hello\n")
+            (self.root / "notes.md").read_text(encoding="utf-8"), "hello\n")
 
     def test_traversal_and_validate_and_tree_403(self):
         self.assertEqual(self._status(
@@ -247,7 +247,7 @@ class SigtermGraceful(unittest.TestCase):
                 "app.close()")
             subprocess.run([sys.executable, "-c", setup],
                            check=True, timeout=60,
-                           capture_output=True, text=True)
+                           capture_output=True, text=True, encoding="utf-8", errors="replace")
             code = (
                 "import pathlib,sys;"
                 f"sys.path.insert(0,{str(repo)!r});"
@@ -261,7 +261,7 @@ class SigtermGraceful(unittest.TestCase):
             proc = subprocess.Popen(
                 [sys.executable, "-c", code],
                 stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT, text=True,
+                stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
                 **popen_kw)
             try:
                 deadline = time.monotonic() + 30
@@ -297,7 +297,7 @@ class SigtermGraceful(unittest.TestCase):
                 "app.close()")
             got = subprocess.run(
                 [sys.executable, "-c", check], check=True,
-                timeout=60, capture_output=True, text=True)
+                timeout=60, capture_output=True, text=True, encoding="utf-8", errors="replace")
             self.assertIn("True", got.stdout)
 
 

@@ -55,6 +55,7 @@ import hmac
 import json
 import re
 import secrets
+import threading
 import time
 import warnings
 from dataclasses import dataclass, field
@@ -416,6 +417,7 @@ class PrivilegedActionFirewall:
         self.ledger = ledger
         self.task_id = task_id
         self._consumed_approvals: set = set()
+        self._approval_lock = threading.Lock()
 
     # -- approval ------------------------------------------------------
     def _ask_approver(self, action: Action):
@@ -434,9 +436,11 @@ class PrivilegedActionFirewall:
                 return (False, None, "approval missing approved_by")
             if verdict.get("action_digest") != action.digest():
                 return (False, None, "approval digest mismatch")
-            if action.digest() in self._consumed_approvals:
-                return (False, None, "approval already consumed (replay)")
-            self._consumed_approvals.add(action.digest())
+            with self._approval_lock:
+                if action.digest() in self._consumed_approvals:
+                    return (False, None,
+                            "approval already consumed (replay)")
+                self._consumed_approvals.add(action.digest())
             return (True, str(verdict["approved_by"]),
                     "human approval (digest-bound)")
         if verdict:
@@ -493,7 +497,10 @@ class PrivilegedActionFirewall:
         if not hmac.compare_digest(str(token.get("signature") or ""),
                                    expected):
             return (False, None, "approval token signature invalid")
-        self._consumed_approvals.add(nonce)
+        with self._approval_lock:
+            if nonce in self._consumed_approvals:
+                return (False, None, "approval token replayed")
+            self._consumed_approvals.add(nonce)
         return (True, str(token["approved_by"]),
                 "signed approval token (digest-bound, single-use)")
 

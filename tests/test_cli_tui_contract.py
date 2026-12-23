@@ -35,7 +35,7 @@ def _run(argv, stdin=""):
         prefix="tui-contract-home-")
     return subprocess.run(
         [sys.executable, str(ROOT / "neugi_cli.py"), *argv],
-        input=stdin, capture_output=True, text=True,
+        input=stdin, capture_output=True, text=True, encoding="utf-8", errors="replace",
         cwd=ROOT, env=env, timeout=120)
 
 
@@ -451,7 +451,7 @@ class OverhaulMatrixAndParity(unittest.TestCase):
             proc = subprocess.run(
                 [sys.executable, str(ROOT / "neugi_cli.py"),
                  "tui", "--once"],
-                capture_output=True, text=True, cwd=ROOT,
+                capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=ROOT,
                 env={**env, "COLUMNS": "120", "LINES": "32"},
                 timeout=120)
             self.assertEqual(proc.returncode, 0, proc.stderr)
@@ -464,7 +464,7 @@ class OverhaulMatrixAndParity(unittest.TestCase):
                  "tui"],
                 input="/queue\n/organism\n/memory\n"
                       "/checkpoint\n/browser\nq\n",
-                capture_output=True, text=True, cwd=ROOT,
+                capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=ROOT,
                 env={**env, "COLUMNS": "80"}, timeout=120)
             self.assertEqual(proc.returncode, 0, proc.stderr)
             self.assertIn("queue empty", proc.stdout)
@@ -484,7 +484,7 @@ class OverhaulMatrixAndParity(unittest.TestCase):
                 [sys.executable, str(ROOT / "neugi_cli.py"),
                  "tui"],
                 input="/organism\n/memory\n/checkpoint\nq\n",
-                capture_output=True, text=True, cwd=ROOT,
+                capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=ROOT,
                 env=env, timeout=120)
             self.assertIn("no organism home yet", proc.stdout)
             self.assertIn("no project checkpoints on",
@@ -500,7 +500,7 @@ class OverhaulMatrixAndParity(unittest.TestCase):
         env["COLUMNS"] = "120"
         proc = subprocess.run(
             [sys.executable, str(ROOT / "neugi_cli.py"), "tui"],
-            input="/help\nq\n", capture_output=True, text=True,
+            input="/help\nq\n", capture_output=True, text=True, encoding="utf-8", errors="replace",
             cwd=ROOT, env=env, timeout=120)
         self.assertNotIn("\x1b[", proc.stdout)
         self.assertNotIn("├─ queue", proc.stdout)  # pipe = plain
@@ -508,7 +508,7 @@ class OverhaulMatrixAndParity(unittest.TestCase):
         proc = subprocess.run(
             [sys.executable, str(ROOT / "neugi_cli.py"),
              "tui", "--once"],
-            capture_output=True, text=True, cwd=ROOT, env=env,
+            capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=ROOT, env=env,
             timeout=120)
         self.assertNotIn("\x1b[", proc.stdout)
 
@@ -519,7 +519,7 @@ class OverhaulMatrixAndParity(unittest.TestCase):
         env["COLUMNS"] = "40"
         proc = subprocess.run(
             [sys.executable, str(ROOT / "neugi_cli.py"), "tui"],
-            input="/help\nq\n", capture_output=True, text=True,
+            input="/help\nq\n", capture_output=True, text=True, encoding="utf-8", errors="replace",
             cwd=ROOT, env=env, timeout=120)
         self.assertNotIn("Keys:", proc.stdout)
         self.assertEqual(proc.stdout.count("q quit"), 1)

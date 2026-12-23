@@ -230,7 +230,7 @@ class CheckpointIgnoreSecretTest(LaneDBase):
         out = subprocess.run(
             ["git", f"--git-dir={self.shadow}", "ls-tree",
              "-r", "--name-only", cid],
-            capture_output=True, text=True, check=True)
+            capture_output=True, text=True, errors="replace", encoding="utf-8", check=True)
         return set(out.stdout.splitlines())
 
     def test_snapshot_excludes_ignored_and_secret(self):
@@ -360,8 +360,7 @@ class ServiceWorkerBrowserTest(unittest.TestCase):
         proc = subprocess.run(
             [sys.executable,
              str(ROOT / "tools" / "sw_browser_probe.py")],
-            capture_output=True, text=True, timeout=300,
-            encoding="utf-8", errors="replace")
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300)
         evidence = json.loads(proc.stdout)
         self.assertEqual(proc.returncode, 0, evidence)
         self.assertTrue(evidence["ok"], evidence["checks"])

@@ -56,7 +56,7 @@ def _cli(argv, cwd):
     env.pop("SUBQ_API_KEY", None)
     return subprocess.run(
         [sys.executable, str(ROOT / "neugi_cli.py"), *argv],
-        cwd=cwd, env=env, capture_output=True, text=True,
+        cwd=cwd, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace",
         timeout=120)
 
 

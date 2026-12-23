@@ -136,6 +136,45 @@ _SECRET_ASSIGN = re.compile(
 _BEARER_SHAPE = re.compile(
     r"(?i)(authorization\s*:\s*bearer\s+|\bbearer\s+)"
     r"[A-Za-z0-9\-._~+/]+=*")
+# Audit v0.10.23 #11: segment-aware names. --auth-token,
+# --client-secret, TOKEN=, API_KEY= slipped the exact-name
+# regexes; --tokenizer / MONKEY= / --token-file must not.
+_SECRET_FLAG_TAIL = {"token", "secret", "password", "passwd",
+                     "credential", "credentials", "auth",
+                     "bearer", "key"}
+_SECRET_ASSIGN_SEG = {"TOKEN", "SECRET", "PASSWORD", "PASSWD",
+                      "CREDENTIAL", "CREDENTIALS", "AUTH",
+                      "BEARER", "APIKEY"}
+_PROVIDER_SECRET = re.compile(
+    r"(sk-[A-Za-z0-9_-]{8,}|ghp_[A-Za-z0-9]{8,}|"
+    r"AKIA[A-Z0-9]{12,}|xox[baprs]-[A-Za-z0-9-]{8,}|"
+    r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\."
+    r"[A-Za-z0-9_-]{4,})")
+_AUTH_HEADER = re.compile(r"(?i)authorization\s*[:=]")
+
+
+def _secret_argv_token(tok):
+    if _AUTH_HEADER.search(tok) or _BEARER_SHAPE.search(tok) \
+            or _PROVIDER_SECRET.search(tok):
+        return True
+    if tok.startswith("-"):
+        name = tok.lstrip("-").split("=", 1)[0].lower()
+        segs = [s for s in re.split(r"[-_]", name) if s]
+        if segs and segs[-1] in _SECRET_FLAG_TAIL:
+            return True
+        return any(segs[i:i + 2] in (["api", "key"],
+                                     ["access", "key"],
+                                     ["private", "key"])
+                   for i in range(len(segs) - 1))
+    if "=" in tok:
+        name = tok.split("=", 1)[0]
+        if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
+            segs = name.upper().split("_")
+            if any(s in _SECRET_ASSIGN_SEG for s in segs):
+                return True
+            return any(segs[i:i + 2] == ["API", "KEY"]
+                       for i in range(len(segs) - 1))
+    return False
 
 
 class McpRegistryError(ValueError):
@@ -210,7 +249,7 @@ def _validate_command(command):
         raise McpRegistryError(
             "stdio transport needs a non-empty command")
     for tok in argv:
-        if _SECRET_ARGV.match(tok) or _SECRET_ASSIGN.match(tok):
+        if _secret_argv_token(tok):
             raise McpRegistryError(
                 "command must not carry a secret argument; "
                 "secrets are not stored in the MCP registry")
@@ -228,6 +267,10 @@ def _validate_url(url):
     if parsed.scheme not in ("http", "https") \
             or not parsed.hostname:
         raise McpRegistryError("url must be http(s) with a host")
+    if _PROVIDER_SECRET.search(parsed.path or ""):
+        raise McpRegistryError(
+            "url path carries a secret-shaped value; secrets "
+            "are not stored in the MCP registry")
     if parsed.username or parsed.password or parsed.query \
             or parsed.fragment:
         raise McpRegistryError(
@@ -375,7 +418,10 @@ class McpRegistry:
             f".mcp-servers-{os.getpid()}-"
             f"{secrets.token_hex(4)}.tmp")
         try:
-            with open(tmp, "w", encoding="utf-8", newline="\n") as handle:
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT
+                         | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8",
+                           newline="\n") as handle:
                 json.dump(data, handle, indent=1)
                 handle.flush()
                 os.fsync(handle.fileno())

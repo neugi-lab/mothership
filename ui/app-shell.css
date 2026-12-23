@@ -986,7 +986,9 @@ body.app-shell .app-footer p{max-width:none;margin:0;
   html body header.top .brand{position:static;transform:none;
     order:0;flex:1 1 auto;min-width:0;pointer-events:auto}
   html body header.top .brand .header-logo{
-    width:min(192px,42vw)!important;max-width:100%}
+    width:min(192px,42vw)!important;max-width:100%;
+    height:auto!important;object-fit:contain;
+    display:block}
   html body header.top .mode-switch{order:8;flex:1 1 100%;
     min-width:0}
   html body header.top #connect-btn,
@@ -1213,7 +1215,7 @@ body.app-shell .setting-details summary{cursor:pointer;color:var(--faint);
   font-size:.78rem;list-style:none}
 body.app-shell .setting-details summary::-webkit-details-marker{display:none}
 body.app-shell .setting-details summary::before{content:"+ ";color:var(--accent)}
-body.app-shell .setting-details[open] summary::before{content:"\\2212  "}
+body.app-shell .setting-details[open] summary::before{content:"\2212  "}
 body.app-shell .setting-details summary:hover{color:var(--text)}
 body.app-shell .setting-details[open] summary{margin-bottom:3px}
 body.app-shell .setting-details .hint{margin:2px 0 0}
@@ -1581,7 +1583,7 @@ body.app-shell .empty-state .empty-icon svg{width:18px;height:18px;
   stroke-linecap:round;stroke-linejoin:round}
 @media(min-width:1100px){
   body.app-shell .chat-layout{
-    grid-template-columns:minmax(0,2fr) minmax(0,1fr)}
+    grid-template-columns:minmax(560px,2fr) minmax(360px,1fr)}
   body.app-shell .chat-rail{position:sticky;top:12px;
     max-height:calc(100dvh - 24px);overflow-y:auto;
     scrollbar-width:thin}}
@@ -1846,3 +1848,454 @@ button.icon-btn .btn-label{white-space:nowrap}
   .ms-seg.ms-seg{max-width:100%;flex-wrap:wrap}
   .ms-seg.ms-seg button:has(.seg-label){padding:0 9px;gap:5px;
     font-size:.8rem}}
+
+/* Right drawer canon (Rangga, 23 Dec 2026): ONE right drawer,
+   four tabs, 360-520px resizable + remembered, never gepeng.
+   Wide viewports push header/main only; the NeuGI MotherShip
+   footer is a stable full-width bar and never shifts or
+   clips when a side panel expands. Narrow viewports overlay.
+   Animated logo lives in the header only (see logo rules
+   above); footer/panels carry text, never a second logo. */
+:root{--drawer-w:440px}
+.right-panel,.checkpoint-panel,.browser-drawer{
+  width:min(var(--drawer-w),96vw)}
+.browser-drawer{height:100dvh}
+.browser-drawer .drawer-body{flex:1 1 auto;min-height:0}
+body.app-shell .app-footer{margin-right:0;width:auto}
+@media(min-width:1280px){
+  body.app-shell header.app-header,body.app-shell main{
+    transition:margin-right var(--motion-med) var(--ease-out)}
+  body.app-shell.drawer-open header.app-header,
+  body.app-shell.right-open header.app-header{
+    margin-right:var(--drawer-w)}
+  body.app-shell.drawer-open main,
+  body.app-shell.right-open main{
+    width:min(1600px,calc(100% - var(--drawer-w)));
+    max-width:min(1600px,calc(100% - var(--drawer-w)));
+    margin-right:var(--drawer-w)}
+  /* One drawer at a time: the inline rail yields while the
+     drawer is open instead of both squeezing gepeng. */
+  body.app-shell.drawer-open .chat-rail,
+  body.app-shell.right-open .chat-rail{display:none}
+  body.app-shell.drawer-open .chat-layout,
+  body.app-shell.right-open .chat-layout{
+    grid-template-columns:minmax(560px,1fr)}
+  /* Checklist never wraps to a second row when the drawer
+     pushes (1440 Palette chip, chat dropped 42px): compact
+     spacing + nowrap scrollable chips, height invariant. */
+  body.app-shell.drawer-open #onboarding-checklist,
+  body.app-shell.right-open #onboarding-checklist{
+    column-gap:10px;padding-inline:10px}
+  body.app-shell.drawer-open #onboarding-checklist
+    .checklist-items,
+  body.app-shell.right-open #onboarding-checklist
+    .checklist-items{flex-wrap:nowrap;overflow-x:auto;
+    scrollbar-width:none;justify-content:flex-start}
+  body.app-shell.drawer-open #onboarding-checklist
+    .checklist-items li,
+  body.app-shell.right-open #onboarding-checklist
+    .checklist-items li{flex:none}
+  body.app-shell.drawer-open #onboarding-checklist
+    .checklist-items li:first-child,
+  body.app-shell.right-open #onboarding-checklist
+    .checklist-items li:first-child{margin-left:auto}
+  body.app-shell.drawer-open #onboarding-checklist
+    .checklist-items button,
+  body.app-shell.right-open #onboarding-checklist
+    .checklist-items button{padding:6px 9px;gap:5px}}
+@media(prefers-reduced-motion:reduce){
+  body.app-shell header.app-header,body.app-shell main{
+    transition:none}}
+
+/* Toast canon (23 Dec 2026, Rangga screenshot gate): a toast
+   never covers the composer. It docks under the header, clear
+   of the rail, and auto-dismisses; bottom placement sat on
+   top of the message box. */
+body.app-shell .toast{top:64px;bottom:auto;left:96px;right:auto;
+  width:min(380px,calc(100vw - 120px));max-width:380px}
+@media(max-width:899px){
+  body.app-shell .toast{top:64px;left:12px;right:12px;
+    width:auto;max-width:calc(100vw - 24px)}}
+body.toast-open main{padding-bottom:0}
+
+/* Browser workspace mode (Rangga, 23 Dec 2026): the 360-520
+   drawer is control/launcher only. Browsing and typing get a
+   720-960 workspace, page viewport dominant, one-line address,
+   compact Click/Type action bar under the page. Narrow and
+   mobile become a full-screen sheet. Footer never moves. */
+.browser-drawer.workspace{width:min(var(--drawer-w),100vw)}
+.browser-drawer .drawer-head{display:flex;align-items:flex-start;
+  gap:8px}
+.browser-drawer .drawer-head>div{flex:1 1 auto;min-width:0}
+.browser-drawer.workspace .drawer-body{display:flex;
+  flex-direction:column;overflow:hidden;padding:14px 18px 16px}
+.browser-drawer.workspace .drawer-view{flex:1 1 auto;
+  min-height:180px;margin:12px 0 0;display:flex;
+  flex-direction:column}
+.browser-drawer.workspace .drawer-view[hidden]{display:none}
+.browser-drawer.workspace .drawer-view img{flex:1 1 auto;
+  min-height:0;height:100%;object-fit:contain;
+  object-position:top center;background:var(--ink)}
+.browser-drawer.workspace .drawer-empty{flex:1 1 auto;
+  min-height:180px;display:flex;flex-direction:column;
+  align-items:center;justify-content:center;margin-top:12px}
+.browser-drawer.workspace .drawer-empty[hidden]{display:none}
+.browser-drawer .drawer-actionbar{margin-top:6px}
+.browser-drawer.workspace .drawer-actionbar{display:grid;
+  grid-template-columns:minmax(0,1fr) auto minmax(0,1fr) auto;
+  gap:8px 10px;align-items:end;margin-top:12px}
+.browser-drawer.workspace .drawer-actionbar .drawer-section{
+  grid-column:1/-1;margin:0}
+.browser-drawer.workspace .drawer-actionbar .drawer-controls{
+  margin-top:0}
+.browser-drawer.workspace .drawer-url{margin-top:10px}
+.browser-drawer.workspace #drawer-status,
+.browser-drawer.workspace .drawer-section{margin-top:10px}
+@media(min-width:1280px){
+  body.app-shell.browser-workspace.drawer-open .chat-layout{
+    grid-template-columns:minmax(0,1fr)}}
+@media(max-width:1279px){
+  .browser-drawer.workspace{width:100vw;max-width:100vw}}
+@media(max-width:759px){
+  .browser-drawer.workspace .drawer-actionbar{
+    grid-template-columns:minmax(0,1fr) auto}
+  .browser-drawer.workspace .drawer-body{padding:12px 14px}}
+
+/* Floating browser popup (Rangga, 23 Dec 2026): in-place
+   overlay, no new page/tab/route, no modal over chat. Chat
+   streaming stays visible/typeable; footer never shifts. */
+@media(min-width:1280px){
+  body.app-shell.browser-workspace.drawer-open header.app-header,
+  body.app-shell.browser-workspace.drawer-open main{
+    margin-right:0;width:auto;max-width:none}
+  .browser-drawer.workspace{position:fixed;right:auto;
+    border:1px solid var(--line2);border-radius:14px;
+    box-shadow:var(--shadow-pop);z-index:70;
+    overflow:hidden}
+  .browser-drawer.workspace .drawer-head{cursor:move;
+    touch-action:none}
+  .browser-drawer.workspace .drawer-resize{display:none}}
+.browser-drawer.minimized .drawer-body{display:none}
+.browser-drawer.minimized{height:52px!important;overflow:hidden}
+.drawer-float-resize{display:none}
+.browser-drawer.workspace .drawer-float-resize{display:block;
+  position:absolute;right:0;bottom:0;width:22px;height:22px;
+  cursor:nwse-resize;touch-action:none;z-index:4}
+.browser-drawer.workspace .drawer-float-resize::after{
+  content:"";position:absolute;right:5px;bottom:5px;width:10px;
+  height:10px;border-right:2px solid var(--muted);
+  border-bottom:2px solid var(--muted)}
+.drawer-live{display:inline-flex;align-items:center;gap:6px;
+  font-size:.78rem;color:var(--muted);align-self:center}
+.drawer-live[hidden]{display:none}
+.drawer-live-dot{width:8px;height:8px;border-radius:50%;
+  background:var(--ok);
+  animation:ms-live-pulse 1.6s ease-in-out infinite}
+@keyframes ms-live-pulse{50%{opacity:.35}}
+@media(prefers-reduced-motion:reduce){
+  .drawer-live-dot{animation:none}}
+@media(max-width:1279px){
+  .browser-drawer.workspace{left:0;top:0;height:100dvh}}
+
+/* Agent-first browser (Rangga, 23 Dec 2026): manual forms
+   hidden by default, Manual/Advanced or takeover only. */
+.browser-drawer:not(.manual) .drawer-manual{display:none!important}
+.browser-drawer .drawer-essential{margin-top:10px}
+.browser-drawer.workspace .drawer-essential{margin-top:8px}
+
+/* UX deepening polish (Rangga, 23 Dec 2026 screenshot gate):
+   toast reserves its strip instead of covering Getting
+   started; browser agentbar is one quiet row (badge +
+   one-line note + small Enable/Pause), never a big orange
+   block; address label hides in workspace; empty viewport
+   stays calm. */
+body.app-shell .toast{width:min(340px,calc(100vw - 120px));
+  max-width:340px;padding:8px 10px;font-size:.86rem}
+body.app-shell.toast-open main{padding-top:64px}
+@media(max-width:899px){
+  body.app-shell.toast-open main{padding-top:72px}}
+.browser-drawer .drawer-agentbar{display:flex;align-items:center;
+  gap:8px;flex-wrap:nowrap;min-width:0}
+.browser-drawer .drawer-agentbar .demo-badge{flex:none;margin:0}
+.browser-drawer .drawer-note-line{flex:1 1 auto;min-width:0;
+  margin:0;white-space:nowrap;overflow:hidden;
+  text-overflow:ellipsis;font-size:.82rem}
+.browser-drawer .drawer-enable-btn,
+.browser-drawer .drawer-pause-btn{flex:none;min-height:34px;
+  padding:6px 12px;font-size:.86rem;border-radius:999px}
+.browser-drawer.workspace .drawer-url-label{display:none}
+.browser-drawer.workspace .drawer-empty{border-style:dashed;
+  opacity:.92}
+.browser-drawer.workspace .drawer-empty p{font-size:1rem;
+  margin:8px 0 4px}
+.browser-drawer.workspace .drawer-empty small{font-size:.82rem}
+.browser-drawer.minimized .drawer-head{padding-block:6px}
+.ux-advanced>summary,.settings-advanced>summary{cursor:pointer;
+  color:var(--muted);padding:8px 0;font-size:.9rem}
+.ux-inline{display:inline-block;margin-left:8px}
+.ux-inline>summary{display:inline-block}
+
+/* Residual polish: empty browser viewport compact, mobile
+   toast/tooltip never cover Browser sheet controls. */
+.browser-drawer.workspace .drawer-empty{
+  flex:0 0 150px;min-height:150px}
+@media(max-width:899px){
+  body.app-shell.browser-workspace.drawer-open .toast{
+    top:auto;bottom:68px;left:12px;right:12px}
+  body.app-shell.toast-open .ms-tooltip{display:none!important}}
+.module-float{position:fixed;right:16px;top:64px;z-index:72;
+  width:min(860px,calc(100vw - 32px));
+  height:min(720px,calc(100dvh - 128px));display:flex;
+  flex-direction:column;background:var(--panel);
+  border:1px solid var(--line2);border-radius:14px;
+  box-shadow:var(--shadow-pop);overflow:hidden}
+.module-float[hidden]{display:none}
+.module-float.minimized{height:52px;width:min(380px,calc(100vw - 32px));
+  top:auto;bottom:64px}
+.module-float.minimized .module-float-body{display:none}
+.module-float-head{display:flex;align-items:center;gap:8px;
+  padding:10px 14px;cursor:move;touch-action:none}
+.module-float-head strong{flex:1 1 auto;min-width:0;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.module-float-body{flex:1 1 auto;min-height:0}
+.module-float-body iframe{width:100%;height:100%;border:0;
+  display:block;background:var(--bg)}
+@media(max-width:759px){
+  .module-float{left:0;right:0;top:0;width:100vw;
+    height:100dvh;border-radius:0}
+  .module-float.minimized{left:auto;right:12px;bottom:64px;
+    width:min(380px,calc(100vw - 24px));height:52px}}
+
+.browser-drawer.minimized{position:fixed;z-index:71;
+  border:1px solid var(--line2);border-radius:12px;
+  box-shadow:var(--shadow-pop);overflow:hidden}
+.browser-drawer.minimized .drawer-head{align-items:center;
+  padding:6px 8px 6px 14px;cursor:move;touch-action:none}
+.browser-drawer.minimized .drawer-kicker,
+.browser-drawer.minimized #drawer-manual,
+.browser-drawer.minimized #drawer-expand{display:none!important}
+.browser-drawer.minimized #drawer-title{font-size:1rem;
+  line-height:1.2;white-space:nowrap}
+.browser-drawer.minimized .drawer-live{flex:none}
+.browser-drawer.minimized .drawer-head>div{display:flex;align-items:center;gap:8px;flex:1 1 auto;min-width:0}
+.browser-drawer.minimized .drawer-resize,.browser-drawer.minimized .drawer-float-resize{display:none!important}
+.drawer-dock-status{flex:1 1 auto;min-width:0;overflow:hidden;
+  text-overflow:ellipsis;white-space:nowrap;color:var(--muted);
+  font-size:.8rem}
+.drawer-dock-status[hidden]{display:none}
+
+#composer-send svg{width:20px;height:20px;stroke-width:2.4}
+#composer-send:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+#composer-send:not([aria-disabled="true"]):hover{filter:brightness(1.12)}
+/* Settings accessibility (Rangga 23 Dec): calm daily surface,
+   44px touch targets, visible focus, one-line descriptions. */
+body.app-shell .settings-jump a{min-height:36px;display:inline-flex;align-items:center}
+body.app-shell #view-settings button,
+body.app-shell #view-settings select,
+body.app-shell #view-settings input[type="search"],
+body.app-shell #view-settings input[type="text"],
+body.app-shell #view-settings input[type="password"]{min-height:44px}
+body.app-shell #view-settings :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+body.app-shell #view-settings .setting .hint{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+body.app-shell #view-settings summary{min-height:44px;display:flex;align-items:center;cursor:pointer}
+/* Settings fold: non-daily cards closed by default, human
+   title summary, search lift flash. */
+body.app-shell .settings-fold{margin:0 0 var(--card-gap);
+  border:1px solid var(--line);border-radius:var(--radius);
+  background:var(--surface)}
+body.app-shell .settings-fold>summary{padding:6px var(--card-pad);
+  font-weight:600;list-style:none;gap:8px}
+body.app-shell .settings-fold>summary::-webkit-details-marker{display:none}
+body.app-shell .settings-fold>summary::after{content:"";
+  margin-left:auto;flex:none;width:8px;height:8px;
+  border-right:2px solid var(--muted);
+  border-bottom:2px solid var(--muted);
+  transform:rotate(-45deg);transition:transform .15s ease}
+body.app-shell .settings-fold[open]>summary::after{
+  transform:rotate(45deg)}
+body.app-shell .settings-fold>summary:hover{color:var(--accent)}
+body.app-shell .settings-fold>.card{margin:0;border:0;
+  border-top:1px solid var(--line);border-radius:0;
+  background:transparent}
+body.app-shell .search-lift{outline:2px solid var(--accent);
+  outline-offset:3px;border-radius:8px}
+@media(prefers-reduced-motion:reduce){
+  body.app-shell .settings-fold>summary::after{transition:none}}
+
+/* First-run/footer anchor + drawer discoverability
+   (Rangga 23 Dec): footer always at page bottom, welcome
+   card vertically centred, Activity/Approval/Checkpoint/
+   Browser always findable on a labelled right-edge rail. */
+body.app-shell{display:flex;flex-direction:column;
+  min-height:100dvh}
+body.app-shell main{flex:1 0 auto;width:100%;
+  box-sizing:border-box}
+body.app-shell .app-footer{flex:none}
+body.app-shell #view-welcome.active{display:flex;
+  flex-direction:column;justify-content:center;
+  min-height:calc(100dvh - 210px)}
+body.app-shell #view-welcome .card{width:min(760px,100%);
+  box-sizing:border-box}
+.right-edge-tabs{position:fixed;right:8px;top:50%;
+  transform:translateY(-50%);z-index:74;display:flex;
+  flex-direction:column;gap:2px;padding:6px 4px;
+  background:var(--panel,var(--surface));
+  border:1px solid var(--line2,var(--border));
+  border-radius:14px;box-shadow:var(--shadow-pop)}
+.right-edge-tabs button{position:relative;display:flex;
+  flex-direction:column;align-items:center;gap:2px;
+  width:52px;min-height:52px;padding:6px 2px;border:0;
+  border-radius:10px;background:none;color:var(--muted);
+  font:inherit;font-size:.62rem;line-height:1.1;cursor:pointer}
+.right-edge-tabs button:hover{color:var(--text);
+  background:var(--panel2,var(--surface))}
+.right-edge-tabs button:focus-visible{outline:2px solid
+  var(--accent);outline-offset:2px}
+.right-edge-tabs svg{width:20px;height:20px;fill:none;
+  stroke:currentColor;stroke-width:1.8;
+  stroke-linecap:round;stroke-linejoin:round}
+.right-edge-tabs .action-badge{position:absolute;top:2px;
+  right:2px;min-width:18px;height:18px;font-size:.66rem}
+body.right-open .right-edge-tabs{display:none}
+@media(min-width:760px){
+  body.drawer-open:not(.browser-workspace)
+    .right-edge-tabs{right:calc(var(--drawer-w,440px) + 8px)}}
+@media(max-width:759px){
+  .right-edge-tabs{right:4px;padding:4px 2px}
+  .right-edge-tabs button{width:46px;min-height:48px;
+    font-size:.56rem}}
+@media(prefers-reduced-motion:reduce){
+  .right-edge-tabs{transition:none}}
+/* Floating/collapsed browser is never modal: no scrim
+   blocking chat, composer, or the edge rail. */
+body.app-shell.browser-workspace .drawer-scrim{
+  display:none!important}
+.right-edge-tabs button{width:64px}
+@media(max-width:759px){.right-edge-tabs button{width:54px}}
+@media(min-width:1280px){
+  body.app-shell.browser-workspace.drawer-open main{
+    width:100%;max-width:none;margin-right:0}}
+body.app-shell:has(.right-panel.open) .right-edge-tabs{
+  display:none}
+
+/* All-pages visual QA (23 Dec 2026): no double rail, no
+   clipped edge labels, welcome card clears the rail. */
+@media(min-width:1100px){body.app-shell:has(#view-chat.active .chat-rail) .right-edge-tabs{display:none}}
+body.drawer-open .right-edge-tabs{display:none}
+.right-edge-tabs button{width:68px;font-size:.6rem;white-space:nowrap}
+@media(max-width:759px){
+  .right-edge-tabs button{width:58px;font-size:.52rem}
+  body.app-shell #view-welcome .card{width:calc(100% - 72px)}
+}
+/* Connected Settings: status is one calm line, not a wall. */
+body.ms-connected #connect-state,body.ms-connected #settings-mode{display:-webkit-box;
+  -webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+body.ms-connected .manual-token{display:none}
+
+/* Floating in-place panels: Settings/Roles/Artifacts
+   (Rangga, 23 Dec 2026). Smooth seamless: transform +
+   opacity only, chat stays visible/typeable beside it,
+   right Activity rail + footer strip stay clear. */
+.ms-float{position:fixed;z-index:73;display:flex;
+  flex-direction:column;background:var(--panel);
+  border:1px solid var(--line2);border-radius:14px;
+  box-shadow:var(--shadow-pop);overflow:hidden;
+  animation:ms-float-in 200ms var(--shell-ease)}
+.ms-float[hidden]{display:none}
+.ms-float.closing{opacity:0;transform:translateY(6px)
+  scale(.99);transition:opacity 160ms var(--shell-ease),
+  transform 160ms var(--shell-ease)}
+@keyframes ms-float-in{from{opacity:0;
+  transform:translateY(8px) scale(.985)}
+  to{opacity:1;transform:none}}
+.ms-float-head{display:flex;align-items:center;gap:8px;
+  padding:8px 10px 8px 16px;cursor:move;touch-action:none;
+  border-bottom:1px solid var(--line);flex:none}
+.ms-float-title{flex:1 1 auto;min-width:0;overflow:hidden;
+  text-overflow:ellipsis;white-space:nowrap;
+  font-size:1rem}
+.ms-float-head .hdr-icon-btn{width:44px;height:44px;
+  flex:none}
+.ms-float-body{flex:1 1 auto;min-height:0;overflow:auto;
+  overscroll-behavior:contain;padding:12px 14px 30px;
+  scroll-behavior:smooth;scrollbar-gutter:stable;
+  scrollbar-width:thin;
+  scrollbar-color:var(--muted) transparent}
+/* Scroll must be discoverable: a visible thumb, not an
+   overlay ghost that makes content look cut off
+   (Rangga, 23 Dec 2026: "ada yg kepotong"). */
+.ms-float-body::-webkit-scrollbar{width:12px}
+.ms-float-body::-webkit-scrollbar-track{
+  background:transparent}
+.ms-float-body::-webkit-scrollbar-thumb{
+  background:var(--muted);border:3px solid var(--panel);
+  border-radius:8px}
+.ms-float-body::-webkit-scrollbar-thumb:hover{
+  background:var(--accent)}
+/* Bottom fade: more content below, gone at the end. */
+.ms-float::after{content:"";position:absolute;left:0;
+  right:12px;bottom:0;height:38px;pointer-events:none;
+  border-radius:0 0 14px 14px;opacity:0;
+  transition:opacity 160ms var(--shell-ease);
+  background:linear-gradient(transparent,var(--panel))}
+.ms-float.can-scroll:not(.at-bottom)::after{opacity:1}
+.ms-float.minimized::after{display:none}
+.ms-float-body .view{display:block;max-width:none}
+.ms-float-body #view-settings.active{display:block}
+.ms-float-resize{position:absolute;right:2px;bottom:2px;
+  width:28px;height:28px;cursor:nwse-resize;
+  touch-action:none;border-radius:8px}
+.ms-float-resize::after{content:"";position:absolute;
+  right:6px;bottom:6px;width:12px;height:12px;
+  border-right:2px solid var(--muted);
+  border-bottom:2px solid var(--muted);opacity:.7}
+.ms-float-resize:focus-visible{outline:2px solid
+  var(--accent);outline-offset:1px}
+.ms-float.minimized{height:56px!important;left:auto!important;
+  width:min(340px,calc(100vw - 104px))!important;
+  left:auto!important;right:88px;top:64px!important}
+.ms-float.minimized .ms-float-body,
+.ms-float.minimized .ms-float-resize{display:none}
+/* Seamless view switch: one soft rise, never a hard cut. */
+body.app-shell main .view.active{
+  animation:ms-view-in 180ms var(--shell-ease)}
+@keyframes ms-view-in{from{opacity:0;
+  transform:translateY(6px)}to{opacity:1;transform:none}}
+@media(max-width:759px){
+  .ms-float{left:0;right:0;top:0;width:100vw;
+    height:100dvh;border-radius:0}
+  .ms-float.minimized{left:auto;right:12px;top:auto!important;
+    bottom:76px;width:min(340px,calc(100vw - 24px))!important}}
+@media(prefers-reduced-motion:reduce){
+  .ms-float,body.app-shell main .view.active{
+    animation:none}
+  .ms-float.closing{transition:none}
+  .ms-float-body{scroll-behavior:auto}}
+
+/* Float head already carries the title; the card h2 inside
+   would duplicate it (anti-slop: one title per surface). */
+.ms-float-body #settings-title,.ms-float-body #roles-title,
+.ms-float-body #artifacts-title{position:absolute;width:1px;
+  height:1px;overflow:hidden;clip:rect(0 0 0 0);
+  white-space:nowrap}
+
+@media(max-width:759px){.ms-float-body{padding-right:84px}
+  .ms-float.minimized .ms-float-body{padding-right:14px}}
+
+/* Final sweep fixes (23 Dec 2026): Roles float layout,
+   rail discoverability while a float is open, mobile
+   edge tabs, proof width on narrow. */
+.ms-float-body #view-roles.active,
+.ms-float-body #view-settings.active{display:block}
+.ms-float-body #role-cards{grid-template-columns:
+  repeat(auto-fit,minmax(200px,1fr))}
+@media(min-width:1100px){
+  body.app-shell.ms-float-open:has(#view-chat.active
+    .chat-rail) .right-edge-tabs{display:flex}}
+@media(max-width:759px){
+  body.ms-float-open .right-edge-tabs{display:none}
+  .right-edge-tabs button{width:64px;padding:4px 0;
+    font-size:.5rem}
+  .ms-float-resize{display:none}}
+@media(max-width:1100px){
+  body.app-shell #view-proof{width:min(480px,92vw)}}

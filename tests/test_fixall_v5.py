@@ -216,7 +216,7 @@ class PhysicalGatesProbe(unittest.TestCase):
     def test_probe_claims_nothing(self):
         proc = subprocess.run(
             [sys.executable, str(ROOT / "tools/physical_gates.py")],
-            capture_output=True, text=True, timeout=30)
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30)
         self.assertEqual(proc.returncode, 0)
         self.assertIn("PARTIAL", proc.stdout)
         self.assertIn("mic", proc.stdout)

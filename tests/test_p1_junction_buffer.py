@@ -57,7 +57,7 @@ class JunctionCheckpointTest(unittest.TestCase):
         out = subprocess.run(
             ["git", f"--git-dir={self.shadow}", "ls-tree",
              "-r", "--name-only", cid],
-            capture_output=True, text=True, check=True)
+            capture_output=True, text=True, encoding="utf-8", errors="replace", check=True)
         return set(out.stdout.splitlines())
 
     def test_snapshot_never_captures_through_link(self):

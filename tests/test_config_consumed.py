@@ -282,7 +282,7 @@ class FixConsumesConfig(unittest.TestCase):
 
     def _git(self, *argv):
         subprocess.run(["git", *argv], cwd=self.repo, check=True,
-                       capture_output=True, text=True)
+                       capture_output=True, text=True, encoding="utf-8", errors="replace")
 
     def _fix(self, *extra):
         env = dict(os.environ)
@@ -295,7 +295,7 @@ class FixConsumesConfig(unittest.TestCase):
              "--export", str(pathlib.Path(self._tmp.name)
                              / "export"),
              *extra],
-            cwd=self.repo, env=env, capture_output=True, text=True,
+            cwd=self.repo, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace",
             timeout=120)
 
     def test_fix_defaults_from_config_only(self):

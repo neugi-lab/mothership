@@ -5,7 +5,7 @@
 <link rel="apple-touch-icon" href="neugi-mothership-icon-180.png">
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#f97002">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-yGezyOIUGczFh4m86Kc3Vjira8qzu1E3nZfac6/So3g='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-hO90laW4phYM1tC6rSck+MweGVOuJqQQBgCh11LGQY8='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="description" content="NeuGI MotherShip editor: edit your project files, preview changes, and ask agents for help, all on this computer.">
 <title>NeuGI MotherShip, Editor</title><link rel="stylesheet" href="theme.css">
@@ -336,7 +336,7 @@ body.mode-vibe #vibe-preview{height:320px}
  body.mode-vibe #vibe-preview{height:180px}
 }
 
-/* Icon simplification lane B (v0.10.23): toolbar, debug and
+/* Icon simplification lane B (v0.10.24): toolbar, debug and
    panel actions are icon-only. Text stays only for Commit,
    Push, Approve, Reject and mode identity labels. Tooltip is
    the data-tip canon (a native title would double with the
@@ -361,12 +361,33 @@ body.mode-vibe #vibe-preview{height:320px}
  .dap-controls{grid-template-columns:repeat(4,minmax(0,1fr))}
  .dap-controls button{min-height:44px}
 }
+.term .inrow[hidden]{display:none!important}.term-pill{border:1px solid var(--line);border-radius:999px;padding:1px 9px;font-size:11px;color:var(--muted)}details.tasks>summary{cursor:pointer}.panel-advanced{padding:0 10px 8px}
 .more{margin-top:6px}.more summary{cursor:pointer;color:var(--accent);font-size:12px;list-style:none}.more summary::-webkit-details-marker{display:none}.more summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}.more .more-body{margin-top:6px}.term .head .more{margin-top:0}.term .head .more-body{max-width:420px;white-space:normal}
+
+/* Editor mobile no-overlap/no-clip (Rangga all-pages):
+   sheets sit below the header, never over it; brand is
+   capped so the logo cannot clip; code text fits. */
+@media(max-width:900px){
+ .brand{max-width:52vw;overflow:visible;top:10px;transform:translateX(-50%)}
+ .brand .header-logo{max-width:150px;height:auto}
+ .brand .header-logo-video{display:none}
+ .brand .header-logo-static{display:block!important;height:auto}
+ body.side-open .side{top:96px;bottom:0;left:44px;
+  width:min(300px,calc(100vw - 44px));overflow:auto}
+ body.panel-open .panel{top:96px;bottom:0;right:0;
+  width:min(320px,calc(100vw - 44px));overflow:auto}
+ body.mode-vibe .panel{top:auto;left:44px;right:0;
+  height:42dvh;overflow:auto}
+ #code{font-size:12px;padding:10px 8px;min-width:0}
+ .editor-wrap{min-width:0}
+ .tabs{overflow-x:auto;scrollbar-width:none}
+ #mode-summary{left:8px;right:8px;max-width:none}
+}
 </style></head><body>
 <a class="skip skip-link" href="#main">Skip to main content</a>
 <a class="skip skip-link" href="#code">Skip to editor</a>
 <header class="top">
- <div class="brand"><video class="header-logo header-logo-video" autoplay loop muted playsinline preload="auto" poster="assets/mothership-header-64.png" width="512" height="64" role="img" aria-label="MotherShip"><source src="assets/mothership-header-dot-pixel.webm" type="video/webm"></video><img class="header-logo header-logo-static" src="assets/mothership-header-64.png" srcset="assets/mothership-header-64.png 521w, assets/mothership-header-96.png 781w" sizes="(max-width:759px) 192px, 224px" alt="MotherShip" width="521" height="64" decoding="async"><h1 class="sr-only">NeuGI MotherShip Editor</h1><span aria-hidden="true">Editor</span> <span class="pill ms-version">v0.10.23</span></div>
+ <div class="brand"><video class="header-logo header-logo-video" autoplay loop muted playsinline preload="auto" poster="assets/mothership-header-64.png" width="512" height="64" role="img" aria-label="MotherShip"><source src="assets/mothership-header-dot-pixel.webm" type="video/webm"></video><img class="header-logo header-logo-static" src="assets/mothership-header-64.png" srcset="assets/mothership-header-64.png 521w, assets/mothership-header-96.png 781w" sizes="(max-width:759px) 192px, 224px" alt="MotherShip" width="521" height="64" decoding="async"><h1 class="sr-only">NeuGI MotherShip Editor</h1><span aria-hidden="true">Editor</span> <span class="pill ms-version">v0.10.24</span></div>
  <span class="pill" id="conn-pill" data-tip="Runs on this computer only. Connect to open your files."><span class="dot warn"></span><span id="conn-text">Not connected</span></span>
  <div class="mode-switch" role="group" aria-label="How do you want to work?">
   <button data-mode-btn="developer" aria-pressed="true" aria-label="Code mode, edit files yourself" aria-keyshortcuts="Control+Alt+1" data-tip="Code: edit files yourself. Ctrl+Alt+1"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5"/></svg><span class="mode-name">Code</span><span class="mode-sub" aria-hidden="true">edit files</span></button>
@@ -392,11 +413,11 @@ body.mode-vibe #vibe-preview{height:320px}
    <button class="head-btn" id="refresh-tree" data-tip="Refresh the file list." aria-label="Refresh file list"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg></button></h2>
   <div class="searchrow"><input id="file-search" type="text" autocomplete="off" spellcheck="false" placeholder="Search files (Ctrl+Shift+F)" aria-label="Search files" data-tip="Type to filter. Enter opens the first match."></div>
   <div class="tree" id="tree" role="tree" aria-label="Project files"></div>
-  <div class="tasks" id="tasks-box" data-modes="developer">
-   <h2 class="head">Tasks <span class="sub">today</span></h2>
+  <details class="tasks" id="tasks-box" data-modes="developer">
+   <summary class="head">Tasks <span class="sub">today</span></summary>
    <div class="searchrow"><input id="task-in" type="text" autocomplete="off" placeholder="Add a task, then Enter (Ctrl+T)" aria-label="Add a task"></div>
    <div id="task-list"></div>
-  </div>
+  </details>
   <div class="note" id="tree-note">Connect to see your files.<details class="more"><summary>How connecting works</summary><div class="more-body">Opening MotherShip from its shortcut connects you automatically and opens one project folder. Files outside that folder, and secret files, stay closed. Switch projects from the header, or start with <code>neugi-mothership app --workspace &lt;dir&gt;</code>. If asked, paste the local token from the app; it never leaves this computer.</div></details></div>
  </aside>
  <div class="grip" id="grip-side" tabindex="0" role="separator" aria-orientation="vertical" aria-valuemin="140" aria-valuemax="480" aria-valuenow="228" aria-label="Resize files panel" data-tip="Drag to resize. Arrow keys work too."></div>
@@ -407,14 +428,16 @@ body.mode-vibe #vibe-preview{height:320px}
   <div class="editor-wrap" id="editor-wrap">
    <div class="gutter" id="gutter" aria-hidden="true"></div>
    <div id="mode-summary" hidden role="note" aria-label="Team panel summary"><b>Team panel is closed.</b> Agents, approvals and proof are in the right panel.<div class="row"><button class="btn primary icon-btn" id="mode-summary-open" aria-label="Open panel" data-tip="Open panel"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M14 4v16M17 9l-2 3 2 3"/></svg></button><button class="btn icon-btn" id="mode-summary-dismiss" aria-label="Dismiss" data-tip="Dismiss"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div></div>
-   <textarea id="code" role="tabpanel" spellcheck="false" aria-label="Code editor. Tab indents; Escape or Shift+Tab leaves the editor." placeholder="Pick a file on the left to start editing."></textarea>
+   <textarea id="code" role="tabpanel" spellcheck="false" aria-label="Code editor. Tab indents; Escape or Shift+Tab leaves the editor." placeholder="Pick a file to start editing."></textarea>
   </div>
   <div class="grip" id="grip-term" tabindex="0" role="separator" aria-orientation="horizontal" aria-valuemin="80" aria-valuemax="520" aria-valuenow="168" aria-label="Resize terminal" data-tip="Drag to resize the terminal. Arrow keys work too."></div>
   <section class="term" id="term" aria-label="Terminal">
-   <div class="head"><strong>Terminal</strong><span data-tip="Safe commands run at once. Running code asks first.">safe commands, asks first</span><details class="more"><summary>Why?</summary><div class="more-body">Only listed commands run here, with no shell, pipes or paths outside your project folder. Looking around (ls, git status) runs at once. Running code, installing or pushing asks for your approval first, showing the exact command.</div></details>
+   <div class="head"><strong>Terminal</strong><span class="term-pill" id="term-status" role="status" data-tip="Safe commands run at once; running code asks first.">idle</span>
+    <button class="head-btn" id="term-stop" hidden data-tip="Stop the dev server." aria-label="Stop dev server"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="7" y="7" width="10" height="10" rx="1"/></svg></button>
+    <button class="head-btn" id="term-manual" aria-pressed="false" data-tip="Manual input" aria-label="Manual terminal input"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 8h10M18 8h2M4 16h4M12 16h8"/><circle cx="16" cy="8" r="2"/><circle cx="10" cy="16" r="2"/></svg></button>
     <button class="head-btn" id="term-clear" data-tip="Clear terminal output." aria-label="Clear terminal"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h16M9 7V4h6v3m-8 0 1 13h8l1-13"/></svg></button></div>
    <pre id="term-out" aria-live="polite"></pre>
-   <div class="inrow"><span class="prompt" id="term-prompt">workspace $</span>
+   <div class="inrow" id="term-inrow" hidden><span class="prompt" id="term-prompt">workspace $</span>
     <input id="term-in" autocomplete="off" spellcheck="false" aria-label="Terminal command. Use Arrow Up and Arrow Down for command history." placeholder="Try: ls   ·   git status   ·   help"></div>
   </section>
  </main>
@@ -466,22 +489,22 @@ body.mode-vibe #vibe-preview{height:320px}
    <div class="searchrow"><input id="research-q" type="text" autocomplete="off" placeholder="Ask a question, then Enter" aria-label="Research question" data-tip="Searches only what you type. Results come with sources."></div>
    <div style="padding:0 10px 8px"><button class="btn primary icon-btn" id="research-go" aria-label="Search" data-tip="Search the web. Failures are shown, never hidden."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg></button></div>
    <div id="research-out"><div class="org-row">No search yet.</div></div></section>
-  <section data-modes="vibe"><h2 class="head">Describe a change <span class="sub">see it live</span></h2>
+  <section data-modes="developer vibe agentic"><h2 class="head">Describe a change <span class="sub">Ask agent, you approve</span></h2>
    <div style="padding:0 10px 8px">
     <textarea class="vibe-prompt" id="vibe-prompt" placeholder="What should change?" aria-label="Describe a change" data-tip="Describe it, then update the preview or ask AI."></textarea>
     <div style="display:flex;gap:6px;margin-top:7px;flex-wrap:wrap">
-     <button class="btn primary icon-btn" id="vibe-iterate" aria-label="Update preview" data-tip="Show this change in the preview. Writes nothing."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7M3 4v5h5"/></svg></button>
-     <button class="btn icon-btn" id="vibe-copy" aria-label="Copy with context" data-tip="Copy this request plus the open file."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button>
+     <button class="btn primary icon-btn" data-modes="vibe" id="vibe-iterate" aria-label="Update preview" data-tip="Show this change in the preview. Writes nothing."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7M3 4v5h5"/></svg></button>
+     <button class="btn icon-btn" data-modes="vibe" id="vibe-copy" aria-label="Copy with context" data-tip="Copy this request plus the open file."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button>
      <button class="btn icon-btn" id="vibe-agent" aria-label="Ask AI to do it" data-tip="Ask AI to make this change. You approve first."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 2L11 13M22 2l-7 20-4-9-9-4z"/></svg></button>
     </div>
     <div id="vibe-agent-status" aria-live="polite"></div>
     <p class="note" id="vibe-hint" style="border-top:0;padding:8px 0 0">Preview writes nothing. Ask AI when you want the real change, and review it before saving.<details class="more"><summary>How asking AI works</summary><div class="more-body">Approving the one-time card runs one capped call on your own key (Settings: SubQ Savant + Snap). Without a connected key, nothing is called and setup steps show instead. A proposed file arrives as a second card with the diff: approve to write it, reject to write nothing. The preview is sandboxed, so scripts, forms and network are blocked.</div></details></p>
    </div>
-   <h2 class="head">Preview <span class="sub" id="vibe-preview-sub">your draft</span></h2>
+   <div data-modes="vibe"><h2 class="head">Preview <span class="sub" id="vibe-preview-sub">your draft</span></h2>
    <div style="padding:0 10px 10px"><iframe id="vibe-preview" sandbox="" referrerpolicy="no-referrer" title="Live preview of your draft"></iframe>
    <p class="note" id="vibe-preview-status" style="border-top:0;padding:6px 0 0" aria-live="polite">Preview idle.</p></div>
    <h2 class="head">Earlier tries <span class="sub">on this device</span></h2>
-   <div id="vibe-iters"><div class="org-row">Nothing tried yet.</div></div></section>
+   <div id="vibe-iters"><div class="org-row">Nothing tried yet.</div></div></div></section>
   <section data-modes="agentic"><h2 class="head">Team <span class="sub">who is doing what</span>
    <button class="head-btn" id="org-refresh" data-tip="Refresh the team list." aria-label="Refresh team"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg></button></h2>
    <div id="org-roles"><div class="org-row">Connect to see your team.</div></div></section>
@@ -573,12 +596,22 @@ $("modal").addEventListener("keydown",e=>{
   e.preventDefault();first.focus();}});
 $("overlay").addEventListener("click",e=>{if(e.target===$("overlay"))closeModal();});
 function approvalModal(title,argv,reason,note,onApprove,onReject){
+ const quoted=argv.map(a=>/^[A-Za-z0-9_@%+=:,./-]+$/.test(a)?a:
+  "'"+String(a).replace(/'/g,"'\\''")+"'").join(" ");
  openModal("<h2>"+esc(title)+"</h2><p class='sub'>"+esc(reason)+"</p>"+
-  "<pre>"+esc(argv.join(" "))+"</pre><p class='sub'>"+esc(note)+"</p>"+
+  "<pre>"+esc(quoted)+"</pre><p class='sub'>"+esc(note)+"</p>"+
   "<div class='row'><button class='btn' id='ap-no'>Reject</button>"+
   "<button class='btn primary' id='ap-yes'>Approve once</button></div>");
- $("ap-yes").onclick=()=>{closeModal();onApprove();};
- $("ap-no").onclick=()=>{closeModal();if(onReject)onReject();};
+ let decided=false;
+ $("ap-yes").onclick=()=>{decided=true;closeModal();onApprove();};
+ $("ap-no").onclick=()=>{decided=true;closeModal();if(onReject)onReject();};
+ /* Dismiss (overlay/Escape) is an explicit Reject, never an
+    orphaned pending approval with no way back. */
+ const obs=new MutationObserver(()=>{
+  if(!$("overlay").classList.contains("open")){
+   obs.disconnect();
+   if(!decided&&onReject)onReject();}});
+ obs.observe($("overlay"),{attributes:true,attributeFilter:["class"]});
 }
 /* ---------- connect ---------- */
 function setConn(ok,label){
@@ -668,8 +701,8 @@ async function loadTree(){
   }
   tree.appendChild(b);
  }
- $("tree-note").textContent=treeEntries.length+" entries"+(data.truncated?", truncated at the safety cap":"")+
-  ". Locked files are secret-shaped or symlinks and are never opened here.";
+ $("tree-note").textContent=treeEntries.length+" entries"+(data.truncated?" (capped)":"");
+ $("tree-note").setAttribute("data-tip","Locked files are secret-shaped or symlinks and are never opened here.");
  markTree();
 }
 $("refresh-tree").onclick=()=>loadTree().catch(e=>toast(e.message));
@@ -962,12 +995,13 @@ function applyDiagnostics(msgs){
 }
 function renderProblems(){
  const box=$("problems");
+ const sec=box.closest("section");
  if(active<0||tabs[active].language!=="python"){
-  box.innerHTML="<div class='row'>Diagnostics cover Python files.</div>";
-  $("problems-sub").textContent="to fix";return;
+  if(sec)sec.style.display="none";return;
  }
  $("problems-sub").textContent=diagnostics.length+" to fix";
- if(!diagnostics.length){box.innerHTML="<div class='row'>No problems reported.</div>";return;}
+ if(sec)sec.style.display=diagnostics.length?"":"none";
+ if(!diagnostics.length){box.innerHTML="";return;}
  box.innerHTML="";
  for(const d of diagnostics){
   const b=document.createElement("button");
@@ -1091,10 +1125,25 @@ function termPrint(text,cls){
  span.textContent=text;out.appendChild(span);
  out.scrollTop=out.scrollHeight;
 }
+let termRunId=null,termServing=false;
+function termStatus(txt,serving){
+ const el=$("term-status");if(el)el.textContent=txt;
+ if(serving!==undefined)termServing=!!serving;
+ const stop=$("term-stop");
+ if(stop){stop.hidden=!(termRunId||termServing);
+  stop.setAttribute("aria-label",termRunId?
+   "Stop running command":"Stop dev server");
+  stop.dataset.tip=termRunId?
+   "Stop the running command (backend cancel).":
+   "Stop the dev server.";}}
 async function runTerminal(command,approvalId){
+ const runId="run-"+Date.now().toString(36)+"-"+
+  Math.random().toString(36).slice(2,10);
+ termRunId=runId;termStatus("running");
  try{
   const r=await api("/api/ws/terminal",
-   {command,approval_id:approvalId||null});
+   {command,approval_id:approvalId||null,run_id:runId});
+  if(termRunId===runId)termRunId=null;
   if(r.status==="approval_required"){
    approvalModal("Approve terminal command",r.argv,r.reason,r.note,
     ()=>runTerminal(command,r.approval.id),
@@ -1104,11 +1153,16 @@ async function runTerminal(command,approvalId){
    return;
   }
   if(r.output)termPrint(r.output.endsWith("\n")?r.output:r.output+"\n");
-  if(r.status==="serving"){termPrint((r.note||"dev server running")+"\n","ok-t");return;}
-  termPrint("[exit "+(r.timed_out?"timeout":r.exit_code)+", "+r.seconds+"s"+
+  if(r.status==="serving"){termStatus("serving",true);termPrint((r.note||"dev server running")+"\n","ok-t");return;}
+  termStatus(r.cancelled?"cancelled":
+   "exit "+(r.timed_out?"timeout":r.exit_code),false);
+  termPrint("[exit "+(r.cancelled?"cancelled":
+   r.timed_out?"timeout":r.exit_code)+", "+r.seconds+"s"+
    (r.output_truncated?", output truncated":"")+"]\n",
    r.exit_code===0?"ok-t":"err");
- }catch(e){termPrint("refused: "+e.message+"\n","err");}
+ }catch(e){if(termRunId===runId)termRunId=null;
+  termStatus("refused",false);
+  termPrint("refused: "+e.message+"\n","err");}
 }
 /* Command history is deliberately memory-only: typed commands
    can contain sensitive paths or values, so they are never
@@ -1172,7 +1226,7 @@ $("git-commit-btn").onclick=()=>{
  if(!message){toast("Write a commit message first.");return;}
  gitCommand('git commit -m "'+message.replace(/"/g,"")+'"');};
 $("git-push-btn").onclick=()=>gitCommand("git push");
-termPrint("Safe commands run here. Anything risky asks you first. Type help.\n");
+termPrint("Agent runs commands here; risky ones ask first. Manual input is behind the sliders icon.\n");
 /* ---------- debugger snapshot ---------- */
 $("debug-run").onclick=async()=>{
  if(active<0||tabs[active].language!=="python"){
@@ -1521,11 +1575,13 @@ function syncRail(){
 }
 const narrow=()=>innerWidth<=900;
 function toggleSide(){
- if(narrow())body.classList.toggle("side-open");
+ if(narrow()){body.classList.remove("panel-open");
+  body.classList.toggle("side-open");}
  else body.classList.toggle("side-hidden");
  syncRail();persist();}
 function togglePanel(){
- if(narrow())body.classList.toggle("panel-open");
+ if(narrow()){body.classList.remove("side-open");
+  body.classList.toggle("panel-open");}
  else body.classList.toggle("panel-hidden");
  syncRail();persist();}
 function toggleTerm(){body.classList.toggle("term-hidden");syncRail();persist();}
@@ -1991,8 +2047,8 @@ renderIterations();
 /* Focus: one task */
 function renderFocusTask(){
  const next=tasks.find(t=>!t.done);
- $("focus-task").textContent=next?next.text
-  :"No open task. Add one in Code mode, or just write.";
+ $("focus-banner").style.display=next?"":"none";
+ $("focus-task").textContent=next?next.text:"";
 }
 $("focus-done").onclick=()=>{
  const next=tasks.find(t=>!t.done);
@@ -2008,7 +2064,7 @@ document.addEventListener("keydown",e=>{
  const tag=(e.target&&e.target.tagName)||"";
  const typing=tag==="INPUT"||tag==="TEXTAREA";
  const mod=e.ctrlKey||e.metaKey,key=String(e.key||"").toLowerCase();
- if(e.key==="Escape"){closeModal();if(window.MSTooltip)MSTooltip.hide();return;}
+ if(e.key==="Escape"){closeModal();body.classList.remove("side-open","panel-open");syncRail();if(window.MSTooltip)MSTooltip.hide();return;}
  if(mod&&key==="p"){e.preventDefault();palette();return;}
  if(mod&&key==="s"){e.preventDefault();save();return;}
  if(e.ctrlKey&&e.altKey&&key==="b"){e.preventDefault();
@@ -2064,6 +2120,32 @@ if(pendingConnectCode){const _code=pendingConnectCode;pendingConnectCode="";
   token=d.token;try{sessionStorage.setItem("neugi-token",token);}catch(e){}connect();})
  .catch(e=>{announce("Connect code refused: "+e.message);if(token)connect();});_try(0);}
 else if(token)connect();else announce("Open MotherShip from its shortcut to connect. Press ? for shortcuts.");
+
+/* UX deepening (Rangga): manual terminal input hidden by
+   default, Stop only while serving, tree auto-refreshes on
+   focus, Git/Build/Debugger/Outline live in Advanced. */
+$("term-manual").onclick=()=>{
+ const row=$("term-inrow");row.hidden=!row.hidden;
+ $("term-manual").setAttribute("aria-pressed",String(!row.hidden));
+ if(!row.hidden)$("term-in").focus();};
+$("term-stop").onclick=async()=>{
+ if(termRunId){const id=termRunId;termStatus("cancelling");
+  try{await api("/api/ws/terminal/cancel",{run_id:id});}
+  catch(e){termPrint("cancel refused: "+e.message+"\n","err");}
+  return;}
+ runTerminal("serve stop");};
+window.addEventListener("focus",()=>{
+ if(connected)loadTree().catch(()=>{});});
+document.querySelectorAll("#panel > section").forEach(sec=>{
+ const h=sec.querySelector("h2.head");if(!h)return;
+ const name=h.textContent.trim();
+ if(!/^(Git|Build a project|Debugger|Outline)/.test(name))return;
+ const det=document.createElement("details");
+ det.className="more panel-advanced";
+ const sum=document.createElement("summary");
+ sum.textContent="Advanced";det.appendChild(sum);
+ [...sec.childNodes].forEach(n=>{if(n!==h)det.appendChild(n);});
+ sec.appendChild(det);});
 if(new URLSearchParams(location.search).get("probe")==="1"){
  setTimeout(()=>{const p=$("probe");p.hidden=false;
   p.textContent="PROBE inner="+innerWidth+" scrollW="+

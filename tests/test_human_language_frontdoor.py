@@ -68,7 +68,7 @@ class AppWizardFace(unittest.TestCase):
     def test_wizard_plain_words(self):
         html = read("ui/app.html")
         for needle in ("Choose what MotherShip may use",
-                       "Review your choices",
+                       "Review, chat channels, background helper",
                        "Keep watch between chats?",
                        "Nothing is on yet"):
             self.assertIn(needle, html)

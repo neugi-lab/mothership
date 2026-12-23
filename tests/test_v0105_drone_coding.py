@@ -254,7 +254,7 @@ class ChatWiringTest(unittest.TestCase):
         result = resolved["agent_result"]
         self.assertTrue(result["saved"])
         self.assertTrue(result["created"])
-        self.assertEqual(target.read_text(), content)
+        self.assertEqual(target.read_text(encoding="utf-8"), content)
         # Proof entry: review aggregate + activity event.
         review = app.review_state()
         item = [i for i in review["items"]

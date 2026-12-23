@@ -212,7 +212,7 @@ class RegistryTest(unittest.TestCase):
         self.registry.toggle_server(
             changed["id"], {"enabled": True}, stamp)
         entry = json.loads(
-            (self.home / "mcp-servers.json").read_text())
+            (self.home / "mcp-servers.json").read_text(encoding="utf-8"))
         descriptors = [s for s in entry["servers"]
                        if s["id"] == changed["id"]][0][
                            "descriptors"]

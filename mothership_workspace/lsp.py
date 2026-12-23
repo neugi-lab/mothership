@@ -51,6 +51,8 @@ import re
 import sys
 import urllib.parse
 
+from mothership_portable_lock import is_reparse_point
+
 from .confined_fs import (MAX_FILE_BYTES, ConfinedWorkspace,
                           WorkspaceError, alias_component,
                           is_secret_name, is_skip_dir_name)
@@ -244,15 +246,15 @@ class PythonLanguageServer:
                     d for d in dirnames
                     if not is_skip_dir_name(d)
                     and not alias_component(d)
-                    and not os.path.islink(
-                        os.path.join(dirpath, d)))
+                    and not is_reparse_point(
+                        pathlib.Path(dirpath) / d))
                 for name in sorted(filenames):
                     if not name.endswith(".py") or \
                             alias_component(name) or \
                             is_secret_name(name):
                         continue
                     full = pathlib.Path(dirpath) / name
-                    if full.is_symlink():
+                    if is_reparse_point(full):
                         continue
                     rel = full.relative_to(root).as_posix()
                     if len(index) >= MAX_INDEX_FILES:

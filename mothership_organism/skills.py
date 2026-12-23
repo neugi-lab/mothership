@@ -670,10 +670,11 @@ class SkillStore:
         # used to load a quarantined skill. Strict bool only.
         if not isinstance(allow_quarantine, bool):
             raise SkillGateError("allow_quarantine must be a bool")
-        meta = self._meta(name)
-        if meta is None:
-            raise SkillGateError(f"skill not found: {name}")
-        self.verify(name)
+        # Audit v0.10.23 #33: return the exact bytes verify()
+        # hash-pinned, from the same meta snapshot. Re-reading
+        # SKILL.md after verify was a TOCTOU window that could
+        # hand back a swapped, unverified body.
+        meta, raw_text = self._verify_snapshot(name)
         if meta["state"] == "demoted":
             raise SkillGateError(
                 f"skill {meta['name']} is demoted and cannot load")
@@ -682,7 +683,7 @@ class SkillStore:
                 f"skill {meta['name']} is in quarantine; it needs "
                 f"{PROMOTE_SUCCESSES} measured successes in "
                 "distinct sessions before it may load")
-        return self._skill_text(name)
+        return raw_text
 
     @property
     def evidence_authority_mode(self):
@@ -703,6 +704,10 @@ class SkillStore:
         return meta
 
     def verify(self, name):
+        self._verify_snapshot(name)
+        return True
+
+    def _verify_snapshot(self, name):
         """Hash-pin verification (v0.5.3 lane C).
 
         A promoted skill is trusted code, so its exact content is
@@ -747,7 +752,8 @@ class SkillStore:
                 f"skill {meta['name']} has no hash pin in the "
                 "evolution log (pre-pinning or tampered); "
                 "re-propose it instead of trusting it")
-        front, body = _parse_skill_file(self._skill_text(name))
+        raw_text = self._skill_text(name)
+        front, body = _parse_skill_file(raw_text)
         if front.get("name") != meta["name"] \
                 or front.get("description") != meta["description"] \
                 or front.get("state") != meta["state"]:
@@ -788,7 +794,7 @@ class SkillStore:
                 raise SkillGateError(
                     f"skill {meta['name']} outcome rows disagree "
                     "with the evolution log; tamper suspected")
-        return True
+        return meta, raw_text
 
     # -- measured outcomes ---------------------------------------------
     def record_outcome(self, *args, **kwargs):

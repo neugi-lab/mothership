@@ -74,6 +74,7 @@ import time
 
 from mothership_portable_lock import (
     ConfinedDir, O_NOFOLLOW, flock_exclusive,
+    is_reparse_point,
     replace_exact_text)
 
 try:
@@ -452,9 +453,22 @@ class GitSandboxExecutor:
         return "__pycache__" in rel.split("/") or rel.endswith(".pyc")
 
     def _dirty_files(self):
-        return [ln[3:] for ln in
-                self._git("status", "--porcelain").stdout.splitlines()
-                if not self._is_noise(ln[3:])]
+        # -z: rename/quoted paths parse exactly (audit #25).
+        out = self._git(
+            "status", "--porcelain=v1", "-z").stdout
+        entries = out.split("\x00")
+        files, i = [], 0
+        while i < len(entries):
+            entry = entries[i]
+            i += 1
+            if len(entry) < 4:
+                continue
+            status, rel = entry[:2], entry[3:]
+            if "R" in status or "C" in status:
+                i += 1  # original path follows in -z form
+            if not self._is_noise(rel):
+                files.append(rel)
+        return files
 
     # -------------------------------------------------------------- git --
     def _git_driver_overrides(self):
@@ -554,7 +568,7 @@ class GitSandboxExecutor:
         cursor = self.repo
         for part in parts:
             cursor = cursor / part
-            if cursor.is_symlink():
+            if is_reparse_point(cursor):
                 raise GitExecutorError(f"symlink in path: {rel!r}")
         return candidate
 
@@ -1755,14 +1769,36 @@ class GitSandboxExecutor:
         dirty = self._dirty_files()
         ours = [p for p in dirty
                 if p not in getattr(self, "preexisting_dirty", [])]
-        if ours:
-            self._git("checkout", "--", *ours, check=False)
-            for rel in ours:  # untracked files we created
-                path = self.repo / rel
-                if path.is_file() and self._git(
+        # Audit v0.10.23 #25: rollback touches only
+        # allowlisted, reparse-free paths. Dirt outside the
+        # allowlist may be the user's concurrent work; it
+        # stays, and clean=False reports it honestly.
+        safe = []
+        for rel in ours:
+            try:
+                self._safe_path(rel)
+            except GitExecutorError:
+                continue
+            parts = pathlib.PurePosixPath(rel).parts
+            if any(is_reparse_point(
+                    self.repo.joinpath(*parts[:i]))
+                   for i in range(1, len(parts))):
+                continue
+            safe.append(rel)
+        if safe:
+            self._git("checkout", "--", *safe, check=False)
+            for rel in safe:  # untracked files we created
+                if self._git(
                         "ls-files", "--error-unmatch", rel,
-                        check=False).returncode != 0:
-                    path.unlink()
+                        check=False).returncode == 0:
+                    continue
+                parts = pathlib.PurePosixPath(rel).parts
+                try:
+                    with ConfinedDir(
+                            self.repo, parts[:-1]) as parent:
+                        parent.unlink(parts[-1])
+                except OSError:
+                    pass
         self._git("checkout", self.base_sha)
         self._git("branch", "-D", self.branch)
         status = self._dirty_files()

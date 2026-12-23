@@ -33,13 +33,17 @@ user's own machine: code the user approves in the terminal
 runs with the user's privileges (see terminal.py).
 """
 import contextlib
+import errno
 import hashlib
+import stat as _stat
 import os
 import pathlib
 import re
 import secrets
 import tempfile
 import threading
+
+from mothership_portable_lock import ConfinedDir, is_reparse_point
 
 try:
     import fcntl as _fcntl
@@ -265,7 +269,7 @@ class ConfinedWorkspace:
                     else child.name
                 if is_skip_dir_name(child.name):
                     continue
-                if child.is_symlink():
+                if is_reparse_point(child):
                     entries.append({
                         "path": child_rel, "name": child.name,
                         "kind": "symlink", "editable": False})
@@ -301,16 +305,53 @@ class ConfinedWorkspace:
 
     # -- read / write -----------------------------------------
     def read_file(self, relpath):
-        target, rel = self._resolve(relpath)
-        if not target.is_file():
+        _target, rel = self._resolve(relpath)
+        parts = rel.split("/")
+        # Audit v0.10.23 #17: open through the pinned parent
+        # (ConfinedDir), never by name after a check; a parent
+        # swapped for a symlink/junction is refused, and the
+        # size cap is judged on the opened fd.
+        try:
+            with ConfinedDir(self.root, parts[:-1]) as parent:
+                fd = parent.open_file(parts[-1], os.O_RDONLY)
+                try:
+                    info = os.fstat(fd)
+                    if not _stat.S_ISREG(info.st_mode):
+                        raise WorkspaceError(
+                            f"no such file: {rel}", status=404)
+                    size = info.st_size
+                    if size > MAX_FILE_BYTES:
+                        raise WorkspaceError(
+                            f"file is {size} bytes; the editor "
+                            f"cap is {MAX_FILE_BYTES} bytes",
+                            status=413)
+                    chunks, remaining = [], MAX_FILE_BYTES + 1
+                    while remaining > 0:
+                        chunk = os.read(
+                            fd, min(65536, remaining))
+                        if not chunk:
+                            break
+                        chunks.append(chunk)
+                        remaining -= len(chunk)
+                    raw = b"".join(chunks)
+                finally:
+                    os.close(fd)
+        except FileNotFoundError:
             raise WorkspaceError(f"no such file: {rel}",
-                                 status=404)
-        size = target.stat().st_size
-        if size > MAX_FILE_BYTES:
+                                 status=404) from None
+        except OSError as exc:
+            if exc.errno in (errno.ELOOP, errno.ENOTDIR):
+                raise WorkspaceError(
+                    "path resolves outside the workspace root "
+                    "(symlink escape refused)",
+                    status=403) from None
+            raise
+        if len(raw) > MAX_FILE_BYTES:
             raise WorkspaceError(
-                f"file is {size} bytes; the editor cap is "
+                f"file is over {MAX_FILE_BYTES} bytes; the "
+                "editor cap is "
                 f"{MAX_FILE_BYTES} bytes", status=413)
-        raw = target.read_bytes()
+        size = len(raw)
         if b"\x00" in raw:
             raise WorkspaceError(
                 "binary file; the editor opens text only",
@@ -390,54 +431,76 @@ class ConfinedWorkspace:
         if "\x00" in text:
             raise WorkspaceError("binary content refused",
                                  status=415)
-        target, rel = self._resolve(relpath, for_write=True)
-        if target.is_dir():
-            raise WorkspaceError("path is a directory")
-        if target.exists():
-            current = hashlib.sha256(
-                target.read_bytes()).hexdigest()
-            if base_sha256 is not None and \
-                    not secrets.compare_digest(
-                        str(base_sha256), current):
-                raise WorkspaceError(
-                    "file changed on disk since it was opened; "
-                    "reopen before saving so nothing is "
-                    "overwritten blindly", status=409)
-            created = False
-        else:
-            if base_sha256:
-                raise WorkspaceError(
-                    "file no longer exists on disk", status=409)
-            if not target.parent.is_dir():
-                if not create_parents:
-                    raise WorkspaceError(
-                        "parent directory does not exist",
-                        status=404)
-                # Chat file-write cards choose paths like
-                # portfolio/index.html in a fresh workspace;
-                # parents are created inside the confined
-                # root only, then the path is re-resolved so
-                # a symlink swapped in meanwhile is refused
-                # by the same check as any other write.
-                target.parent.mkdir(parents=True,
-                                    exist_ok=True)
-                target, rel = self._resolve(
-                    relpath, for_write=True)
-                if target.is_dir():
-                    raise WorkspaceError("path is a directory")
-            created = True
-        fd, tmp = tempfile.mkstemp(
-            dir=str(target.parent), prefix=".ms-edit-")
+        _target, rel = self._resolve(relpath, for_write=True)
+        parts = rel.split("/")
+        # Audit v0.10.23 #17: hash, temp, rename all through
+        # the pinned parent; a swapped ancestor symlink or
+        # junction cannot redirect the write outside.
         try:
-            with os.fdopen(fd, "wb") as handle:
-                handle.write(raw)
-            os.replace(tmp, target)
-        except BaseException:
-            try:
-                os.unlink(tmp)
-            except OSError:
-                pass
+            parent = ConfinedDir(
+                self.root, parts[:-1], create=create_parents)
+        except FileNotFoundError:
+            raise WorkspaceError(
+                "parent directory does not exist",
+                status=404) from None
+        except OSError as exc:
+            if exc.errno in (errno.ELOOP, errno.ENOTDIR):
+                raise WorkspaceError(
+                    "path resolves outside the workspace root "
+                    "(symlink escape refused)",
+                    status=403) from None
             raise
+        with parent:
+            try:
+                info = parent.stat(parts[-1])
+            except FileNotFoundError:
+                info = None
+            if info is not None and _stat.S_ISDIR(info.st_mode):
+                raise WorkspaceError("path is a directory")
+            if info is not None:
+                fd = parent.open_file(parts[-1], os.O_RDONLY)
+                try:
+                    digest = hashlib.sha256()
+                    while True:
+                        chunk = os.read(fd, 65536)
+                        if not chunk:
+                            break
+                        digest.update(chunk)
+                    current = digest.hexdigest()
+                finally:
+                    os.close(fd)
+                if base_sha256 is not None and \
+                        not secrets.compare_digest(
+                            str(base_sha256), current):
+                    raise WorkspaceError(
+                        "file changed on disk since it was "
+                        "opened; reopen before saving so "
+                        "nothing is overwritten blindly",
+                        status=409)
+                created = False
+            else:
+                if base_sha256:
+                    raise WorkspaceError(
+                        "file no longer exists on disk",
+                        status=409)
+                created = True
+            tmp = ".ms-edit-" + secrets.token_hex(8)
+            fd = parent.open_file(
+                tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL,
+                0o600)
+            try:
+                with os.fdopen(fd, "wb") as handle:
+                    handle.write(raw)
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                parent.rename(tmp, parts[-1])
+                parent.fsync()
+            except BaseException:
+                try:
+                    parent.unlink(tmp)
+                except OSError:
+                    pass
+                raise
         return {"path": rel, "size": len(raw),
                 "sha256": hashlib.sha256(raw).hexdigest(),
                 "created": created, "saved": True}

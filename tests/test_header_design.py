@@ -48,7 +48,7 @@ class HeaderDesignTest(unittest.TestCase):
         # About + palette, header carries <=6 icons).
         self.assertRegex(
             visible,
-            r'<span[^>]*id="hdr-version"[^>]*>v0\.10\.23'
+            r'<span[^>]*id="hdr-version"[^>]*>v0\.10\.24'
             r'</span>')
         self.assertNotIn('id="hdr-update"', visible)
         self.assertIn('id="about-update-check"', head)

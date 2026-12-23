@@ -200,6 +200,44 @@ class ModuleGate:
                 or not isinstance(doc.get("modules"), dict) \
                 or not isinstance(doc.get("lessons"), list):
             raise ModuleGateError("module registry malformed", 409)
+        # Audit v0.10.23 #43: deep-validate here, the one
+        # owner, so a corrupt entry is an honest 409 instead
+        # of a KeyError that drops the HTTP connection.
+        def malformed(field):
+            raise ModuleGateError(
+                f"module registry malformed: {field}", 409)
+        for key, entry in doc["modules"].items():
+            if not isinstance(entry, dict):
+                malformed(f"modules.{key}")
+            manifest = entry.get("manifest")
+            if not isinstance(manifest, dict):
+                malformed(f"modules.{key}.manifest")
+            for field in ("label", "version"):
+                if not isinstance(manifest.get(field), str):
+                    malformed(f"modules.{key}.manifest.{field}")
+            panel = manifest.get("panel")
+            if not isinstance(panel, dict):
+                malformed(f"modules.{key}.manifest.panel")
+            for field in ("embed_url", "health"):
+                if not isinstance(panel.get(field), str):
+                    malformed(
+                        f"modules.{key}.manifest.panel.{field}")
+            for field in ("permission_hash", "installed_by"):
+                if field not in entry:
+                    malformed(f"modules.{key}.{field}")
+            outcomes = entry.get("outcomes")
+            if not isinstance(outcomes, dict) or any(
+                    not isinstance(outcomes.get(k), int)
+                    or isinstance(outcomes.get(k), bool)
+                    for k in ("success", "failure",
+                              "correction")):
+                malformed(f"modules.{key}.outcomes")
+        for index, lesson in enumerate(doc["lessons"]):
+            if not isinstance(lesson, dict) or any(
+                    not isinstance(lesson.get(k), str)
+                    for k in ("id", "module", "text",
+                              "status")):
+                malformed(f"lessons.{index}")
         return doc
 
     def _save(self, doc):

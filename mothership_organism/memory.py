@@ -157,6 +157,10 @@ class MemoryStore:
                 source_ref TEXT PRIMARY KEY, actor TEXT NOT NULL,
                 reason TEXT NOT NULL DEFAULT '',
                 revoked_at REAL NOT NULL);
+            CREATE TABLE IF NOT EXISTS reinforcements (
+                memory_id TEXT NOT NULL,
+                session_id TEXT NOT NULL,
+                PRIMARY KEY (memory_id, session_id));
             CREATE TABLE IF NOT EXISTS memory_revocations (
                 memory_id TEXT PRIMARY KEY, cause TEXT NOT NULL,
                 actor TEXT NOT NULL,
@@ -655,10 +659,14 @@ class MemoryStore:
         revoked_refs = self._revoked_source_refs()
         dead = sorted({c["source_ref"] for c in verified}
                       & revoked_refs)
-        if dead and len(dead) == len(
-                {c["source_ref"] for c in verified}):
+        if dead:
+            # Audit v0.10.23 #32: docstring promises nothing is
+            # born laundered through a dead source. One revoked
+            # citation refuses birth even beside a live one;
+            # partial degradation remains by design only for
+            # memories born before the revocation.
             raise MemoryGateError(
-                "every citation source is revoked "
+                "citation source is revoked "
                 f"({', '.join(dead)}); memory refused")
         parents = []
         if derived_from is not None:
@@ -812,6 +820,64 @@ class MemoryStore:
                 if supports and all(supports):
                     fully_dead.add(mid)
                     changed = True
+        # Planted derivation cycles: an SCC whose every
+        # support outside the SCC is dead is fully dead
+        # (fail-closed), not immortal by mutual reference.
+        remaining = set(statuses) - fully_dead
+        # Kosaraju on remaining parent edges.
+        graph = {m: [x for x in parents.get(m, ()) if x in remaining]
+                 for m in remaining}
+        visited, order = set(), []
+        for root in list(remaining):
+            if root in visited:
+                continue
+            stack = [(root, 0)]
+            while stack:
+                node, idx = stack[-1]
+                if idx == 0:
+                    if node in visited:
+                        stack.pop(); continue
+                    visited.add(node)
+                if idx < len(graph[node]):
+                    stack[-1] = (node, idx + 1)
+                    nxt = graph[node][idx]
+                    if nxt not in visited:
+                        stack.append((nxt, 0))
+                else:
+                    order.append(node); stack.pop()
+        rgraph = {m: [] for m in remaining}
+        for m, ps in graph.items():
+            for x in ps:
+                rgraph[x].append(m)
+        seen = set()
+        for root in reversed(order):
+            if root in seen:
+                continue
+            comp, stack = [], [root]; seen.add(root)
+            while stack:
+                node = stack.pop(); comp.append(node)
+                for nxt in rgraph[node]:
+                    if nxt not in seen:
+                        seen.add(nxt); stack.append(nxt)
+            cyclic = len(comp) > 1 or comp[0] in graph[comp[0]]
+            if not cyclic:
+                continue
+            comp_set = set(comp)
+            external_dead = True
+            has_external = False
+            for mid in comp:
+                for ref in sources.get(mid, ()):
+                    has_external = True
+                    if ref not in revoked_refs:
+                        external_dead = False
+                for pid in parents.get(mid, ()):
+                    if pid in comp_set:
+                        continue
+                    has_external = True
+                    if pid in statuses and pid not in fully_dead:
+                        external_dead = False
+            if has_external and external_dead:
+                fully_dead.update(comp)
         state = {}
         for mid in statuses:
             supports = [ref in revoked_refs
@@ -879,13 +945,23 @@ class MemoryStore:
         detail = added.get(mem["id"])
         if detail is None:
             return False
+        if detail.get("kind") is not None and \
+                detail.get("kind") != mem.get("kind"):
+            return False
+        if detail.get("session_id") is not None and \
+                detail.get("session_id") != mem.get("session_id"):
+            return False
         if detail.get("claim_sha256") != hashlib.sha256(
                 mem["claim"].encode()).hexdigest():
             return False
-        logged = {c.get("quote_sha256")
+        logged = {(c.get("source_ref"), c.get("quote_sha256"))
                   for c in detail.get("citations") or []}
-        live = {c["quote_sha256"] for c in mem["citations"]}
+        live = {(c["source_ref"], c["quote_sha256"])
+                for c in mem["citations"]}
         if logged != live or not live:
+            return False
+        if detail.get("supersedes") is not None and \
+                detail.get("supersedes") != mem.get("supersedes"):
             return False
         # A derivation planted directly in SQLite (not pinned in
         # the memory_added entry) is not served as fact either.
@@ -999,11 +1075,29 @@ class MemoryStore:
                     and detail.get("session_id") == session_id:
                 raise MemoryGateError(
                     "session already reinforced this memory")
-        self.db.execute(
-            "UPDATE memories SET reinforce_count=reinforce_count+1, "
-            "last_reinforced_at=? WHERE id=?",
-            (time.time(), memory_id))
-        self.db.commit()
+        try:
+            self.db.execute("BEGIN IMMEDIATE")
+            self.db.execute(
+                "INSERT INTO reinforcements VALUES (?, ?)",
+                (memory_id, session_id))
+            cur = self.db.execute(
+                "UPDATE memories SET "
+                "reinforce_count=reinforce_count+1, "
+                "last_reinforced_at=? WHERE id=? "
+                "AND status='active'",
+                (time.time(), memory_id))
+            if cur.rowcount != 1:
+                raise MemoryGateError(
+                    "only an active memory can be reinforced")
+            self.db.commit()
+        except BaseException as exc:
+            if self.db.in_transaction:
+                self.db.rollback()
+            if exc.__class__.__name__ == "IntegrityError":
+                raise MemoryGateError(
+                    "session already reinforced this memory"
+                ) from exc
+            raise
         self.log.append("memory_reinforced",
                         {"id": memory_id, "session_id": session_id})
         return self.get(memory_id)
@@ -1056,10 +1150,12 @@ class MemoryStore:
             age_days = (now - mem["created_at"]) / 86400.0
             if age_days >= min_age_days and \
                     self.decay_score(mem, now) < threshold:
-                self.db.execute(
-                    "UPDATE memories SET status='archived' WHERE id=?",
+                cur = self.db.execute(
+                    "UPDATE memories SET status='archived' "
+                    "WHERE id=? AND status='active'",
                     (mem["id"],))
-                archived.append(mem["id"])
+                if cur.rowcount == 1:
+                    archived.append(mem["id"])
         self.db.commit()
         if archived:
             self.log.append("memories_archived",

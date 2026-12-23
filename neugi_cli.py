@@ -328,6 +328,15 @@ def routing_config(args):
             for key in raw:
                 layer[key] = explicit[key]
         cfg = validate_routing_config(layer)
+        if not getattr(args, "routing_config", None):
+            _mp, _mp_err = _setting(
+                args, "model_provider", "SubQ Savant")
+            if _mp_err is None and \
+                    _mp == "Kilo keyless (no key)":
+                cfg["core_provider"] = "kilo"
+                cfg["core_model"] = "kilo-auto/free"
+                cfg["small_provider"] = "kilo"
+                cfg["small_model"] = "kilo-auto/free"
     except RoutingConfigError as exc:
         raise SystemExit(f"Routing config error: {exc}")
     except (OSError, ValueError) as exc:
@@ -394,7 +403,11 @@ def _has_secret_content(text):
 def _write_no_follow(path, text):
     """Write a predictable-name artifact without following a
     planted symlink at that name (O_NOFOLLOW, fail closed)."""
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC
+    try:
+        os.unlink(path)
+    except FileNotFoundError:
+        pass
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL
                  | getattr(os, "O_NOFOLLOW", 0), 0o600)
     with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
         fh.write(text)
@@ -863,7 +876,11 @@ def _model_provider_gate(args, live):
                 "run offline with --mock-plan / demo / ingest.")
             return 2
         return None
-    if value == "SubQ Savant":
+    if value in ("SubQ Savant", "Kilo keyless (no key)"):
+        # Kilo is wired as an explicit opt-in live brain
+        # (kilo-auto/free, keyless); routing_config pins
+        # core+small to Kilo for this run. Savant remains
+        # the default core brain when not chosen.
         return None
     if not live:
         say(f"Note: settings model_provider is {value!r}; this "
@@ -1094,8 +1111,13 @@ def cmd_fix(args):
     if args.session:
         try:
             state = session_store.resume(args.session)
-        except SessionError as exc:
+        except (SessionError, ValueError, OSError) as exc:
             say(str(exc))
+            return 2
+        if not state.get("chain_verified"):
+            say("Session chain is corrupt or unverified; "
+                "refusing to continue fix on broken history. "
+                "Nothing was changed; start a new session.")
             return 2
         session_id = args.session
         say(f"Resumed session {session_id}: "
@@ -1417,13 +1439,17 @@ def cmd_fix(args):
         # executor.rollback() lands on the detached base SHA
         # and deletes the work branch; put the user back on
         # the branch they started from (EOF approval path).
-        executor.rollback()
+        # Returns the rollback outcome; callers must verify
+        # the branch before claiming the user is back on it
+        # (audit v0.10.23 #31).
+        outcome = executor.rollback()
         if original_branch:
             subprocess.run(
                 ["git", "-C", str(repo), "checkout", "-q",
                  original_branch],
                 capture_output=True, text=True, timeout=60,
                     encoding="utf-8", errors="replace")
+        return outcome
     say(f"Work branch {branch} from {executor.base_sha[:12]}. "
         "Your original branch is untouched.")
 
@@ -1896,8 +1922,7 @@ def cmd_fix(args):
     say(f"Total wall time: {report['wall_time_s']}s. "
         f"Audit chain verified: {report['audit_verified']}.")
     if args.rollback_after:
-        say(f"You are back on your original branch "
-            f"({original_branch or 'detached HEAD'}).")
+        pass  # claim only after rollback proves it, below
     elif commit_sha:
         say(f"You are now on work branch {branch} (committed "
             f"{commit_sha[:12]}). To return: "
@@ -1916,10 +1941,26 @@ def cmd_fix(args):
             f"To return: git checkout "
             f"{original_branch or '<your-branch>'}")
     if args.rollback_after:
-        outcome = executor.rollback()
+        try:
+            outcome = _rollback_to_original()
+        except Exception as exc:  # claim nothing unproven
+            outcome = {"clean": False, "head": "",
+                       "error": str(exc)}
         say(f"Rollback: clean={outcome['clean']} "
-            f"head={outcome['head'][:12]} "
+            f"head={str(outcome.get('head') or '')[:12]} "
             f"(diff and audit kept in the export).")
+        landed = _git_current_branch(repo)
+        if outcome["clean"] and (
+                landed == original_branch
+                or (not original_branch and not landed)):
+            say(f"You are back on your original branch "
+                f"({original_branch or 'detached HEAD'}).")
+        else:
+            say("Rollback did not restore your original "
+                f"branch ({original_branch or 'detached HEAD'}); "
+                f"current branch: {landed or 'detached HEAD'}. "
+                "Nothing is claimed clean beyond the line "
+                "above.")
         report["rollback"] = outcome
         _write_no_follow((export / "report.json"),
             json.dumps(report, indent=1).replace(
@@ -4440,7 +4481,7 @@ def cmd_massive(args):
 
     if args.command == "tui":
         from mothership_core_session import (
-            TUI_COMMANDS, TuiEditor, next_mode, parse_tui_input,
+            TUI_COMMANDS, TuiEditor, TuiInputDecoder, next_mode,
             render_tui_prompt, tui_left_width)
         ansi = bool(getattr(sys.stdout, "isatty", lambda: False)()) \
             and not os.environ.get("NO_COLOR")
@@ -4681,7 +4722,8 @@ def cmd_massive(args):
                                       "/approve", "/reject",
                                       "/queue", "/history")),
                             ("Panel", ("/browser", "/organism",
-                                       "/memory", "/checkpoint")),
+                                       "/memory", "/checkpoint",
+                                       "/activity", "/modules")),
                             ("View", ("/clear", "/help", "/quit"))):
                         shown = [n for n in names if n in known]
                         grouped.update(shown)
@@ -4752,10 +4794,14 @@ def cmd_massive(args):
                              if status_label(i.status) == "QUEUED"]
                     if not items:
                         _note("○ queue empty")
+                    pending_ids = {
+                        v["id"] for v in _gui_cards()[0]}
                     for i in items[-6:]:
+                        # Label from the card's real pending
+                        # state, not mere linkage (X2).
                         link = (" · GUI approval card pending"
                                 if i.provenance.get("decision_id")
-                                else "")
+                                in pending_ids else "")
                         _note(f"○ {i.lane.value} · {i.text}{link}")
                     return False
                 if cmd == "/history":
@@ -4774,6 +4820,64 @@ def cmd_massive(args):
                         _note(f"▦ {org['sessions']} stored "
                               "organism sessions · resume: "
                               "neugi-mothership session list")
+                    return False
+                if cmd == "/activity":
+                    items = session.items()
+                    queued = sum(
+                        1 for i in items
+                        if status_label(i.status) == "QUEUED")
+                    pending, card_error = _gui_cards()
+                    org = _organism_state().get(
+                        "organism") or {}
+                    _note(
+                        f"● {queued} queued · "
+                        f"{len(pending)} approval pending · "
+                        + ("helper stopped (kill switch)"
+                           if org.get("engaged") else
+                           "helper alive" if org else
+                           "no helper home yet"))
+                    if card_error:
+                        _note(f"⊘ {card_error}")
+                    import time as _time
+                    for view in pending[-6:]:
+                        lines = decision_card_summary(view)
+                        expires = view.get("expires_at")
+                        expiry = ""
+                        if isinstance(expires, (int, float)):
+                            left = max(0, int(
+                                expires - _time.time()))
+                            expiry = (
+                                f" · expires in "
+                                f"{left // 60}:{left % 60:02d}")
+                        _note(f"○ {lines[0] if lines else 'Approval'}"
+                              f"{expiry} · /approve /reject")
+                    if not pending and not queued:
+                        _note("○ nothing waiting")
+                    return False
+                if cmd == "/modules":
+                    try:
+                        from mothership_app.module_gate import (
+                            ModuleGate)
+                        status = ModuleGate(home).status()
+                    except Exception as exc:
+                        _note(f"⊘ custom apps unreadable: {exc}")
+                        return False
+                    mods = status.get("modules") or []
+                    if not mods:
+                        _note("○ no custom apps installed · "
+                              "install + consent in the GUI")
+                    for mod in mods[-8:]:
+                        outcomes = mod.get("outcomes") or {}
+                        _note(
+                            f"▦ {mod.get('label')} "
+                            f"v{mod.get('version')} · "
+                            f"{outcomes.get('success', 0)} ok / "
+                            f"{outcomes.get('failure', 0)} failed"
+                            " · panel + consent in the GUI")
+                    lessons = status.get("lessons") or []
+                    if lessons:
+                        _note(f"◇ {len(lessons)} lesson "
+                              "candidate(s) · promote in GUI")
                     return False
                 if cmd == "/browser":
                     status = _browser_state()
@@ -4999,17 +5103,22 @@ def cmd_massive(args):
             tty.setraw(fd)
             out.write("\x1b[?1049h\x1b[?2004h\x1b[H\x1b[2J")
             _draw()
+            _decoder = TuiInputDecoder()
             while True:
                 ready, _, _ = select.select([fd], [], [], 0.5)
                 if not ready:
-                    if _size() != drawn_size[0]:
-                        _draw()  # resize only; idle stays still
-                    continue
-                data = os.read(fd, 65536)
-                if not data:
-                    break
+                    _events = _decoder.flush()
+                    if not _events:
+                        if _size() != drawn_size[0]:
+                            _draw()  # resize only; idle still
+                        continue
+                else:
+                    data = os.read(fd, 65536)
+                    if not data:
+                        break
+                    _events = _decoder.feed(data)
                 quit_now = False
-                for event in parse_tui_input(data):
+                for event in _events:
                     if _approval_pending_count() \
                             and not editor.buffer and \
                             event.kind == "text" and \
@@ -5162,7 +5271,14 @@ def cmd_route(args):
             + ". Run it with `neugi-mothership assist`.")
     _mp, _mp_err = _setting(args, "model_provider",
                             "SubQ Savant")
-    if _mp_err is None and _mp != "SubQ Savant" \
+    if _mp_err is None and _mp == "Kilo keyless (no key)" \
+            and not getattr(args, "routing_config", None):
+        say("Note: settings model_provider is Kilo keyless "
+            "(explicit opt-in live brain kilo-auto/free, "
+            "no key); a default live fix/assist run uses "
+            "Kilo, not Savant. This route check called "
+            "no model.")
+    elif _mp_err is None and _mp != "SubQ Savant" \
             and not getattr(args, "routing_config", None):
         say(f"Note: settings model_provider is {_mp!r} (not "
             "wired yet), so a default live fix/assist run "

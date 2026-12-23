@@ -158,7 +158,11 @@ class OutcomeLedger:
         tmp = pathlib.Path(
             f"{self.anchor_path}.tmp.{os.getpid()}."
             f"{threading.get_ident()}")
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC
+        try:
+            tmp.unlink()
+        except FileNotFoundError:
+            pass
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL
                      | O_NOFOLLOW, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
             handle.write(json.dumps(doc, sort_keys=True))

@@ -37,10 +37,11 @@ class VisualIterationRailTest(unittest.TestCase):
                       CSS)
         self.assertIn("height:100%;max-height:calc(100dvh - 24px)",
                       CSS)
-        # 65.9/32.9 split unchanged.
+        # 2/3-1/3 split with safe minimums (drawer canon
+        # 23 Dec 2026: chat and rail never gepeng).
         self.assertIn(
-            "grid-template-columns:minmax(0,2fr) minmax(0,1fr)",
-            CSS)
+            "grid-template-columns:minmax(560px,2fr) "
+            "minmax(360px,1fr)", CSS)
 
     def test_checklist_icon_chips_collapsible(self):
         for needle in ('id="checklist-toggle"',

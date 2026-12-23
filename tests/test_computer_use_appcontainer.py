@@ -164,7 +164,7 @@ class DetectBackend(unittest.TestCase):
                 {"action": "move", "x": 7, "y": 8})
             self.assertEqual(result["exit_code"], 0)
             self.assertEqual(
-                log.read_text().splitlines(),
+                log.read_text(encoding="utf-8").splitlines(),
                 ["mousemove", "--sync", "7", "8"])
 
 

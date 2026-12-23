@@ -4,6 +4,16 @@
    Persisted per user in this browser, shared by workspace,
    editor and app. Colour tokens only, layout never changes. */
 (function () {
+  /* Proof pages inside the app panel: the panel already
+     carries title, logo and rail, so the page's own
+     header/nav/footer would be double chrome. Standalone
+     pages keep everything. */
+  try {
+    if (window.self !== window.top)
+      document.documentElement.classList.add("in-frame");
+  } catch (e) {
+    document.documentElement.classList.add("in-frame");
+  }
   var THEMES = ["hull", "graphite", "daylight", "beacon", "monogram"];
   var KEY = "ms-theme";
   function valid(name) { return THEMES.indexOf(name) !== -1; }
@@ -364,22 +374,44 @@ document.addEventListener("DOMContentLoaded", function () {
     + ' data-tip="Drag to resize the browser panel"></div>'
     + '<div class="drawer-head"><div>'
     + '<p class="drawer-kicker">MotherShip surface</p>'
-    + '<h2 id="drawer-title">Browser</h2></div>'
+    + '<h2 id="drawer-title">Browser</h2>'
+    + '<span id="drawer-dock-status" class="drawer-dock-status" hidden></span></div>'
+    + '<span class="drawer-live" id="drawer-live" hidden>'
+    + '<span class="drawer-live-dot"></span>Live</span>'
+    + '<button type="button" class="hdr-icon-btn" id="drawer-manual"'
+    + ' aria-pressed="false" aria-label="Manual controls"'
+    + ' data-tip="Manual: Start, Go, Click, Type controls">'
+    + '<svg viewBox="0 0 24 24" aria-hidden="true">'
+    + '<path d="M4 8h10M18 8h2M4 16h4M12 16h8"/>'
+    + '<circle cx="16" cy="8" r="2"/><circle cx="10" cy="16" r="2"/></svg></button>'
+    + '<button type="button" class="hdr-icon-btn" id="drawer-minimize"'
+    + ' aria-label="Minimize browser to dock"'
+    + ' data-tip="Minimize: dock, chat stays visible">'
+    + '<svg viewBox="0 0 24 24" aria-hidden="true">'
+    + '<path d="M5 19h14"/></svg></button>'
+    + '<button type="button" class="hdr-icon-btn" id="drawer-expand"'
+    + ' aria-expanded="false" aria-label="Expand browser workspace"'
+    + ' data-tip="Expand: wide browser workspace for input">'
+    + '<svg viewBox="0 0 24 24" aria-hidden="true">'
+    + '<path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5"/></svg></button>'
     + '<button type="button" class="hdr-icon-btn" id="drawer-close"'
     + ' aria-label="Close browser drawer" data-tip="Close">'
     + '<svg viewBox="0 0 24 24" aria-hidden="true">'
     + '<path d="M6 6l12 12M18 6L6 18"/></svg></button></div>'
     + '<div class="drawer-body">'
-    + '<p class="demo-badge" id="drawer-mode-badge">Experimental, born OFF</p>'
-    + '<p class="hint" id="drawer-browser-note">Browser control is'
-    + ' experimental and OFF by default. Connect the local app and turn'
-    + ' it on in Settings: this drawer then drives a real local'
-    + ' Chromium over loopback CDP, beside the chat, never instead'
-    + ' of it. External actions ask your approval first.</p>'
-    + '<div class="drawer-controls">'
-    + '<button type="button" class="primary" id="drawer-enable">'
-    + 'Enable browser control (experimental)</button></div>'
-    + '<div class="drawer-controls">'
+    + '<div class="drawer-agentbar">'
+    + '<p class="demo-badge" id="drawer-mode-badge"'
+    + ' data-tip="Experimental, OFF. Agent drives'
+    + ' from chat; external actions ask approval first.">'
+    + 'Experimental \u00b7 OFF</p>'
+    + '<p class="hint drawer-note-line" id="drawer-browser-note">'
+    + 'External actions ask approval.</p>'
+    + '<button type="button" class="drawer-enable-btn"'
+    + ' id="drawer-enable"'
+    + ' data-tip="Enable browser control (experimental)">Enable</button>'
+    + '<button type="button" class="drawer-pause-btn" id="drawer-pause"'
+    + ' data-tip="Pause agent / take over">Pause</button></div>'
+    + '<div class="drawer-controls drawer-manual">'
     + '<button type="button" id="drawer-start">Start browser</button>'
     /* Drawer controls are born locked (aria-disabled, inputs
        readonly); mothership-app.js renderBrowser is the one
@@ -404,7 +436,8 @@ document.addEventListener("DOMContentLoaded", function () {
     + '<svg viewBox="0 0 24 24" aria-hidden="true">'
     + '<path d="M12 5v14M5 12h14"/></svg></button>'
     + '</div>'
-    + '<label class="drawer-url">Address<span class="drawer-url-row">'
+    + '<label class="drawer-url"><span class="drawer-url-label">'
+    + 'Address</span><span class="drawer-url-row">'
     + '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/>'
     + '<path d="M3 12h18M12 3c2.5 2.6 3.9 5.7 3.9 9S14.5 18.4 12 21'
     + 'c-2.5-2.6-3.9-5.7-3.9-9S9.5 5.6 12 3z"/></svg>'
@@ -413,7 +446,7 @@ document.addEventListener("DOMContentLoaded", function () {
     + ' aria-label="Browser address"'
     + ' data-tip="You are driving: type a URL, Enter or Go navigates"'
     + ' aria-describedby="drawer-browser-note"></span></label>'
-    + '<div class="drawer-controls drawer-nav-row">'
+    + '<div class="drawer-controls drawer-nav-row drawer-manual">'
     + '<button type="button" class="icon-btn" id="drawer-back" aria-disabled="true"'
     + ' aria-label="Back" data-tip="Back"><svg viewBox="0 0 24 24"'
     + ' aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>'
@@ -438,7 +471,8 @@ document.addEventListener("DOMContentLoaded", function () {
     + '<figcaption id="drawer-caption"></figcaption></figure>'
     + '<div class="drawer-empty" id="drawer-empty" aria-hidden="true">'
     + '<span class="drawer-empty-rule"></span><p>No page open</p>'
-    + '<small>Start the browser, take over, and open a page here.</small></div>'
+    + '<small>Ask in chat; watch the agent here.</small></div>'
+    + '<div class="drawer-actionbar drawer-manual">'
     + '<h3 class="drawer-section">Click and type</h3>'
     + '<label class="drawer-url">Selector or visible text'
     + '<span class="drawer-url-row"><input type="text" id="drawer-selector"'
@@ -455,16 +489,16 @@ document.addEventListener("DOMContentLoaded", function () {
     + '<div class="drawer-controls">'
     + '<button type="button" id="drawer-type" aria-disabled="true" data-tip="Type into the focused field">Type</button>'
     + '<label class="drawer-check"><input type="checkbox" id="drawer-submit">'
-    + ' then Enter</label></div>'
+    + ' then Enter</label></div></div>'
     + '<p class="hint" id="drawer-status" role="status"></p>'
-    + '<h3 class="drawer-section">Session</h3>'
-    + '<p class="drawer-session" id="drawer-session" role="status">'
+    + '<h3 class="drawer-section drawer-manual">Session</h3>'
+    + '<p class="drawer-session drawer-manual" id="drawer-session" role="status">'
     + 'Preview: not connected.</p>'
-    + '<p class="hint">Session is persistent: closing this panel'
-    + ' keeps the browser, its page and history alive; reopen'
-    + ' to pick up exactly where you left off. Only Close'
-    + ' browser ends the session.</p>'
-    + '</div></aside>';
+    + '<p class="hint drawer-manual">Session is persistent when this panel closes.</p>'
+    + '</div>'
+    + '<div class="drawer-float-resize" id="drawer-float-resize"'
+    + ' role="separator" aria-label="Resize floating browser"'
+    + ' data-tip="Drag to resize"></div></aside>';
   while (host.firstChild) document.body.appendChild(host.firstChild);
 
   var drawer = $("#browser-drawer"), scrim = $("#drawer-scrim"),
@@ -475,24 +509,323 @@ document.addEventListener("DOMContentLoaded", function () {
      the session itself lives server-side and survives the
      panel closing. Left floating rail is the bridge; this
      panel is a workspace, not a menu. */
+  /* Two modes, one drawer (Rangga, 23 Dec 2026): control
+     mode 360-520px (default 440) is the launcher/status
+     surface; workspace mode 720-960px is for actually
+     browsing and typing, page viewport dominant. Address
+     focus, a page opening, or Expand enters workspace;
+     Collapse returns to the remembered control width.
+     Narrow viewports go full-screen sheet via CSS. */
+  var browserWorkspace = false;
   function clampDrawerW(w) {
-    return Math.max(340, Math.min(w,
-      Math.min(880, Math.round(window.innerWidth * 0.8))));
+    return browserWorkspace
+      ? Math.max(560, Math.min(960, w))
+      : Math.max(360, Math.min(520, w));
   }
   function setDrawerW(w, save) {
     var px = clampDrawerW(Math.round(w));
     document.documentElement.style.setProperty(
       "--drawer-w", px + "px");
     if (save) {
-      try { localStorage.setItem("ms-drawer-w", String(px)); }
-      catch (e) {}
+      try {
+        localStorage.setItem(browserWorkspace
+          ? "ms-browser-w" : "ms-drawer-w", String(px));
+      } catch (e) {}
     }
     return px;
   }
+  function savedWidth(key, fallback) {
+    try {
+      var v = parseInt(localStorage.getItem(key), 10);
+      if (v) return v;
+    } catch (e) {}
+    return fallback;
+  }
+  setDrawerW(savedWidth("ms-drawer-w", 440), false);
+  var expandBtn = $("#drawer-expand");
+  function setBrowserWorkspace(on) {
+    browserWorkspace = !!on;
+    document.body.classList.toggle(
+      "browser-workspace", browserWorkspace);
+    drawer.classList.toggle("workspace", browserWorkspace);
+    if (expandBtn) {
+      expandBtn.setAttribute(
+        "aria-expanded", String(browserWorkspace));
+      expandBtn.setAttribute("aria-label", browserWorkspace
+        ? "Collapse browser workspace"
+        : "Expand browser workspace");
+      expandBtn.setAttribute("data-tip", browserWorkspace
+        ? "Collapse: back to control drawer"
+        : "Expand: wide browser workspace for input");
+    }
+    setDrawerW(browserWorkspace
+      ? savedWidth("ms-browser-w", 720)
+      : savedWidth("ms-drawer-w", 440), false);
+  }
+  if (expandBtn) expandBtn.addEventListener("click", function () {
+    setBrowserWorkspace(!browserWorkspace);
+  });
+  /* Floating window (Rangga, 23 Dec 2026): workspace mode is
+     an in-place floating popup like Muse's, never a new
+     page/tab/route and never a modal over chat. Drag by the
+     header, resize by the corner, minimize to a dock bar,
+     position+size remembered. Chat streaming stays visible
+     and typeable beside it. Narrow/mobile: full-screen
+     sheet via CSS, minimize still docks. */
+  var floatBox = null, minimized = false, floatUser = false;
+  var dockBox = null;
   try {
-    var savedW = parseInt(localStorage.getItem("ms-drawer-w"), 10);
-    if (savedW) setDrawerW(savedW, false);
+    dockBox = JSON.parse(localStorage.getItem(
+      "ms-browser-dock-v1") || "null");
   } catch (e) {}
+  try {
+    floatBox = JSON.parse(
+      localStorage.getItem("ms-browser-float-v2") || "null");
+    floatUser = !!(floatBox && floatBox.user);
+  } catch (e) {}
+  function dockStatus() {
+    var el = $("#drawer-dock-status");
+    if (!el) return;
+    var badge = $("#drawer-mode-badge");
+    var addr = $("#drawer-address");
+    var view = $("#drawer-view");
+    var text = "No page open";
+    if (view && !view.hidden && addr && addr.value) {
+      try {
+        text = new URL(addr.value).hostname || addr.value;
+      } catch (e) { text = addr.value; }
+    } else if (badge && badge.textContent.trim()) {
+      /* Dock status is a short state, never a truncated
+         sentence: full badge text stays in the tooltip. */
+      var full = badge.textContent.trim();
+      text = /preview/i.test(full) ? "Preview"
+        : /experimental/i.test(full)
+          ? full.replace(/experimental\s*\u00b7\s*/i, "")
+          : full.split(/[.:]/)[0];
+      el.setAttribute("data-tip", full);
+      el.setAttribute("aria-label", full);
+      el.textContent = text;
+      return;
+    }
+    el.textContent = text;
+    el.setAttribute("data-tip", text);
+  }
+  function applyFloat() {
+    if (minimized && browserWorkspace) {
+      /* Collapse dock: compact, labelled, top-edge by
+         default so it never covers composer/send/footer.
+         Draggable; drop snaps to the nearest side edge.
+         The remembered floating box is untouched, so
+         restore returns to the exact previous size. */
+      var dockW = Math.min(320, window.innerWidth - 24);
+      var dx = dockBox && typeof dockBox.x === "number"
+        ? dockBox.x : window.innerWidth - dockW - 76;
+      var dy = dockBox && typeof dockBox.y === "number"
+        ? dockBox.y : 64;
+      dx = Math.max(8, Math.min(
+        window.innerWidth - dockW - 72, dx));
+      dy = Math.max(56, Math.min(
+        window.innerHeight - 220, dy));
+      dockBox = { x: dx, y: dy };
+      drawer.style.left = dx + "px";
+      drawer.style.top = dy + "px";
+      drawer.style.right = "auto";
+      drawer.style.width = dockW + "px";
+      drawer.style.height = "52px";
+      dockStatus();
+      return;
+    }
+    if (!browserWorkspace || window.innerWidth <= 1279) {
+      drawer.style.left = drawer.style.top = "";
+      drawer.style.right = "";
+      drawer.style.width = drawer.style.height = "";
+      return;
+    }
+    /* Default floating keeps the streaming chat readable:
+       720x720 max at 1440x900, docked right, footer strip
+       (56px) always clear. User drag/resize up to 960 is
+       remembered; minimize docks bottom-right above footer
+       without overwriting the remembered box. */
+    var defW = Math.max(560, Math.min(720,
+      window.innerWidth - 680));
+    var view = $("#drawer-view");
+    var pageOpen = !!(view && !view.hidden);
+    /* Default never covers the composer/send row and an
+       empty viewport is not dominant: no page = compact
+       460px card, page open = 640px max ending above the
+       composer at 1440x900. A user drag/resize is
+       remembered and wins over the default. */
+    var defH = pageOpen
+      ? Math.min(640, window.innerHeight - 260)
+      : Math.min(460, window.innerHeight - 260);
+    var w = Math.max(560, Math.min(960,
+      floatUser && floatBox && floatBox.w
+        ? floatBox.w : defW));
+    var h = Math.max(360, Math.min(
+      window.innerHeight - 120,
+      floatUser && floatBox && floatBox.h
+        ? floatBox.h : defH));
+    var x = floatUser && floatBox
+      && typeof floatBox.x === "number"
+      ? floatBox.x : window.innerWidth - w - 76;
+    var y = floatUser && floatBox
+      && typeof floatBox.y === "number"
+      ? floatBox.y : 64;
+    x = Math.max(8, Math.min(window.innerWidth - 160, x));
+    y = Math.max(56, Math.min(window.innerHeight - h - 56, y));
+    floatBox = { x: x, y: y, w: w, h: h,
+      user: floatUser };
+    drawer.style.left = x + "px";
+    drawer.style.top = y + "px";
+    drawer.style.width = w + "px";
+    drawer.style.height = h + "px";
+    document.documentElement.style.setProperty(
+      "--drawer-w", w + "px");
+  }
+  function saveFloat() {
+    floatUser = true;
+    if (floatBox) floatBox.user = true;
+    try {
+      localStorage.setItem(
+        "ms-browser-float-v2", JSON.stringify(floatBox));
+    } catch (e) {}
+  }
+  var baseSetWorkspace = setBrowserWorkspace;
+  setBrowserWorkspace = function (on) {
+    baseSetWorkspace(on);
+    minimized = false;
+    drawer.classList.remove("minimized");
+    var live = $("#drawer-live");
+    if (live) live.hidden = !on;
+    applyFloat();
+  };
+  if (expandBtn) {
+    expandBtn.removeEventListener("click", function () {});
+  }
+  var minBtn = $("#drawer-minimize");
+  if (minBtn) minBtn.addEventListener("click", function () {
+    if (!browserWorkspace) setBrowserWorkspace(true);
+    minimized = !minimized;
+    drawer.classList.toggle("minimized", minimized);
+    minBtn.setAttribute("aria-label", minimized
+      ? "Restore floating browser"
+      : "Minimize browser to dock");
+    minBtn.setAttribute("data-tip", minimized
+      ? "Restore browser" : "Minimize: dock, chat stays visible");
+    var dockEl = $("#drawer-dock-status");
+    if (dockEl) dockEl.hidden = !minimized;
+    var liveEl = $("#drawer-live");
+    if (liveEl) liveEl.hidden = false;
+    applyFloat();
+  });
+  var headEl = drawer.querySelector(".drawer-head");
+  if (headEl) headEl.addEventListener("pointerdown",
+    function (e) {
+      if (!browserWorkspace || e.target.closest("button")
+          || (!minimized && window.innerWidth <= 1279)) return;
+      e.preventDefault();
+      var sx = e.clientX, sy = e.clientY;
+      var ox = minimized ? dockBox.x : floatBox.x;
+      var oy = minimized ? dockBox.y : floatBox.y;
+      function move(ev) {
+        if (minimized) {
+          dockBox.x = ox + ev.clientX - sx;
+          dockBox.y = oy + ev.clientY - sy;
+        } else {
+          floatBox.x = ox + ev.clientX - sx;
+          floatBox.y = oy + ev.clientY - sy;
+        }
+        applyFloat();
+      }
+      function up() {
+        document.removeEventListener("pointermove", move);
+        document.removeEventListener("pointerup", up);
+        if (minimized) {
+          var dockW = drawer.getBoundingClientRect().width;
+          dockBox.x = dockBox.x + dockW / 2
+            < window.innerWidth / 2
+            ? 8 : window.innerWidth - dockW - 16;
+          applyFloat();
+          try {
+            localStorage.setItem("ms-browser-dock-v1",
+              JSON.stringify(dockBox));
+          } catch (e2) {}
+        } else saveFloat();
+      }
+      document.addEventListener("pointermove", move);
+      document.addEventListener("pointerup", up);
+    });
+  var corner = $("#drawer-float-resize");
+  if (corner) corner.addEventListener("pointerdown",
+    function (e) {
+      if (!browserWorkspace || window.innerWidth <= 1279)
+        return;
+      e.preventDefault(); e.stopPropagation();
+      var sx = e.clientX, sy = e.clientY;
+      var ow = floatBox.w, oh = floatBox.h;
+      function move(ev) {
+        floatBox.w = ow + ev.clientX - sx;
+        floatBox.h = oh + ev.clientY - sy;
+        applyFloat();
+      }
+      function up() {
+        document.removeEventListener("pointermove", move);
+        document.removeEventListener("pointerup", up);
+        saveFloat();
+      }
+      document.addEventListener("pointermove", move);
+      document.addEventListener("pointerup", up);
+    });
+  window.addEventListener("resize", applyFloat);
+  /* Agent-first (Rangga, 23 Dec 2026): default surface is
+     viewport + address/status + live indicator + essential
+     human controls. Manual Start/Go/Click/Type/Screenshot/
+     selector forms live in Manual/Advanced, shown only on
+     explicit toggle or takeover. The agent drives through
+     its built-in browser skill/tool from chat; external
+     actions still ask approval. */
+  var manualBtn = $("#drawer-manual");
+  function setManual(on) {
+    drawer.classList.toggle("manual", !!on);
+    if (manualBtn) manualBtn.setAttribute(
+      "aria-pressed", String(!!on));
+  }
+  if (manualBtn) manualBtn.addEventListener("click", function () {
+    setManual(!drawer.classList.contains("manual"));
+  });
+  var pauseBtn = $("#drawer-pause");
+  if (pauseBtn) pauseBtn.addEventListener("click", function () {
+    var take = $("#drawer-takeover");
+    if (take) take.click();
+    setManual(true);
+  });
+  var badgeEl = $("#drawer-mode-badge");
+  if (badgeEl && window.MutationObserver) {
+    new MutationObserver(function () {
+      var txt = badgeEl.textContent || "";
+      if (/taken over|mengemudi|driving/i.test(txt)
+          && !/agent/i.test(txt)) setManual(true);
+    }).observe(badgeEl, { childList: true, characterData: true,
+      subtree: true });
+  }
+  var addressEl = $("#drawer-address");
+  if (addressEl) addressEl.addEventListener("focus", function () {
+    if (!browserWorkspace) setBrowserWorkspace(true);
+  });
+  var viewEl = $("#drawer-view");
+  if (viewEl && window.MutationObserver) {
+    new MutationObserver(function () {
+      if (!viewEl.hidden && !browserWorkspace
+          && document.body.classList.contains("drawer-open")) {
+        setBrowserWorkspace(true);
+      }
+    }).observe(viewEl, { attributes: true,
+      attributeFilter: ["hidden"] });
+    new MutationObserver(function () {
+      applyFloat();
+    }).observe(viewEl, { attributes: true,
+      attributeFilter: ["hidden"] });
+  }
   var grip = $("#drawer-resize");
   if (grip) {
     grip.addEventListener("pointerdown", function (e) {
@@ -520,7 +853,7 @@ document.addEventListener("DOMContentLoaded", function () {
       }
     });
     grip.addEventListener("dblclick", function () {
-      setDrawerW(560, true);
+      setDrawerW(browserWorkspace ? 720 : 440, true);
     });
   }
   function setDrawer(open) {
@@ -529,6 +862,7 @@ document.addEventListener("DOMContentLoaded", function () {
     if (open) drawer.removeAttribute("inert");
     else drawer.setAttribute("inert", "");
     scrim.hidden = !open;
+    if (!open) setManual(false);
     openBtn.setAttribute("aria-expanded", String(open));
     if (open) {
       lastFocus = document.activeElement;
@@ -834,11 +1168,11 @@ document.addEventListener("DOMContentLoaded", function () {
     + '<p class="ms-rail-group">Proof</p>'
     + item("index.html", "Overview", "overview")
     + item("feed.html", "Feed", "feed")
-    + item("workspace.html", "Recorded workspace", "workspace")
-    + item("inspector.html", "Evidence inspector", "inspector")
+    + item("workspace.html", "Past work", "workspace")
+    + item("inspector.html", "Proof", "inspector")
     + item("memory.html", "Memory", "memory")
-    + item("meter.html", "Meter", "meter")
-    + item("v050.html", "Measured leaps", "leaps");
+    + item("meter.html", "Usage", "meter")
+    + item("v050.html", "Progress", "leaps");
   document.body.appendChild(rail);
   document.body.classList.add("ms-has-rail");
   var toggle = rail.querySelector(".ms-rail-toggle");
@@ -920,6 +1254,10 @@ document.addEventListener("DOMContentLoaded", function () {
   }
   function show(el) {
     if (!enabled()) return;
+    if (window.innerWidth <= 759
+        && document.body.classList.contains("toast-open")) {
+      return;
+    }
     var text = el.getAttribute("data-tip");
     if (!text) return;
     if (el.closest(".theme-dd.open")) return;
@@ -978,6 +1316,9 @@ document.addEventListener("DOMContentLoaded", function () {
   });
   document.addEventListener("focusin", function (e) {
     if (Date.now() - lastTouchAt < 500) return;
+    if (window.matchMedia
+        && window.matchMedia("(hover: none)").matches
+        && window.innerWidth <= 759) return;
     var el = e.target.closest && e.target.closest("[data-tip]");
     if (el) queue(el, true);
   });
@@ -1164,11 +1505,11 @@ document.addEventListener("DOMContentLoaded", function () {
       roles: "Roles", settings: "Settings",
       proofSurfaces: "Proof surfaces" },
     proofLinks: { "index.html": "Overview",
-      "feed.html": "Feed", "editor.html": "Workspace IDE",
-      "workspace.html": "Recorded workspace",
-      "inspector.html": "Evidence inspector",
-      "memory.html": "Memory", "meter.html": "Meter",
-      "v050.html": "Measured leaps" },
+      "feed.html": "Feed", "editor.html": "Editor",
+      "workspace.html": "Past work",
+      "inspector.html": "Proof",
+      "memory.html": "Memory", "meter.html": "Usage",
+      "v050.html": "Progress" },
     theme: { palette: "Command palette",
       palettePlaceholder: "Jump to a view, action, chat, setting, or memory…",
       paletteJump: "Jump to",
@@ -1264,7 +1605,7 @@ document.addEventListener("DOMContentLoaded", function () {
         if (picker) picker.value = next;
       } });
     [["organismAction", "#organism-open"],
-     ["approvalsAction", "#organism-open"],
+     ["approvalsAction", "#rail-tab-approval"],
      ["checkpointAction", "#checkpoint-open"]].forEach(
       function (pair) {
         actions.push({ id: pair[0],

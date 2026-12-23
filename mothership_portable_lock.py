@@ -19,6 +19,7 @@ is still unproven.
 """
 import errno
 import os
+import time
 import stat as _stat
 
 try:
@@ -42,9 +43,13 @@ def flock_exclusive(file_or_fd):
         _fcntl.flock(fd, _fcntl.LOCK_EX)
         return
     if _msvcrt is not None:
-        os.lseek(fd, 0, os.SEEK_SET)
-        _msvcrt.locking(fd, _msvcrt.LK_LOCK, 1)
-        return
+        while True:
+            os.lseek(fd, 0, os.SEEK_SET)
+            try:
+                _msvcrt.locking(fd, _msvcrt.LK_NBLCK, 1)
+                return
+            except OSError:
+                time.sleep(0.05)
     raise RuntimeError(
         "no file-lock implementation on this platform "
         "(need fcntl or msvcrt); refusing to run unlocked")
@@ -131,6 +136,14 @@ def _validate_segment(seg, windows):
 def _is_reparse(info):
     return _stat.S_ISLNK(info.st_mode) or bool(
         getattr(info, "st_file_attributes", 0) & _REPARSE_POINT)
+
+
+def is_reparse_point(path):
+    """True for symlink or Windows junction/reparse point."""
+    try:
+        return _is_reparse(os.lstat(path))
+    except OSError:
+        return False
 
 
 def _win_norm(path):

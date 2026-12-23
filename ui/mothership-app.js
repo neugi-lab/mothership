@@ -101,7 +101,201 @@ const IDE_MODES={files:{panel:"explorer",
    "files and editor. Running workspace code there asks a "+
    "single-use approval. Your local token carries over in "+
    "this tab session only."}};
+/* Floating in-place panels (Rangga, 23 Dec 2026): Settings,
+   Roles and Artifacts are not page jumps. They open as a
+   draggable/resizable/minimizable floating popup over the
+   current context, like the Browser float: chat streaming,
+   project, page and composer input stay alive underneath,
+   close returns to the exact context. One float at a time;
+   the section node moves into the float once (never an
+   iframe, so no reload/state loss). Mobile: full-screen
+   sheet, minimize still docks. The right Activity rail and
+   the footer strip stay clear. */
+const FLOAT_VIEWS={settings:1,roles:1,artifacts:1};
+let floatOpenView=null,floatLastFocus=null;
+function floatBoxFor(view){
+  let box=$("#ms-float-"+view);
+  if(box)return box;
+  const section=$("#view-"+view);if(!section)return null;
+  box=document.createElement("aside");
+  box.className="ms-float";box.id="ms-float-"+view;
+  box.hidden=true;box.setAttribute("role","dialog");
+  box.setAttribute("aria-modal","false");
+  const title=(section.querySelector("h2")||{}).textContent
+    ||view;
+  box.setAttribute("aria-label",title.trim());
+  box.innerHTML=`<div class="ms-float-head">
+    <strong class="ms-float-title">${esc(title.trim())}</strong>
+    <button type="button" class="hdr-icon-btn ms-float-min"
+      aria-label="${esc(uiText("floatMin"))}"
+      data-tip="${esc(uiText("floatDock"))}"><svg viewBox="0 0 24 24"
+      aria-hidden="true"><path d="M5 19h14"/></svg></button>
+    <button type="button" class="hdr-icon-btn ms-float-close"
+      aria-label="${esc(uiText("floatClose"))}"
+      data-tip="${esc(uiText("closeTip"))}"><svg viewBox="0 0 24 24"
+      aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    </div><div class="ms-float-body"></div>
+    <div class="ms-float-resize" role="separator" tabindex="0"
+      aria-label="${esc(uiText("floatResize"))}"
+      data-tip="${esc(uiText("floatResize"))}"></div>`;
+  document.body.appendChild(box);
+  box.querySelector(".ms-float-body").appendChild(section);
+  section.classList.add("active");
+  wireFloat(view,box);
+  return box;}
+function floatSaved(view){
+  try{return JSON.parse(localStorage.getItem(
+    "ms-float-"+view+"-v1")||"null");}catch(e){return null;}}
+function applyFloatBox(view,box){
+  if(innerWidth<=759){box.style.left=box.style.top="";
+    box.style.width=box.style.height="";return;}
+  const saved=floatSaved(view);
+  /* Narrow: default narrower so chat stays usable beside
+     the float instead of being covered by it. */
+  const defW=innerWidth<=1100?480:560;
+  const w=Math.max(420,Math.min(860,innerWidth-140,
+    saved&&saved.w?saved.w:Math.min(defW,innerWidth-140)));
+  const h=Math.max(360,Math.min(innerHeight-120,
+    saved&&saved.h?saved.h:Math.min(720,innerHeight-140)));
+  let x=saved&&typeof saved.x==="number"?saved.x
+    :innerWidth-w-88;
+  let y=saved&&typeof saved.y==="number"?saved.y:64;
+  x=Math.max(8,Math.min(innerWidth-w-80,x));
+  y=Math.max(56,Math.min(innerHeight-h-56,y));
+  box.style.left=x+"px";box.style.top=y+"px";
+  box.style.right="auto";
+  box.style.width=w+"px";box.style.height=h+"px";}
+function saveFloatBox(view,box){
+  if(innerWidth<=759||box.classList.contains("minimized"))
+    return;
+  const r=box.getBoundingClientRect();
+  try{localStorage.setItem("ms-float-"+view+"-v1",
+    JSON.stringify({x:r.left,y:r.top,w:r.width,
+      h:r.height}));}catch(e){}}
+function setFloatNav(view,on){
+  const b=$(`nav.thumb button[data-view-link="${view}"]`);
+  if(!b)return;
+  b.setAttribute("aria-pressed",on?"true":"false");
+  b.setAttribute("aria-expanded",on?"true":"false");}
+function closeFloat(view,restoreFocus){
+  const box=$("#ms-float-"+view);if(!box||box.hidden)return;
+  box.classList.add("closing");
+  const done=()=>{box.hidden=true;
+    box.classList.remove("closing","minimized");};
+  if(matchMedia("(prefers-reduced-motion: reduce)").matches)
+    done();else setTimeout(done,160);
+  if(floatOpenView===view){floatOpenView=null;
+    document.body.classList.remove("ms-float-open");}
+  setFloatNav(view,false);
+  if(restoreFocus&&floatLastFocus&&floatLastFocus.focus)
+    floatLastFocus.focus({preventScroll:true});}
+function openFloat(view){
+  if(floatOpenView&&floatOpenView!==view)
+    closeFloat(floatOpenView,false);
+  const box=floatBoxFor(view);if(!box)return;
+  if(box.hidden)floatLastFocus=document.activeElement;
+  box.hidden=false;box.classList.remove("minimized","closing");
+  floatOpenView=view;setFloatNav(view,true);
+  document.body.classList.add("ms-float-open");
+  applyFloatBox(view,box);
+  requestAnimationFrame(()=>updateFloatScroll(box));
+  if(view==="settings"){
+    if(typeof loadMcpServers==="function")
+      loadMcpServers().catch(()=>{});
+    if(typeof loadEgress==="function")
+      loadEgress().catch(()=>{});
+    if(typeof loadSkills==="function")
+      loadSkills().catch(()=>{});
+    const s=$("#settings-search");
+    if(s)s.focus({preventScroll:true});}
+  else{const c=box.querySelector(".ms-float-close");
+    if(c)c.focus({preventScroll:true});}}
+function updateFloatScroll(box){
+  const body=box.querySelector(".ms-float-body");
+  if(!body)return;
+  const max=body.scrollHeight-body.clientHeight;
+  box.classList.toggle("can-scroll",max>4);
+  box.classList.toggle("at-bottom",
+    body.scrollTop>=max-4);}
+function wireFloat(view,box){
+  const body=box.querySelector(".ms-float-body");
+  body.addEventListener("scroll",
+    ()=>updateFloatScroll(box),{passive:true});
+  if(window.ResizeObserver){
+    const ro=new ResizeObserver(
+      ()=>updateFloatScroll(box));
+    ro.observe(body);
+    if(body.firstElementChild)
+      ro.observe(body.firstElementChild);}
+  const head=box.querySelector(".ms-float-head");
+  head.addEventListener("pointerdown",e=>{
+    if(e.target.closest("button")||innerWidth<=759
+       ||box.classList.contains("minimized"))return;
+    e.preventDefault();
+    const r=box.getBoundingClientRect();
+    const sx=e.clientX,sy=e.clientY,ox=r.left,oy=r.top;
+    const move=ev=>{
+      box.style.left=Math.max(8,Math.min(
+        innerWidth-r.width-80,ox+ev.clientX-sx))+"px";
+      box.style.top=Math.max(56,Math.min(
+        innerHeight-r.height-56,oy+ev.clientY-sy))+"px";};
+    const up=()=>{document.removeEventListener(
+        "pointermove",move);document.removeEventListener(
+        "pointerup",up);saveFloatBox(view,box);};
+    document.addEventListener("pointermove",move);
+    document.addEventListener("pointerup",up);});
+  const corner=box.querySelector(".ms-float-resize");
+  corner.addEventListener("pointerdown",e=>{
+    if(innerWidth<=759)return;
+    e.preventDefault();e.stopPropagation();
+    const r=box.getBoundingClientRect();
+    const sx=e.clientX,sy=e.clientY,ow=r.width,oh=r.height;
+    const move=ev=>{
+      box.style.width=Math.max(420,Math.min(860,
+        ow+ev.clientX-sx))+"px";
+      box.style.height=Math.max(360,Math.min(
+        innerHeight-120,oh+ev.clientY-sy))+"px";};
+    const up=()=>{document.removeEventListener(
+        "pointermove",move);document.removeEventListener(
+        "pointerup",up);saveFloatBox(view,box);};
+    document.addEventListener("pointermove",move);
+    document.addEventListener("pointerup",up);});
+  corner.addEventListener("keydown",e=>{
+    const r=box.getBoundingClientRect();let w=r.width,h=r.height;
+    if(e.key==="ArrowRight")w+=32;
+    else if(e.key==="ArrowLeft")w-=32;
+    else if(e.key==="ArrowDown")h+=32;
+    else if(e.key==="ArrowUp")h-=32;else return;
+    e.preventDefault();
+    box.style.width=Math.max(420,Math.min(860,w))+"px";
+    box.style.height=Math.max(360,Math.min(
+      innerHeight-120,h))+"px";
+    saveFloatBox(view,box);});
+  box.querySelector(".ms-float-min").addEventListener(
+    "click",()=>{
+      const min=box.classList.toggle("minimized");
+      const b=box.querySelector(".ms-float-min");
+      setLabel(b,uiText(min?"floatRestore":"floatMin"),
+        uiText(min?"floatRestore":"floatDock"));});
+  box.querySelector(".ms-float-close").addEventListener(
+    "click",()=>closeFloat(view,true));
+  head.addEventListener("dblclick",e=>{
+    if(e.target.closest("button"))return;
+    box.classList.remove("minimized");});}
+document.addEventListener("keydown",e=>{
+  if(e.key!=="Escape"||!floatOpenView)return;
+  const box=$("#ms-float-"+floatOpenView);
+  if(box&&!box.hidden&&box.contains(document.activeElement)){
+    e.preventDefault();closeFloat(floatOpenView,true);}});
+window.addEventListener("resize",()=>{
+  if(floatOpenView){const box=$("#ms-float-"+floatOpenView);
+    if(box&&!box.hidden
+       &&!box.classList.contains("minimized"))
+      applyFloatBox(floatOpenView,box);}});
 function show(view){
+  /* Floating panels never replace the context underneath. */
+  if(FLOAT_VIEWS[view]){openFloat(view);return;}
+  if(floatOpenView)closeFloat(floatOpenView,false);
   /* Files/Editor/Terminal are modes of the ONE Workspace
      IDE view (one iframe, one session, one tab state).
      The frame node never moves: moving an iframe reloads
@@ -217,7 +411,10 @@ document.addEventListener("click",e=>{
     sidebarPinned=!sidebarPinned;
     setSidebar(!sidebarPinned);return;}
   if(e.target.closest("nav.thumb button")&&!sidebarPinned)
-    sidebarAutoCollapse();});
+    /* Navigating collapses at once: the expanded overlay
+       must not clip the page the user just opened, even
+       while the pointer still rests on the rail. */
+    setSidebar(true,false);});
 document.addEventListener("pointerover",e=>{
   if(e.target.closest&&e.target.closest("nav.thumb"))
     sidebarTransientExpand();});
@@ -269,6 +466,12 @@ function setCheckpoint(open,restoreFocus){
   const panel=$("#checkpoint-card"),btn=$("#checkpoint-open");
   if(!panel||!btn)return;
   panel.classList.toggle("open",open);
+  /* right-open pushes main + hides rail: only for the
+     floating host, never when inline in rail/right pane. */
+  const floatingHost=panel.parentElement===document.body
+    ||panel.parentElement.classList.contains("app-shell");
+  document.body.classList.toggle("right-open",
+    open&&floatingHost);
   panel.setAttribute("aria-hidden",open?"false":"true");
   if(open)panel.removeAttribute("inert");
   else panel.setAttribute("inert","");
@@ -414,7 +617,16 @@ document.addEventListener("click", e=>{
     if(moreBtn)moreBtn.setAttribute("aria-expanded","false");
     return;}
   const link=e.target.closest("[data-view-link]");
-  if(link){show(link.dataset.viewLink);
+  if(link){
+    /* Nav toggle for floating panels: second click closes,
+       minimized click restores; programmatic show() opens. */
+    const fv=link.dataset.viewLink;
+    if(FLOAT_VIEWS[fv]&&floatOpenView===fv){
+      const box=$("#ms-float-"+fv);
+      if(box&&box.classList.contains("minimized"))
+        box.classList.remove("minimized");
+      else closeFloat(fv,true);
+    }else show(fv);
     const moreBtn=$("#nav-more");
     if(moreBtn)moreBtn.removeAttribute("aria-pressed");
     $("#thumb").classList.remove("proof-open");
@@ -562,7 +774,7 @@ function connText(c,field){
   const dict=I18N[state.settings.language]||I18N.English;
   const loc=dict.connectors&&dict.connectors[c.name];
   return (loc&&loc[field])||c[field];}
-function consentHtml(c,srv){
+function consentHtml(c,srv,note){
   const scopes=(srv&&srv.scopes)||c.scopes||[];
   const hosts=(srv&&srv.hosts)||c.hosts||[];
   const setup=(srv&&srv.setup)||connText(c,"setup")||[];
@@ -578,13 +790,24 @@ function consentHtml(c,srv){
       h+=`<br>${esc(uiText("grantedScopes",{scopes:srv.granted_scopes.join(", ")||uiText("noneWord")}))}`+
        (notGranted.length?`<br>${esc(uiText("notGrantedScopes",{scopes:notGranted.join(", ")}))}`:"");
     }else h+=`<br>${esc(uiText("grantedUnknown"))}`;
-  }else if(srv)h+=`<br>${esc(uiText("grantedNoneOff"))}`;
-  else h+=`<br>${esc(uiText("grantedNonePreview"))}`;
+  }
   h+=
    `<br>${esc(uiText("providerHosts",{hosts:hosts.length?hosts.join(", "):uiText("hostsNoneLocal")}))}`;
-  if(setup.length)h+=`<br>${esc(uiText("howToSetUp",{setup:setup.join("; ")}))}`;
   if(c.name==="files")h+=`<br>${esc(uiText("folderNoneYet"))}`;
-  return h+"</p>";}
+  h+="</p>";
+  /* Setup steps + granted-none boilerplate fold away:
+     scopes/hosts above stay visible before Enable,
+     the card stops being a text wall (wizard step 2). */
+  let extra=note?esc(note):"";
+  if(srv&&!srv.enabled)
+    extra+=(extra?"<br>":"")+esc(uiText("grantedNoneOff"));
+  else if(!srv)extra+=(extra?"<br>":"")+esc(uiText("grantedNonePreview"));
+  if(setup.length)extra+=(extra?"<br>":"")+
+    esc(uiText("howToSetUp",{setup:setup.join("; ")}));
+  if(extra)h+=`<details class="conn-details"><summary>`+
+    esc(uiText("moreDetails"))+
+    `</summary><p class="hint">${extra}</p></details>`;
+  return h;}
 function scopeOptIns(c,srv){
   const scopes=(srv&&srv.scopes)||c.scopes||[];
   const extra=scopes.filter(x=>x!=="read");
@@ -662,8 +885,8 @@ function connectorCard(c){
      ${srv.custom?`<span class="badge">${esc(uiText("customBadge"))}</span>`:""}
      ${srv.needs_retest?`<span class="badge">${esc(uiText("needsRetestBadge"))}</span>`:""}
      ${c.needsKey?`<span class="badge ${keyStored?"on":""}">${esc(uiText(keyStored?"keySavedBadge":"noKeyBadge"))}</span>`:""}</h3>
-     <p class="hint">${esc(connText(c,"help"))} ${esc(wiring)}${srv.needs_retest&&srv.reason?" "+esc(srv.reason):""}</p>
-     ${consentHtml(c,srv)}
+     <p class="hint">${esc(connText(c,"help"))}${srv.needs_retest&&srv.reason?" "+esc(srv.reason):""}</p>
+     ${consentHtml(c,srv,wiring)}
      ${on||srv.custom||seam?"":scopeOptIns(c,srv)}</div><div class="conn-side">
      ${seam&&!on?`<p class="hint">${esc(uiText("seamNoEnable"))}</p>`
        :c.needsKey&&!on?`<input type="password" autocomplete="new-password"
@@ -683,14 +906,14 @@ function connectorCard(c){
   if(c.placeholder){
     return `<article class="conn-row"><div class="conn-main"><h3>${esc(connText(c,"label"))}
      <span class="badge">${esc(uiText("notConnectedYetBadge"))}</span></h3>
-     <p class="hint">${esc(connText(c,"help"))} ${esc(uiText("previewPlaceholderNote"))}</p>
-     ${consentHtml(c,null)}</div><div class="conn-side">
+     <p class="hint">${esc(connText(c,"help"))}</p>
+     ${consentHtml(c,null,uiText("previewPlaceholderNote"))}</div><div class="conn-side">
      <p class="hint">${esc(uiText("seamNoEnable"))}</p>
      </div></article>`;}
   return `<article class="conn-row"><div class="conn-main"><h3>${esc(connText(c,"label"))}
    <span class="badge ${on?"on":""}">${esc(uiText(on?"previewOnBadge":"offBadge"))}</span></h3>
-   <p class="hint">${esc(connText(c,"help"))} ${esc(uiText("previewConsentNote",{command:"neugi-mothership app"}))}${c.extraKeys?esc(uiText("previewExtraKeysNote",{fields:c.extraKeys.map(k=>extraKeyLabel(k)).join(", ")})):""}</p>
-   ${consentHtml(c,null)}</div><div class="conn-side">
+   <p class="hint">${esc(connText(c,"help"))}${c.extraKeys?esc(uiText("previewExtraKeysNote",{fields:c.extraKeys.map(k=>extraKeyLabel(k)).join(", ")})):""}</p>
+   ${consentHtml(c,null,uiText("previewConsentNote",{command:"neugi-mothership app"}))}</div><div class="conn-side">
    ${c.needsKey&&!on?`<input type="password" autocomplete="new-password"
      data-key-for="${esc(c.name)}"
      placeholder="${esc(uiText("keyPastePreviewPlaceholder"))}"
@@ -746,8 +969,25 @@ function renderCards(clearKeyFor){
         help:uiText("customConnectorHelp")});}).join(""):"";
   $("#connector-cards").innerHTML=
     CONNECTORS.map(connectorCard).join("")+customCards;
-  $("#wizard-connectors").innerHTML=CONNECTORS
-    .map(connectorCard).join("");
+  /* Wizard step 2 decision load: ready services first,
+     key/not-ready folded under Later. Enabled cards stay
+     visible; consent itself is unchanged, step 3 review
+     is not duplicated here. */
+  const wizardReady=CONNECTORS.filter(c=>{
+    const srv=connectorServer[c.name]||{};
+    return srv.enabled||(!c.placeholder&&!srv.placeholder&&
+      !c.needsKey);});
+  const wizardLater=CONNECTORS.filter(
+    c=>!wizardReady.includes(c));
+  $("#wizard-connectors").innerHTML=
+    `<p class="hint">${esc(uiText("wizardReadyHint"))}</p>`+
+    wizardReady.map(connectorCard).join("")+
+    (wizardLater.length
+      ?`<details class="wizard-later"><summary>`+
+       esc(uiText("wizardLaterSummary")
+         .replace("{count}",wizardLater.length))+
+       `</summary>`+wizardLater.map(connectorCard).join("")+
+       `</details>`:"");
   renderWizardGranted();
   $("#raw-config").textContent=JSON.stringify(state,null,2);
   restoreFocus(savedFocus);
@@ -922,11 +1162,11 @@ const I18N={
    loadingSlow:"Masih memuat {name}… permukaan ini lambat; "+
     "tombol Perluas membuka halaman penuhnya.",
    links:{"index.html":"Ringkasan","feed.html":"Umpan",
-    "editor.html":"IDE Workspace",
-    "workspace.html":"Workspace terekam",
-    "inspector.html":"Inspektur bukti",
-    "memory.html":"Memori","meter.html":"Meteran",
-    "v050.html":"Lompatan terukur"}},
+    "editor.html":"Editor",
+    "workspace.html":"Kerja lalu",
+    "inspector.html":"Bukti",
+    "memory.html":"Memori","meter.html":"Pemakaian",
+    "v050.html":"Kemajuan"}},
   chrome:{skip:"Lewati ke konten utama",
    connected:"Tersambung",preview:"Pratinjau",
    about:"Tentang",aboutTitle:"Tentang MotherShip",
@@ -986,7 +1226,7 @@ const I18N={
    2:"Pilih yang boleh dipakai MotherShip",
    3:"Tinjau pilihanmu"},
   settingsTitle:"Pengaturan",
-  frame:{"Level":"Tingkat","Checked":"Diperiksa","Written":"Ditulis","Planned it":"Merencanakan","Checked it":"Memeriksa","Questioned it":"Mempertanyakan","Did the work":"Mengerjakan","All helpers":"Semua pembantu","Filter by helper":"Saring menurut pembantu","A step counts as done only when its proof checks out and another helper confirms it.":"Sebuah langkah dihitung selesai hanya bila buktinya cocok dan pembantu lain mengonfirmasinya.","tokens used by the three helpers":"token yang dipakai tiga pembantu","steps the helpers agreed on":"langkah yang disepakati para pembantu","shared notes, each with proof":"catatan bersama, masing-masing dengan bukti","notes that point to part of a picture":"catatan yang menunjuk bagian gambar","Done, no problems found":"Selesai, tidak ada masalah ditemukan","shared notes kept":"catatan bersama yang disimpan","shared notes turned away":"catatan bersama yang ditolak","Confirmed":"Terkonfirmasi","Not agreed":"Tidak sepakat","Written to files":"Ditulis ke berkas","Held back":"Ditahan","The exact quote it rests on:":"Kutipan persis sandarannya:","Where it sits in the source (highlighted):":"Letaknya di sumber (disorot):","No notes match. Clear the search or pick another helper.":"Tidak ada catatan yang cocok. Hapus pencarian atau pilih pembantu lain.","About this recorded run":"Tentang run terekam ini","Show the file changes":"Tampilkan perubahan berkas","(nothing yet)":"(belum ada)","Open a file from the explorer to start editing. Esc or Shift+Tab leaves the editor.":"Buka berkas dari penjelajah untuk mulai menyunting. Esc atau Shift+Tab meninggalkan editor.","Code editor. Tab indents; Escape or Shift+Tab leaves the editor.":"Editor kode. Tab memberi indentasi; Escape atau Shift+Tab meninggalkan editor.","Describe the change. Frigate keeps the preview beside this prompt.":"Jelaskan perubahannya. Frigate menjaga pratinjau di samping prompt ini.","Iterate: local preview. Agent run: approval card":"Ulangi: pratinjau lokal. Run agen: kartu persetujuan","Ask MotherShip to plan, review, or change code. Claims need evidence.":"Minta MotherShip merencanakan, meninjau, atau mengubah kode. Klaim butuh bukti.","Prompt":"Prompt","Skip to main content":"Lewati ke konten utama","Skip to editor":"Lewati ke editor","Workspace IDE":"IDE Workspace","Loopback only; token is the human-act evidence":"Loopback saja; token adalah bukti tindakan manusia","Not connected":"Tidak tersambung","Workspace mode":"Mode workspace","Cruiser mode, code":"Mode Cruiser, kode","Cruiser · Daily driver. Code, files, and terminal, nothing in the way.":"Cruiser · Kendaraan harian. Kode, berkas, dan terminal, tanpa penghalang.","Code":"Kode","Frigate mode, vibe":"Mode Frigate, vibe","Frigate · Prompt to preview. Describe it, see it, iterate.":"Frigate · Prompt ke pratinjau. Jelaskan, lihat, ulangi.","Vibe":"Vibe","MotherShip mode, orchestrate":"Mode MotherShip, orkestrasi","MotherShip · Full organism. Giant-context audit, evidence, and approvals.":"MotherShip · Organisme penuh. Audit konteks raksasa, bukti, dan persetujuan.","Orchestrate":"Orkestrasi","Files confined to this root; secrets refused":"Berkas terbatas di root ini; rahasia ditolak","no workspace open":"tidak ada workspace terbuka","Go to another MotherShip section":"Ke bagian MotherShip lain","Sections":"Bagian","MotherShip surfaces":"Permukaan MotherShip","Overview":"Ringkasan","App":"Aplikasi","Feed":"Umpan","Recorded workspace":"Workspace terekam","Evidence inspector":"Inspektur bukti","Memory":"Memori","Active memories":"Memori aktif","All memories":"Semua memori","Archived memories":"Memori terarsip","Superseded memories":"Memori tergantikan","Filter by role":"Saring menurut peran","Filter by status":"Saring menurut status","Planner":"Perencana","Reviewer":"Peninjau","Critic":"Kritik","Meter":"Meteran","Measured leaps":"Lompatan terukur","Palette":"Palet","Command palette: open files and run editor commands. Ctrl+P":"Palet perintah: buka berkas dan jalankan perintah editor. Ctrl+P","Paste the local token printed when the app started.":"Tempel token lokal yang dicetak saat aplikasi mulai.","Connect":"Sambungkan","Panels":"Panel","Toggle explorer":"Alihkan penjelajah","Explorer: confined workspace files. Ctrl+B":"Penjelajah: berkas workspace terbatas. Ctrl+B","Toggle inspector":"Alihkan inspektur","Inspector: outline, problems, debugger. Ctrl+Shift+B":"Inspektur: kerangka, masalah, debugger. Ctrl+Shift+B","Toggle terminal":"Alihkan terminal","Terminal: allowlisted commands, approval for code runs. Ctrl+J":"Terminal: perintah allowlist, persetujuan untuk run kode. Ctrl+J","Keyboard shortcuts":"Pintasan keyboard","Keyboard shortcuts. Press ?":"Pintasan keyboard. Tekan ?","Agents help: research, evidence, approvals.":"Agen membantu: riset, bukti, persetujuan.","Code: edit files yourself, with terminal.":"Kode: sunting berkas sendiri, dengan terminal.","Code: edit files yourself. Arrow keys switch mode.":"Kode: sunting berkas sendiri. Tombol panah mengganti mode.","Collapse files panel":"Ciutkan panel berkas","Collapse files panel. Shortcut: Ctrl B":"Ciutkan panel berkas. Pintasan: Ctrl B","Describe a change, see it live, panels retracted.":"Jelaskan perubahan, lihat langsung, panel ditarik.","Drag to resize the files panel. Arrow keys resize when focused.":"Seret untuk mengubah ukuran panel berkas. Tombol panah mengubah ukuran saat fokus.","Edit files yourself: files, terminal, prompt.":"Sunting berkas sendiri: berkas, terminal, prompt.","Files and claims in this example. Shortcut: Alt 1":"Berkas dan klaim dalam contoh ini. Pintasan: Alt 1","Files and past run":"Berkas dan run lalu","Files panel":"Panel berkas","Files, claims and past run. Shortcut: Ctrl B":"Berkas, klaim, dan run lalu. Pintasan: Ctrl B","Preview: describe a change, see it live.":"Pratinjau: jelaskan perubahan, lihat langsung.","Preview: describe a change, see it live. Arrow keys switch mode.":"Pratinjau: jelaskan perubahan, lihat langsung. Tombol panah mengganti mode.","Saved example, not live, not a full editor. Your real files are in the Code editor.":"Contoh tersimpan, tidak live, bukan editor penuh. Berkas aslimu ada di editor Kode.","Show or retract the files panel in this mode. Shortcut: Ctrl B":"Tampilkan atau tarik panel berkas dalam mode ini. Pintasan: Ctrl B","Team: agents research and propose, you approve.":"Tim: agen meriset dan mengusulkan, kamu menyetujui.","Team: agents research and propose, you approve. Arrow keys switch mode.":"Tim: agen meriset dan mengusulkan, kamu menyetujui. Tombol panah mengganti mode.","Toggle between the recorded source pane and the live sandboxed preview (Preview).":"Alihkan antara panel sumber terekam dan pratinjau sandbox live (Pratinjau).","files":"berkas","Reload file tree":"Muat ulang pohon berkas","Reload the file tree from disk.":"Muat ulang pohon berkas dari disk.","Search files (Ctrl+Shift+F)":"Cari berkas (Ctrl+Shift+F)","Search files":"Cari berkas","Filter the confined tree. Enter opens the first match.":"Saring pohon terbatas. Enter membuka kecocokan pertama.","Workspace files":"Berkas workspace","Tasks":"Tugas","today, saved on this device":"hari ini, tersimpan di perangkat ini","Add a task, then Enter (Ctrl+T)":"Tambah tugas, lalu Enter (Ctrl+T)","Add a task":"Tambah tugas","Connect with the local token to open the confined workspace. Add or switch projects in the header project switcher, or start with":"Sambungkan dengan token lokal untuk membuka workspace terbatas. Tambah atau ganti proyek di pengalih proyek header, atau mulai dengan","Resize explorer":"Ubah ukuran penjelajah","Drag to resize. Arrow keys work too.":"Seret untuk mengubah ukuran. Tombol panah juga bisa.","Focus task":"Tugas fokus","One task, clean editor.":"Satu tugas, editor bersih.","Mark the current task done and move to the next.":"Tandai tugas saat ini selesai dan lanjut ke berikutnya.","Done":"Selesai","Open files":"Berkas terbuka","MotherShip panel summary":"Ringkasan panel MotherShip","MotherShip panel is closed.":"Panel MotherShip tertutup.","Organism, approvals, evidence and ledger live in the right panel.":"Organisme, persetujuan, bukti dan ledger ada di panel kanan.","Open panel":"Buka panel","Dismiss":"Abaikan","Resize terminal":"Ubah ukuran terminal","Drag to resize the terminal. Arrow keys work too.":"Seret untuk mengubah ukuran terminal. Tombol panah juga bisa.","Terminal":"Terminal","Read-only commands direct; python3 needs approval":"Perintah hanya-baca langsung; python3 butuh persetujuan","allowlist + approval, no shell":"allowlist + persetujuan, tanpa shell","Clear terminal":"Bersihkan terminal","Clear terminal output.":"Bersihkan keluaran terminal.","Terminal command. Use Arrow Up and Arrow Down for command history.":"Perintah terminal. Pakai Panah Atas dan Bawah untuk riwayat perintah.","Resize inspector":"Ubah ukuran inspektur","Inspector":"Inspektur","Outline":"Kerangka","Open a Python file.":"Buka berkas Python.","Problems":"Masalah","diagnostics":"diagnostik","No diagnostics yet.":"Belum ada diagnostik.","stage, commit, push":"stage, commit, push","Files to stage, e.g. src/app.py README.md":"Berkas untuk di-stage, mis. src/app.py README.md","Files to stage":"Berkas untuk di-stage","Explicit paths only; git add . is refused so secrets are never staged by accident":"Hanya jalur eksplisit; git add . ditolak agar rahasia tidak pernah ter-stage tanpa sengaja","Commit message":"Pesan commit","Commits exactly what is staged; identity from your git config":"Meng-commit persis yang ter-stage; identitas dari konfigurasi git-mu","git status, read-only, runs at once":"git status, hanya-baca, berjalan seketika","Status":"Status","Stage the named files. Needs approval.":"Stage berkas yang disebut. Butuh persetujuan.","Stage files":"Stage berkas","Commit staged files with this message. Needs approval.":"Commit berkas ter-stage dengan pesan ini. Butuh persetujuan.","Commit":"Commit","git push to origin over the network with your credentials. Needs approval.":"git push ke origin lewat jaringan dengan kredensialmu. Butuh persetujuan.","Push":"Push","Every write asks first with a single-use approval card showing the exact command. No force push, no branch delete here.":"Setiap penulisan bertanya dulu dengan kartu persetujuan sekali pakai yang menunjukkan perintah persisnya. Tidak ada force push, tidak ada hapus branch di sini.","Build a project":"Bangun proyek","full-stack, from zero":"full-stack, dari nol","1. Ask in chat for the files; each file arrives as an approval card with a diff. Approve to write it.":"1. Minta berkasnya di obrolan; tiap berkas tiba sebagai kartu persetujuan dengan diff. Setujui untuk menulisnya.","2. Test in the terminal:":"2. Tes di terminal:","or":"atau","(approval).":"(persetujuan).","3. Need a package?":"3. Butuh paket?","lands in":"masuk ke","fills":"mengisi","(approval, network).":"(persetujuan, jaringan).","4. Run it:":"4. Jalankan:",", then open the loopback address it prints.":", lalu buka alamat loopback yang dicetaknya.","lists servers,":"mendaftar server,","ends them.":"mengakhirinya.","5. Ship it: stage, commit, push from the Git panel above. Each step asks first; nothing runs behind your back.":"5. Kirim: stage, commit, push dari panel Git di atas. Tiap langkah bertanya dulu; tidak ada yang berjalan di belakangmu.","Debugger":"Debugger","DAP stepping":"Langkah DAP","Interactive":"Interaktif","minimal DAP stepping controls in this panel: launch, continue, next, step in, step out, pause, disconnect. Approval-gated":"kontrol langkah DAP minimal di panel ini: luncurkan, lanjutkan, berikutnya, masuk, keluar, jeda, putuskan. Berpagar persetujuan","Available":"Tersedia","stack and locals at each stop, plus breakpoint snapshot below":"stack dan lokal di tiap pemberhentian, plus cuplikan breakpoint di bawah","Click a line number (or Ctrl+Alt+B at the cursor line) to set a breakpoint, then launch. With no breakpoint, launch stops on entry so stepping works right away.":"Klik nomor baris (atau Ctrl+Alt+B di baris kursor) untuk memasang breakpoint, lalu luncurkan. Tanpa breakpoint, peluncuran berhenti saat masuk agar langkah langsung bekerja.","Debugger controls":"Kontrol debugger","Launch the open Python file under the DAP debugger. Needs approval.":"Luncurkan berkas Python terbuka di bawah debugger DAP. Butuh persetujuan.","Launch":"Luncurkan","Continue: run until the next breakpoint or exit (DAP continue)":"Lanjutkan: berjalan sampai breakpoint berikutnya atau keluar (DAP continue)","Continue":"Lanjutkan","Next: step over the current line (DAP next)":"Berikutnya: lewati baris saat ini (DAP next)","Next":"Berikutnya","Step in: enter the call on the current line (DAP stepIn)":"Masuk: masuki panggilan di baris saat ini (DAP stepIn)","Step in":"Masuk","Step out: run until the current function returns (DAP stepOut)":"Keluar: berjalan sampai fungsi saat ini kembali (DAP stepOut)","Step out":"Keluar","Pause the running debuggee (DAP pause)":"Jeda debuggee yang berjalan (DAP pause)","Pause":"Jeda","Disconnect and end the debug session (DAP disconnect)":"Putuskan dan akhiri sesi debug (DAP disconnect)","Stop":"Berhenti","Debugger backend status not loaded yet; connect to ask the server.":"Status backend debugger belum termuat; sambungkan untuk bertanya ke server.","Ask the server for debugger backend status (GET /api/ws/debug/status).":"Tanya server status backend debugger (GET /api/ws/debug/status).","Refresh debugger status":"Segarkan status debugger","Debugger idle. Launch needs approval.":"Debugger diam. Peluncuran butuh persetujuan.","Call stack":"Stack panggilan","Local variables":"Variabel lokal","Run the open Python file once, capturing locals at your breakpoints. Needs approval.":"Jalankan berkas Python terbuka sekali, menangkap lokal di breakpoint-mu. Butuh persetujuan.","Run breakpoint snapshot":"Jalankan cuplikan breakpoint","Sources":"Sumber","keyless, cited, untrusted":"tanpa kunci, berkutipan, tidak tepercaya","Ask a research question, then Enter":"Tanyakan pertanyaan riset, lalu Enter","Research question":"Pertanyaan riset","Explicit query only; results are untrusted, cited":"Hanya kueri eksplisit; hasil tidak tepercaya, berkutipan","Search public keyless APIs. Provider failures are shown, never hidden.":"Cari API publik tanpa kunci. Kegagalan penyedia ditampilkan, tidak pernah disembunyikan.","Search sources":"Cari sumber","No search yet. Sources land here with citations you can copy.":"Belum ada pencarian. Sumber mendarat di sini dengan kutipan yang bisa kamu salin.","Frigate prompt":"Prompt Frigate","iterate with preview":"ulangi dengan pratinjau","Record this prompt as an iteration and refresh the live preview from the editor buffer.":"Catat prompt ini sebagai iterasi dan segarkan pratinjau live dari buffer editor.","Iterate":"Ulangi","Copy prompt plus open-file context for an agent run elsewhere.":"Salin prompt plus konteks berkas terbuka untuk run agen di tempat lain.","Copy with context":"Salin dengan konteks","Request agent run via approval card":"Minta run agen lewat kartu persetujuan","Request agent run":"Minta run agen","Quick preview iteration: Iterate refreshes the sandboxed preview from your buffer and writes nothing. Verified changes use Request agent run and its approval card; review the result before saving.":"Iterasi pratinjau cepat: Ulangi menyegarkan pratinjau tersandbox dari buffer-mu dan tidak menulis apa pun. Perubahan terverifikasi memakai Minta run agen dan kartu persetujuannya; tinjau hasilnya sebelum menyimpan.","Agent runs: approving the single-use card runs one capped Savant call on your own SubQ key from the vault (BYOK, Settings: SubQ Savant + Snap, spending scope). Without a connected key no model is called and the setup steps are shown. If the answer proposes a file, it becomes a second approval card with a diff; approving that card writes it, rejecting writes nothing. The preview below is live from your buffer, sandboxed: scripts, forms and network are blocked.":"Run agen: menyetujui kartu sekali pakai menjalankan satu panggilan Savant berbatas dengan kunci SubQ-mu sendiri dari vault (BYOK, Pengaturan: SubQ Savant + Snap, scope belanja). Tanpa kunci tersambung tidak ada model yang dipanggil dan langkah penyiapan ditampilkan. Bila jawaban mengusulkan berkas, itu menjadi kartu persetujuan kedua dengan diff; menyetujui kartu itu menulisnya, menolak tidak menulis apa pun. Pratinjau di bawah live dari buffer-mu, tersandbox: skrip, formulir dan jaringan terblokir.","Preview":"Pratinjau","open file buffer":"buffer berkas terbuka","Live sandboxed preview of the open file buffer":"Pratinjau tersandbox live dari buffer berkas terbuka","Preview idle.":"Pratinjau diam.","Iterations":"Iterasi","saved on this device":"tersimpan di perangkat ini","No iterations yet.":"Belum ada iterasi.","Organism":"Organisme","agents, live state":"agen, keadaan live","Reload organism state":"Muat ulang keadaan organisme","Connect to load agent state.":"Sambungkan untuk memuat keadaan agen.","Approvals":"Persetujuan","single-use cards":"kartu sekali pakai","No pending approvals.":"Tidak ada persetujuan menunggu.","Evidence":"Bukti","blackboard":"papan tulis","Nothing recorded yet.":"Belum ada yang tercatat.","Ledger":"Ledger","recent real events":"peristiwa asli terkini","No events yet.":"Belum ada peristiwa.","Proof boundary":"Batas bukti","Every save, terminal run, and snapshot is recorded as a real event on the blackboard. Approved code runs fenced by bubblewrap isolation when the host proves it (uid nobody, workspace-only); otherwise the result is labelled policy-only, the same-uid residual.":"Setiap simpan, run terminal, dan cuplikan dicatat sebagai peristiwa asli di papan tulis. Kode yang disetujui berjalan berpagar isolasi bubblewrap saat host membuktikannya (uid nobody, hanya workspace); jika tidak, hasil berlabel hanya-kebijakan, residual uid-sama.","Editor ready. Press ? for shortcuts.":"Editor siap. Tekan ? untuk pintasan.","Save the open file. Refused if it changed on disk since opening.":"Simpan berkas terbuka. Ditolak bila berubah di disk sejak dibuka.","Save":"Simpan","Completion from the Python LSP: keywords, builtins, file symbols.":"Pelengkapan dari LSP Python: kata kunci, builtin, simbol berkas.","Complete":"Lengkapi","Jump to definition (Alt+click too)":"Lompat ke definisi (Alt+klik juga)","Define":"Definisi","NeuGI MotherShip, Your Feed":"NeuGI MotherShip, Umpanmu","Your Feed":"Umpanmu","Demo surface":"Permukaan demo","Demo surface.":"Permukaan demo.","Sample content until this page is served by the local app with a connected token (connect in":"Konten contoh sampai halaman ini dilayani aplikasi lokal dengan token tersambung (sambungkan di","first): then Feed and Ideas below are your real FeedStore/IdeaStore data from this machine. Decide/spaces/voice/ wallet tabs stay labelled demo; no payment can happen here.":"dulu): lalu Umpan dan Ide di bawah adalah data FeedStore/IdeaStore aslimu dari mesin ini. Tab Putuskan/ruang/suara/dompet tetap berlabel demo; tidak ada pembayaran yang bisa terjadi di sini.","Feed surfaces":"Permukaan umpan","Ideas":"Ide","Decide":"Putuskan","Spaces, voice, devices, wallet":"Ruang, suara, perangkat, dompet","Today's edition":"Edisi hari ini","Your feed prompt:":"Prompt umpanmu:","Every story carries its proof, tap":"Setiap cerita membawa buktinya, ketuk","Show proof":"Tampilkan bukti","to see the exact quote it rests on.":"untuk melihat kutipan persis sandarannya.","Useful":"Berguna","Save idea":"Simpan ide","Saved ideas wait for your tap. Acting on one never runs anything by itself.":"Ide tersimpan menunggu ketukanmu. Menindak satu ide tidak pernah menjalankan apa pun sendiri.","Do this":"Lakukan ini","Not for me":"Bukan untukku","Decide with one tap":"Putuskan dengan satu ketukan","Spending always asks.":"Belanja selalu bertanya.","There is no \"always approve\" for money, and this demo has no payment provider, approving here pays nobody.":"Tidak ada \"selalu setujui\" untuk uang, dan demo ini tidak punya penyedia pembayaran, menyetujui di sini tidak membayar siapa pun.","Approve once":"Setujui sekali","Decline":"Tolak","More surfaces":"Permukaan lain","Spaces":"Ruang","Living documents with versions: every edit is kept, rollback never erases history, sharing is a permission you grant and can revoke.":"Dokumen hidup dengan versi: setiap suntingan disimpan, rollback tidak pernah menghapus riwayat, berbagi adalah izin yang kamu berikan dan bisa kamu cabut.","Voice":"Suara","Demo seam, no real provider.":"Seam demo, tidak ada penyedia asli.","A voice note would arrive as a transcript treated as untrusted data (it can never approve anything), and a voice call is a session state machine until a provider is connected.":"Catatan suara akan tiba sebagai transkrip yang diperlakukan sebagai data tidak tepercaya (tidak pernah bisa menyetujui apa pun), dan panggilan suara adalah mesin keadaan sesi sampai penyedia tersambung.","Paired devices":"Perangkat terpasang","Each device gets exactly the permissions you grant, nothing by default, and you can unpair it at any time.":"Setiap perangkat mendapat persis izin yang kamu berikan, tidak ada secara bawaan, dan kamu bisa melepasnya kapan saja.","Registry demo; no device is reachable from here.":"Demo registri; tidak ada perangkat yang terjangkau dari sini.","Side chats, background work, reminders":"Obrolan samping, kerja latar, pengingat","Each topic keeps its own thread, background jobs report back only with proof, and scheduled checks speak only when something actually changed.":"Setiap topik menjaga utasnya sendiri, pekerjaan latar melapor balik hanya dengan bukti, dan pemeriksaan terjadwal bicara hanya saat sesuatu benar-benar berubah.","Persona, library, memory":"Persona, perpustakaan, memori","Your assistant's name and tone are settings only you can change. Saved files are hash-checked, and every memory can show where it came from.":"Nama dan nada asistenmu adalah pengaturan yang hanya bisa kamu ubah. Berkas tersimpan diperiksa hash-nya, dan setiap memori bisa menunjukkan asalnya.","NeuGI MotherShip v0.10.23, the model proposes, deterministic code disposes. Demo page: sample content only.":"NeuGI MotherShip v0.10.23, model mengusulkan, kode deterministik memutuskan. Halaman demo: hanya konten contoh.","Recorded run":"Run terekam","Three model roles read the exact same giant context. Shared memory accepts only evidence that deterministic code verifies verbatim. Click any blackboard entry to see its proof.":"Tiga peran model membaca konteks raksasa yang persis sama. Memori bersama hanya menerima bukti yang diverifikasi verbatim oleh kode deterministik. Klik entri papan tulis mana pun untuk melihat buktinya.","Demo sections":"Bagian demo","At a glance":"Sekilas","Blackboard":"Papan tulis","Consensus":"Konsensus","Executor diff":"Diff Executor","The mothership at a glance":"Kapal induk sekilas","Roles":"Peran","Select a role to filter the blackboard to its entries.":"Pilih peran untuk menyaring papan tulis ke entrinya.","Proof-carrying blackboard":"Papan tulis pembawa bukti","Every entry below passed the deterministic verification gate. Select an entry to inspect its exact source citation.":"Setiap entri di bawah lolos gerbang verifikasi deterministik. Pilih entri untuk memeriksa kutipan sumber persisnya.","Blackboard filters":"Penyaring papan tulis","All roles":"Semua peran","Search":"Cari","key, value, region…":"kunci, nilai, wilayah…","Search blackboard entries":"Cari entri papan tulis","Blackboard entries":"Entri papan tulis","Selected entry proof":"Bukti entri terpilih","Select an entry to see its proof.":"Pilih entri untuk melihat buktinya.","Consensus state":"Keadaan konsensus","A step is final only when planner evidence verifies and the reviewer confirms with verified evidence.":"Langkah final hanya saat bukti Planner terverifikasi dan Reviewer mengonfirmasi dengan bukti terverifikasi.","Workflow steps and consensus state":"Langkah alur kerja dan keadaan konsensus","Key":"Kunci","Action":"Tindakan","Tier":"Tingkat","Applied":"Diterapkan","Executor sandbox diff":"Diff sandbox Executor","Consensus-approved steps materialised as real files in a bounded sandbox with a hash-chained audit log. Before: empty state. After: applied values below.":"Langkah yang disetujui konsensus terwujud sebagai berkas asli di sandbox terbatas dengan log audit berantai hash. Sebelum: keadaan kosong. Sesudah: nilai yang diterapkan di bawah.","Sandbox state before and after execution":"Keadaan sandbox sebelum dan sesudah eksekusi","Before":"Sebelum","After":"Sesudah","NeuGI MotherShip v0.10.23, the model proposes, deterministic code disposes. Demo data is a recorded live run with honest labels; numbers are read from run artifacts, never typed into this page.":"NeuGI MotherShip v0.10.23, model mengusulkan, kode deterministik memutuskan. Data demo adalah run live terekam dengan label jujur; angka dibaca dari artefak run, tidak pernah diketik ke halaman ini.","Live evidence from this machine":"Bukti live dari mesin ini","Refresh from this machine":"Segarkan dari mesin ini","Recorded run shown until live refresh.":"Run terekam ditampilkan sampai penyegaran live.","Connect in the App, then refresh: real approval and task evidence from this machine appears here. The recorded run below stays labelled recorded.":"Sambungkan di Aplikasi, lalu segarkan: bukti persetujuan dan tugas asli dari mesin ini muncul di sini. Run terekam di bawah tetap berlabel terekam.","Run: loading…":"Run: memuat…","Data: loading…":"Data: memuat…","Consensus: loading…":"Konsensus: memuat…","Payload label: recorded run data":"Label payload: data run terekam","loading…":"memuat…","Blackboard, click a claim for proof":"Papan tulis, klik klaim untuk bukti","Filter claims by badge":"Saring klaim menurut lencana","Select a claim to highlight its exact source span or image region.":"Pilih klaim untuk menyorot rentang sumber atau wilayah gambar persisnya.","Counterfactual replay decision audit":"Audit keputusan putar ulang kontrafaktual","Counterfactual replay, time-travel audit":"Putar ulang kontrafaktual, audit perjalanan waktu","Loading decision audit…":"Memuat audit keputusan…","Pivotal facts, click for the exact quote":"Fakta penting, klik untuk kutipan persis","Late-learned leakage facts":"Fakta kebocoran yang diketahui terlambat","Select a pivotal or leakage fact to see its exact quote and source.":"Pilih fakta penting atau kebocoran untuk melihat kutipan dan sumber persisnya.","Executor diff, before / after":"Diff Executor, sebelum / sesudah","NeuGI MotherShip v0.10.23, recorded data, honest labels. Accepting a diff here applies nothing.":"NeuGI MotherShip v0.10.23, data terekam, label jujur. Menerima diff di sini tidak menerapkan apa pun.","Seed export":"Ekspor benih","Memory Inspector":"Inspektur Memori","Seed export shown until live refresh.":"Ekspor benih ditampilkan sampai penyegaran live.","Exported data, Seed export (sample data, exported 2026-12-13), not your memories; read-only. Your live memories are recalled in the App chat and saved via the connected local app, not on this recorded page.":"Data terekspor, Ekspor benih (data contoh, diekspor 2026-12-13), bukan memorimu; hanya-baca. Memori live-mu diingat di obrolan Aplikasi dan disimpan lewat aplikasi lokal tersambung, bukan di halaman terekam ini.","Every memory carries verbatim proof. Tap a memory to inspect its citation, origin session and lifecycle state. Superseded and archived memories stay visible and labelled, nothing is silently overwritten or deleted.":"Setiap memori membawa bukti verbatim. Ketuk memori untuk memeriksa kutipan, sesi asal dan keadaan siklus hidupnya. Memori yang tergantikan dan terarsip tetap terlihat dan berlabel, tidak ada yang ditimpa atau dihapus diam-diam.","Audit summary":"Ringkasan audit","Memory filters":"Penyaring memori","All":"Semua","Active":"Aktif","Superseded":"Tergantikan","Archived":"Terarsip","claim text…":"teks klaim…","Search memories":"Cari memori","Memories":"Memori","Proof":"Bukti","Select a memory to see its verbatim citation.":"Pilih memori untuk melihat kutipan verbatimnya.","Advanced: refresh this export":"Lanjutan: segarkan ekspor ini","Generate fresh data with":"Hasilkan data segar dengan",". You never need this to read the page.":". Kamu tidak pernah butuh ini untuk membaca halaman.","NeuGI MotherShip v0.10.23, the model proposes, deterministic code disposes.":"NeuGI MotherShip v0.10.23, model mengusulkan, kode deterministik memutuskan.","Recorded benchmark":"Benchmark terekam","How metering works":"Cara meteran bekerja","Every model call is metered per role and per provider: tokens, cost (only when known, never invented), latency, prompt-cache tokens when the provider reports them, and local cache hits. Small read-only helper tasks may route to a free small model; the four core roles and giant tasks always stay on Savant in one giant context, never split or truncated. Data below is the recorded Stage 5 routing benchmark (":"Setiap panggilan model dimeter per peran dan per penyedia: token, biaya (hanya saat diketahui, tidak pernah dikarang), latensi, token cache prompt saat penyedia melaporkannya, dan hit cache lokal. Tugas pembantu kecil hanya-baca boleh diarahkan ke model kecil gratis; empat peran inti dan tugas raksasa selalu tetap di Savant dalam satu konteks raksasa, tidak pernah dipecah atau dipotong. Data di bawah adalah benchmark perutean Tahap 5 terekam (","); your own runs export the same shape to":"); run-mu sendiri mengekspor bentuk yang sama ke","Routing & Meter":"Perutean & Meteran","Recorded benchmark data, not a live bill":"Data benchmark terekam, bukan tagihan live","Meter summary":"Ringkasan meteran","Per role and provider":"Per peran dan penyedia","Calls":"Panggilan","Cache":"Cache","Recorded run data, labels travel with every number":"Data run terekam, label ikut setiap angka","Measured gates":"Gerbang terukur","Contested, minority and ledger surfaces":"Permukaan dipersengketakan, minoritas dan ledger","Contested claims":"Klaim dipersengketakan","Loading contested status…":"Memuat status dipersengketakan…","Minority reports (never collapsed)":"Laporan minoritas (tidak pernah digabung)","Loading minority reports…":"Memuat laporan minoritas…","Outcome ledger":"Ledger hasil","Loading outcome ledger…":"Memuat ledger hasil…","Surfaces from the UI handoff, filled from the recorded core run by":"Permukaan dari serah-terima UI, diisi dari run inti terekam oleh",". Missing fields render as unknown, nothing is inferred, demo rows never leak into recorded data. The ledger check verifies sequence ordering only; it does not prove who wrote an entry.":". Field yang hilang tampil sebagai tidak diketahui, tidak ada yang disimpulkan, baris demo tidak pernah bocor ke data terekam. Pemeriksaan ledger hanya memverifikasi urutan sekuens; tidak membuktikan siapa menulis entri.","personal-agent product patterns":"pola produk agen personal","Patterns adopted, implementations original, permission gate + proof-carrying core. Implemented: scoped connector grants (default-deny), curated persistent memory, scheduled delta-only heartbeat, per-topic threads, artifact registry, goals/tracking, tap-to-decide options, background handoff queue, personal feed, ideas, spaces registry, voice-note transcripts, paired-device registry, and the always-ask wallet gate. Still seams, honestly: live space runtime, voice provider/call transport, device transport, and payment execution, registries and gates are implemented, no live provider is connected. Detail: docs/INNOVATIONS.md; CLI:":"Pola diadopsi, implementasi orisinal, gerbang izin + inti pembawa bukti. Terimplementasi: izin konektor ber-scope (tolak secara bawaan), memori persisten terkurasi, detak jantung terjadwal hanya-delta, utas per topik, registri artefak, tujuan/pelacakan, opsi ketuk-untuk-memutuskan, antrean serah-terima latar, umpan personal, ide, registri ruang, transkrip catatan suara, registri perangkat terpasang, dan gerbang dompet selalu-bertanya. Masih seam, jujur: runtime ruang live, penyedia suara/transport panggilan, transport perangkat, dan eksekusi pembayaran, registri dan gerbang terimplementasi, tidak ada penyedia live tersambung. Detail: docs/INNOVATIONS.md; CLI:","Skip to blackboard claims":"Lewati ke klaim papan tulis","Files, claims, runs":"Berkas, klaim, run","Search files and claims":"Cari berkas dan klaim","Commands":"Perintah","Command palette. Run workspace actions by name. Shortcut: Ctrl P":"Palet perintah. Jalankan tindakan workspace menurut nama. Pintasan: Ctrl P","Shortcuts":"Pintasan","Keyboard shortcuts for this workspace. Shortcut: ?":"Pintasan keyboard untuk workspace ini. Pintasan: ?","Files and claims":"Berkas dan klaim","Files and claims panel. Shortcut: Ctrl B":"Panel berkas dan klaim. Pintasan: Ctrl B","Files & claims":"Berkas & klaim","Interface mode":"Mode antarmuka","Cruiser mode, Code":"Mode Cruiser, Kode","Cruiser · Daily driver: code, files, terminal. Arrow keys switch mode.":"Cruiser · Kendaraan harian: kode, berkas, terminal. Tombol panah mengganti mode.","Frigate mode, Vibe":"Mode Frigate, Vibe","Frigate · Prompt to preview: describe, see, iterate. Arrow keys switch.":"Frigate · Prompt ke pratinjau: jelaskan, lihat, ulangi. Tombol panah mengganti.","MotherShip mode, Orchestrate":"Mode MotherShip, Orkestrasi","MotherShip · Full organism: audit, evidence, approvals. Arrow keys switch.":"MotherShip · Organisme penuh: audit, bukti, persetujuan. Tombol panah mengganti.","Settings":"Pengaturan","Settings. Overlay panel over the workspace: the layout does not move. Shortcut: Ctrl comma":"Pengaturan. Panel overlay di atas workspace: tata letak tidak bergerak. Pintasan: Ctrl koma","Run labels. Overlay panel over the workspace: the header stays one slim row.":"Label run. Panel overlay di atas workspace: header tetap satu baris ramping.","Run labels":"Label run","Activity":"Aktivitas","Explorer. Files and claims in this run. Shortcut: Alt 1":"Penjelajah. Berkas dan klaim dalam run ini. Pintasan: Alt 1","Search files and claims. Shortcut: Alt 2, or Ctrl K for the search box":"Cari berkas dan klaim. Pintasan: Alt 2, atau Ctrl K untuk kotak cari","Source control (executor diffs)":"Kontrol sumber (diff executor)","Source control. Executor diffs in this run. Shortcut: Alt 3":"Kontrol sumber. Diff executor dalam run ini. Pintasan: Alt 3","Runs":"Run","Runs. Recorded run history. Shortcut: Alt 4":"Run. Riwayat run terekam. Pintasan: Alt 4","Agents":"Agen","Agents. Roles and blackboard proof. Shortcut: Alt 5":"Agen. Peran dan bukti papan tulis. Pintasan: Alt 5","Explorer and run history":"Penjelajah dan riwayat run","Collapse explorer panel":"Ciutkan panel penjelajah","Collapse explorer panel. Shortcut: Ctrl B":"Ciutkan panel penjelajah. Pintasan: Ctrl B","Run history":"Riwayat run","Resize explorer panel":"Ubah ukuran panel penjelajah","Drag to resize the explorer panel. Arrow keys resize when focused.":"Seret untuk mengubah ukuran panel penjelajah. Tombol panah mengubah ukuran saat fokus.","Drop a text file to preview it here. Local only, nothing is saved or sent.":"Jatuhkan berkas teks untuk mempratinjaunya di sini. Lokal saja, tidak ada yang disimpan atau terkirim.","Editor views":"Tampilan editor","Recorded claim workspace.":"Workspace klaim terekam.","This surface shows recorded claims and a recorded terminal, not your files. Cruiser with real files:":"Permukaan ini menunjukkan klaim terekam dan terminal terekam, bukan berkasmu. Cruiser dengan berkas asli:","open Cruiser editor":"buka editor Cruiser","Frigate live preview, local only.":"Pratinjau live Frigate, lokal saja.","Paste HTML in the prompt and press Run, or drop an .html file: it renders below in a sandboxed frame (scripts, forms, network blocked). Nothing is sent. Real files:":"Tempel HTML di prompt dan tekan Jalankan, atau jatuhkan berkas .html: tampil di bawah dalam bingkai tersandbox (skrip, formulir, jaringan terblokir). Tidak ada yang terkirim. Berkas asli:","open Frigate editor":"buka editor Frigate","Live sandboxed preview":"Pratinjau tersandbox live","Prompt composer":"Kotak prompt","Insert a context marker into the prompt":"Sisipkan penanda konteks ke prompt","+ Context":"+ Konteks","Insert a file reference (or drag a file here)":"Sisipkan referensi berkas (atau seret berkas ke sini)","@ file":"@ berkas","Hide reasoning and steps":"Sembunyikan penalaran dan langkah","Steps":"Langkah","recorded data":"data terekam","Toggle between the recorded source pane and the live sandboxed preview (Frigate).":"Alihkan antara panel sumber terekam dan pratinjau tersandbox live (Frigate).","Run: nothing is sent; preview or terminal log only":"Jalankan: tidak ada yang terkirim; hanya pratinjau atau log terminal","Run":"Jalankan","Resize terminal panel":"Ubah ukuran panel terminal","Drag to resize the terminal panel. Arrow keys resize when focused.":"Seret untuk mengubah ukuran panel terminal. Tombol panah mengubah ukuran saat fokus.","Problems 0":"Masalah 0","Output":"Keluaran","Evidence log":"Log bukti","Collapse terminal panel":"Ciutkan panel terminal","Collapse terminal panel. Shortcut: Ctrl J":"Ciutkan panel terminal. Pintasan: Ctrl J","Resize proof panel":"Ubah ukuran panel bukti","Drag to resize the proof panel. Arrow keys resize when focused.":"Seret untuk mengubah ukuran panel bukti. Tombol panah mengubah ukuran saat fokus.","Agents, blackboard and evidence":"Agen, papan tulis dan bukti","4 roles":"4 peran","Collapse proof panel":"Ciutkan panel bukti","Collapse proof panel. Shortcut: Ctrl Shift B":"Ciutkan panel bukti. Pintasan: Ctrl Shift B","Shared context & gates":"Konteks bersama & gerbang","click proof":"klik bukti","Select a claim.":"Pilih klaim.","Recorded workspace plus local sandboxed Frigate preview; not a native IDE: no LSP, debugger, extensions, clean-install, or live terminal proven here. Real files in the Cruiser editor.":"Workspace terekam plus pratinjau Frigate tersandbox lokal; bukan IDE native: tidak ada LSP, debugger, ekstensi, instalasi bersih, atau terminal live yang terbukti di sini. Berkas asli di editor Cruiser.","Open the keyboard shortcut list":"Buka daftar pintasan keyboard","? shortcuts":"? pintasan","search":"cari","commands":"perintah","explorer":"penjelajah","terminal":"terminal","close":"tutup","toggle":"alih","Close settings":"Tutup pengaturan","Resize settings panel":"Ubah ukuran panel pengaturan","Drag to resize the settings panel. Arrow keys resize when focused, double click resets.":"Seret untuk mengubah ukuran panel pengaturan. Tombol panah mengubah ukuran saat fokus, klik ganda mengatur ulang.","Appearance":"Tampilan","Density":"Kepadatan","Compact tightens claims and agents.":"Padat merapatkan klaim dan agen.","Comfortable density: roomier claims and agents":"Kepadatan nyaman: klaim dan agen lebih lega","Comfortable":"Nyaman","Compact density: tighter claims and agents, more on screen":"Kepadatan padat: klaim dan agen lebih rapat, lebih banyak di layar","Compact":"Padat","Tooltips":"Tooltip","Hover and focus hints on controls, panels and grips.":"Petunjuk hover dan fokus pada kontrol, panel dan pegangan.","Toggle hover and focus hints across the workspace":"Alihkan petunjuk hover dan fokus di seluruh workspace","Reduce motion":"Kurangi gerak","Off follows your system setting. On forces instant mode switches and panel slides.":"Mati mengikuti pengaturan sistemmu. Nyala memaksa pergantian mode dan geseran panel seketika.","Force instant transitions, or follow your system setting":"Paksa transisi seketika, atau ikuti pengaturan sistemmu","Theme":"Tema","Hull Signal follows the logo palette.":"Hull Signal mengikuti palet logo.","Choose a theme":"Pilih tema","Hull Signal: default theme in the logo palette, silver on warm hull with signal orange":"Hull Signal: tema bawaan dalam palet logo, perak di lambung hangat dengan oranye sinyal","Logo palette, default":"Palet logo, bawaan","Selected":"Terpilih","Graphite Deck: neutral dark deck, silver accent, no warm tint":"Graphite Deck: dek gelap netral, aksen perak, tanpa semburat hangat","Neutral dark":"Gelap netral","Daylight Manifest: light editorial paper with deep signal orange":"Daylight Manifest: kertas editorial terang dengan oranye sinyal dalam","Light editorial":"Editorial terang","Beacon Contrast: maximum contrast black, white and beacon yellow":"Beacon Contrast: kontras maksimum hitam, putih dan kuning beacon","High contrast":"Kontras tinggi","Black Monogram: deep black monochrome, white and grey only, no colour":"Black Monogram: monokrom hitam dalam, hanya putih dan abu, tanpa warna","Black, white, grey":"Hitam, putih, abu","Daily driver: focus task, files, terminal, prompt.":"Kendaraan harian: tugas fokus, berkas, terminal, prompt.","Vibe coding: prompt and preview iteration, panels retracted.":"Vibe coding: iterasi prompt dan pratinjau, panel ditarik.","Complete organism: research, evidence, approvals.":"Organisme lengkap: riset, bukti, persetujuan.","Panels in this mode":"Panel dalam mode ini","Files, claims and run history. Shortcut: Ctrl B":"Berkas, klaim dan riwayat run. Pintasan: Ctrl B","Explorer panel":"Panel penjelajah","Show or retract the explorer in this mode. Shortcut: Ctrl B":"Tampilkan atau tarik penjelajah dalam mode ini. Pintasan: Ctrl B","Proof panel":"Panel bukti","Agents, blackboard and evidence. Shortcut: Ctrl Shift B":"Agen, papan tulis dan bukti. Pintasan: Ctrl Shift B","Show or retract agents, blackboard and evidence in this mode. Shortcut: Ctrl Shift B":"Tampilkan atau tarik agen, papan tulis dan bukti dalam mode ini. Pintasan: Ctrl Shift B","Recorded run log under the editor. Shortcut: Ctrl J":"Log run terekam di bawah editor. Pintasan: Ctrl J","Terminal panel":"Panel terminal","Show or retract the terminal in this mode. Shortcut: Ctrl J":"Tampilkan atau tarik terminal dalam mode ini. Pintasan: Ctrl J","Saved in this browser only. Recorded preview: nothing is sent anywhere.":"Tersimpan di browser ini saja. Pratinjau terekam: tidak ada yang terkirim ke mana pun.","Forget saved panel sizes, per-mode layout and dock swap, back to Code defaults":"Lupakan ukuran panel tersimpan, tata letak per mode dan tukar dock, kembali ke bawaan Kode","Reset layout":"Atur ulang tata letak","Close":"Tutup","Type to filter":"Ketik untuk menyaring","Type a command":"Ketik perintah","Recorded run, nothing applied":"Run terekam, tidak ada yang diterapkan","No evidence attached. Quarantined claims are rejected, not guessed.":"Tidak ada bukti terlampir. Klaim karantina ditolak, tidak ditebak.","Saved from your feed (demo).":"Tersimpan dari umpan Anda (demo).","Debugger backend status unavailable:":"Status backend debugger tidak tersedia:","Preview refused:":"Pratinjau ditolak:","Live preview:":"Pratinjau langsung:","Sample content; connect in":"Konten contoh; sambungkan di","for your real Feed and Ideas. Other tabs stay demo; no payment here.":"untuk Umpan dan Ide aslimu. Tab lain tetap demo; tidak ada pembayaran di sini.","Tap":"Ketuk","for the exact quote.":"untuk kutipan persisnya.","NeuGI MotherShip v0.10.23. Demo: sample content only.":"NeuGI MotherShip v0.10.23. Demo: hanya konten contoh.",
+  frame:{"Claims helpers disagreed on":"Klaim yang diperselisihkan pembantu","Disagreements and outcome record":"Perselisihan dan catatan hasil","Dissent, kept in full (never collapsed)":"Perbedaan pendapat, disimpan penuh (tidak pernah diringkas)","Every step, checked one by one":"Setiap langkah, diperiksa satu per satu","Every value written":"Setiap nilai yang ditulis","Helpers":"Pembantu","How sure":"Seberapa yakin","Living documents with versions: every edit is kept, rollback never erases history, sharing is a permission you grant and can revoke. A voice note would arrive as text that can never approve anything by itself. Voice calls need a provider connected first. Each device gets exactly the permissions you grant, nothing by default, and you can unpair it at any time. Each topic keeps its own thread, background jobs report back only with proof, and scheduled checks speak only when something actually changed. Your assistant's name and tone are settings only you can change. Saved files are checked for tampering, and every memory can show where it came from.":"Dokumen hidup berversi: setiap suntingan disimpan, rollback tidak pernah menghapus riwayat, berbagi adalah izin yang kamu beri dan bisa kamu cabut. Catatan suara tiba sebagai teks yang tidak pernah bisa menyetujui apa pun sendiri. Panggilan suara butuh penyedia tersambung dulu. Setiap perangkat hanya mendapat izin yang kamu beri, tidak ada bawaan, dan bisa kamu lepas kapan pun. Setiap topik punya utasnya sendiri, pekerjaan latar hanya melapor dengan bukti, dan pemeriksaan terjadwal hanya bicara bila ada yang benar-benar berubah. Nama dan nada asistenmu hanya kamu yang bisa mengubah. Berkas tersimpan diperiksa dari perubahan diam-diam, dan setiap memori bisa menunjukkan asalnya.","NeuGI MotherShip, Progress":"NeuGI MotherShip, Kemajuan","Outcome record":"Catatan hasil","Paired devices: demo only, nothing reachable.":"Perangkat terhubung: hanya demo, tidak ada yang terjangkau.","Patterns adopted":"Pola yang diadopsi","Persona and memory: yours to change, proof kept.":"Persona dan memori: milikmu untuk diubah, bukti disimpan.","Point":"Poin","Progress checks":"Pemeriksaan kemajuan","Sample memories from 13 Dec 2026, not yours. Versions inside are sample history, not the current version. Read-only.":"Contoh memori dari 13 Des 2026, bukan milikmu. Versi di dalamnya riwayat contoh, bukan versi saat ini. Hanya baca.","Show every recorded outcome":"Tampilkan setiap hasil terekam","Show the disagreements":"Tampilkan perselisihannya","Side chats and reminders: speak only on change.":"Obrolan samping dan pengingat: bicara hanya bila berubah.","Spaces: living documents, every edit kept.":"Spaces: dokumen hidup, setiap suntingan disimpan.","Usage summary":"Ringkasan pemakaian","Voice: demo only, never approves anything.":"Suara: hanya demo, tidak pernah menyetujui apa pun.","Who used what":"Siapa memakai apa","idle":"diam","Safe commands run at once; running code asks first.":"Perintah aman jalan langsung; menjalankan kode minta izin dulu.","Stop dev server":"Hentikan server dev","Manual terminal input":"Masukan terminal manual","Manual input":"Masukan manual","Stop the dev server.":"Hentikan server dev.","Level":"Tingkat","Checked":"Diperiksa","Written":"Ditulis","Planned it":"Merencanakan","Checked it":"Memeriksa","Questioned it":"Mempertanyakan","Did the work":"Mengerjakan","All helpers":"Semua pembantu","Filter by helper":"Saring menurut pembantu","A step counts as done only when its proof checks out and another helper confirms it.":"Sebuah langkah dihitung selesai hanya bila buktinya cocok dan pembantu lain mengonfirmasinya.","tokens used by the three helpers":"token yang dipakai tiga pembantu","steps the helpers agreed on":"langkah yang disepakati para pembantu","shared notes, each with proof":"catatan bersama, masing-masing dengan bukti","notes that point to part of a picture":"catatan yang menunjuk bagian gambar","Done, no problems found":"Selesai, tidak ada masalah ditemukan","shared notes kept":"catatan bersama yang disimpan","shared notes turned away":"catatan bersama yang ditolak","Confirmed":"Terkonfirmasi","Not agreed":"Tidak sepakat","Written to files":"Ditulis ke berkas","Held back":"Ditahan","The exact quote it rests on:":"Kutipan persis sandarannya:","Where it sits in the source (highlighted):":"Letaknya di sumber (disorot):","No notes match. Clear the search or pick another helper.":"Tidak ada catatan yang cocok. Hapus pencarian atau pilih pembantu lain.","About this recorded run":"Tentang run terekam ini","Show the file changes":"Tampilkan perubahan berkas","(nothing yet)":"(belum ada)","Open a file from the explorer to start editing. Esc or Shift+Tab leaves the editor.":"Buka berkas dari penjelajah untuk mulai menyunting. Esc atau Shift+Tab meninggalkan editor.","Code editor. Tab indents; Escape or Shift+Tab leaves the editor.":"Editor kode. Tab memberi indentasi; Escape atau Shift+Tab meninggalkan editor.","Describe the change. Frigate keeps the preview beside this prompt.":"Jelaskan perubahannya. Frigate menjaga pratinjau di samping prompt ini.","Iterate: local preview. Agent run: approval card":"Ulangi: pratinjau lokal. Run agen: kartu persetujuan","Ask MotherShip to plan, review, or change code. Claims need evidence.":"Minta MotherShip merencanakan, meninjau, atau mengubah kode. Klaim butuh bukti.","Prompt":"Prompt","Skip to main content":"Lewati ke konten utama","Skip to editor":"Lewati ke editor","Workspace IDE":"IDE Workspace","Loopback only; token is the human-act evidence":"Loopback saja; token adalah bukti tindakan manusia","Not connected":"Tidak tersambung","Workspace mode":"Mode workspace","Cruiser mode, code":"Mode Cruiser, kode","Cruiser · Daily driver. Code, files, and terminal, nothing in the way.":"Cruiser · Kendaraan harian. Kode, berkas, dan terminal, tanpa penghalang.","Code":"Kode","Frigate mode, vibe":"Mode Frigate, vibe","Frigate · Prompt to preview. Describe it, see it, iterate.":"Frigate · Prompt ke pratinjau. Jelaskan, lihat, ulangi.","Vibe":"Vibe","MotherShip mode, orchestrate":"Mode MotherShip, orkestrasi","MotherShip · Full organism. Giant-context audit, evidence, and approvals.":"MotherShip · Organisme penuh. Audit konteks raksasa, bukti, dan persetujuan.","Orchestrate":"Orkestrasi","Files confined to this root; secrets refused":"Berkas terbatas di root ini; rahasia ditolak","no workspace open":"tidak ada workspace terbuka","Go to another MotherShip section":"Ke bagian MotherShip lain","Sections":"Bagian","MotherShip surfaces":"Permukaan MotherShip","Overview":"Ringkasan","App":"Aplikasi","Feed":"Umpan","Recorded workspace":"Workspace terekam","Evidence inspector":"Inspektur bukti","Memory":"Memori","Active memories":"Memori aktif","All memories":"Semua memori","Archived memories":"Memori terarsip","Superseded memories":"Memori tergantikan","Filter by role":"Saring menurut peran","Filter by status":"Saring menurut status","Planner":"Perencana","Reviewer":"Peninjau","Critic":"Kritik","Meter":"Meteran","Measured leaps":"Lompatan terukur","Palette":"Palet","Command palette: open files and run editor commands. Ctrl+P":"Palet perintah: buka berkas dan jalankan perintah editor. Ctrl+P","Paste the local token printed when the app started.":"Tempel token lokal yang dicetak saat aplikasi mulai.","Connect":"Sambungkan","Panels":"Panel","Toggle explorer":"Alihkan penjelajah","Explorer: confined workspace files. Ctrl+B":"Penjelajah: berkas workspace terbatas. Ctrl+B","Toggle inspector":"Alihkan inspektur","Inspector: outline, problems, debugger. Ctrl+Shift+B":"Inspektur: kerangka, masalah, debugger. Ctrl+Shift+B","Toggle terminal":"Alihkan terminal","Terminal: allowlisted commands, approval for code runs. Ctrl+J":"Terminal: perintah allowlist, persetujuan untuk run kode. Ctrl+J","Keyboard shortcuts":"Pintasan keyboard","Keyboard shortcuts. Press ?":"Pintasan keyboard. Tekan ?","Agents help: research, evidence, approvals.":"Agen membantu: riset, bukti, persetujuan.","Code: edit files yourself, with terminal.":"Kode: sunting berkas sendiri, dengan terminal.","Code: edit files yourself. Arrow keys switch mode.":"Kode: sunting berkas sendiri. Tombol panah mengganti mode.","Collapse files panel":"Ciutkan panel berkas","Collapse files panel. Shortcut: Ctrl B":"Ciutkan panel berkas. Pintasan: Ctrl B","Describe a change, see it live, panels retracted.":"Jelaskan perubahan, lihat langsung, panel ditarik.","Drag to resize the files panel. Arrow keys resize when focused.":"Seret untuk mengubah ukuran panel berkas. Tombol panah mengubah ukuran saat fokus.","Edit files yourself: files, terminal, prompt.":"Sunting berkas sendiri: berkas, terminal, prompt.","Files and claims in this example. Shortcut: Alt 1":"Berkas dan klaim dalam contoh ini. Pintasan: Alt 1","Files and past run":"Berkas dan run lalu","Files panel":"Panel berkas","Files, claims and past run. Shortcut: Ctrl B":"Berkas, klaim, dan run lalu. Pintasan: Ctrl B","Preview: describe a change, see it live.":"Pratinjau: jelaskan perubahan, lihat langsung.","Preview: describe a change, see it live. Arrow keys switch mode.":"Pratinjau: jelaskan perubahan, lihat langsung. Tombol panah mengganti mode.","Saved example, not live, not a full editor. Your real files are in the Code editor.":"Contoh tersimpan, tidak live, bukan editor penuh. Berkas aslimu ada di editor Kode.","Show or retract the files panel in this mode. Shortcut: Ctrl B":"Tampilkan atau tarik panel berkas dalam mode ini. Pintasan: Ctrl B","Team: agents research and propose, you approve.":"Tim: agen meriset dan mengusulkan, kamu menyetujui.","Team: agents research and propose, you approve. Arrow keys switch mode.":"Tim: agen meriset dan mengusulkan, kamu menyetujui. Tombol panah mengganti mode.","Toggle between the recorded source pane and the live sandboxed preview (Preview).":"Alihkan antara panel sumber terekam dan pratinjau sandbox live (Pratinjau).","files":"berkas","Reload file tree":"Muat ulang pohon berkas","Reload the file tree from disk.":"Muat ulang pohon berkas dari disk.","Search files (Ctrl+Shift+F)":"Cari berkas (Ctrl+Shift+F)","Search files":"Cari berkas","Filter the confined tree. Enter opens the first match.":"Saring pohon terbatas. Enter membuka kecocokan pertama.","Workspace files":"Berkas workspace","Tasks":"Tugas","today, saved on this device":"hari ini, tersimpan di perangkat ini","Add a task, then Enter (Ctrl+T)":"Tambah tugas, lalu Enter (Ctrl+T)","Add a task":"Tambah tugas","Connect with the local token to open the confined workspace. Add or switch projects in the header project switcher, or start with":"Sambungkan dengan token lokal untuk membuka workspace terbatas. Tambah atau ganti proyek di pengalih proyek header, atau mulai dengan","Resize explorer":"Ubah ukuran penjelajah","Drag to resize. Arrow keys work too.":"Seret untuk mengubah ukuran. Tombol panah juga bisa.","Focus task":"Tugas fokus","One task, clean editor.":"Satu tugas, editor bersih.","Mark the current task done and move to the next.":"Tandai tugas saat ini selesai dan lanjut ke berikutnya.","Done":"Selesai","Open files":"Berkas terbuka","MotherShip panel summary":"Ringkasan panel MotherShip","MotherShip panel is closed.":"Panel MotherShip tertutup.","Organism, approvals, evidence and ledger live in the right panel.":"Organisme, persetujuan, bukti dan ledger ada di panel kanan.","Open panel":"Buka panel","Dismiss":"Abaikan","Resize terminal":"Ubah ukuran terminal","Drag to resize the terminal. Arrow keys work too.":"Seret untuk mengubah ukuran terminal. Tombol panah juga bisa.","Terminal":"Terminal","Read-only commands direct; python3 needs approval":"Perintah hanya-baca langsung; python3 butuh persetujuan","allowlist + approval, no shell":"allowlist + persetujuan, tanpa shell","Clear terminal":"Bersihkan terminal","Clear terminal output.":"Bersihkan keluaran terminal.","Terminal command. Use Arrow Up and Arrow Down for command history.":"Perintah terminal. Pakai Panah Atas dan Bawah untuk riwayat perintah.","Resize inspector":"Ubah ukuran inspektur","Inspector":"Inspektur","Outline":"Kerangka","Open a Python file.":"Buka berkas Python.","Problems":"Masalah","diagnostics":"diagnostik","No diagnostics yet.":"Belum ada diagnostik.","stage, commit, push":"stage, commit, push","Files to stage, e.g. src/app.py README.md":"Berkas untuk di-stage, mis. src/app.py README.md","Files to stage":"Berkas untuk di-stage","Explicit paths only; git add . is refused so secrets are never staged by accident":"Hanya jalur eksplisit; git add . ditolak agar rahasia tidak pernah ter-stage tanpa sengaja","Commit message":"Pesan commit","Commits exactly what is staged; identity from your git config":"Meng-commit persis yang ter-stage; identitas dari konfigurasi git-mu","git status, read-only, runs at once":"git status, hanya-baca, berjalan seketika","Status":"Status","Stage the named files. Needs approval.":"Stage berkas yang disebut. Butuh persetujuan.","Stage files":"Stage berkas","Commit staged files with this message. Needs approval.":"Commit berkas ter-stage dengan pesan ini. Butuh persetujuan.","Commit":"Commit","git push to origin over the network with your credentials. Needs approval.":"git push ke origin lewat jaringan dengan kredensialmu. Butuh persetujuan.","Push":"Push","Every write asks first with a single-use approval card showing the exact command. No force push, no branch delete here.":"Setiap penulisan bertanya dulu dengan kartu persetujuan sekali pakai yang menunjukkan perintah persisnya. Tidak ada force push, tidak ada hapus branch di sini.","Build a project":"Bangun proyek","full-stack, from zero":"full-stack, dari nol","1. Ask in chat for the files; each file arrives as an approval card with a diff. Approve to write it.":"1. Minta berkasnya di obrolan; tiap berkas tiba sebagai kartu persetujuan dengan diff. Setujui untuk menulisnya.","2. Test in the terminal:":"2. Tes di terminal:","or":"atau","(approval).":"(persetujuan).","3. Need a package?":"3. Butuh paket?","lands in":"masuk ke","fills":"mengisi","(approval, network).":"(persetujuan, jaringan).","4. Run it:":"4. Jalankan:",", then open the loopback address it prints.":", lalu buka alamat loopback yang dicetaknya.","lists servers,":"mendaftar server,","ends them.":"mengakhirinya.","5. Ship it: stage, commit, push from the Git panel above. Each step asks first; nothing runs behind your back.":"5. Kirim: stage, commit, push dari panel Git di atas. Tiap langkah bertanya dulu; tidak ada yang berjalan di belakangmu.","Debugger":"Debugger","DAP stepping":"Langkah DAP","Interactive":"Interaktif","minimal DAP stepping controls in this panel: launch, continue, next, step in, step out, pause, disconnect. Approval-gated":"kontrol langkah DAP minimal di panel ini: luncurkan, lanjutkan, berikutnya, masuk, keluar, jeda, putuskan. Berpagar persetujuan","Available":"Tersedia","stack and locals at each stop, plus breakpoint snapshot below":"stack dan lokal di tiap pemberhentian, plus cuplikan breakpoint di bawah","Click a line number (or Ctrl+Alt+B at the cursor line) to set a breakpoint, then launch. With no breakpoint, launch stops on entry so stepping works right away.":"Klik nomor baris (atau Ctrl+Alt+B di baris kursor) untuk memasang breakpoint, lalu luncurkan. Tanpa breakpoint, peluncuran berhenti saat masuk agar langkah langsung bekerja.","Debugger controls":"Kontrol debugger","Launch the open Python file under the DAP debugger. Needs approval.":"Luncurkan berkas Python terbuka di bawah debugger DAP. Butuh persetujuan.","Launch":"Luncurkan","Continue: run until the next breakpoint or exit (DAP continue)":"Lanjutkan: berjalan sampai breakpoint berikutnya atau keluar (DAP continue)","Continue":"Lanjutkan","Next: step over the current line (DAP next)":"Berikutnya: lewati baris saat ini (DAP next)","Next":"Berikutnya","Step in: enter the call on the current line (DAP stepIn)":"Masuk: masuki panggilan di baris saat ini (DAP stepIn)","Step in":"Masuk","Step out: run until the current function returns (DAP stepOut)":"Keluar: berjalan sampai fungsi saat ini kembali (DAP stepOut)","Step out":"Keluar","Pause the running debuggee (DAP pause)":"Jeda debuggee yang berjalan (DAP pause)","Pause":"Jeda","Disconnect and end the debug session (DAP disconnect)":"Putuskan dan akhiri sesi debug (DAP disconnect)","Stop":"Berhenti","Debugger backend status not loaded yet; connect to ask the server.":"Status backend debugger belum termuat; sambungkan untuk bertanya ke server.","Ask the server for debugger backend status (GET /api/ws/debug/status).":"Tanya server status backend debugger (GET /api/ws/debug/status).","Refresh debugger status":"Segarkan status debugger","Debugger idle. Launch needs approval.":"Debugger diam. Peluncuran butuh persetujuan.","Call stack":"Stack panggilan","Local variables":"Variabel lokal","Run the open Python file once, capturing locals at your breakpoints. Needs approval.":"Jalankan berkas Python terbuka sekali, menangkap lokal di breakpoint-mu. Butuh persetujuan.","Run breakpoint snapshot":"Jalankan cuplikan breakpoint","Sources":"Sumber","keyless, cited, untrusted":"tanpa kunci, berkutipan, tidak tepercaya","Ask a research question, then Enter":"Tanyakan pertanyaan riset, lalu Enter","Research question":"Pertanyaan riset","Explicit query only; results are untrusted, cited":"Hanya kueri eksplisit; hasil tidak tepercaya, berkutipan","Search public keyless APIs. Provider failures are shown, never hidden.":"Cari API publik tanpa kunci. Kegagalan penyedia ditampilkan, tidak pernah disembunyikan.","Search sources":"Cari sumber","No search yet. Sources land here with citations you can copy.":"Belum ada pencarian. Sumber mendarat di sini dengan kutipan yang bisa kamu salin.","Frigate prompt":"Prompt Frigate","iterate with preview":"ulangi dengan pratinjau","Record this prompt as an iteration and refresh the live preview from the editor buffer.":"Catat prompt ini sebagai iterasi dan segarkan pratinjau live dari buffer editor.","Iterate":"Ulangi","Copy prompt plus open-file context for an agent run elsewhere.":"Salin prompt plus konteks berkas terbuka untuk run agen di tempat lain.","Copy with context":"Salin dengan konteks","Request agent run via approval card":"Minta run agen lewat kartu persetujuan","Request agent run":"Minta run agen","Quick preview iteration: Iterate refreshes the sandboxed preview from your buffer and writes nothing. Verified changes use Request agent run and its approval card; review the result before saving.":"Iterasi pratinjau cepat: Ulangi menyegarkan pratinjau tersandbox dari buffer-mu dan tidak menulis apa pun. Perubahan terverifikasi memakai Minta run agen dan kartu persetujuannya; tinjau hasilnya sebelum menyimpan.","Agent runs: approving the single-use card runs one capped Savant call on your own SubQ key from the vault (BYOK, Settings: SubQ Savant + Snap, spending scope). Without a connected key no model is called and the setup steps are shown. If the answer proposes a file, it becomes a second approval card with a diff; approving that card writes it, rejecting writes nothing. The preview below is live from your buffer, sandboxed: scripts, forms and network are blocked.":"Run agen: menyetujui kartu sekali pakai menjalankan satu panggilan Savant berbatas dengan kunci SubQ-mu sendiri dari vault (BYOK, Pengaturan: SubQ Savant + Snap, scope belanja). Tanpa kunci tersambung tidak ada model yang dipanggil dan langkah penyiapan ditampilkan. Bila jawaban mengusulkan berkas, itu menjadi kartu persetujuan kedua dengan diff; menyetujui kartu itu menulisnya, menolak tidak menulis apa pun. Pratinjau di bawah live dari buffer-mu, tersandbox: skrip, formulir dan jaringan terblokir.","Preview":"Pratinjau","open file buffer":"buffer berkas terbuka","Live sandboxed preview of the open file buffer":"Pratinjau tersandbox live dari buffer berkas terbuka","Preview idle.":"Pratinjau diam.","Iterations":"Iterasi","saved on this device":"tersimpan di perangkat ini","No iterations yet.":"Belum ada iterasi.","Organism":"Organisme","agents, live state":"agen, keadaan live","Reload organism state":"Muat ulang keadaan organisme","Connect to load agent state.":"Sambungkan untuk memuat keadaan agen.","Approvals":"Persetujuan","single-use cards":"kartu sekali pakai","No pending approvals.":"Tidak ada persetujuan menunggu.","Evidence":"Bukti","blackboard":"papan tulis","Nothing recorded yet.":"Belum ada yang tercatat.","Ledger":"Ledger","recent real events":"peristiwa asli terkini","No events yet.":"Belum ada peristiwa.","Proof boundary":"Batas bukti","Every save, terminal run, and snapshot is recorded as a real event on the blackboard. Approved code runs fenced by bubblewrap isolation when the host proves it (uid nobody, workspace-only); otherwise the result is labelled policy-only, the same-uid residual.":"Setiap simpan, run terminal, dan cuplikan dicatat sebagai peristiwa asli di papan tulis. Kode yang disetujui berjalan berpagar isolasi bubblewrap saat host membuktikannya (uid nobody, hanya workspace); jika tidak, hasil berlabel hanya-kebijakan, residual uid-sama.","Editor ready. Press ? for shortcuts.":"Editor siap. Tekan ? untuk pintasan.","Save the open file. Refused if it changed on disk since opening.":"Simpan berkas terbuka. Ditolak bila berubah di disk sejak dibuka.","Save":"Simpan","Completion from the Python LSP: keywords, builtins, file symbols.":"Pelengkapan dari LSP Python: kata kunci, builtin, simbol berkas.","Complete":"Lengkapi","Jump to definition (Alt+click too)":"Lompat ke definisi (Alt+klik juga)","Define":"Definisi","NeuGI MotherShip, Your Feed":"NeuGI MotherShip, Umpanmu","Your Feed":"Umpanmu","Demo surface":"Permukaan demo","Demo surface.":"Permukaan demo.","Sample content until this page is served by the local app with a connected token (connect in":"Konten contoh sampai halaman ini dilayani aplikasi lokal dengan token tersambung (sambungkan di","first): then Feed and Ideas below are your real FeedStore/IdeaStore data from this machine. Decide/spaces/voice/ wallet tabs stay labelled demo; no payment can happen here.":"dulu): lalu Umpan dan Ide di bawah adalah data FeedStore/IdeaStore aslimu dari mesin ini. Tab Putuskan/ruang/suara/dompet tetap berlabel demo; tidak ada pembayaran yang bisa terjadi di sini.","Feed surfaces":"Permukaan umpan","Ideas":"Ide","Decide":"Putuskan","Spaces, voice, devices, wallet":"Ruang, suara, perangkat, dompet","Today's edition":"Edisi hari ini","Your feed prompt:":"Prompt umpanmu:","Every story carries its proof, tap":"Setiap cerita membawa buktinya, ketuk","Show proof":"Tampilkan bukti","to see the exact quote it rests on.":"untuk melihat kutipan persis sandarannya.","Useful":"Berguna","Save idea":"Simpan ide","Saved ideas wait for your tap. Acting on one never runs anything by itself.":"Ide tersimpan menunggu ketukanmu. Menindak satu ide tidak pernah menjalankan apa pun sendiri.","Do this":"Lakukan ini","Not for me":"Bukan untukku","Decide with one tap":"Putuskan dengan satu ketukan","Spending always asks.":"Belanja selalu bertanya.","There is no \"always approve\" for money, and this demo has no payment provider, approving here pays nobody.":"Tidak ada \"selalu setujui\" untuk uang, dan demo ini tidak punya penyedia pembayaran, menyetujui di sini tidak membayar siapa pun.","Approve once":"Setujui sekali","Decline":"Tolak","More surfaces":"Permukaan lain","Spaces":"Ruang","Living documents with versions: every edit is kept, rollback never erases history, sharing is a permission you grant and can revoke.":"Dokumen hidup dengan versi: setiap suntingan disimpan, rollback tidak pernah menghapus riwayat, berbagi adalah izin yang kamu berikan dan bisa kamu cabut.","Voice":"Suara","Demo seam, no real provider.":"Seam demo, tidak ada penyedia asli.","A voice note would arrive as a transcript treated as untrusted data (it can never approve anything), and a voice call is a session state machine until a provider is connected.":"Catatan suara akan tiba sebagai transkrip yang diperlakukan sebagai data tidak tepercaya (tidak pernah bisa menyetujui apa pun), dan panggilan suara adalah mesin keadaan sesi sampai penyedia tersambung.","Paired devices":"Perangkat terpasang","Each device gets exactly the permissions you grant, nothing by default, and you can unpair it at any time.":"Setiap perangkat mendapat persis izin yang kamu berikan, tidak ada secara bawaan, dan kamu bisa melepasnya kapan saja.","Registry demo; no device is reachable from here.":"Demo registri; tidak ada perangkat yang terjangkau dari sini.","Side chats, background work, reminders":"Obrolan samping, kerja latar, pengingat","Each topic keeps its own thread, background jobs report back only with proof, and scheduled checks speak only when something actually changed.":"Setiap topik menjaga utasnya sendiri, pekerjaan latar melapor balik hanya dengan bukti, dan pemeriksaan terjadwal bicara hanya saat sesuatu benar-benar berubah.","Persona, library, memory":"Persona, perpustakaan, memori","Your assistant's name and tone are settings only you can change. Saved files are hash-checked, and every memory can show where it came from.":"Nama dan nada asistenmu adalah pengaturan yang hanya bisa kamu ubah. Berkas tersimpan diperiksa hash-nya, dan setiap memori bisa menunjukkan asalnya.","NeuGI MotherShip v0.10.24, the model proposes, deterministic code disposes. Demo page: sample content only.":"NeuGI MotherShip v0.10.24, model mengusulkan, kode deterministik memutuskan. Halaman demo: hanya konten contoh.","Recorded run":"Run terekam","Three model roles read the exact same giant context. Shared memory accepts only evidence that deterministic code verifies verbatim. Click any blackboard entry to see its proof.":"Tiga peran model membaca konteks raksasa yang persis sama. Memori bersama hanya menerima bukti yang diverifikasi verbatim oleh kode deterministik. Klik entri papan tulis mana pun untuk melihat buktinya.","Demo sections":"Bagian demo","At a glance":"Sekilas","Blackboard":"Papan tulis","Consensus":"Konsensus","Executor diff":"Diff Executor","The mothership at a glance":"Kapal induk sekilas","Roles":"Peran","Select a role to filter the blackboard to its entries.":"Pilih peran untuk menyaring papan tulis ke entrinya.","Proof-carrying blackboard":"Papan tulis pembawa bukti","Every entry below passed the deterministic verification gate. Select an entry to inspect its exact source citation.":"Setiap entri di bawah lolos gerbang verifikasi deterministik. Pilih entri untuk memeriksa kutipan sumber persisnya.","Blackboard filters":"Penyaring papan tulis","All roles":"Semua peran","Search":"Cari","key, value, region…":"kunci, nilai, wilayah…","Search blackboard entries":"Cari entri papan tulis","Blackboard entries":"Entri papan tulis","Selected entry proof":"Bukti entri terpilih","Select an entry to see its proof.":"Pilih entri untuk melihat buktinya.","Consensus state":"Keadaan konsensus","A step is final only when planner evidence verifies and the reviewer confirms with verified evidence.":"Langkah final hanya saat bukti Planner terverifikasi dan Reviewer mengonfirmasi dengan bukti terverifikasi.","Workflow steps and consensus state":"Langkah alur kerja dan keadaan konsensus","Key":"Kunci","Action":"Tindakan","Tier":"Tingkat","Applied":"Diterapkan","Executor sandbox diff":"Diff sandbox Executor","Consensus-approved steps materialised as real files in a bounded sandbox with a hash-chained audit log. Before: empty state. After: applied values below.":"Langkah yang disetujui konsensus terwujud sebagai berkas asli di sandbox terbatas dengan log audit berantai hash. Sebelum: keadaan kosong. Sesudah: nilai yang diterapkan di bawah.","Sandbox state before and after execution":"Keadaan sandbox sebelum dan sesudah eksekusi","Before":"Sebelum","After":"Sesudah","NeuGI MotherShip v0.10.24, the model proposes, deterministic code disposes. Demo data is a recorded live run with honest labels; numbers are read from run artifacts, never typed into this page.":"NeuGI MotherShip v0.10.24, model mengusulkan, kode deterministik memutuskan. Data demo adalah run live terekam dengan label jujur; angka dibaca dari artefak run, tidak pernah diketik ke halaman ini.","Live evidence from this machine":"Bukti live dari mesin ini","Refresh from this machine":"Segarkan dari mesin ini","Recorded run shown until live refresh.":"Run terekam ditampilkan sampai penyegaran live.","Connect in the App, then refresh: real approval and task evidence from this machine appears here. The recorded run below stays labelled recorded.":"Sambungkan di Aplikasi, lalu segarkan: bukti persetujuan dan tugas asli dari mesin ini muncul di sini. Run terekam di bawah tetap berlabel terekam.","Run: loading…":"Run: memuat…","Data: loading…":"Data: memuat…","Consensus: loading…":"Konsensus: memuat…","Payload label: recorded run data":"Label payload: data run terekam","loading…":"memuat…","Blackboard, click a claim for proof":"Papan tulis, klik klaim untuk bukti","Filter claims by badge":"Saring klaim menurut lencana","Select a claim to highlight its exact source span or image region.":"Pilih klaim untuk menyorot rentang sumber atau wilayah gambar persisnya.","Counterfactual replay decision audit":"Audit keputusan putar ulang kontrafaktual","Counterfactual replay, time-travel audit":"Putar ulang kontrafaktual, audit perjalanan waktu","Loading decision audit…":"Memuat audit keputusan…","Pivotal facts, click for the exact quote":"Fakta penting, klik untuk kutipan persis","Late-learned leakage facts":"Fakta kebocoran yang diketahui terlambat","Select a pivotal or leakage fact to see its exact quote and source.":"Pilih fakta penting atau kebocoran untuk melihat kutipan dan sumber persisnya.","Executor diff, before / after":"Diff Executor, sebelum / sesudah","NeuGI MotherShip v0.10.24, recorded data, honest labels. Accepting a diff here applies nothing.":"NeuGI MotherShip v0.10.24, data terekam, label jujur. Menerima diff di sini tidak menerapkan apa pun.","Seed export":"Ekspor benih","Memory Inspector":"Inspektur Memori","Seed export shown until live refresh.":"Ekspor benih ditampilkan sampai penyegaran live.","Exported data, Seed export (sample data, exported 2026-12-13), not your memories; read-only. Your live memories are recalled in the App chat and saved via the connected local app, not on this recorded page.":"Data terekspor, Ekspor benih (data contoh, diekspor 2026-12-13), bukan memorimu; hanya-baca. Memori live-mu diingat di obrolan Aplikasi dan disimpan lewat aplikasi lokal tersambung, bukan di halaman terekam ini.","Every memory carries verbatim proof. Tap a memory to inspect its citation, origin session and lifecycle state. Superseded and archived memories stay visible and labelled, nothing is silently overwritten or deleted.":"Setiap memori membawa bukti verbatim. Ketuk memori untuk memeriksa kutipan, sesi asal dan keadaan siklus hidupnya. Memori yang tergantikan dan terarsip tetap terlihat dan berlabel, tidak ada yang ditimpa atau dihapus diam-diam.","Audit summary":"Ringkasan audit","Memory filters":"Penyaring memori","All":"Semua","Active":"Aktif","Superseded":"Tergantikan","Archived":"Terarsip","claim text…":"teks klaim…","Search memories":"Cari memori","Memories":"Memori","Proof":"Bukti","Select a memory to see its verbatim citation.":"Pilih memori untuk melihat kutipan verbatimnya.","Advanced: refresh this export":"Lanjutan: segarkan ekspor ini","Generate fresh data with":"Hasilkan data segar dengan",". You never need this to read the page.":". Kamu tidak pernah butuh ini untuk membaca halaman.","NeuGI MotherShip v0.10.24, the model proposes, deterministic code disposes.":"NeuGI MotherShip v0.10.24, model mengusulkan, kode deterministik memutuskan.","Recorded benchmark":"Benchmark terekam","How metering works":"Cara meteran bekerja","Every model call is metered per role and per provider: tokens, cost (only when known, never invented), latency, prompt-cache tokens when the provider reports them, and local cache hits. Small read-only helper tasks may route to a free small model; the four core roles and giant tasks always stay on Savant in one giant context, never split or truncated. Data below is the recorded Stage 5 routing benchmark (":"Setiap panggilan model dimeter per peran dan per penyedia: token, biaya (hanya saat diketahui, tidak pernah dikarang), latensi, token cache prompt saat penyedia melaporkannya, dan hit cache lokal. Tugas pembantu kecil hanya-baca boleh diarahkan ke model kecil gratis; empat peran inti dan tugas raksasa selalu tetap di Savant dalam satu konteks raksasa, tidak pernah dipecah atau dipotong. Data di bawah adalah benchmark perutean Tahap 5 terekam (","); your own runs export the same shape to":"); run-mu sendiri mengekspor bentuk yang sama ke","Routing & Meter":"Perutean & Meteran","Recorded benchmark data, not a live bill":"Data benchmark terekam, bukan tagihan live","Meter summary":"Ringkasan meteran","Per role and provider":"Per peran dan penyedia","Calls":"Panggilan","Cache":"Cache","Recorded run data, labels travel with every number":"Data run terekam, label ikut setiap angka","Measured gates":"Gerbang terukur","Contested, minority and ledger surfaces":"Permukaan dipersengketakan, minoritas dan ledger","Contested claims":"Klaim dipersengketakan","Loading contested status…":"Memuat status dipersengketakan…","Minority reports (never collapsed)":"Laporan minoritas (tidak pernah digabung)","Loading minority reports…":"Memuat laporan minoritas…","Outcome ledger":"Ledger hasil","Loading outcome ledger…":"Memuat ledger hasil…","Surfaces from the UI handoff, filled from the recorded core run by":"Permukaan dari serah-terima UI, diisi dari run inti terekam oleh",". Missing fields render as unknown, nothing is inferred, demo rows never leak into recorded data. The ledger check verifies sequence ordering only; it does not prove who wrote an entry.":". Field yang hilang tampil sebagai tidak diketahui, tidak ada yang disimpulkan, baris demo tidak pernah bocor ke data terekam. Pemeriksaan ledger hanya memverifikasi urutan sekuens; tidak membuktikan siapa menulis entri.","personal-agent product patterns":"pola produk agen personal","Patterns adopted, implementations original, permission gate + proof-carrying core. Implemented: scoped connector grants (default-deny), curated persistent memory, scheduled delta-only heartbeat, per-topic threads, artifact registry, goals/tracking, tap-to-decide options, background handoff queue, personal feed, ideas, spaces registry, voice-note transcripts, paired-device registry, and the always-ask wallet gate. Still seams, honestly: live space runtime, voice provider/call transport, device transport, and payment execution, registries and gates are implemented, no live provider is connected. Detail: docs/INNOVATIONS.md; CLI:":"Pola diadopsi, implementasi orisinal, gerbang izin + inti pembawa bukti. Terimplementasi: izin konektor ber-scope (tolak secara bawaan), memori persisten terkurasi, detak jantung terjadwal hanya-delta, utas per topik, registri artefak, tujuan/pelacakan, opsi ketuk-untuk-memutuskan, antrean serah-terima latar, umpan personal, ide, registri ruang, transkrip catatan suara, registri perangkat terpasang, dan gerbang dompet selalu-bertanya. Masih seam, jujur: runtime ruang live, penyedia suara/transport panggilan, transport perangkat, dan eksekusi pembayaran, registri dan gerbang terimplementasi, tidak ada penyedia live tersambung. Detail: docs/INNOVATIONS.md; CLI:","Skip to blackboard claims":"Lewati ke klaim papan tulis","Files, claims, runs":"Berkas, klaim, run","Search files and claims":"Cari berkas dan klaim","Commands":"Perintah","Command palette. Run workspace actions by name. Shortcut: Ctrl P":"Palet perintah. Jalankan tindakan workspace menurut nama. Pintasan: Ctrl P","Shortcuts":"Pintasan","Keyboard shortcuts for this workspace. Shortcut: ?":"Pintasan keyboard untuk workspace ini. Pintasan: ?","Files and claims":"Berkas dan klaim","Files and claims panel. Shortcut: Ctrl B":"Panel berkas dan klaim. Pintasan: Ctrl B","Files & claims":"Berkas & klaim","Interface mode":"Mode antarmuka","Cruiser mode, Code":"Mode Cruiser, Kode","Cruiser · Daily driver: code, files, terminal. Arrow keys switch mode.":"Cruiser · Kendaraan harian: kode, berkas, terminal. Tombol panah mengganti mode.","Frigate mode, Vibe":"Mode Frigate, Vibe","Frigate · Prompt to preview: describe, see, iterate. Arrow keys switch.":"Frigate · Prompt ke pratinjau: jelaskan, lihat, ulangi. Tombol panah mengganti.","MotherShip mode, Orchestrate":"Mode MotherShip, Orkestrasi","MotherShip · Full organism: audit, evidence, approvals. Arrow keys switch.":"MotherShip · Organisme penuh: audit, bukti, persetujuan. Tombol panah mengganti.","Settings":"Pengaturan","Settings. Overlay panel over the workspace: the layout does not move. Shortcut: Ctrl comma":"Pengaturan. Panel overlay di atas workspace: tata letak tidak bergerak. Pintasan: Ctrl koma","Run labels. Overlay panel over the workspace: the header stays one slim row.":"Label run. Panel overlay di atas workspace: header tetap satu baris ramping.","Run labels":"Label run","Activity":"Aktivitas","Explorer. Files and claims in this run. Shortcut: Alt 1":"Penjelajah. Berkas dan klaim dalam run ini. Pintasan: Alt 1","Search files and claims. Shortcut: Alt 2, or Ctrl K for the search box":"Cari berkas dan klaim. Pintasan: Alt 2, atau Ctrl K untuk kotak cari","Source control (executor diffs)":"Kontrol sumber (diff executor)","Source control. Executor diffs in this run. Shortcut: Alt 3":"Kontrol sumber. Diff executor dalam run ini. Pintasan: Alt 3","Runs":"Run","Runs. Recorded run history. Shortcut: Alt 4":"Run. Riwayat run terekam. Pintasan: Alt 4","Agents":"Agen","Agents. Roles and blackboard proof. Shortcut: Alt 5":"Agen. Peran dan bukti papan tulis. Pintasan: Alt 5","Explorer and run history":"Penjelajah dan riwayat run","Collapse explorer panel":"Ciutkan panel penjelajah","Collapse explorer panel. Shortcut: Ctrl B":"Ciutkan panel penjelajah. Pintasan: Ctrl B","Run history":"Riwayat run","Resize explorer panel":"Ubah ukuran panel penjelajah","Drag to resize the explorer panel. Arrow keys resize when focused.":"Seret untuk mengubah ukuran panel penjelajah. Tombol panah mengubah ukuran saat fokus.","Drop a text file to preview it here. Local only, nothing is saved or sent.":"Jatuhkan berkas teks untuk mempratinjaunya di sini. Lokal saja, tidak ada yang disimpan atau terkirim.","Editor views":"Tampilan editor","Recorded claim workspace.":"Workspace klaim terekam.","This surface shows recorded claims and a recorded terminal, not your files. Cruiser with real files:":"Permukaan ini menunjukkan klaim terekam dan terminal terekam, bukan berkasmu. Cruiser dengan berkas asli:","open Cruiser editor":"buka editor Cruiser","Frigate live preview, local only.":"Pratinjau live Frigate, lokal saja.","Paste HTML in the prompt and press Run, or drop an .html file: it renders below in a sandboxed frame (scripts, forms, network blocked). Nothing is sent. Real files:":"Tempel HTML di prompt dan tekan Jalankan, atau jatuhkan berkas .html: tampil di bawah dalam bingkai tersandbox (skrip, formulir, jaringan terblokir). Tidak ada yang terkirim. Berkas asli:","open Frigate editor":"buka editor Frigate","Live sandboxed preview":"Pratinjau tersandbox live","Prompt composer":"Kotak prompt","Insert a context marker into the prompt":"Sisipkan penanda konteks ke prompt","+ Context":"+ Konteks","Insert a file reference (or drag a file here)":"Sisipkan referensi berkas (atau seret berkas ke sini)","@ file":"@ berkas","Hide reasoning and steps":"Sembunyikan penalaran dan langkah","Steps":"Langkah","recorded data":"data terekam","Toggle between the recorded source pane and the live sandboxed preview (Frigate).":"Alihkan antara panel sumber terekam dan pratinjau tersandbox live (Frigate).","Run: nothing is sent; preview or terminal log only":"Jalankan: tidak ada yang terkirim; hanya pratinjau atau log terminal","Run":"Jalankan","Resize terminal panel":"Ubah ukuran panel terminal","Drag to resize the terminal panel. Arrow keys resize when focused.":"Seret untuk mengubah ukuran panel terminal. Tombol panah mengubah ukuran saat fokus.","Problems 0":"Masalah 0","Output":"Keluaran","Evidence log":"Log bukti","Collapse terminal panel":"Ciutkan panel terminal","Collapse terminal panel. Shortcut: Ctrl J":"Ciutkan panel terminal. Pintasan: Ctrl J","Resize proof panel":"Ubah ukuran panel bukti","Drag to resize the proof panel. Arrow keys resize when focused.":"Seret untuk mengubah ukuran panel bukti. Tombol panah mengubah ukuran saat fokus.","Agents, blackboard and evidence":"Agen, papan tulis dan bukti","4 roles":"4 peran","Collapse proof panel":"Ciutkan panel bukti","Collapse proof panel. Shortcut: Ctrl Shift B":"Ciutkan panel bukti. Pintasan: Ctrl Shift B","Shared context & gates":"Konteks bersama & gerbang","click proof":"klik bukti","Select a claim.":"Pilih klaim.","Recorded workspace plus local sandboxed Frigate preview; not a native IDE: no LSP, debugger, extensions, clean-install, or live terminal proven here. Real files in the Cruiser editor.":"Workspace terekam plus pratinjau Frigate tersandbox lokal; bukan IDE native: tidak ada LSP, debugger, ekstensi, instalasi bersih, atau terminal live yang terbukti di sini. Berkas asli di editor Cruiser.","Open the keyboard shortcut list":"Buka daftar pintasan keyboard","? shortcuts":"? pintasan","search":"cari","commands":"perintah","explorer":"penjelajah","terminal":"terminal","close":"tutup","toggle":"alih","Close settings":"Tutup pengaturan","Resize settings panel":"Ubah ukuran panel pengaturan","Drag to resize the settings panel. Arrow keys resize when focused, double click resets.":"Seret untuk mengubah ukuran panel pengaturan. Tombol panah mengubah ukuran saat fokus, klik ganda mengatur ulang.","Appearance":"Tampilan","Density":"Kepadatan","Compact tightens claims and agents.":"Padat merapatkan klaim dan agen.","Comfortable density: roomier claims and agents":"Kepadatan nyaman: klaim dan agen lebih lega","Comfortable":"Nyaman","Compact density: tighter claims and agents, more on screen":"Kepadatan padat: klaim dan agen lebih rapat, lebih banyak di layar","Compact":"Padat","Tooltips":"Tooltip","Hover and focus hints on controls, panels and grips.":"Petunjuk hover dan fokus pada kontrol, panel dan pegangan.","Toggle hover and focus hints across the workspace":"Alihkan petunjuk hover dan fokus di seluruh workspace","Reduce motion":"Kurangi gerak","Off follows your system setting. On forces instant mode switches and panel slides.":"Mati mengikuti pengaturan sistemmu. Nyala memaksa pergantian mode dan geseran panel seketika.","Force instant transitions, or follow your system setting":"Paksa transisi seketika, atau ikuti pengaturan sistemmu","Theme":"Tema","Hull Signal follows the logo palette.":"Hull Signal mengikuti palet logo.","Choose a theme":"Pilih tema","Hull Signal: default theme in the logo palette, silver on warm hull with signal orange":"Hull Signal: tema bawaan dalam palet logo, perak di lambung hangat dengan oranye sinyal","Logo palette, default":"Palet logo, bawaan","Selected":"Terpilih","Graphite Deck: neutral dark deck, silver accent, no warm tint":"Graphite Deck: dek gelap netral, aksen perak, tanpa semburat hangat","Neutral dark":"Gelap netral","Daylight Manifest: light editorial paper with deep signal orange":"Daylight Manifest: kertas editorial terang dengan oranye sinyal dalam","Light editorial":"Editorial terang","Beacon Contrast: maximum contrast black, white and beacon yellow":"Beacon Contrast: kontras maksimum hitam, putih dan kuning beacon","High contrast":"Kontras tinggi","Black Monogram: deep black monochrome, white and grey only, no colour":"Black Monogram: monokrom hitam dalam, hanya putih dan abu, tanpa warna","Black, white, grey":"Hitam, putih, abu","Daily driver: focus task, files, terminal, prompt.":"Kendaraan harian: tugas fokus, berkas, terminal, prompt.","Vibe coding: prompt and preview iteration, panels retracted.":"Vibe coding: iterasi prompt dan pratinjau, panel ditarik.","Complete organism: research, evidence, approvals.":"Organisme lengkap: riset, bukti, persetujuan.","Panels in this mode":"Panel dalam mode ini","Files, claims and run history. Shortcut: Ctrl B":"Berkas, klaim dan riwayat run. Pintasan: Ctrl B","Explorer panel":"Panel penjelajah","Show or retract the explorer in this mode. Shortcut: Ctrl B":"Tampilkan atau tarik penjelajah dalam mode ini. Pintasan: Ctrl B","Proof panel":"Panel bukti","Agents, blackboard and evidence. Shortcut: Ctrl Shift B":"Agen, papan tulis dan bukti. Pintasan: Ctrl Shift B","Show or retract agents, blackboard and evidence in this mode. Shortcut: Ctrl Shift B":"Tampilkan atau tarik agen, papan tulis dan bukti dalam mode ini. Pintasan: Ctrl Shift B","Recorded run log under the editor. Shortcut: Ctrl J":"Log run terekam di bawah editor. Pintasan: Ctrl J","Terminal panel":"Panel terminal","Show or retract the terminal in this mode. Shortcut: Ctrl J":"Tampilkan atau tarik terminal dalam mode ini. Pintasan: Ctrl J","Saved in this browser only. Recorded preview: nothing is sent anywhere.":"Tersimpan di browser ini saja. Pratinjau terekam: tidak ada yang terkirim ke mana pun.","Forget saved panel sizes, per-mode layout and dock swap, back to Code defaults":"Lupakan ukuran panel tersimpan, tata letak per mode dan tukar dock, kembali ke bawaan Kode","Reset layout":"Atur ulang tata letak","Close":"Tutup","Type to filter":"Ketik untuk menyaring","Type a command":"Ketik perintah","Recorded run, nothing applied":"Run terekam, tidak ada yang diterapkan","No evidence attached. Quarantined claims are rejected, not guessed.":"Tidak ada bukti terlampir. Klaim karantina ditolak, tidak ditebak.","Saved from your feed (demo).":"Tersimpan dari umpan Anda (demo).","Debugger backend status unavailable:":"Status backend debugger tidak tersedia:","Preview refused:":"Pratinjau ditolak:","Live preview:":"Pratinjau langsung:","Sample content; connect in":"Konten contoh; sambungkan di","for your real Feed and Ideas. Other tabs stay demo; no payment here.":"untuk Umpan dan Ide aslimu. Tab lain tetap demo; tidak ada pembayaran di sini.","Tap":"Ketuk","for the exact quote.":"untuk kutipan persisnya.","NeuGI MotherShip v0.10.24. Demo: sample content only.":"NeuGI MotherShip v0.10.24. Demo: hanya konten contoh.",
    /* Human-language face (22 Dec 2026): editor
       Code/Preview/Team, workspace checked claims,
       memory/inspector proof face, nav Editor/Past
@@ -1008,7 +1248,7 @@ const I18N={
    "More":"Lainnya",
    "More: spaces, voice, devices, wallet":"Lainnya: ruang, suara, perangkat, dompet",
    "MotherShip is your AI helper on this computer:":"MotherShip adalah pembantu AI kamu di komputer ini:",
-   "NeuGI MotherShip v0.10.23. The AI suggests; plain code checks before anything counts. This page replays a recorded run, and its numbers come from that run, never typed in by hand.":"NeuGI MotherShip v0.10.23. AI mengusulkan; kode biasa memeriksa sebelum apa pun dihitung. Halaman ini memutar ulang run terekam, dan angkanya berasal dari run itu, tidak pernah diketik tangan.",
+   "NeuGI MotherShip v0.10.24. The AI suggests; plain code checks before anything counts. This page replays a recorded run, and its numbers come from that run, never typed in by hand.":"NeuGI MotherShip v0.10.24. AI mengusulkan; kode biasa memeriksa sebelum apa pun dihitung. Halaman ini memutar ulang run terekam, dan angkanya berasal dari run itu, tidak pernah diketik tangan.",
    "Nothing saved yet. Tap":"Belum ada yang tersimpan. Ketuk",
    "Open the app":"Buka aplikasi",
    "Pick a helper to see only its shared notes.":"Pilih pembantu untuk melihat catatan bersamanya saja.",
@@ -1044,7 +1284,7 @@ const I18N={
    "Code mode, edit files yourself":"Mode Code, sunting berkas sendiri","Code: edit files yourself. Ctrl+Alt+1":"Code: sunting berkas sendiri. Ctrl+Alt+1",
    "Connect in the App, then refresh. Your real approvals and tasks appear here. Below stays a recorded past run.":"Sambungkan di Aplikasi, lalu segarkan. Persetujuan dan tugas aslimu muncul di sini. Di bawah tetap run lalu terekam.","Connect to open your files.":"Sambungkan untuk membuka berkasmu.",
    "Connect to see your files.":"Sambungkan untuk melihat berkasmu.","Connect to see your team.":"Sambungkan untuk melihat timmu.",
-   "Copy this request plus the open file.":"Salin permintaan ini beserta berkas yang terbuka.","Describe a change":"Jelaskan perubahan",
+   "Copy this request plus the open file.":"Salin permintaan ini beserta berkas yang terbuka.","Describe a change":"Jelaskan perubahan","Ask agent, you approve":"Tanya agen, kamu setujui","Advanced: register manually":"Lanjutan: daftar manual","Advanced: recorded prompt (saved example)":"Lanjutan: prompt terekam (contoh tersimpan)","Custom app":"Aplikasi kustom",
    "Describe it, then update the preview or ask AI.":"Jelaskan, lalu perbarui pratinjau atau minta AI.","Describe what you want checked or changed.":"Jelaskan apa yang ingin diperiksa atau diubah.",
    "Details":"Detail","Details: outline, problems and tools. Ctrl+Shift+B":"Detail: kerangka, masalah, dan alat. Ctrl+Shift+B",
    "Earlier decision, checked again":"Keputusan lama, diperiksa lagi","Earlier tries":"Percobaan sebelumnya",
@@ -1067,7 +1307,7 @@ const I18N={
    "Look back at past work":"Lihat lagi kerja lalu","Mark a line, run, and walk through your code slowly.":"Tandai baris, jalankan, dan telusuri kodemu perlahan.",
    "Memories in use":"Memori yang dipakai","MotherShip sections":"Bagian MotherShip",
    "Name each file, so secrets are never saved by accident.":"Sebutkan tiap berkas, supaya rahasia tidak pernah tersimpan tanpa sengaja.","NeuGI MotherShip Editor":"Editor NeuGI MotherShip",
-   "NeuGI MotherShip v0.10.23. Recorded past run. Accepting a change here applies nothing.":"NeuGI MotherShip v0.10.23. Run lalu terekam. Menerima perubahan di sini tidak menerapkan apa pun.","NeuGI MotherShip v0.10.23. Sample data, honestly labelled.":"NeuGI MotherShip v0.10.23. Data contoh, berlabel jujur.",
+   "NeuGI MotherShip v0.10.24. Recorded past run. Accepting a change here applies nothing.":"NeuGI MotherShip v0.10.24. Run lalu terekam. Menerima perubahan di sini tidak menerapkan apa pun.","NeuGI MotherShip v0.10.24. Sample data, honestly labelled.":"NeuGI MotherShip v0.10.24. Data contoh, berlabel jujur.",
    "News and updates for you":"Berita dan kabar terbaru untukmu","No search yet.":"Belum ada pencarian.",
    "Not checked yet. Connect first.":"Belum diperiksa. Sambungkan dulu.","Nothing to fix yet.":"Belum ada yang perlu diperbaiki.",
    "Nothing tried yet.":"Belum ada yang dicoba.","Nothing waiting for you.":"Tidak ada yang menunggumu.",
@@ -1078,7 +1318,7 @@ const I18N={
    "Past run: loading…":"Run lalu: memuat…","Past work":"Kerja lalu",
    "Paste HTML and press Run, or drop an .html file. Nothing is sent.":"Tempel HTML dan tekan Jalankan, atau jatuhkan berkas .html. Tidak ada yang dikirim.","Pause here.":"Jeda di sini.",
    "Pick a claim above to see its proof.":"Pilih klaim di atas untuk melihat buktinya.","Pick a fact to see its exact quote and source.":"Pilih fakta untuk melihat kutipan dan sumber persisnya.",
-   "Pick a file on the left to start editing.":"Pilih berkas di kiri untuk mulai menyunting.","Pick a memory to see the exact words behind it.":"Pilih memori untuk melihat kata persis di baliknya.",
+   "Pick a file to start editing.":"Pilih berkas untuk mulai menyunting.","Pick a memory to see the exact words behind it.":"Pilih memori untuk melihat kata persis di baliknya.",
    "Pick a point to see the exact words behind it.":"Pilih poin untuk melihat kata persis di baliknya.","Pick files to save":"Pilih berkas untuk disimpan",
    "Pick the named files for the next save. Asks first.":"Pilih berkas yang disebutkan untuk simpanan berikutnya. Meminta izin dulu.","Plan → Check → Fix":"Rencana → Periksa → Perbaiki",
    "Preview mode, describe a change and see it":"Mode Preview, jelaskan perubahan dan lihat hasilnya","Preview stays on this device.":"Pratinjau tetap di perangkat ini.",
@@ -1134,7 +1374,7 @@ const I18N={
    "your draft":"drafmu"},
 
 connectors:{"websearch": {"label": "Pencarian web (bawaan, tanpa kunci)", "help": "Riset bawaan tanpa kunci. Tanpa kunci.", "setup": ["Bawaan, tanpa kunci", "Ketuk Aktifkan"]}, "browser": {"label": "Browser", "help": "Membuka halaman untukmu. Bertanya sebelum menjelajah.", "setup": ["Ketuk Aktifkan", "MotherShip bertanya sebelum membuka halaman untukmu"]}, "email": {"label": "Email", "help": "Belum tersambung: belum ada penyedia email terpasang (slot placeholder).", "setup": ["Belum tersambung: belum ada penyedia email terpasang (slot placeholder)", "Tidak ada kunci yang diminta atau disimpan selama ini hanya placeholder"]}, "calendar": {"label": "Kalender", "help": "Belum tersambung: belum ada penyedia kalender terpasang (slot placeholder).", "setup": ["Belum tersambung: belum ada penyedia kalender terpasang (slot placeholder)", "Tidak ada kunci yang diminta atau disimpan selama ini hanya placeholder"]}, "files": {"label": "Berkas", "help": "Belum ada folder dipilih, mengaktifkan hanya mencatat izin; tidak ada folder yang dipilih, dibaca, atau ditulis.", "setup": ["Belum ada pemilih folder: menyalakan ini hanya mencatat izinmu (consent)", "Tidak ada folder yang dipilih, dibaca, atau ditulis oleh konektor ini"]}, "subq": {"label": "SubQ Savant + Snap (kuncimu)", "help": "Otak utama, memakai kuncimu sendiri (BYOK). Mulai mati. Run agen Frigate membuat satu panggilan Savant berbatas per persetujuan, dengan kuncimu.", "setup": ["Ambil kunci API SubQ dari akun SubQ-mu sendiri", "Tempel sekali; masuk ke penyimpanan terkunci (vault) dan tidak pernah ditampilkan lagi", "Centang izin belanja dan ketuk Aktifkan; tiap run agen Frigate tetap meminta persetujuanmu dan menunjukkan pemakaian token"]}, "byok": {"label": "Penyedia AI lain, kuncimu sendiri (BYOK)", "help": "Pakai penyedia AI berbeda dengan kuncimu sendiri (BYOK). Bawaan tetap SubQ. Kuncimu ada di penyimpanan terkunci (vault) dan tidak pernah ditampilkan; ini menggerakkan obrolan hanya saat Other API dipilih sebagai otak, penyiapan lengkap, dan penyedia ada di daftar yang disetujui (hanya host allowlist).", "setup": ["Bawaan adalah SubQ Savant; ini hanya untuk penyedia lain yang kamu pilih", "Atur alamat penyedia (URL dasar BYOK, hanya penyedia yang disetujui) dan model di Pengaturan di bawah, lalu tempel kunci sekali ke penyimpanan terkunci (vault)", "Pilih Other API sebagai otak untuk menggerakkan obrolan dengannya; penyiapan tidak lengkap memblokir Savant alih-alih memakainya diam-diam"]}, "telegram": {"label": "Bot Telegram (token botmu)", "help": "Kanal obrolan polling, mulai MATI. Long-polling berjalan hanya saat Telegram dicentang, allowlist menyebut id obrolanmu, dan konektor ini aktif. Balasan hanya teks; tindakan berisiko tetap butuh kartu persetujuan.", "setup": ["Buat bot dengan @BotFather dan tempel tokennya sekali; masuk ke penyimpanan terkunci (vault) dan tidak pernah ditampilkan lagi", "Centang izin kirim dan ketuk Aktifkan (token bot bisa mengirim, jadi tidak ada izin hanya-baca)", "Lalu centang Telegram di Kanal obrolan dan masukkan id obrolan numerikmu ke allowlist obrolan Telegram; allowlist kosong berarti tidak ada yang bisa mengobrol dengannya"]}, "slack": {"label": "Bot Slack (token botmu)", "help": "Kanal obrolan webhook, mulai MATI. Event Slack bertanda tangan hanya diterima saat Slack dicentang, allowlist menyebut id penggunamu, dan konektor ini aktif dengan kedua rahasia tersimpan. Balasan hanya teks; tindakan berisiko tetap butuh kartu persetujuan.", "setup": ["Buat aplikasi Slack, pasang ke workspace-mu, dan tempel token botnya sekali; masuk ke penyimpanan terkunci (vault) dan tidak pernah ditampilkan lagi", "Tempel rahasia penanda tangan aplikasi di field ekstra pada kartu ini; event tanpa tanda tangan ditolak", "Centang izin kirim dan ketuk Aktifkan (token bot bisa mengirim, jadi tidak ada izin hanya-baca)", "Lalu centang Slack di Kanal obrolan, masukkan id pengguna Slackmu ke allowlist Slack, dan arahkan URL permintaan Events API Slack ke tunnel atau proxy HTTPS-mu untuk /api/channels/slack/events (docs/CHANNELS.md)"]}, "whatsapp": {"label": "WhatsApp Cloud API (token aksesmu)", "help": "Kanal obrolan webhook, mulai MATI. Pesan WhatsApp bertanda tangan hanya diterima saat WhatsApp dicentang, allowlist menyebut nomormu, id nomor telepon diatur, dan konektor ini aktif dengan semua rahasia tersimpan. Balasan hanya teks; tindakan berisiko tetap butuh kartu persetujuan.", "setup": ["Di aplikasi Meta WhatsApp-mu, buat token akses system-user dan tempel sekali; masuk ke penyimpanan terkunci (vault) dan tidak pernah ditampilkan lagi", "Tempel rahasia aplikasi dan token verifikasi karanganmu di field ekstra pada kartu ini; pesan tanpa tanda tangan ditolak", "Centang izin kirim dan ketuk Aktifkan (token akses bisa mengirim, jadi tidak ada izin hanya-baca)", "Lalu centang WhatsApp di Kanal obrolan, masukkan nomormu ke allowlist WhatsApp dan id nomor telepon ke pengaturannya, dan arahkan URL callback webhook Meta ke tunnel atau proxy HTTPS-mu untuk /api/channels/whatsapp/webhook (docs/CHANNELS.md)"]}, "local_model": {"label": "Model lokal di mesin ini (kunci opsional)", "help": "Kunci opsional untuk server model di mesin ini saja (loopback). Mulai mati; model lokalnya sendiri dinyalakan di Pengaturan di bawah dan tidak butuh kunci secara bawaan.", "setup": ["Tidak ada kunci yang wajib: Ollama dan LM Studio biasanya tidak butuh, dan obrolan berjalan tanpa kunci tanpa konektor ini", "Hanya bila server lokalmu meminta kunci: tempel sekali ke penyimpanan terkunci (vault), centang baca, ketuk Aktifkan", "Kunci hanya pernah dikirim ke 127.0.0.1 atau localhost di mesin ini"]}, "media_generation": {"label": "Pembuatan media (opsional, belum tersambung)", "help": "Belum tersambung: belum ada penyedia pembuatan media terpasang (slot placeholder). Tidak pernah wajib untuk obrolan inti atau memahami yang kamu kirim. Pembuatan akan butuh izin belanja; mengirim atau menerbitkan media buatan akan butuh persetujuan kirim/publiknya sendiri.", "setup": ["Belum tersambung: belum ada penyedia pembuatan media terpasang (slot placeholder)", "Tidak ada kunci yang diminta atau disimpan selama ini hanya placeholder"]}},
-  headings:{updateCheckNow:"Periksa pembaruan",organism:"Pembantu latar",organismStatus:"Status pembantu latar",organismTip:"Pembantu latar, tugas, persetujuan",organismKillTip:"Hentikan pembantu latar sekarang (saklar pemutus)",organismKillWord:"Hentikan pembantu latar sekarang (saklar pemutus)",organismKillShort:"Hentikan sekarang",organismRearmTip:"Izinkan pembantu latar lagi sesudah dihentikan",organismRearmWord:"Izinkan pembantu latar lagi",organismRearmShort:"Izinkan lagi",chatSessionUntitled:"Obrolan tanpa judul",paletteTitle:"Palet perintah",paletteTip:"Palet perintah (Ctrl+K)",paletteRecent:"Terakhir",paletteActions:"Aksi",paletteChat:"Obrolan",paletteSettings:"Pengaturan",paletteMemory:"Memori",paletteEmpty:"Tidak ada kecocokan. Coba tampilan, aksi, atau kata dari obrolan.",checklistTitle:"Mulai",checklistSkip:"Sembunyikan selamanya",checklistConnect:"Sambungkan mesin ini",checklistProject:"Tambah proyek",checklistOrganism:"Pilih pembantu latar",checklistChat:"Kirim pesan pertama",checklistPalette:"Buka palet perintah",density:"Kepadatan",densityComfortable:"Nyaman",densityCompact:"Ringkas",fontScale:"Ukuran teks",contrast:"Kontras",contrastNormal:"Biasa",contrastHigh:"Tinggi",rightPanelTitle:"Panel kanan",rightClose:"Tutup panel",rightTabs:"Bagian panel",resizePanel:"Ubah lebar panel",tabActivity:"Aktivitas",tabApproval:"Persetujuan",tabCheckpoint:"Titik pulih",tabBrowser:"Peramban",activityHelper:"Pembantu latar",activityApprovals:"Persetujuan menunggu",activityChecked:"Status diperiksa",activityHint:"Pembantu hanya memeriksa di latar bila kamu menyalakannya. Aksi berisiko tetap menunggu persetujuanmu.",activityOpenSettings:"Pengaturan pembantu",activityOn:"Pembantu berjaga",activityOff:"Pembantu beristirahat",activityAttention:"Persetujuan menunggu",approvalPaneHint:"Kartu persetujuan tinggal bersama obrolan agar permintaan dan konteksnya tetap menyatu.",approvalJump:"Tinjau kartu persetujuan",approvalNone:"Tidak ada persetujuan menunggu.",approvalSome:"{count} kartu persetujuan menunggumu.",browserPaneHint:"Belum ada halaman tampil di sini. Buka peramban untuk melihat halaman yang dikunjungi MotherShip; menutupnya kembali ke sini.",browserJump:"Buka peramban",checkpointConnectAction:"Sambungkan mesin ini",shortcutsTitle:"Pintasan keyboard",shortcutsClose:"Tutup pintasan",shortcutPalette:"Palet perintah dan pencarian global",shortcutHelp:"Daftar pintasan ini",shortcutSidebar:"Sematkan atau ciutkan sidebar otomatis",shortcutViews:"Obrolan, Workspace, Artefak, Peran, Pengaturan",shortcutEsc:"Tutup palet, panel, atau dialog",shortcutEnter:"Kirim obrolan; Ctrl/⌘ Enter membangun dengan persetujuan",undo:"Urungkan",projectManage:"Kelola proyek",approvalHow:"Cara persetujuan bekerja",emptyApprovals:"Belum ada kartu persetujuan.",emptyApprovalsAction:"Minta satu",emptyMemory:"Belum ada memori tersimpan.",emptyMemoryAction:"Simpan memori",emptySessions:"Belum ada sesi tersimpan.",emptySessionsAction:"Mulai obrolan",uxApplied:"Tampilan diperbarui.",layoutReset:"Tata letak panel diatur ulang.",checklistShortConnect:"Sambungkan",checklistShortProject:"Proyek",checklistShortOrganism:"Pembantu",checklistShortChat:"Pesan pertama",checklistShortPalette:"Palet",checklistCollapse:"Ciutkan langkah awal",checklistExpand:"Bentangkan langkah awal",railSummaryAria:"Sesi, memori, pembantu, dan persetujuan",railSession:"Sesi",railMemory:"Memori",railNextTitle:"Langkah berikut",railNextConnect:"Belum ada yang tersambung, obrolan tetap pratinjau berlabel di halaman ini.",railNextApproval:"Kartu persetujuan menunggumu memutuskan.",railNextChat:"Tersambung dan bersih. Minta sesuatu, atau rencanakan tugas bersama.",railNextChatAction:"Tulis pesan",railSavedSessions:"{count} sesi tersimpan",railMessages:"{count} pesan di sini",railMemorySaved:"{count} tersimpan",railMemoryNone:"Belum ada yang tersimpan",railMemoryPreview:"Sambungkan untuk memuat memori tersimpan",railHelperOnSub:"Berjaga di latar",railHelperOffSub:"Tidak ada yang jalan di latar",railApprovalNoneSub:"Tidak ada yang menunggu",railApprovalSomeSub:"Butuh keputusanmu",railConnection:"Sambungan",railConnected:"Tersambung lokal",railNotConnected:"Pratinjau, belum tersambung",railDrawer:"Panel browser",railDrawerOpen:"Terbuka",railDrawerClosed:"Tertutup",railCheckpointSummary:"{project} · {count} titik pulih",railCheckpointNone:"{project} · belum ada titik pulih",checklistDone:"Beres. MotherShip siap.",updateAvailableTitle:"Pembaruan tersedia",updateOpenRelease:"Buka rilis",updateLater:"Nanti",updateCloseAria:"Tutup pembaruan",settingsMemory:"Memori & persona",
+  headings:{updateCheckNow:"Periksa pembaruan",organism:"Pembantu latar",organismStatus:"Status pembantu latar",organismTip:"Pembantu latar, tugas, persetujuan",organismKillTip:"Hentikan pembantu latar sekarang (saklar pemutus)",organismKillWord:"Hentikan pembantu latar sekarang (saklar pemutus)",organismKillShort:"Hentikan sekarang",organismRearmTip:"Izinkan pembantu latar lagi sesudah dihentikan",organismRearmWord:"Izinkan pembantu latar lagi",organismRearmShort:"Izinkan lagi",chatSessionUntitled:"Obrolan tanpa judul",paletteTitle:"Palet perintah",paletteTip:"Palet perintah (Ctrl+K)",paletteRecent:"Terakhir",paletteActions:"Aksi",paletteChat:"Obrolan",paletteSettings:"Pengaturan",paletteMemory:"Memori",paletteEmpty:"Tidak ada kecocokan. Coba tampilan, aksi, atau kata dari obrolan.",checklistTitle:"Mulai",checklistSkip:"Sembunyikan selamanya",checklistConnect:"Sambungkan mesin ini",checklistProject:"Tambah proyek",checklistOrganism:"Pilih pembantu latar",checklistChat:"Kirim pesan pertama",checklistPalette:"Buka palet perintah",density:"Kepadatan",densityComfortable:"Nyaman",densityCompact:"Ringkas",fontScale:"Ukuran teks",contrast:"Kontras",contrastNormal:"Biasa",contrastHigh:"Tinggi",rightPanelTitle:"Panel kanan",rightClose:"Tutup panel",rightTabs:"Bagian panel",resizePanel:"Ubah lebar panel",tabActivity:"Aktivitas",tabApproval:"Persetujuan",tabCheckpoint:"Titik pulih",tabBrowser:"Peramban",edgeTipActivity:"Aktivitas: yang sedang dikerjakan pembantu",edgeTipApproval:"Persetujuan: kartu yang menunggumu",edgeTipCheckpoint:"Checkpoint: titik pemulihan",edgeTipBrowser:"Peramban: lihat agen menjelajah",activityHelper:"Pembantu latar",activityApprovals:"Persetujuan menunggu",activityHint:"Pembantu hanya memeriksa di latar bila kamu menyalakannya. Aksi berisiko tetap menunggu persetujuanmu.",activityOpenSettings:"Pengaturan pembantu",activityOn:"Pembantu berjaga",activityOff:"Pembantu beristirahat",activityAttention:"Persetujuan menunggu",approvalPaneHint:"Kartu persetujuan tinggal bersama obrolan agar permintaan dan konteksnya tetap menyatu.",approvalJump:"Tinjau kartu persetujuan",approvalNone:"Tidak ada persetujuan menunggu.",approvalSome:"{count} kartu persetujuan menunggumu.",browserPaneHint:"Belum ada halaman tampil di sini. Buka peramban untuk melihat halaman yang dikunjungi MotherShip; menutupnya kembali ke sini.",browserJump:"Buka peramban",checkpointConnectAction:"Sambungkan mesin ini",shortcutsTitle:"Pintasan keyboard",shortcutsClose:"Tutup pintasan",shortcutPalette:"Palet perintah dan pencarian global",shortcutHelp:"Daftar pintasan ini",shortcutSidebar:"Sematkan atau ciutkan sidebar otomatis",shortcutViews:"Obrolan, Workspace, Artefak, Peran, Pengaturan",shortcutEsc:"Tutup palet, panel, atau dialog",shortcutEnter:"Kirim obrolan; Ctrl/⌘ Enter membangun dengan persetujuan",undo:"Urungkan",projectManage:"Kelola proyek",approvalHow:"Cara persetujuan bekerja",advancedRequestCard:"Lanjutan: minta kartu manual",emptyApprovals:"Belum ada kartu persetujuan.",emptyApprovalsAction:"Minta satu",emptyMemory:"Belum ada memori tersimpan.",emptyMemoryAction:"Simpan memori",emptySessions:"Belum ada sesi tersimpan.",emptySessionsAction:"Mulai obrolan",uxApplied:"Tampilan diperbarui.",layoutReset:"Tata letak panel diatur ulang.",checklistShortConnect:"Sambungkan",checklistShortProject:"Proyek",checklistShortOrganism:"Pembantu",checklistShortChat:"Pesan pertama",checklistShortPalette:"Palet",checklistCollapse:"Ciutkan langkah awal",checklistExpand:"Bentangkan langkah awal",railSummaryAria:"Sesi, memori, pembantu, dan persetujuan",railSession:"Sesi",railMemory:"Memori",railNextTitle:"Langkah berikut",railNextConnect:"Belum ada yang tersambung, obrolan tetap pratinjau berlabel di halaman ini.",railNextApproval:"Kartu persetujuan menunggumu memutuskan.",railNextChat:"Tersambung dan bersih. Minta sesuatu, atau rencanakan tugas bersama.",railNextChatAction:"Tulis pesan",railSavedSessions:"{count} sesi tersimpan",railMessages:"{count} pesan di sini",railMemorySaved:"{count} tersimpan",railMemoryNone:"Belum ada yang tersimpan",railMemoryPreview:"Sambungkan untuk memuat memori tersimpan",railHelperOnSub:"Berjaga di latar",railHelperOffSub:"Tidak ada yang jalan di latar",railApprovalNoneSub:"Tidak ada yang menunggu",railApprovalSomeSub:"Butuh keputusanmu",railConnection:"Sambungan",railConnected:"Tersambung lokal",railNotConnected:"Pratinjau, belum tersambung",railDrawer:"Panel browser",railDrawerOpen:"Terbuka",railDrawerClosed:"Tertutup",railCheckpointSummary:"{project} · {count} titik pulih",railCheckpointNone:"{project} · belum ada titik pulih",checklistDone:"Beres. MotherShip siap.",updateAvailableTitle:"Pembaruan tersedia",updateOpenRelease:"Buka rilis",updateLater:"Nanti",updateCloseAria:"Tutup pembaruan",settingsMemory:"Memori & persona",activityLast:"Aktivitas terakhir",
    browse:"Telusuri…",
    folderUp:"Naik satu folder",
    closePicker:"Tutup pemilih folder",
@@ -1144,10 +1384,10 @@ connectors:{"websearch": {"label": "Pencarian web (bawaan, tanpa kunci)", "help"
    hiddenFolders:"Tampilkan folder tersembunyi",
    settingsGroupMemory:"Memori & persona",
    settingsGroupExperimental:"Eksperimental",
-   settingsGroupConnectors:"Konektor",
-   settingsGroupMcp:"Alat MCP",
-   settingsGroupChannels:"Kanal",
-   settingsGroupSenses:"Indra",
+   settingsGroupConnectors:"Aplikasi terhubung",
+   settingsGroupMcp:"Alat tambahan",
+   settingsGroupChannels:"Aplikasi chat",
+   settingsGroupSenses:"Suara & indra",
    settingsSearch:"Cari pengaturan",
    settingsSections:"Bagian pengaturan",
    settingsGroupGeneral:"Umum",
@@ -1155,9 +1395,9 @@ connectors:{"websearch": {"label": "Pencarian web (bawaan, tanpa kunci)", "help"
    closeProofPanel:"Tutup panel bukti",
    closeWord:"Tutup",
    settingsExperimental:"Fitur eksperimental: yang benar-benar berjalan",
-   settingsConnectors:"Konektor",settingsMcp:"Alat tambahan yang kamu pasang (server MCP)",
-   settingsEgress:"Situs yang boleh dihubungi browser agen (egress browser, M4)",
-   settingsSkills:"Rutinitas browser tersimpan (skill browser, M5)",
+   settingsConnectors:"Aplikasi terhubung",settingsMcp:"Alat tambahan yang kamu pasang",
+   settingsEgress:"Situs yang boleh dihubungi browser agen",
+   settingsSkills:"Rutinitas browser tersimpan",
    settingsChannels:"Kanal obrolan",
    settingsSenses:"Melihat dan mendengar: model cadangan gratis, selalu berlabel",
    theme:"Tema",logoMotion:"Animasi logo",
@@ -1264,7 +1504,7 @@ connectors:{"websearch": {"label": "Pencarian web (bawaan, tanpa kunci)", "help"
    effortTip:"Seberapa dalam MotherShip berpikir sebelum menjawab",
    modeLabel:"Mode",
    modeTip:"Ngobrol saja, rencana saja, atau bangun dengan persetujuanmu",
-   fleetTitle:"Armada: MotherShip, Drone, Wingman",
+   fleetTitle:"Armada: MotherShip, Drone, Wingman",fleetShort:"Armada",
    fleetMotherShipSeg:"kapten, otak Savant, satu pintu.",
    fleetDroneSeg:"tugas latar, otomatis, sekali jalan, menyerahkan " +
     "hasil lalu selesai.",
@@ -1346,7 +1586,7 @@ connectors:{"websearch": {"label": "Pencarian web (bawaan, tanpa kunci)", "help"
    demoRunTip:"Jalankan simulasi lokal (hanya contoh)",
    recordedNotSteps:"Terekam, bukan langkah.",
    proactiveTitle:"Pembantu latar",
-   modulesTitle:"Aplikasi khusus",
+   modulesTitle:"Aplikasi khusus",modulesExampleTitle:"Contoh aplikasi kantor",modulesExampleHint:"Hanya contoh: invoice, stok, pelanggan di belakang gerbang. Sambungkan aplikasi lokal untuk melihat aplikasi khusus terpasangmu.",moduleFloatPanel:"Panel aplikasi kustom",moduleFloatMin:"Perkecil aplikasi kustom",moduleFloatDock:"Perkecil ke dock",moduleFloatClose:"Tutup aplikasi kustom",closeTip:"Tutup",floatMin:"Perkecil panel",floatDock:"Perkecil ke dock",floatRestore:"Pulihkan panel",floatClose:"Tutup panel",floatResize:"Ubah ukuran panel",advancedRegister:"Lanjutan: daftar manual",
    modulesHint:"Aplikasi bersih di belakang gerbang MotherShip. Aksi destruktif selalu bertanya dulu; pelajaran tetap kandidat sampai kamu promosikan.",
    modulesConnect:"Sambungkan aplikasi lokal untuk melihat aplikasi khusus terpasang.",
    modulesEmpty:"Belum ada aplikasi khusus terpasang.",
@@ -1375,10 +1615,10 @@ connectors:{"websearch": {"label": "Pencarian web (bawaan, tanpa kunci)", "help"
    tickNow:"Periksa sekarang",
    tickNowTip:"Periksa sekarang, sekali",
    wizardUseTitle:"Pilih yang boleh dipakai MotherShip",
-   wizardUseHint:"Setiap layanan menunjukkan persis apa yang boleh ia lihat dan ke mana ia tersambung, sebelum kamu menyalakan apa pun. Membaca adalah bawaan; mengirim atau mengubah sesuatu adalah pilihan terpisah yang kamu buat sendiri. Belum ada yang menyala.",
+   wizardUseHint:"Setiap layanan menunjukkan persis apa yang boleh ia lihat dan ke mana ia tersambung, sebelum kamu menyalakan apa pun. Mengirim, membelanjakan, atau mengubah sesuatu selalu pilihan terpisah yang kamu buat sendiri. Belum ada yang menyala.",
    wizardUseTech:"Ini persetujuan konektor: scopes (yang boleh dilakukan) dan hosts (ke mana tersambung) tiap konektor.",
-   wizardReviewTitle:"Tinjau pilihanmu",
-   wizardReviewHint:"Yang sudah kamu izinkan sejauh ini. Tidak ada izin baru di langkah ini.",
+   wizardReviewTitle:"Tinjau, kanal obrolan, pembantu latar",
+   wizardReviewHint:"Yang sudah kamu izinkan sejauh ini, lalu dua pilihan terakhir: kanal obrolan dan pembantu latar. Keduanya mulai MATI.",
    technicalDetail:"Detail teknis",
    helperTech:"Di dalam, ini daemon proaktif: tiap pemeriksaan adalah tick, dan Hentikan sekarang adalah saklar pemutusnya. Menghentikan bersifat seketika dan tetap berhenti sampai kamu mengizinkannya lagi.",
    refreshSurfaces:"Muat ulang",
@@ -1455,7 +1695,7 @@ connectors:{"websearch": {"label": "Pencarian web (bawaan, tanpa kunci)", "help"
    experimentalPreview:"Buka MotherShip di komputer ini untuk melihat mana " +
     "yang benar-benar bisa berjalan. Di pratinjau semua " +
     "fitur eksperimental MATI dan tidak ada yang berjalan.",
-   demoConnectors:"Konektor demo",
+   demoConnectors:"Aplikasi demo",
    customConnectorHint:"Tidak ada tombol bangun di sini dan tidak ada " +
     "pembangun konektor baris perintah (tidak ada CLI " +
     "connector builder) hari ini: konektormu sendiri " +
@@ -1465,29 +1705,19 @@ connectors:{"websearch": {"label": "Pencarian web (bawaan, tanpa kunci)", "help"
     "ini, konektormu muncul di daftar di atas dan bisa " +
     "dimatikan di sini.",
    mcpRefresh:"Muat ulang daftar alat tambahan (server MCP)",
-   mcpHint:"Ini alat tambahan yang bisa dipakai MotherShip " +
-    "(server MCP). Yang bawaan tidak bisa diubah. Punyamu " +
-    "sendiri (kustom) bisa dites, dinyalakan atau " +
-    "dimatikan, atau dihapus di sini. Tes menjalankan " +
-    "perintah yang kamu pilih di komputer ini dan hanya " +
-    "mendaftar kemampuan alat itu; tes tidak memakai " +
-    "alatnya. Alat itu sendiri hanya berjalan saat kamu " +
-    "minta di obrolan (atau lewat jalur panggilan " +
-    "registry), setelah kamu menyetujui kartu persetujuan " +
-    "sekali pakai yang terikat ke alat dan permintaan " +
-    "persis itu (nama alat dan hash argumen), dan tanda " +
-    "terimanya masuk ke Bukti.",
-   mcpPreview:"Pratinjau: buka MotherShip di komputer ini untuk " +
-    "melihat alat tambahan bawaan dan punyamu sendiri " +
-    "(server MCP). Tidak ada yang didaftar, dites, atau " +
-    "disimpan di sini.",
-   mcpNameAria:"Nama alat tambahanmu (server MCP kustom)",
-   mcpTransportAria:"Cara alat tambahan tersambung (transport server MCP " +
-    "kustom)",
+   mcpHint:"Alat tambahan yang bisa dipakai MotherShip. "+
+    "Yang bawaan tidak bisa diubah. Punyamu bisa dites, "+
+    "dinyalakan, dimatikan, atau dihapus di sini. Alat "+
+    "hanya berjalan saat kamu minta di chat dan "+
+    "menyetujui permintaan persisnya dulu.",
+   mcpPreview:"Pratinjau: buka MotherShip di komputer ini "+
+    "untuk melihat alat tambahan bawaan dan punyamu. "+
+    "Tidak ada yang didaftar, dites, atau disimpan di sini.",
+   mcpNameAria:"Nama alat tambahanmu",
+   mcpTransportAria:"Cara alat tambahan tersambung",
    mcpTargetPlaceholder:"Program untuk dijalankan, atau alamat web (perintah " +
     "untuk stdio, URL untuk http)",
-   mcpTargetAria:"Program untuk dijalankan atau alamat web alat " +
-    "tambahanmu (perintah atau URL server MCP kustom)",
+   mcpTargetAria:"Program untuk dijalankan atau alamat web alat tambahanmu",
    mcpBearerPlaceholder:"Opsional, http saja: nama variabel environment yang memegang tokennya (tidak pernah tokennya sendiri)",
    mcpBearerAria:"Opsional untuk http: nama variabel environment yang memegang token, tidak pernah tokennya sendiri (bearer_env)",
    projectActive:"Proyek aktif",
@@ -1828,7 +2058,7 @@ connectors:{"websearch": {"label": "Pencarian web (bawaan, tanpa kunci)", "help"
    "Synthetic voice 6 (male)":"Suara sintetik 6 (laki-laki)"},
   /* Dynamic common messages / IDE shell / connected-
      demo status text, same one I18N owner. */
-  msg:{thisComputer:"Komputer ini",recentProjects:"Proyek terakhir",projectCurrentShort:"(aktif)",projectLoading:"Memuat proyek…",settingsGroupBrain:"Otak & model",settingsGroupSafety:"Persetujuan & keamanan",settingsGroupTools:"Alat & indra",settingsGroupDaemon:"Latar belakang",moreDetails:"Detail",errKeyRemovedUnconfirmed:"Aplikasi tidak mengonfirmasi kunci terhapus",errTurnOffUnconfirmed:"Aplikasi tidak mengonfirmasi penonaktifan",errKeyStoredUnconfirmed:"Aplikasi tidak mengonfirmasi kunci tersimpan",errEnableUnconfirmed:"Server tidak mengonfirmasi pengaktifan",errSaveUnconfirmed:"Server tidak mengonfirmasi penyimpanan",errHealthNotOk:"Pemeriksaan kesehatan aplikasi lokal tidak ok",errMalformedSettings:"Respons pengaturan rusak; tidak ada yang diterapkan",errBadChoice:"Nilai pengaturan untuk {key} bukan pilihan valid; tidak ada yang diterapkan",errMissingSetting:"Respons pengaturan kehilangan {key}; tidak ada yang diterapkan",errMalformedConnector:"Respons konektor rusak; tidak ada yang diterapkan",errMalformedConsent:"Field consent konektor rusak; tidak ada yang diterapkan",errMissingConnector:"Respons konektor kehilangan {name}; tidak ada yang diterapkan",errMalformedChannel:"Respons kanal rusak; tidak ada yang diterapkan",errMalformedLive:"Keadaan live rusak; tidak ada yang diterapkan",errMalformedRole:"Keadaan peran rusak; tidak ada yang diterapkan",errMalformedBoard:"Papan tulis rusak; tidak ada yang diterapkan",errMalformedCard:"Kartu persetujuan rusak; tidak ada yang diterapkan",errMalformedEvents:"Aliran peristiwa rusak",errProjectsUnavailable:"Proyek tidak tersedia: {error}",localProbeChecking:"Memeriksa server model lokal...",localProbeModels:" Model terdaftar: {models}",localProbeConnectFirst:"Sambungkan ke aplikasi lokal dulu, lalu periksa lagi. ({error})",notBuiltYetSuffix:" (belum dibangun)",telegramIdPlaceholder:"123456789 (id obrolan numerikmu)",connectorEnabledToast:"{label} aktif di mesin ini",keySavedSuffix:"; kunci tersimpan di penyimpanan terkunci",scopesGrantedSuffix:". Izin diberikan (scope): {scopes}",liveHeldSuffix:". Belum ada penyedia live yang dipanggil; ini hanya mencatat izinmu di komputer ini (live ditahan).",frigateRunsSuffix:". Run agen Frigate sekarang menjalankan satu panggilan Savant berbatas per persetujuan dengan kuncimu.",
+  msg:{thisComputer:"Komputer ini",recentProjects:"Proyek terakhir",projectCurrentShort:"(aktif)",projectLoading:"Memuat proyek…",settingsGroupBrain:"Asisten AI",settingsGroupSafety:"Persetujuan & keamanan",settingsGroupTools:"Alat & indra",settingsGroupDaemon:"Latar belakang",moreDetails:"Detail",advancedShort:"Lanjutan",moduleNoPanel:"Aplikasi ini tidak punya panel yang bisa ditampilkan di sini. Ia tetap jalan di belakang gerbang; aksi destruktif tetap bertanya dulu.",wizardLaterSummary:"Nanti saja ({count}): butuh kunci atau belum siap",wizardReadyHint:"Yang siap sekarang. Sisanya bisa nanti, dari Pengaturan.",activityLast:"Aktivitas terakhir",addShort:"Tambah",errKeyRemovedUnconfirmed:"Aplikasi tidak mengonfirmasi kunci terhapus",errTurnOffUnconfirmed:"Aplikasi tidak mengonfirmasi penonaktifan",errKeyStoredUnconfirmed:"Aplikasi tidak mengonfirmasi kunci tersimpan",errEnableUnconfirmed:"Server tidak mengonfirmasi pengaktifan",errSaveUnconfirmed:"Server tidak mengonfirmasi penyimpanan",errHealthNotOk:"Pemeriksaan kesehatan aplikasi lokal tidak ok",errMalformedSettings:"Respons pengaturan rusak; tidak ada yang diterapkan",errBadChoice:"Nilai pengaturan untuk {key} bukan pilihan valid; tidak ada yang diterapkan",errMissingSetting:"Respons pengaturan kehilangan {key}; tidak ada yang diterapkan",errMalformedConnector:"Respons konektor rusak; tidak ada yang diterapkan",errMalformedConsent:"Field consent konektor rusak; tidak ada yang diterapkan",errMissingConnector:"Respons konektor kehilangan {name}; tidak ada yang diterapkan",errMalformedChannel:"Respons kanal rusak; tidak ada yang diterapkan",errMalformedLive:"Keadaan live rusak; tidak ada yang diterapkan",errMalformedRole:"Keadaan peran rusak; tidak ada yang diterapkan",errMalformedBoard:"Papan tulis rusak; tidak ada yang diterapkan",errMalformedCard:"Kartu persetujuan rusak; tidak ada yang diterapkan",errMalformedEvents:"Aliran peristiwa rusak",errProjectsUnavailable:"Proyek tidak tersedia: {error}",localProbeChecking:"Memeriksa server model lokal...",localProbeModels:" Model terdaftar: {models}",localProbeConnectFirst:"Sambungkan ke aplikasi lokal dulu, lalu periksa lagi. ({error})",notBuiltYetSuffix:" (belum dibangun)",telegramIdPlaceholder:"123456789 (id obrolan numerikmu)",connectorEnabledToast:"{label} aktif di mesin ini",keySavedSuffix:"; kunci tersimpan di penyimpanan terkunci",scopesGrantedSuffix:". Izin diberikan (scope): {scopes}",liveHeldSuffix:". Belum ada penyedia live yang dipanggil; ini hanya mencatat izinmu di komputer ini (live ditahan).",frigateRunsSuffix:". Run agen Frigate sekarang menjalankan satu panggilan Savant berbatas per persetujuan dengan kuncimu.",
    savedMachine:"Tersimpan di mesin ini.",
    wizardOrganismOnState:"Pembantu latar MENYALA. MotherShip memeriksa perubahan lokal di antara prompt; matikan kapan saja di Pengaturan, Pembantu latar.",
    wizardOrganismOffState:"Pembantu latar MATI. Tidak ada pemeriksaan latar sampai kamu menyalakannya.",
@@ -1881,7 +2111,7 @@ connectors:{"websearch": {"label": "Pencarian web (bawaan, tanpa kunci)", "help"
    notConnectedYet:"Belum tersambung. Jalankan MotherShip dari " +
     "shortcut-nya, atau pakai fallback token manual di " +
     "Pengaturan.",
-   connectedToast:"Tersambung. Pengaturan, penyimpanan kunci terkunci, izinmu, obrolan, permukaan, dan pembantu latar asli di komputer ini; kanal Telegram mulai MATI dan fitur eksperimental mulai MATI.",
+   connectedToast:"Tersambung. Fitur eksperimental mulai MATI.",
    updateAvailableTip:"Pembaruan tersedia: v{version}",
    updateDetail:"v{current} ke v{latest}. Buka rilis untuk mengunduh; tidak ada yang terpasang otomatis.",
    updateUpToDate:"Sudah versi terbaru (v{version}).",
@@ -2594,22 +2824,22 @@ connectors:{"websearch": {"label": "Pencarian web (bawaan, tanpa kunci)", "help"
    goalCancelled:"Tujuan dibatalkan.",
    goalCancelReason:"dibatalkan dari UI aplikasi",
    feedArchived:"Unit umpan diarsipkan.",
-   connectAppFirst:"Sambungkan aplikasi lokal dulu",
-   enableBrowserControl:"Aktifkan kontrol browser (eksperimental)",
-   browserControlOnSettings:"Kontrol browser NYALA: buka Pengaturan",
+   connectAppFirst:"Sambungkan aplikasi lokal dulu",connectShort:"Sambungkan dulu",
+   enableBrowserControl:"Aktifkan",
+   browserControlOnSettings:"Pengaturan",
    connectThenEnable:"Sambungkan dulu, lalu aktifkan di sini",
    experimentalAskApproval:"Eksperimental; tindakan eksternal meminta persetujuan",
    alreadyEnabledSettings:"Sudah aktif; sakelar di Pengaturan",
    badgePreviewConnect:"Pratinjau: sambungkan aplikasi lokal",
-   badgeBornOff:"Eksperimental, lahir MATI",
-   badgeOnNotStarted:"Eksperimental NYALA, browser belum dijalankan",
+   badgeBornOff:"Eksperimental \u00b7 MATI",
+   badgeOnNotStarted:"Eksperimental \u00b7 NYALA",
    badgeTakenOver:"Kamu mengambil alih, agen dijeda",
    badgeAgentDriving:"Agen mengemudi, tindakan eksternal meminta persetujuan",
-   drawerNotePreview:"Langkah 1: sambungkan aplikasi lokal (token di wizard atau Pengaturan). Langkah 2: aktifkan kontrol browser di sini. Langkah 3: Jalankan browser, ambil alih, lalu Go. Kontrol di bawah terbuka dalam urutan itu.",
-   drawerNoteOff:"Tersambung. Kontrol browser eksperimental dan MATI: pakai tombol Aktifkan di atas (sakelar sama seperti Pengaturan, tersimpan di mesin ini). Start, Go, Click dan Type terbuka setelah diaktifkan; tindakan eksternal tetap meminta persetujuanmu dulu.",
-   drawerNoteNotRunning:"Kontrol browser NYALA. Jalankan browser, lalu ambil alih untuk mengemudikannya sendiri; Go, Click dan Type terbuka setelah ambil alih.",
-   drawerNoteAgent:"Browser berjalan dan agen boleh mengemudikannya. Ambil alih untuk mengklik tangkapan layar dan mengetik ke halaman sendiri.",
-   drawerNoteDriving:"Kamu mengemudikan halaman ini. Klik tangkapan layar untuk mengklik halaman; ketik di bawah untuk mengetik ke kolom fokus. Masukanmu tidak dicatat. Agen dijeda sampai kamu melanjutkan, lalu meneruskan di halaman yang sama ini.",
+   drawerNotePreview:"Sambungkan aplikasi lokal dulu.",
+   drawerNoteOff:"Tindakan eksternal minta persetujuan.",
+   drawerNoteNotRunning:"Minta agen membuka halaman dari chat.",
+   drawerNoteAgent:"Agen mengemudi dari chat.",
+   drawerNoteDriving:"Kamu mengemudi; masukan tidak dicatat.",
    enableAboveFirst:"Aktifkan kontrol browser di atas dulu",
    startBrowserFirst:"Jalankan browser dulu",
    takeOverFirstShort:"Ambil alih dulu",
@@ -2741,7 +2971,7 @@ connectors:{"websearch": {"label": "Pencarian web (bawaan, tanpa kunci)", "help"
    eventStreamDemo:"Mode pratinjau, tidak ada peristiwa server. " +
     "Sambungkan untuk mengalirkan peristiwa asli di sini."},
   notWired:"Belum terhubung, tidak bisa disimpan",
-  labels:{update_check:"Periksa pembaruan",language:"Bahasa",model_provider:"Otak (AI mana yang berpikir)",
+  labels:{update_check:"Periksa pembaruan",language:"Bahasa",model_provider:"Asisten (AI yang menjawabmu)",
    byok_base_url:"Alamat penyedia lain (URL dasar BYOK)",
    byok_model:"Nama model penyedia lain (model BYOK)",
    local_model_enabled:"Model lokal di mesin ini (opt-in)",
@@ -2800,7 +3030,7 @@ connectors:{"websearch": {"label": "Pencarian web (bawaan, tanpa kunci)", "help"
     "chrome bingkai aplikasi; langsung berubah tanpa muat "+
     "ulang. Balasan obrolan dan konten terekam tetap apa "+
     "adanya.",
-   model_provider:"Tempat proses berpikir terjadi.",
+   model_provider:"AI yang menjawabmu di chat.",
    byok_base_url:"URL dasar https penyedia Anda sendiri. "+
     "Kunci masuk vault konektor BYOK, tidak pernah di sini.",
    byok_model:"Nama model di penyedia BYOK Anda.",
@@ -2919,11 +3149,11 @@ connectors:{"websearch": {"label": "Pencarian web (bawaan, tanpa kunci)", "help"
    loadingSlow:"Still loading {name}… this surface is slow; "+
     "Expand opens it as a full page.",
    links:{"index.html":"Overview","feed.html":"Feed",
-    "editor.html":"Workspace IDE",
-    "workspace.html":"Recorded workspace",
-    "inspector.html":"Evidence inspector",
-    "memory.html":"Memory","meter.html":"Meter",
-    "v050.html":"Measured leaps"}},
+    "editor.html":"Editor",
+    "workspace.html":"Past work",
+    "inspector.html":"Proof",
+    "memory.html":"Memory","meter.html":"Usage",
+    "v050.html":"Progress"}},
   chrome:{skip:"Skip to main content",
    connected:"Connected",preview:"Preview",
    about:"About",aboutTitle:"About MotherShip",
@@ -2939,7 +3169,7 @@ connectors:{"websearch": {"label": "Pencarian web (bawaan, tanpa kunci)", "help"
    pendingMany:" pending approvals",
    settingsCards:{memory:"Memory & persona",
     experimental:"Experimental features: what is actually running",
-    connectors:"Connectors",mcp:"Extra tools you plug in (MCP servers)",
+    connectors:"Connected apps",mcp:"Extra tools you plug in",
     egress:"Websites the agent browser may contact (browser egress, M4)",
     skills:"Saved browser routines (browser skills, M5)",
     channels:"Chat channels",
@@ -2982,7 +3212,7 @@ connectors:{"websearch": {"label": "Pencarian web (bawaan, tanpa kunci)", "help"
    3:"Review your choices"},
   settingsTitle:"Settings",
   frame:{},connectors:{},
-  headings:{updateCheckNow:"Check for updates",organism:"Background helper",organismStatus:"Background helper status",organismTip:"Background helper, jobs, approvals",organismKillTip:"Stop background helper now (kill switch)",organismKillWord:"Stop background helper now (kill switch)",organismKillShort:"Stop now",organismRearmTip:"Allow background helper again after stopping it",organismRearmWord:"Allow background helper again",organismRearmShort:"Allow again",chatSessionUntitled:"Untitled chat",paletteTitle:"Command palette",paletteTip:"Command palette (Ctrl+K)",paletteRecent:"Recent",paletteActions:"Actions",paletteChat:"Chat",paletteSettings:"Settings",paletteMemory:"Memory",paletteEmpty:"No match. Try a view, action, or word from chat.",checklistTitle:"Getting started",checklistSkip:"Hide for good",checklistConnect:"Connect this machine",checklistProject:"Add a project",checklistOrganism:"Choose the background helper",checklistChat:"Send a first message",checklistPalette:"Open the command palette",density:"Density",densityComfortable:"Comfortable",densityCompact:"Compact",fontScale:"Text size",contrast:"Contrast",contrastNormal:"Normal",contrastHigh:"High",rightPanelTitle:"Panel",rightClose:"Close panel",rightTabs:"Panel sections",resizePanel:"Resize panel",tabActivity:"Activity",tabApproval:"Approval",tabCheckpoint:"Checkpoint",tabBrowser:"Browser",activityHelper:"Background helper",activityApprovals:"Approvals waiting",activityChecked:"Status checked",activityHint:"The helper only checks in the background when you turn it on. Risky actions still wait for your approval.",activityOpenSettings:"Helper settings",activityOn:"Helper watching",activityOff:"Helper resting",activityAttention:"Approval waiting",approvalPaneHint:"Approval cards live with the chat so the request and its context stay together.",approvalJump:"Review approval cards",approvalNone:"No approval is waiting.",approvalSome:"{count} approval card(s) waiting for you.",browserPaneHint:"No page is shown here yet. Open the browser to watch pages MotherShip visits; closing it returns here.",browserJump:"Open browser",checkpointConnectAction:"Connect this machine",shortcutsTitle:"Keyboard shortcuts",shortcutsClose:"Close shortcuts",shortcutPalette:"Command palette and global search",shortcutHelp:"This shortcut list",shortcutSidebar:"Pin or auto-collapse the sidebar",shortcutViews:"Chat, Workspace, Artifacts, Roles, Settings",shortcutEsc:"Close palette, panel, or dialog",shortcutEnter:"Send chat; Ctrl/⌘ Enter builds with approval",undo:"Undo",projectManage:"Manage projects",approvalHow:"How approval works",emptyApprovals:"No approval cards yet.",emptyApprovalsAction:"Request one",emptyMemory:"No saved memory yet.",emptyMemoryAction:"Save a memory",emptySessions:"No saved sessions yet.",emptySessionsAction:"Start a chat",uxApplied:"Appearance updated.",layoutReset:"Panel layout reset.",checklistShortConnect:"Connect",checklistShortProject:"Project",checklistShortOrganism:"Helper",checklistShortChat:"First message",checklistShortPalette:"Palette",checklistCollapse:"Collapse getting started",checklistExpand:"Expand getting started",railSummaryAria:"Session, memory, helper and approvals",railSession:"Session",railMemory:"Memory",railNextTitle:"Next step",railNextConnect:"Nothing is connected yet, so chat stays a labelled preview on this page.",railNextApproval:"An approval card is waiting for your decision.",railNextChat:"Connected and clear. Ask for something, or plan a task together.",railNextChatAction:"Write a message",railSavedSessions:"{count} saved session(s)",railMessages:"{count} message(s) here",railMemorySaved:"{count} saved",railMemoryNone:"None saved yet",railMemoryPreview:"Connect to load saved memory",railHelperOnSub:"Watching in the background",railHelperOffSub:"Nothing runs in the background",railApprovalNoneSub:"Nothing waiting",railApprovalSomeSub:"Needs your decision",railConnection:"Connection",railConnected:"Connected locally",railNotConnected:"Preview, not connected",railDrawer:"Drawer",railDrawerOpen:"Open",railDrawerClosed:"Closed",railCheckpointSummary:"{project} · {count} checkpoint(s)",railCheckpointNone:"{project} · no checkpoints yet",checklistDone:"All set. MotherShip is ready.",updateAvailableTitle:"Update available",updateOpenRelease:"Open release",updateLater:"Later",updateCloseAria:"Close update",settingsMemory:"Memory & persona",
+  headings:{updateCheckNow:"Check for updates",organism:"Background helper",organismStatus:"Background helper status",organismTip:"Background helper, jobs, approvals",organismKillTip:"Stop background helper now (kill switch)",organismKillWord:"Stop background helper now (kill switch)",organismKillShort:"Stop now",organismRearmTip:"Allow background helper again after stopping it",organismRearmWord:"Allow background helper again",organismRearmShort:"Allow again",chatSessionUntitled:"Untitled chat",paletteTitle:"Command palette",paletteTip:"Command palette (Ctrl+K)",paletteRecent:"Recent",paletteActions:"Actions",paletteChat:"Chat",paletteSettings:"Settings",paletteMemory:"Memory",paletteEmpty:"No match. Try a view, action, or word from chat.",checklistTitle:"Getting started",checklistSkip:"Hide for good",checklistConnect:"Connect this machine",checklistProject:"Add a project",checklistOrganism:"Choose the background helper",checklistChat:"Send a first message",checklistPalette:"Open the command palette",density:"Density",densityComfortable:"Comfortable",densityCompact:"Compact",fontScale:"Text size",contrast:"Contrast",contrastNormal:"Normal",contrastHigh:"High",rightPanelTitle:"Panel",rightClose:"Close panel",rightTabs:"Panel sections",resizePanel:"Resize panel",tabActivity:"Activity",tabApproval:"Approval",tabCheckpoint:"Checkpoint",tabBrowser:"Browser",edgeTipActivity:"Activity: what the helper is doing",edgeTipApproval:"Approval: cards waiting for you",edgeTipCheckpoint:"Checkpoint: restore points",edgeTipBrowser:"Browser: watch the agent browse",activityHelper:"Background helper",activityApprovals:"Approvals waiting",activityHint:"The helper only checks in the background when you turn it on. Risky actions still wait for your approval.",activityOpenSettings:"Helper settings",activityOn:"Helper watching",activityOff:"Helper resting",activityAttention:"Approval waiting",approvalPaneHint:"Approval cards live with the chat so the request and its context stay together.",approvalJump:"Review approval cards",approvalNone:"No approval is waiting.",approvalSome:"{count} approval card(s) waiting for you.",browserPaneHint:"No page is shown here yet. Open the browser to watch pages MotherShip visits; closing it returns here.",browserJump:"Open browser",checkpointConnectAction:"Connect this machine",shortcutsTitle:"Keyboard shortcuts",shortcutsClose:"Close shortcuts",shortcutPalette:"Command palette and global search",shortcutHelp:"This shortcut list",shortcutSidebar:"Pin or auto-collapse the sidebar",shortcutViews:"Chat, Workspace, Artifacts, Roles, Settings",shortcutEsc:"Close palette, panel, or dialog",shortcutEnter:"Send chat; Ctrl/⌘ Enter builds with approval",undo:"Undo",projectManage:"Manage projects",approvalHow:"How approval works",advancedRequestCard:"Advanced: request a card manually",emptyApprovals:"No approval cards yet.",emptyApprovalsAction:"Request one",emptyMemory:"No saved memory yet.",emptyMemoryAction:"Save a memory",emptySessions:"No saved sessions yet.",emptySessionsAction:"Start a chat",uxApplied:"Appearance updated.",layoutReset:"Panel layout reset.",checklistShortConnect:"Connect",checklistShortProject:"Project",checklistShortOrganism:"Helper",checklistShortChat:"First message",checklistShortPalette:"Palette",checklistCollapse:"Collapse getting started",checklistExpand:"Expand getting started",railSummaryAria:"Session, memory, helper and approvals",railSession:"Session",railMemory:"Memory",railNextTitle:"Next step",railNextConnect:"Nothing is connected yet, so chat stays a labelled preview on this page.",railNextApproval:"An approval card is waiting for your decision.",railNextChat:"Connected and clear. Ask for something, or plan a task together.",railNextChatAction:"Write a message",railSavedSessions:"{count} saved session(s)",railMessages:"{count} message(s) here",railMemorySaved:"{count} saved",railMemoryNone:"None saved yet",railMemoryPreview:"Connect to load saved memory",railHelperOnSub:"Watching in the background",railHelperOffSub:"Nothing runs in the background",railApprovalNoneSub:"Nothing waiting",railApprovalSomeSub:"Needs your decision",railConnection:"Connection",railConnected:"Connected locally",railNotConnected:"Preview, not connected",railDrawer:"Drawer",railDrawerOpen:"Open",railDrawerClosed:"Closed",railCheckpointSummary:"{project} · {count} checkpoint(s)",railCheckpointNone:"{project} · no checkpoints yet",checklistDone:"All set. MotherShip is ready.",updateAvailableTitle:"Update available",updateOpenRelease:"Open release",updateLater:"Later",updateCloseAria:"Close update",settingsMemory:"Memory & persona",activityLast:"Last activity",
    browse:"Browse…",
    folderUp:"Up one folder",
    closePicker:"Close folder picker",
@@ -2992,10 +3222,10 @@ connectors:{"websearch": {"label": "Pencarian web (bawaan, tanpa kunci)", "help"
    hiddenFolders:"Show hidden folders",
    settingsGroupMemory:"Memory & persona",
    settingsGroupExperimental:"Experimental",
-   settingsGroupConnectors:"Connectors",
-   settingsGroupMcp:"MCP",
-   settingsGroupChannels:"Channels",
-   settingsGroupSenses:"Senses",
+   settingsGroupConnectors:"Connected apps",
+   settingsGroupMcp:"Extra tools",
+   settingsGroupChannels:"Chat apps",
+   settingsGroupSenses:"Voice & senses",
    settingsSearch:"Search settings",
    settingsSections:"Settings sections",
    settingsGroupGeneral:"General",
@@ -3003,9 +3233,9 @@ connectors:{"websearch": {"label": "Pencarian web (bawaan, tanpa kunci)", "help"
    closeProofPanel:"Close proof panel",
    closeWord:"Close",
    settingsExperimental:"Experimental features: what is actually running",
-   settingsConnectors:"Connectors",settingsMcp:"Extra tools you plug in (MCP servers)",
-   settingsEgress:"Websites the agent browser may contact (browser egress, M4)",
-   settingsSkills:"Saved browser routines (browser skills, M5)",
+   settingsConnectors:"Connected apps",settingsMcp:"Extra tools you plug in",
+   settingsEgress:"Websites the agent browser may contact",
+   settingsSkills:"Saved browser routines",
    settingsChannels:"Chat channels",
    settingsSenses:"Seeing and hearing: free backup models, always labelled",
    theme:"Theme",logoMotion:"Logo animation",
@@ -3108,7 +3338,7 @@ connectors:{"websearch": {"label": "Pencarian web (bawaan, tanpa kunci)", "help"
    effortTip:"How hard MotherShip thinks before answering",
    modeLabel:"Mode",
    modeTip:"Chat only, plan only, or build with your approval",
-   fleetTitle:"Fleet: MotherShip, Drone, Wingman",
+   fleetTitle:"Fleet: MotherShip, Drone, Wingman",fleetShort:"Fleet",
    fleetMotherShipSeg:"captain, Savant brain, one door.",
    fleetDroneSeg:"background task, automatic, one-shot, hands back and " +
     "is gone.",
@@ -3184,7 +3414,7 @@ connectors:{"websearch": {"label": "Pencarian web (bawaan, tanpa kunci)", "help"
    demoRunTip:"Run local simulation (sample only)",
    recordedNotSteps:"Recorded, not steps.",
    proactiveTitle:"Background helper",
-   modulesTitle:"Custom apps",
+   modulesTitle:"Custom apps",modulesExampleTitle:"Example office app",modulesExampleHint:"Sample only: invoices, stock, customers behind the gate. Connect the local app to see your installed custom apps.",moduleFloatPanel:"Custom app panel",moduleFloatMin:"Minimize custom app",moduleFloatDock:"Minimize to dock",moduleFloatClose:"Close custom app",closeTip:"Close",floatMin:"Minimize panel",floatDock:"Minimize to dock",floatRestore:"Restore panel",floatClose:"Close panel",floatResize:"Resize panel",advancedRegister:"Advanced: register manually",
    modulesHint:"Clean apps behind the MotherShip gate. Destructive actions always ask you first; lessons stay candidates until you promote them.",
    modulesConnect:"Connect the local app to see installed custom apps.",
    modulesEmpty:"No custom apps installed yet.",
@@ -3213,10 +3443,10 @@ connectors:{"websearch": {"label": "Pencarian web (bawaan, tanpa kunci)", "help"
    tickNow:"Check now",
    tickNowTip:"Check now, once",
    wizardUseTitle:"Choose what MotherShip may use",
-   wizardUseHint:"Each service shows exactly what it may see and where it connects, before you turn anything on. Reading is the default; sending or changing things is a separate choice you make yourself. Nothing is on yet.",
+   wizardUseHint:"Each service shows exactly what it may see and where it connects, before you turn anything on. Sending, spending, or changing things is always a separate choice you make yourself. Nothing is on yet.",
    wizardUseTech:"This is connector consent: the scopes (what it may do) and hosts (where it connects) for each connector.",
-   wizardReviewTitle:"Review your choices",
-   wizardReviewHint:"What you allowed so far. Nothing new is allowed on this step.",
+   wizardReviewTitle:"Review, chat channels, background helper",
+   wizardReviewHint:"What you allowed so far, then two last choices: chat channels and the background helper. Both start OFF.",
    technicalDetail:"Technical detail",
    helperTech:"Internally this is the proactive daemon: each check is a tick, and Stop now is its kill switch. Stopping is instant and stays stopped until you allow it again.",
    refreshSurfaces:"Refresh",
@@ -3288,7 +3518,7 @@ connectors:{"websearch": {"label": "Pencarian web (bawaan, tanpa kunci)", "help"
    experimentalPreview:"Open MotherShip on this computer to see which of " +
     "these can really run. In preview every experimental " +
     "feature is OFF and nothing runs.",
-   demoConnectors:"Demo connectors",
+   demoConnectors:"Demo apps",
    customConnectorHint:"There is no build button here and no command-line " +
     "builder for connectors (no CLI connector builder) " +
     "today: your own connectors are built through the " +
@@ -3297,27 +3527,20 @@ connectors:{"websearch": {"label": "Pencarian web (bawaan, tanpa kunci)", "help"
     "your approval. Once active on this computer, your " +
     "connector appears in the list above and can be turned " +
     "off here.",
-   mcpRefresh:"Refresh extra tools list (MCP servers)",
-   mcpHint:"These are extra tools MotherShip can use (MCP " +
-    "servers). The built-in ones cannot be changed. Your " +
-    "own (custom) ones can be tested, switched on or off, " +
-    "or removed here. Test runs the command you chose on " +
-    "this computer and only lists what the tool can do; it " +
-    "does not use the tool. A tool itself runs only when " +
-    "you ask in chat (or through the registry call route), " +
-    "after you approve a one-time approval card tied to " +
-    "that exact tool and request (the tool name and " +
-    "argument hash), and the receipt lands in Proof.",
-   mcpPreview:"Preview: open MotherShip on this computer to see the " +
-    "built-in extra tools and your own (MCP servers). " +
+   mcpRefresh:"Refresh extra tools list",
+   mcpHint:"Extra tools MotherShip can use. Built-in "+
+    "ones cannot be changed. Your own can be tested, "+
+    "switched on or off, or removed here. A tool runs "+
+    "only when you ask in chat and approve the exact "+
+    "request first on an approval card.",
+   mcpPreview:"Preview: open MotherShip on this computer "+
+    "to see the built-in extra tools and your own. "+
     "Nothing is listed, tested, or stored here.",
-   mcpNameAria:"Name for your extra tool (custom MCP server)",
-   mcpTransportAria:"How the extra tool connects (custom MCP server " +
-    "transport)",
+   mcpNameAria:"Name for your extra tool",
+   mcpTransportAria:"How the extra tool connects",
    mcpTargetPlaceholder:"Program to run, or web address (command for stdio, " +
     "URL for http)",
-   mcpTargetAria:"Program to run or web address for your extra tool " +
-    "(custom MCP server command or URL)",
+   mcpTargetAria:"Program to run or web address for your extra tool",
    mcpBearerPlaceholder:"Optional, http only: name of the environment variable holding its token (never the token itself)",
    mcpBearerAria:"Optional for http: name of the environment variable holding the token, never the token itself (bearer_env)",
    projectActive:"Active project",
@@ -3337,7 +3560,7 @@ connectors:{"websearch": {"label": "Pencarian web (bawaan, tanpa kunci)", "help"
    projectNamePlaceholder:"Defaults to the folder name",
    projectNameAria:"Project name",
    projectAddAria:"Add this project folder",
-   mcpAdd:"Add your own extra tool (custom MCP server)",
+   mcpAdd:"Add your own extra tool",
    egressRefresh:"Refresh website rules (browser egress policy)",
    egressRefreshTip:"Refresh website rules (egress rules)",
    egressHint:"When the agent uses the browser, these rules decide " +
@@ -3483,7 +3706,7 @@ connectors:{"websearch": {"label": "Pencarian web (bawaan, tanpa kunci)", "help"
    proactiveStatusStatic:"Connect the local app to see the helper. It only checks on this computer, only speaks up when something changed, and sends nothing anywhere. It stays off until you turn it on.",
    feedStatusStatic:"Connect the local app to use your real feed. Stories appear only with an exact quote from a source you chose; nothing is made up.",
    evidencePlaceholder:"Tap a shared note and its exact proof appears here.",
-   techChainA:"Savant takes text+image input natively; Kilo keyless is only a fallback sense, never a silent switch, never a paid model. The model that actually answered is shown exactly as the response reported it (",
+   techChainA:"Savant takes text+image input natively; Kilo keyless is a fallback sense in this chain and an explicit opt-in brain elsewhere, never a silent switch, never a paid model. The model that actually answered is shown exactly as the response reported it (",
    techChainB:"); when a fallback served, the result carries",
    techChainC:"plus every attempt. Usage cost must be 0 or the chain aborts. HTTP 429 hard-stops the provider, no retry, no cascade. Real/human audio accuracy is unverified (synthetic TTS probe only). NIM opt-in flag:",
    techVisionA:"(durable fallback; no time-limited opportunistic model is registered) →",
@@ -3496,7 +3719,7 @@ connectors:{"websearch": {"label": "Pencarian web (bawaan, tanpa kunci)", "help"
   choices:{},
   /* Dynamic common messages / IDE shell / connected-
      demo status text, same one I18N owner. */
-  msg:{thisComputer:"This computer",recentProjects:"Recent projects",projectCurrentShort:"(current)",projectLoading:"Loading projects…",settingsGroupBrain:"Brain & models",settingsGroupSafety:"Approval & safety",settingsGroupTools:"Tools & senses",settingsGroupDaemon:"Background",moreDetails:"Details",errKeyRemovedUnconfirmed:"the app did not confirm the key was removed",errTurnOffUnconfirmed:"the app did not confirm turn-off",errKeyStoredUnconfirmed:"the app did not confirm the key was stored",errEnableUnconfirmed:"server did not confirm enable",errSaveUnconfirmed:"server did not confirm the save",errHealthNotOk:"local app health check is not ok",errMalformedSettings:"malformed settings response; nothing applied",errBadChoice:"settings value for {key} is not a valid choice; nothing applied",errMissingSetting:"settings response is missing {key}; nothing applied",errMalformedConnector:"malformed connector response; nothing applied",errMalformedConsent:"malformed connector consent fields; nothing applied",errMissingConnector:"connector response is missing {name}; nothing applied",errMalformedChannel:"malformed channel response; nothing applied",errMalformedLive:"malformed live state; nothing applied",errMalformedRole:"malformed role state; nothing applied",errMalformedBoard:"malformed blackboard; nothing applied",errMalformedCard:"malformed approval card; nothing applied",errMalformedEvents:"malformed event stream",errProjectsUnavailable:"Projects unavailable: {error}",localProbeChecking:"Checking the local model server...",localProbeModels:" Models listed: {models}",localProbeConnectFirst:"Connect to the local app first, then check again. ({error})",notBuiltYetSuffix:" (not built yet)",telegramIdPlaceholder:"123456789 (your numeric chat id)",connectorEnabledToast:"{label} enabled on this machine",keySavedSuffix:"; key is saved in the locked store",scopesGrantedSuffix:". Permissions granted (scopes): {scopes}",liveHeldSuffix:". No live provider is called yet; this only records your permission on this computer (live held).",frigateRunsSuffix:". Frigate agent runs now execute one capped Savant call per approval on your key.",
+  msg:{thisComputer:"This computer",recentProjects:"Recent projects",projectCurrentShort:"(current)",projectLoading:"Loading projects…",settingsGroupBrain:"AI assistant",settingsGroupSafety:"Approval & safety",settingsGroupTools:"Tools & senses",settingsGroupDaemon:"Background",moreDetails:"Details",advancedShort:"Advanced",moduleNoPanel:"This app has no panel that can show here. It still runs behind the gate; destructive actions still ask you first.",wizardLaterSummary:"Later ({count}): needs a key or not ready yet",wizardReadyHint:"Ready now. The rest can wait, in Settings.",activityLast:"Last activity",addShort:"Add",errKeyRemovedUnconfirmed:"the app did not confirm the key was removed",errTurnOffUnconfirmed:"the app did not confirm turn-off",errKeyStoredUnconfirmed:"the app did not confirm the key was stored",errEnableUnconfirmed:"server did not confirm enable",errSaveUnconfirmed:"server did not confirm the save",errHealthNotOk:"local app health check is not ok",errMalformedSettings:"malformed settings response; nothing applied",errBadChoice:"settings value for {key} is not a valid choice; nothing applied",errMissingSetting:"settings response is missing {key}; nothing applied",errMalformedConnector:"malformed connector response; nothing applied",errMalformedConsent:"malformed connector consent fields; nothing applied",errMissingConnector:"connector response is missing {name}; nothing applied",errMalformedChannel:"malformed channel response; nothing applied",errMalformedLive:"malformed live state; nothing applied",errMalformedRole:"malformed role state; nothing applied",errMalformedBoard:"malformed blackboard; nothing applied",errMalformedCard:"malformed approval card; nothing applied",errMalformedEvents:"malformed event stream",errProjectsUnavailable:"Projects unavailable: {error}",localProbeChecking:"Checking the local model server...",localProbeModels:" Models listed: {models}",localProbeConnectFirst:"Connect to the local app first, then check again. ({error})",notBuiltYetSuffix:" (not built yet)",telegramIdPlaceholder:"123456789 (your numeric chat id)",connectorEnabledToast:"{label} enabled on this machine",keySavedSuffix:"; key is saved in the locked store",scopesGrantedSuffix:". Permissions granted (scopes): {scopes}",liveHeldSuffix:". No live provider is called yet; this only records your permission on this computer (live held).",frigateRunsSuffix:". Frigate agent runs now execute one capped Savant call per approval on your key.",
    savedMachine:"Saved on this machine.",
    wizardOrganismOnState:"Background helper is ON. MotherShip checks for local changes between prompts; turn it off any time in Settings, Background helper.",
    wizardOrganismOffState:"Background helper is OFF. Nothing checks in the background until you turn it on.",
@@ -3547,7 +3770,7 @@ connectors:{"websearch": {"label": "Pencarian web (bawaan, tanpa kunci)", "help"
    notConnectedYet:"Not connected yet. Launch MotherShip from its " +
     "shortcut, or use the manual token fallback in " +
     "Settings.",
-   connectedToast:"Connected. Settings, locked key store, your permissions, chat, surfaces, and the background helper are real on this computer; Telegram channel starts OFF and experimental features start OFF.",
+   connectedToast:"Connected. Experimental features start OFF.",
    updateAvailableTip:"Update available: v{version}",
    updateDetail:"v{current} to v{latest}. Open the release to download; nothing installs automatically.",
    updateUpToDate:"Already on the latest version (v{version}).",
@@ -4248,22 +4471,22 @@ connectors:{"websearch": {"label": "Pencarian web (bawaan, tanpa kunci)", "help"
    goalCancelled:"Goal cancelled.",
    goalCancelReason:"cancelled from app UI",
    feedArchived:"Feed unit archived.",
-   connectAppFirst:"Connect the local app first",
-   enableBrowserControl:"Enable browser control (experimental)",
-   browserControlOnSettings:"Browser control ON: open Settings",
+   connectAppFirst:"Connect the local app first",connectShort:"Connect first",
+   enableBrowserControl:"Enable",
+   browserControlOnSettings:"Settings",
    connectThenEnable:"Connect first, then enable here",
    experimentalAskApproval:"Experimental; external actions ask approval",
    alreadyEnabledSettings:"Already enabled; toggle in Settings",
    badgePreviewConnect:"Preview: connect the local app",
-   badgeBornOff:"Experimental, born OFF",
-   badgeOnNotStarted:"Experimental ON, browser not started",
+   badgeBornOff:"Experimental \u00b7 OFF",
+   badgeOnNotStarted:"Experimental \u00b7 ON",
    badgeTakenOver:"You have taken over, agent paused",
    badgeAgentDriving:"Agent driving, external actions ask approval",
-   drawerNotePreview:"Step 1: connect the local app (token in the wizard or Settings). Step 2: enable browser control here. Step 3: Start browser, take over, then Go. Controls below unlock in that order.",
-   drawerNoteOff:"Connected. Browser control is experimental and OFF: use the Enable button above (same toggle as Settings, saved on this machine). Start, Go, Click and Type unlock after enabling; external actions still ask your approval first.",
-   drawerNoteNotRunning:"Browser control is ON. Start browser, then take over to drive it yourself; Go, Click and Type unlock after takeover.",
-   drawerNoteAgent:"Browser is running and the agent may drive it. Take over to click the screenshot and type into the page yourself.",
-   drawerNoteDriving:"You are driving this page. Click the screenshot to click the page; type below to type into the focused field. Your input is not logged. The agent is paused until you resume, then continues on this same page.",
+   drawerNotePreview:"Connect the local app first.",
+   drawerNoteOff:"External actions ask approval.",
+   drawerNoteNotRunning:"Ask the agent to open a page from chat.",
+   drawerNoteAgent:"Agent drives from chat.",
+   drawerNoteDriving:"You are driving; input is not logged.",
    enableAboveFirst:"Enable browser control above first",
    startBrowserFirst:"Start the browser first",
    takeOverFirstShort:"Take over first",
@@ -4318,12 +4541,11 @@ connectors:{"websearch": {"label": "Pencarian web (bawaan, tanpa kunci)", "help"
     "and consent are real on this machine.",
    demoDetailConnected:"Connected locally, loopback only. Chat stays dummy-labelled until your SubQ key connects; chat channels start OFF.",
    settingsModeConnected:"Connected: settings save on this computer. Chat channels start OFF and each needs its allowlist + secrets. Keys go to the locked key store (encrypted vault) and are never shown. Approvals work in CLI fix; Brain is a safety switch; media generation is a safety switch only.",
-   connectorsHintConnected:"Connected: Enable stores the key in the locked key " +
-    "store on this computer (encrypted vault, never shown, " +
-    "removable any time) and records your permission " +
-    "(connector consent) here. Connectors whose provider " +
-    "is not connected yet are placeholder slots (seams): " +
-    "no Enable, and no key asked for or stored.",
+   connectorsHintConnected:"Connected: Enable saves the key in "+
+    "the locked store on this computer, never shown, "+
+    "removable any time, and records your permission. "+
+    "Apps that are not ready yet have no Enable button "+
+    "and ask for no key.",
    channelsHintConnected:"All three channels are wired and start OFF. Telegram polls with a bot token + chat allowlist; Slack and WhatsApp accept signed webhooks only with their allowlist + secrets stored and your HTTPS tunnel or proxy pointing at the webhook path (docs/CHANNELS.md).",
    rawHintConnected:"This only mirrors the page state; your saved settings " +
     "live on this computer, not in this text. You never " +
@@ -4353,7 +4575,7 @@ connectors:{"websearch": {"label": "Pencarian web (bawaan, tanpa kunci)", "help"
    demoDetailServer:"Not connected to the local server yet.",
    demoDetailDemo:"Launch MotherShip (or run neugi-mothership desktop) and this page connects automatically, loopback only. Chat stays dummy-labelled until your SubQ key connects; chat channels start OFF.",
    settingsModeDemo:"Preview settings: changes are not saved and keys are not stored. Launch MotherShip from its shortcut, or run neugi-mothership desktop, to connect automatically. Chat channels start OFF once connected (allowlist + secrets each).",
-   connectorsHintDemo:"Preview connectors: nothing is turned on and no key " +
+   connectorsHintDemo:"Preview: nothing is turned on and no key "+
     "is stored.",
    channelsHintDemo:"Preview: chat channels are wired in the connected app and start OFF (allowlist + secrets required for each).",
    rawHintDemo:"Preview only; this is not your saved configuration. " +
@@ -4766,12 +4988,14 @@ const SETTINGS=[
   help:"A down-arrow appears beside the version only when "+
    "a newer stable release exists. Clicking the version "+
    "checks by hand any time, even with this off."},
- {key:"model_provider",label:"Brain (which AI model thinks)",
-  help:"Where the thinking happens.",kind:"choice",
+ {key:"model_provider",label:"Assistant (which AI answers you)",
+  help:"Which AI answers you in chat.",kind:"choice",
   badge:"Works as a safety switch",
   wired:"Default is SubQ Savant (reads text and images "+
    "itself). This choice works as a safety switch in CLI "+
-   "fix/assist: Kilo is not wired yet as a live brain. "+
+   "fix/assist: Kilo keyless is an explicit opt-in live brain "+ 
+   "(free router, no key; prompts leave this machine to Kilo, "+ 
+   "served model may vary, not private). "+
    "Local model drives app chat to a model server on this "+
    "machine only (loopback) when its opt-in below is on. "+
    "Other API drives chat with your own key (BYOK) "+
@@ -5074,15 +5298,62 @@ const SETTINGS=[
 /* Settings search (reaudit UI): one filter over the settings
    cards; the bar itself is never hidden. */
 const settingsSearch=$("#settings-search");
+let settingsLiftTimer=null;
 if(settingsSearch)settingsSearch.addEventListener("input",()=>{
   const q=settingsSearch.value.trim().toLowerCase();
-  let shown=0;
+  let shown=0;let firstHit=null;
+  /* textContent, not innerText: folded (closed details)
+     cards must still be findable, and search lifts them. */
+  /* Only the first matching fold opens: opening every
+     matching fold turned search into a 12k px wall.
+     Other hits stay as closed summaries the user can
+     open; folds search opened close again on clear. */
+  $$("#view-settings details[data-search-opened]").forEach(
+    d=>{d.open=false;delete d.dataset.searchOpened;});
   $$("#view-settings > .card, #view-settings > details").forEach(card=>{
-    const hit=!q||card.innerText.toLowerCase().includes(q);
+    const hit=!q||card.textContent.toLowerCase().includes(q)||(card.dataset.keywords||"").includes(q);
     card.hidden=!hit;
+    if(q&&hit&&!firstHit){
+      firstHit=card;
+      if(card.tagName==="DETAILS"&&!card.open){
+        card.open=true;card.dataset.searchOpened="1";}
+      card.querySelectorAll("details").forEach(d=>{
+        if(!d.open&&(d.textContent.toLowerCase()
+            .includes(q)||
+           (d.dataset.keywords||"").includes(q))){
+          d.open=true;d.dataset.searchOpened="1";}});}
     if(hit)shown++;});
   const none=$("#settings-search-empty");
-  if(none)none.hidden=shown>0;});
+  if(none)none.hidden=shown>0;
+  /* Lift: bring the first matching card/field into view
+     and flash it, so "key" lands on the key field, not
+     on a wall the user must scroll through. Debounced
+     so typing does not yank the page per keystroke. */
+  clearTimeout(settingsLiftTimer);
+  $$(".search-lift").forEach(el=>el.classList.remove("search-lift"));
+  if(q.length>=2&&firstHit)settingsLiftTimer=setTimeout(()=>{
+    let target=null;
+    if(/key|vault|token|byok|api/.test(q)){
+      const scope=$("#view-settings")||document;
+      for(const sel of ["[data-vault-key]",
+          "[data-extra-key-for]","[data-setting^=byok]",
+          "input[type=password]"]){
+        target=[...scope.querySelectorAll(sel)].find(el=>
+          !el.closest("[hidden]"));
+        if(target)break;}}
+    if(!target)target=[...firstHit.querySelectorAll(
+      ".setting,.conn-card,label")].find(el=>
+      el.textContent.toLowerCase().includes(q));
+    const lift=target||firstHit;
+    /* Open only the lift target's own folds. */
+    let anc=lift.closest("details");
+    while(anc){if(!anc.open){anc.open=true;
+      anc.dataset.searchOpened="1";}
+      anc=anc.parentElement
+        ?anc.parentElement.closest("details"):null;}
+    lift.classList.add("search-lift");
+    lift.scrollIntoView({block:"center",behavior:"smooth"});
+  },350);});
 const GROUP_TITLE={general:"settingsGroupGeneral",
   brain:"settingsGroupBrain",safety:"settingsGroupSafety",
   tools:"settingsGroupTools",channels:"settingsGroupChannels",
@@ -5127,20 +5398,168 @@ function renderSettings(){
    </div>`;
   const groupOrder=["general","brain","safety","tools",
     "channels","experimental","daemon"];
-  $("#setting-list").innerHTML=groupOrder.map(g=>{
+  /* Agent-first settings (Rangga deepening): daily essentials
+     visible (language, brain, approval mode, helper); BYOK/
+     local, channels, tools and experimental rows live in
+     Advanced details, with the experimental ON count and
+     warning visible on the summary. Search auto-opens. */
+  const essentialKey=k=>["language","update_check",
+    "model_provider","approval_mode","proactive_daemon"]
+    .includes(k);
+  const expOn=SETTINGS.filter(s=>settingGroup(s.key)
+    ==="experimental"&&state.settings[s.key]).length;
+  let advancedHtml="";
+  const essentialHtml=groupOrder.map(g=>{
     const rows=SETTINGS.filter(s=>settingGroup(s.key)===g);
-    if(!rows.length)return "";
-    const title=uiText(GROUP_TITLE[g]);
-    return `<h3 class="setting-group">${esc(title)}</h3>`+
-      rows.map(settingRow).join("");}).join("")+
+    const vis=rows.filter(s=>essentialKey(s.key));
+    const adv=rows.filter(s=>!essentialKey(s.key));
+    if(adv.length)advancedHtml+=
+      `<h3 class="setting-group">${esc(uiText(GROUP_TITLE[g]))}</h3>`+
+      adv.map(settingRow).join("");
+    if(!vis.length)return "";
+    return `<h3 class="setting-group">${esc(uiText(GROUP_TITLE[g]))}</h3>`+
+      vis.map(settingRow).join("");}).join("");
+  $("#setting-list").innerHTML=essentialHtml+
+   (advancedHtml?`<details class="settings-advanced"><summary>`+
+    `${esc(uiText("advancedShort"))} · ${esc(uiText("settingsGroupExperimental"))}`+
+    ` ${expOn} ON</summary>${advancedHtml}</details>`:"")+
    `<div class="setting"><div><strong>${esc(uiText("localProbeTitle"))}</strong>
    <div class="hint">${esc(uiText("localProbeHint"))}</div>
    <div class="hint" id="local-probe-result" role="status"></div></div>
    <button type="button" id="local-probe">${esc(uiText("localProbeTitle"))}</button>
    </div>`;
   restoreFocus(savedFocus);
+  if(typeof syncSettingsFoldTitles==="function")
+    syncSettingsFoldTitles();
 }
+/* UX deepening collapse (Rangga, all components): manual
+   forms and debug surfaces move into Advanced details,
+   IDs and wiring untouched, gates stay visible. */
+function uxCollapse(el,summaryText,keepFirst){
+  if(!el||el.dataset.uxCollapsed)return;
+  el.dataset.uxCollapsed="1";
+  const det=document.createElement("details");
+  det.className="ux-advanced";
+  const sum=document.createElement("summary");
+  sum.textContent=summaryText;det.appendChild(sum);
+  const kids=[...el.childNodes];
+  const keep=keepFirst?kids.slice(0,keepFirst):[];
+  kids.slice(keepFirst||0).forEach(n=>det.appendChild(n));
+  keep.forEach(n=>el.appendChild(n));
+  el.appendChild(det);}
+function uxDeepenCollapse(){
+  const adv=uiText("advancedShort");
+  ["#mcp-card","#egress-card","#skills-card",
+   "#sense-chain-card"].forEach(sel=>{
+    const card=$(sel);if(card)uxCollapse(card,adv,1);});
+  ["#goal-form","#idea-form","#feed-prompt-form",
+   "#feed-publish-form"].forEach(sel=>{
+    const form=$(sel);if(!form)return;
+    const det=document.createElement("details");
+    det.className="ux-advanced";
+    const sum=document.createElement("summary");
+    sum.textContent=uiText("addShort");det.appendChild(sum);
+    form.before(det);det.appendChild(form);});
+  const events=$('[data-panel="events"]');
+  if(events)uxCollapse(events,adv,1);
+  const evidence=$("#evidence-panel");
+  if(evidence&&evidence.parentElement)
+    uxCollapse(evidence.parentElement,adv,2);
+  const helper=$("#proactive-card .row");
+  if(helper&&!helper.dataset.uxCollapsed){
+    helper.dataset.uxCollapsed="1";
+    const det=document.createElement("details");
+    det.className="ux-advanced ux-inline";
+    const sum=document.createElement("summary");
+    sum.textContent=adv;det.appendChild(sum);
+    ["#proactive-tick","#proactive-rearm",
+     "#surfaces-refresh"].forEach(sel=>{
+      const b=$(sel);if(b)det.appendChild(b);});
+    helper.appendChild(det);}
+  const composerAdv=["#composer-model","#composer-effort"]
+    .map(sel=>$(sel)).filter(Boolean);
+  if(composerAdv.length&&!composerAdv[0].dataset.uxCollapsed){
+    const det=document.createElement("details");
+    det.className="ux-advanced ux-inline";
+    const sum=document.createElement("summary");
+    sum.textContent=adv;det.appendChild(sum);
+    composerAdv[0].before(det);
+    composerAdv.forEach(n=>{n.dataset.uxCollapsed="1";
+      det.appendChild(n);});}
+  const appearance=["#logo-motion-picker","#density-picker",
+    "#fontscale-picker","#contrast-picker"].map(sel=>{
+      const el=$(sel);return el?el.closest(".setting"):null;})
+    .filter(Boolean);
+  if(appearance.length&&!appearance[0].dataset.uxCollapsed){
+    const det=document.createElement("details");
+    det.className="ux-advanced";
+    const sum=document.createElement("summary");
+    sum.textContent=adv;det.appendChild(sum);
+    appearance[0].before(det);
+    appearance.forEach(n=>{n.dataset.uxCollapsed="1";
+      det.appendChild(n);});
+    const hint=det.querySelector(".setting + .hint");
+    if(hint)det.appendChild(hint);}
+}
+
+/* Settings fold (Rangga, all-pages verdict): daily card
+   stays open; every other card folds into a closed
+   details with its human title as the summary, so the
+   default scroll collapses from ~11.5k px to one screen
+   of choices. Search and jump chips lift a fold open;
+   consent/remove-key stay one tap inside Connected apps
+   and search "key" lifts straight to the key field. */
+const SETTINGS_KEYWORDS={
+ "memory-persona-card":"memory persona remember recall",
+ "experimental-card":"experimental features beta",
+ "mcp-card":"mcp mcp servers extra tools",
+ "egress-card":"egress websites browser contact allowlist",
+ "skills-card":"skills routines browser saved",
+ "sense-chain-card":"voice senses seeing hearing mic speech tts asr"};
+function foldSettingsCards(){
+  const view=$("#view-settings");if(!view)return;
+  const cards=$$("#view-settings > .card");
+  cards.forEach((card,i)=>{
+    if(card.id&&SETTINGS_KEYWORDS[card.id])
+      card.dataset.keywords=SETTINGS_KEYWORDS[card.id];
+    if(i===0){card.dataset.keywords=
+      "general language theme key api key byok vault token "+
+      "approval safety assistant brain model helper";return;}
+    if(card.parentElement.classList.contains("settings-fold"))
+      return;
+    const title=card.querySelector("h2");
+    const det=document.createElement("details");
+    det.className="settings-fold";
+    det.dataset.keywords=card.dataset.keywords||"";
+    const sum=document.createElement("summary");
+    const label=document.createElement("span");
+    label.className="settings-fold-title";
+    label.textContent=title?title.textContent:"Settings";
+    if(title&&title.id)label.dataset.foldFor=title.id;
+    sum.appendChild(label);det.appendChild(sum);
+    card.before(det);det.appendChild(card);});
+  /* Jump chips open their fold before scrolling. */
+  $$(".settings-jump a").forEach(a=>{
+    if(a.dataset.foldWired)return;a.dataset.foldWired="1";
+    a.addEventListener("click",e=>{
+      /* In-place: jump inside the floating panel, never a
+         page/hash jump that replaces the context. */
+      e.preventDefault();
+      const id=(a.getAttribute("href")||"").slice(1);
+      const el=document.getElementById(id);
+      const fold=el&&el.closest(".settings-fold");
+      if(fold)fold.open=true;
+      if(el)el.scrollIntoView({block:"start",
+        behavior:"smooth"});});});}
+function syncSettingsFoldTitles(){
+  $$(".settings-fold-title").forEach(label=>{
+    const title=label.dataset.foldFor&&
+      document.getElementById(label.dataset.foldFor);
+    if(title)label.textContent=title.textContent;});}
+
 renderSettings();
+uxDeepenCollapse();
+foldSettingsCards();
 document.addEventListener("click",async e=>{
   if(!e.target.closest||!e.target.closest("#local-probe"))return;
   const out=$("#local-probe-result");
@@ -5733,7 +6152,9 @@ function renderWizardGranted(){
   if(!localConnected){
     box.innerHTML=`<p class="hint">${esc(uiText("wizardGrantedPreview"))}</p>`;
     return;}
-  const rows=Object.keys(connectorServer).sort().map(name=>{
+  const allNames=Object.keys(connectorServer).sort();
+  const offCount=allNames.filter(n=>!connectorServer[n].enabled).length;
+  const rows=allNames.filter(name=>connectorServer[name].enabled).map(name=>{
     const srv=connectorServer[name];
     const granted=Array.isArray(srv.granted_scopes)
       ?srv.granted_scopes.join(", ")||uiText("noneWord")
@@ -5742,8 +6163,9 @@ function renderWizardGranted(){
      `<div class="hint">${esc(uiText(srv.enabled?"enabledWord":"offWord"))} · `+
      `${esc(uiText("grantedRow",{granted:granted,hosts:(srv.hosts||[]).join(", ")||uiText("hostsNoneLocalOnly")}))}</div></div>`+
      `<span class="badge ${srv.enabled?"on":""}">${esc(uiText(srv.enabled?"grantedBadge":"notGrantedBadge"))}</span></div>`;});
-  box.innerHTML=rows.join("")||
-    `<p class="hint">${esc(uiText("noConnectorsReported"))}</p>`;}
+  box.innerHTML=(rows.join("")||
+    `<p class="hint">${esc(uiText("noConnectorsReported"))}</p>`)+
+    (offCount?`<p class="hint">${offCount} more stay off. Turn them on any time in Settings.</p>`:"");}
 function patchRoles(roles,mode){
 uiTrack.mode=mode;
 const grid=$("#role-cards");
@@ -9491,6 +9913,7 @@ function renderFleet(data){
      <div class="proof">${esc(uiText("fleetTaskMeta",{status:t.status,stage:t.stage,progress:t.progress,pin:t.provider_pin}))}</div>
      ${t.status==="done"&&t.result?`<div>${esc(t.result.answer)}</div><div class="proof">${esc(uiText("handoffMode",{mode:t.result.mode||"",model:""}))}</div>`:""}
      ${t.error?`<div class="proof">${esc(t.error)}</div>`:""}
+     ${(t.status==="queued"||t.status==="running")?`<div class="row"><button type="button" data-fleet-cancel="${esc(t.id)}" aria-label="Stop task" data-tip="Stop this task; result discarded, lane stays alive">Stop task</button></div>`:""}
     </div>`).join("");
   for(const t of data.tasks||[]){
     if(t.status==="done"&&t.result&&!t.session_saved&&
@@ -9532,6 +9955,9 @@ $("#fleet-drone-form").addEventListener("submit",async e=>{
 $("#fleet-stop").addEventListener("click",()=>fleetAction({action:"global_stop"}));
 $("#fleet-resume").addEventListener("click",()=>fleetAction({action:"resume"}));
 document.addEventListener("click",async e=>{
+  const cancel=e.target.closest("[data-fleet-cancel]");
+  if(cancel)return fleetAction({action:"cancel_task",
+    task_id:cancel.dataset.fleetCancel});
   const kill=e.target.closest("[data-fleet-kill]");
   const disp=e.target.closest("[data-fleet-dispatch]");
   if(kill)return fleetAction({action:"kill_wingman",
@@ -9881,14 +10307,56 @@ function renderModules(data){
   const box=$("#module-list");if(!box||!data)return;
   renderModuleInstall();
   const mods=data.modules||[],lessons=data.lessons||[];
+  moduleRows=mods;
   box.innerHTML=(mods.length?mods.map(m=>
    `<div class="setting"><div><strong>${esc(m.label)}</strong> `+
    `<span class="badge">v${esc(m.version)}</span>`+
    `<div class="hint">${esc(uiText("moduleOutcomes",m.outcomes||{}))}</div></div>`+
-   `<a class="btn" href="${esc(m.panel_embed_url)}" target="_blank" rel="noopener">${esc(uiText("moduleOpenPanel"))}</a></div>`+
-   modulePanelEmbed(m)).join("")
+   `<button type="button" data-module-open="${esc(m.name)}">${esc(uiText("moduleOpenPanel"))}</button></div>`).join("")
    :`<p class="hint">${esc(uiText("modulesEmpty"))}</p>`)+
    lessons.map(l=>`<p class="hint">${esc(uiText(l.status==="promoted"?"lessonPromoted":"lessonCandidate"))}: ${esc(l.text)}</p>`).join("");}
+let moduleRows=[];
+function openModuleFloat(name){
+  const m=moduleRows.find(x=>x.name===name);if(!m)return;
+  const box=$("#module-float"),body=$("#module-float-body");
+  if(!box||!body)return;
+  $("#module-float-title").textContent=m.label||name;
+  body.innerHTML=modulePanelEmbed(m)||
+   `<p class="hint"><strong>${esc(m.label||name)}</strong> `+
+   `<span class="badge">v${esc(m.version||"")}</span></p>`+
+   `<p class="hint">${esc(uiText("moduleOutcomes",m.outcomes||{}))}</p>`+
+   `<p class="hint">${esc(uiText("moduleNoPanel"))}</p>`;
+  box.hidden=false;box.classList.remove("minimized");}
+document.addEventListener("click",e=>{
+  const open=e.target.closest("[data-module-open]");
+  if(open){openModuleFloat(open.dataset.moduleOpen);return;}
+  if(e.target.closest("#module-float-close")){
+    const box=$("#module-float");if(box)box.hidden=true;
+    const body=$("#module-float-body");if(body)body.innerHTML="";
+    return;}
+  if(e.target.closest("#module-float-min")){
+    const box=$("#module-float");
+    if(box)box.classList.toggle("minimized");}});
+(function(){
+  const head=$("#module-float-head"),box=$("#module-float");
+  if(!head||!box)return;
+  head.addEventListener("pointerdown",e=>{
+    if(e.target.closest("button")||innerWidth<=759)return;
+    e.preventDefault();
+    const r=box.getBoundingClientRect();
+    const sx=e.clientX,sy=e.clientY,ox=r.left,oy=r.top;
+    box.style.left=ox+"px";box.style.top=oy+"px";
+    box.style.right="auto";
+    const move=ev=>{
+      box.style.left=Math.max(8,Math.min(
+        innerWidth-160,ox+ev.clientX-sx))+"px";
+      box.style.top=Math.max(56,Math.min(
+        innerHeight-160,oy+ev.clientY-sy))+"px";};
+    const up=()=>{document.removeEventListener(
+      "pointermove",move);document.removeEventListener(
+      "pointerup",up);};
+    document.addEventListener("pointermove",move);
+    document.addEventListener("pointerup",up);});})();
 async function loadSurfaces(){
   if(!localConnected)return;
   surfacesData=await api("/api/surfaces",null);
@@ -10148,7 +10616,7 @@ function renderBrowser(){
   if(enable){
     enable.disabled=false;
     enable.textContent=uiText(!localConnected
-      ?"connectAppFirst":!on?"enableBrowserControl"
+      ?"connectShort":!on?"enableBrowserControl"
       :"browserControlOnSettings");
     setLabel(enable,enable.textContent,uiText(!localConnected
       ?"connectThenEnable":!on?"experimentalAskApproval"
@@ -10869,12 +11337,8 @@ function uxPendingApprovals(){
 let uxPendingSeen=null;
 function uxRefreshStatus(){
   const pending=uxPendingApprovals();
-  if(uxPendingSeen!==null&&pending>uxPendingSeen
-      &&uxChatActive()
-      &&!/INPUT|TEXTAREA|SELECT/.test(
-        document.activeElement
-        &&document.activeElement.tagName||""))
-    uxSelectRailTab("approval",false);
+  /* Approval arrival is badge only (Rangga canon): never
+     auto-expand, auto-switch tab, or steal focus. */
   uxPendingSeen=pending;
   const on=!!(state.settings&&state.settings.proactive_daemon);
   const stateKey=pending?"activityAttention"
@@ -10883,13 +11347,13 @@ function uxRefreshStatus(){
     const dot=$(sel);if(!dot)return;
     dot.dataset.state=pending?"attention":(on?"on":"off");});
   const badge=$("#organism-badge"),ab=$("#approval-badge");
-  [badge,ab,$("#rail-approval-badge")].forEach(b=>{if(!b)return;
+  [badge,ab,$("#rail-approval-badge"),$("#edge-approval-badge")].forEach(b=>{if(!b)return;
     b.hidden=!pending;b.textContent=pending?String(pending):"";});
   const set=(sel,txt)=>{const el=$(sel);if(el)el.textContent=txt;};
   set("#activity-state",uiText(stateKey));
   set("#activity-helper",on?uiText("activityOn"):uiText("activityOff"));
   set("#activity-approvals",String(pending));
-  set("#activity-checked",new Date().toLocaleTimeString());
+  set("#activity-last",uiTrack.last?relTime(uiTrack.last):"\u2014");
   set("#approval-summary",pending
     ?uiText("approvalSome",{count:pending}):uiText("approvalNone"));
   set("#rail-status",uiText(stateKey)+" · "+(pending
@@ -10948,8 +11412,8 @@ function uxRenderRailSummary(pending,on){
     ?"railDrawerOpen":"railDrawerClosed"));
   set("#rail-browser-project",project);
   set("#rail-browser-approvals",String(pending));
-  const checked=uiText("activityChecked")+" "
-    +new Date().toLocaleTimeString();
+  const checked=uiText("activityLast")+" "
+    +(uiTrack.last?relTime(uiTrack.last):"\u2014");
   set("#rail-activity-foot",checked);
   set("#rail-browser-foot",checked);
   set("#rail-checkpoint-foot",uiText(localConnected
@@ -10974,7 +11438,7 @@ document.addEventListener("click",e=>{
   if(tile){
     const act=tile.dataset.railAction;
     if(act==="session"){
-      const b=$("#chat-sessions-open");if(b)b.click();}
+      const b=$("#chat-sticky-tab");if(b)b.click();}
     else if(act==="memory"){show("settings");
       const i=$("#memory-text");if(i)i.focus();}
     else if(act==="helper")show("settings");
@@ -10994,15 +11458,27 @@ document.addEventListener("click",e=>{
 let rightTab="activity",rightLastFocus=null;
 function uxRightWidth(){
   const layout=uxStore.get(uxProjectKey(),{});
-  return Math.min(640,Math.max(300,layout.rightWidth||400));}
+  let saved=0;
+  try{saved=parseInt(localStorage.getItem("ms-drawer-w"),10)||0;}
+  catch(e){}
+  return Math.min(520,Math.max(360,
+    layout.rightWidth||saved||440));}
 function uxApplyRightWidth(){
+  const width=uxRightWidth();
+  document.documentElement.style.setProperty(
+    "--drawer-w",width+"px");
   const panel=$("#right-panel");
-  if(panel)panel.style.width=
-    "min("+uxRightWidth()+"px,96vw)";}
+  if(panel)panel.style.width="min("+width+"px,96vw)";}
 function setRightPanel(open,tab){
   const panel=$("#right-panel");if(!panel)return;
   if(tab)uxSelectRightTab(tab);
   panel.classList.toggle("open",open);
+  /* right-open pushes main + hides rail: only for the
+     floating host, never when inline in rail/right pane. */
+  const floatingHost=panel.parentElement===document.body
+    ||panel.parentElement.classList.contains("app-shell");
+  document.body.classList.toggle("right-open",
+    open&&floatingHost);
   panel.setAttribute("aria-hidden",open?"false":"true");
   if(open){panel.removeAttribute("inert");
     rightLastFocus=document.activeElement;
@@ -11026,6 +11502,19 @@ function uxSelectRightTab(tab){
     if(card&&host&&card.parentElement!==host)host.appendChild(card);
     if(typeof setCheckpoint==="function")setCheckpoint(true,false);}
   uxRefreshStatus();}
+/* Right-edge rail: Activity/Approval/Checkpoint/Browser
+   always discoverable, even when the panel is closed,
+   the browser floats, or it is collapsed to the dock. */
+$$("[data-edge-tab]").forEach(b=>{
+  b.addEventListener("click",()=>{
+    const tab=b.dataset.edgeTab;
+    if(tab==="browser"){
+      const open=$("#drawer-open");if(open)open.click();
+      return;}
+    const panel=$("#right-panel");
+    const already=panel&&panel.classList.contains("open")
+      &&rightTab===tab;
+    setRightPanel(!already,tab);});});
 $$("[data-right-tab]").forEach(b=>{
   b.addEventListener("click",()=>uxSelectRightTab(b.dataset.rightTab));
   b.addEventListener("keydown",e=>{
@@ -11121,9 +11610,13 @@ document.addEventListener("click",e=>{
     dragging=true;handle.setPointerCapture(e.pointerId);});
   handle.addEventListener("pointermove",e=>{
     if(!dragging)return;
-    const width=Math.min(640,Math.max(300,
+    const width=Math.min(520,Math.max(360,
       window.innerWidth-e.clientX));
+    document.documentElement.style.setProperty(
+      "--drawer-w",width+"px");
     panel.style.width="min("+width+"px,96vw)";
+    try{localStorage.setItem("ms-drawer-w",String(width));}
+    catch(err){}
     const layout=uxStore.get(uxProjectKey(),{});
     layout.rightWidth=width;uxStore.set(uxProjectKey(),layout);});
   handle.addEventListener("pointerup",()=>{dragging=false;});
@@ -11131,7 +11624,7 @@ document.addEventListener("click",e=>{
     if(e.key!=="ArrowLeft"&&e.key!=="ArrowRight")return;
     e.preventDefault();
     const layout=uxStore.get(uxProjectKey(),{});
-    layout.rightWidth=Math.min(640,Math.max(300,
+    layout.rightWidth=Math.min(520,Math.max(360,
       uxRightWidth()+(e.key==="ArrowLeft"?24:-24)));
     uxStore.set(uxProjectKey(),layout);uxApplyRightWidth();});
   handle.addEventListener("dblclick",()=>{
@@ -11166,11 +11659,7 @@ function uxChecklistItems(){
      run:()=>show("welcome")},
     {key:"checklistChat",short:"checklistShortChat",
      icon:'<path d="M21 12a8 8 0 0 1-8 8H4l2-3a8 8 0 1 1 15-5z"/>',
-     done:msgs>1,run:()=>show("chat")},
-    {key:"checklistPalette",short:"checklistShortPalette",
-     icon:'<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
-     done:!!uxStore.get("ms-palette-used",false),
-     run:()=>openPalette()}];}
+     done:msgs>1,run:()=>show("chat")}];}
 function uxRenderChecklist(){
   const card=$("#onboarding-checklist");if(!card)return;
   /* Skipped or finished once: gone for good, across
