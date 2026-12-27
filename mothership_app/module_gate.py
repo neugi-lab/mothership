@@ -35,7 +35,7 @@ LABEL = ("module gate: custom apps stay clean, MotherShip is "
 SCHEMA_VERSION = 2
 HUMAN_ONLY = ("approve", "backup", "restore", "settings")
 _NAME = re.compile(r"^[a-z0-9][a-z0-9-]{1,63}$")
-_VERSION = re.compile(r"^\d+\.\d+\.\d+$")
+_VERSION = re.compile(r"^\d+\.\d+\.\d+(-beta)?$")
 _SECRET_SHAPE = re.compile(
     r"(sk-[A-Za-z0-9]{16,}|Bearer\s+[A-Za-z0-9._-]{16,}|"
     r"-----BEGIN|ghp_[A-Za-z0-9]{20,})")
