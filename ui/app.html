@@ -61,14 +61,26 @@ body.app-shell #browser-jump{width:auto;padding:0 14px;gap:8px}
 <body class="app-shell">
 <a class="skip-link" id="skip-link" href="#main">Skip to main content</a>
 <header class="app-header">
-  <video class="header-logo header-logo-video" autoplay loop muted playsinline preload="auto" poster="assets/mothership-header-64.png" width="512" height="64" role="img" aria-label="MotherShip"><source src="assets/mothership-header-dot-pixel.webm" type="video/webm"></video>
-  <img class="header-logo header-logo-static" src="assets/mothership-header-64.png" srcset="assets/mothership-header-64.png 521w, assets/mothership-header-96.png 781w" sizes="(max-width:759px) 192px, 224px" alt="MotherShip" width="521" height="64" decoding="async">
+  <video class="header-logo header-logo-video" loop muted playsinline preload="none" poster="assets/mothership-header-64.png" width="512" height="64" role="img" aria-label="MotherShip"><source src="assets/mothership-header-dot-pixel.webm" type="video/webm"></video>
+  <img class="header-logo header-logo-static" src="assets/mothership-header-64.png" srcset="assets/mothership-header-64.png 512w, assets/mothership-header-96.png 781w" sizes="(max-width:759px) 192px, 224px" alt="MotherShip" width="512" height="64" decoding="async">
+  <span class="hdr-wordmark" aria-hidden="true">NeuGI MotherShip</span>
   <h1 class="sr-only">NeuGI MotherShip</h1>
   <div class="hdr-meta">
     <span class="hdr-state" id="hdr-state" role="status">Preview</span>
-    <span class="hdr-version" id="hdr-version">v0.10.24</span>
+    <span class="hdr-version" id="hdr-version">v0.10.25</span>
+  </div>
+  <div class="videotron shipmon-arena" id="videotron" data-state="waiting" data-habitat="spaceship-window">
+    <canvas class="shipmon-habitat" id="shipmon-habitat" aria-hidden="true"></canvas>
+    <button type="button" class="shipmon-btn" id="shipmon-btn" aria-expanded="false" aria-controls="shipmon-panel" aria-label="MotherShip, waiting for live state. Activate to open evidence panel.">
+      <canvas id="videotron-pet" width="72" height="72" role="img" aria-label="MotherShip: waiting for live state"></canvas>
+    </button>
+    <span class="videotron-label shipmon-chip" id="videotron-label" role="status" aria-live="polite">MotherShip waiting</span>
+    <section class="shipmon-panel" id="shipmon-panel" role="dialog" aria-label="MotherShip evidence and controls" hidden>
+    </section>
   </div>
   <div class="header-actions">
+    <button type="button" class="hdr-icon-btn" id="ms-menu-btn"
+      aria-haspopup="menu" aria-label="Menu" data-tip="Menu">☰</button>
     <button type="button" class="hdr-icon-btn organism-btn" id="organism-open"
       aria-expanded="false" aria-controls="right-panel"
       aria-label="Background helper status" data-tip="Background helper, jobs, approvals"
@@ -107,19 +119,18 @@ body.app-shell #browser-jump{width:auto;padding:0 14px;gap:8px}
       data-tip="About">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.5h.01"/></svg>
     </button>
-    <button type="button" class="hdr-icon-btn" id="checkpoint-open"
-      aria-expanded="false" aria-controls="checkpoint-card"
-      aria-haspopup="dialog" aria-label="Open checkpoints"
-      data-tip="Checkpoints" data-i18n-aria="checkpointOpen"
-      data-i18n-tip="checkpointOpenTip">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5v5h5"/><path d="M4.5 10a8 8 0 1 1-.6 5"/><path d="M12 8v5l3 2"/></svg>
-    </button>
     <button type="button" class="hdr-icon-btn" id="drawer-open"
       aria-expanded="false" aria-controls="browser-drawer"
       aria-label="Open browser" data-tip="Browser"
       data-i18n-aria="browserJump" data-i18n-tip="tabBrowser">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.7 3.8 9S14.5 18.4 12 21c-2.5-2.6-3.8-5.7-3.8-9S9.5 5.6 12 3z"/></svg>
       <span class="sr-only" data-i18n="tabBrowser">Browser</span>
+    </button>
+    <button type="button" class="hdr-icon-btn" id="settings-open"
+      data-view-link="settings" aria-pressed="false"
+      aria-label="Settings" data-tip="Settings">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+      <span class="sr-only">Settings</span>
     </button>
   </div>
   <div class="about-popover" id="about-popover" role="dialog"
@@ -132,15 +143,17 @@ body.app-shell #browser-jump{width:auto;padding:0 14px;gap:8px}
       </button>
     </div>
     <p class="about-tagline">A proof-carrying mothership powered by
-    SubQ Savant + Snap reflex · <span id="about-version">v0.10.24</span></p>
+    SubQ Savant + Snap reflex · <span id="about-version">v0.10.25</span></p>
     <div class="status-line" id="status-line">
       <p class="about-status"><span class="status-dot" aria-hidden="true"></span><span id="demo-badge">Not connected, nothing here is stored, connected, or sent.</span></p>
-      <p id="demo-detail">Preview: launch MotherShip (or run
-      <code>neugi-mothership desktop</code>) and this page connects
-      automatically, loopback only. Chat stays dummy-labelled until
-      your SubQ key connects; chat channels start OFF.</p>
+      <p id="demo-detail">Preview: open the MotherShip app on this
+      computer and this page connects automatically, on this computer
+      only. Chat stays dummy-labelled until your SubQ key connects;
+      chat channels start OFF.</p>
     </div>
     <div class="row about-actions">
+      <button type="button" id="about-checkpoint-open"
+        data-i18n="checkpointOpenTip">Checkpoints</button>
       <button type="button" id="about-update-check"
         data-i18n="updateCheckNow">Check for updates</button>
       <button type="button" class="primary" id="hdr-update" hidden
@@ -288,9 +301,9 @@ body.app-shell #browser-jump{width:auto;padding:0 14px;gap:8px}
     <div id="wizard-1">
       <h2 id="welcome-title">Connect this machine</h2>
       <p class="wizard-preview-once"><span class="demo-badge" data-still-demo data-i18n="preview">Preview</span></p>
-      <p id="wizard-1-copy">Nothing connects here yet. Launch
-      MotherShip (or run <code>neugi-mothership desktop</code>) and
-      this page connects automatically.</p>
+      <p id="wizard-1-copy">Nothing connects here yet. Open the
+      MotherShip app on this computer and this page connects
+      automatically.</p>
       <details class="manual-token"><summary data-i18n="manualToken">Manual token fallback</summary><div class="row"><label><span data-i18n="localToken">Local token
         </span><input id="wizard-token" type="password" autocomplete="off"
          placeholder="Manual fallback only" data-i18n-placeholder="manualFallbackOnly">
@@ -729,7 +742,7 @@ Commands: help · status · roles · clear
 <span data-rollup="events"><b>0</b> <span data-i18n="rollupEvents">recorded events</span></span>
 <span data-rollup="pending"><b>0</b> <span data-i18n="rollupPending">approval cards pending</span></span>
 <span data-rollup="last" data-i18n="rollupLastStatic">last activity,</span>
-<span data-rollup="cost" data-i18n="rollupCostStatic">cost: not reported</span>
+<span data-rollup="cost" data-i18n="rollupCostStatic">Cost: N/A</span>
 <span data-rollup="time" data-i18n="rollupTimeStatic">span time: not reported</span>
 </div>
 <p class="hint" data-i18n="recordedNotSteps">Recorded, not steps.</p>
@@ -847,11 +860,7 @@ Commands: help · status · roles · clear
   </div>
   <div class="card">
     <h2 id="settings-title">Settings</h2>
-    <p class="hint" id="settings-mode"><span class="demo-badge" data-i18n="previewSettings">Preview settings</span>
-    Preview only: changes are not saved and keys are not
-    stored. Launch MotherShip to connect on this computer;
-    keys then go to a locked store and are never shown again.
-    Experimental switches start OFF.</p>
+    <p class="hint" id="settings-mode">Settings are saved on this computer and reused when the page opens. Keys go to a locked store and are never shown again. Experimental switches start OFF.</p>
     <details class="manual-token"><summary data-i18n="manualToken">Manual token fallback</summary>
     <p class="hint" data-i18n="manualTokenHint">You normally never need this. It is a
     backup way to connect this page to the app on this
@@ -878,6 +887,15 @@ Commands: help · status · roles · clear
     <p class="hint" data-i18n="logoMotionHint">Auto follows your system reduced-motion
     setting. On always animates the header logo, even when
     system animation effects are off.</p>
+    <div class="setting"><label for="videotron-picker" data-i18n="videotron">Organism pet (videotron)</label>
+    <select id="videotron-picker" aria-label="Organism pet in header" data-i18n-aria="videotronAria">
+      <option value="on" data-i18n="videotronOn">On (show in header)</option>
+      <option value="off" data-i18n="videotronOff">Off (hide pet)</option>
+    </select></div>
+    <p class="hint" data-i18n="videotronHint">The dotted pet only changes when the organism state
+    changes. Hiding it does not hide organism status: the rail and live
+    state keep showing the same seq, memories and cycles. Your choice is
+    saved on this device.</p>
     <div class="setting"><label for="density-picker" data-i18n="density">Density</label>
     <select id="density-picker" aria-label="Density" data-i18n-aria="density">
       <option value="comfortable" data-i18n="densityComfortable">Comfortable</option>
@@ -1191,9 +1209,7 @@ Commands: help · status · roles · clear
   <details class="card">
     <summary data-i18n="rawSettings">Advanced: raw settings text (hidden by default)</summary>
     <pre class="advanced" id="raw-config">{}</pre>
-    <p class="hint" id="raw-config-hint">Preview only; this is
-    not your saved configuration. You never need to edit
-    this.</p>
+    <p class="hint" id="raw-config-hint">Read-only view of saved settings. You never need to edit this.</p>
   </details>
 </section>
 <section id="view-proof" aria-labelledby="proof-title" class="view">
@@ -1324,8 +1340,6 @@ Commands: help · status · roles · clear
     <span class="ico"><svg viewBox="0 0 24 24"><path d="M21 8l-9-5-9 5v8l9 5 9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg></span><span class="nav-text">Artifacts</span></button>
   <button data-view-link="roles" aria-pressed="false" aria-label="Roles" data-tip="Who is working: planner, reviewer, critic, executor">
     <span class="ico"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M15 9l-2 5-4 1 2-5z"/></svg></span><span class="nav-text">Roles</span></button>
-  <button data-view-link="settings" aria-pressed="false" aria-label="Settings" data-tip="Preferences saved on this computer">
-    <span class="ico"><svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg></span><span class="nav-text">Settings</span></button>
   <button id="nav-more" aria-expanded="false" aria-controls="nav-proof" aria-label="Proof surfaces" data-tip="Proof surfaces">
     <span class="ico"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg></span><span class="nav-text">Proof</span><span class="proof-badge" id="proof-badge" hidden></span></button>
   <div class="nav-proof" id="nav-proof">
@@ -1372,5 +1386,7 @@ Commands: help · status · roles · clear
 
 <noscript><p class="card">This app page needs JavaScript. Without it nothing is stored or sent; enable JavaScript or read the overview page instead.</p></noscript>
 <script src="mothership-app.js"></script>
+<script src="build-info.js"></script>
+<script src="shipmon.js"></script>
 </body>
 </html>

@@ -1,0 +1,599 @@
+/* Restore wiring only: habitat v12 visual untouched. */
+.ms-restore-slots{position:absolute;right:10px;top:50%;transform:translateY(-50%);z-index:3;pointer-events:none;display:grid;gap:2px;font:11px/1.35 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--text,#eee);text-align:right;text-shadow:0 1px 3px rgba(0,0,0,.8)}
+.ms-restore-slots b{font-weight:600}.ms-restore-slots span{opacity:.62;text-transform:uppercase;letter-spacing:.06em;font-size:9px;margin-right:6px}
+.shipmon-arena.expanded .ms-restore-slots{top:34px;transform:none}
+@media(max-width:759px){.ms-restore-slots{display:none}}
+.icon-btn,.chat-toolbar .icon-btn{width:30px!important;height:30px!important;min-width:30px!important;min-height:30px!important;padding:0!important;border-radius:9px!important;display:inline-flex;align-items:center;justify-content:center}
+.icon-btn svg,nav.thumb .ico svg{width:17px!important;height:17px!important;stroke-width:1.8}
+#ms-approval-strip{display:none;align-items:center;gap:8px;padding:8px 10px;margin:0 0 8px;border:1px solid var(--border,#333);border-radius:12px;font-size:.85rem}
+#ms-approval-strip.open{display:flex}#ms-approval-strip .grow{flex:1}
+header.app-header{flex-wrap:nowrap!important}
+.shipmon-spacer{flex:0 0 auto!important}
+body.shipmon-curtain-open header.app-header{position:fixed!important;top:0;left:0;right:0}
+
+.shipmon-chip{display:none!important}
+
+/* Fix anomali 17:23: layout chat stabil, nol box MotherShip, nol grid overlay.
+   Hanya wiring layer; habitat v12 MotherShip/scenery tidak diubah. */
+html,body{overflow-x:hidden!important}
+main,#view-chat,#view-chat>.card,.chat-log,.composer-shell,#composer{box-sizing:border-box;min-width:0!important;max-width:100%!important}
+#view-chat.active{grid-template-columns:minmax(0,1fr)!important}
+#view-chat>.card{width:100%!important;background-image:none!important}
+.chat-log{width:100%!important;overflow-x:hidden!important;background-image:none!important;scrollbar-gutter:stable}
+.chat-log .msg{box-sizing:border-box;min-width:0!important;overflow-wrap:anywhere}
+.composer-shell{width:100%!important}
+#composer{width:100%!important}
+#composer-text{min-width:0!important}
+.shipmon-btn,.shipmon-btn:focus,.shipmon-btn:focus-visible,.shipmon-btn:active{outline:none!important;box-shadow:none!important;border-color:transparent!important}
+#videotron,#videotron:focus,#videotron:focus-visible{outline:none!important;box-shadow:none!important}
+main{width:100%!important;max-width:min(1100px,100%)!important;margin-left:auto!important;margin-right:auto!important}
+#view-chat{width:100%!important}
+.card:has(>#chat-log),.card:has(#chat-log){background-image:none!important}
+
+/* Gabung delta9: rollup maks 50vh, persetujuan teks, label terbaca,
+   ringkasan ruang kerja, tema kedua, gerak dikurangi. Habitat v12 utuh. */
+.shipmon-arena.expanded{max-height:50vh!important}
+.shipmon-arena.expanded .shipmon-panel{max-height:calc(50vh - 8px)!important;overflow:auto!important}
+.ms-derived-panel{margin:0 0 10px;padding:8px 10px;border:1px solid var(--border,#333);border-radius:10px;font-size:.85rem;line-height:1.45}
+.ms-composer-approval button{width:auto!important;min-width:76px;min-height:36px;padding:6px 14px!important;font-size:.85rem;font-weight:600}
+.ms-composer-approval button#ms-appr-always{background:#f97316;border-color:#f97316;color:#fff}
+#ms-approval-status{font-size:.8rem;opacity:.85}
+.ms-approval button{width:auto!important;min-width:76px;min-height:36px;padding:6px 14px!important;font-size:.85rem;font-weight:600}
+#ms-approval{bottom:190px!important;max-height:40vh;overflow:auto}
+nav.thumb .nav-text{font-size:.62rem;line-height:1.15;text-align:center;white-space:normal;overflow-wrap:anywhere;max-width:100%}
+body.app-shell .nav-proof .surfaces a{font-size:.78rem!important;padding:6px 10px;min-height:34px;white-space:normal;text-align:center;justify-content:center}
+.ms-workspace-summary{position:relative;z-index:2;margin:0 0 12px;border:1px solid var(--border);border-radius:14px;padding:14px 16px;background:var(--surface);color:var(--text)}
+.ms-workspace-summary h3{margin:0 0 4px;font-size:1rem}
+.ms-ws-state{margin:0 0 10px;color:var(--muted);font-size:.88rem}
+.ms-ws-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:8px}
+.ms-ws-file{border:1px solid var(--border);border-radius:10px;padding:8px 10px;display:flex;flex-direction:column;gap:1px;background:var(--surface2)}
+.ms-ws-file strong{font-size:.86rem}.ms-ws-file span{font-size:.74rem;color:var(--muted);overflow-wrap:anywhere}
+.ms-ws-note{margin:10px 0 0;color:var(--muted);font-size:.8rem}
+.ms-reduced-badge{position:absolute;left:10px;bottom:8px;z-index:5;background:rgba(10,12,20,.88);color:#fdba74;border:1px solid rgba(253,186,116,.6);border-radius:999px;padding:2px 10px;font-size:.72rem;pointer-events:none}
+@media(prefers-reduced-motion:reduce){.shipmon-arena,.shipmon-panel{transition:none!important}}
+html[data-theme="daylight"]{--bg:#faf6ec;--panel:#fffdf6;--panel2:#f6efdd;--panel3:#efe4cb;--surface:#fffdf6;--surface2:#f6efdd;--preview-bg:#f6efdd;--text:#292524;--ink:#292524;--muted:#6b5d4f;--faint:#8a7a68;--border:#e2d5ba;--line:#e2d5ba;--line2:#d4c39c;--code-bg:#f6efdd;--terminal-bg:#efe4cb;color-scheme:light}
+html[data-theme="daylight"] body{background:var(--bg);color:var(--text)}
+#hdr-state{max-width:170px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media(max-width:1100px) and (min-width:760px){body.app-shell main#main{margin-left:84px!important}}
+@media(min-width:1200px){#videotron{min-width:440px}}
+
+/* Fix P1 Geto msg_10425: tombol roles tidak bertumpuk; rollup
+   in-flow di dalam frame habitat yang membesar (panel bukan
+   overlay terpisah), spacer menjaga layout bawah tidak bergeser. */
+#view-roles .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+#view-roles .icon-btn{width:auto!important;height:auto!important;min-width:0!important;min-height:36px!important;padding:6px 12px!important;gap:6px;border-radius:10px!important}
+#view-roles .btn-label{white-space:nowrap;font-size:.82rem}
+.shipmon-arena.expanded{display:flex;flex-direction:column;overflow:hidden}
+.shipmon-arena.expanded .shipmon-panel{position:relative!important;top:auto!important;left:auto!important;right:auto!important;bottom:auto!important;width:auto!important;height:auto!important;max-height:none!important;flex:1 1 auto;min-height:0;margin-top:var(--shipmon-panel-top,118px);overflow:auto;transform:none}
+@media(max-width:759px){.shipmon-arena.expanded .shipmon-panel{margin-top:104px}}
+
+/* Koreksi Rangga 18:15 WIB: header MotherShip nol gap dengan frame.
+   Habitat nempel penuh frame, layer MotherShip/scenery di bawah frame,
+   clip ke frame, nol bocor desktop/mobile mini+rollup. */
+.shipmon-arena{padding:0!important;overflow:hidden!important;
+  clip-path:inset(0 round 16px);isolation:isolate;
+  background:#14100c}
+html[data-theme="daylight"] .shipmon-arena{background:#f3e8cf}
+html[data-theme="monogram"] .shipmon-arena{background:#050505}
+.shipmon-arena canvas.shipmon-habitat{position:absolute;inset:0;
+  width:100%!important;height:100%!important;margin:0;border:0;
+  border-radius:inherit;z-index:0}
+.shipmon-arena .shipmon-btn{z-index:2}
+.shipmon-arena .shipmon-panel{z-index:3}
+.shipmon-arena::after{content:"";position:absolute;inset:0;z-index:6;
+  pointer-events:none;border:1px solid var(--line2);border-radius:inherit;
+  box-shadow:inset 0 0 0 1px rgba(0,0,0,.18)}
+html[data-theme="daylight"] .shipmon-arena::after{border-color:#b8ad94}
+html[data-theme="monogram"] .shipmon-arena::after{border-color:#454545}
+.shipmon-arena[data-mode="alert"]::after{border-color:var(--accent)}
+/* Slot label kontras di atas scenery (residual Geto washed-out) */
+.ms-restore-slots{background:rgba(10,12,20,.84);border:1px solid rgba(253,186,116,.35);
+  border-radius:10px;padding:4px 8px;color:#f5f1e8}
+html[data-theme="daylight"] .ms-restore-slots{background:rgba(255,253,246,.9);
+  color:#292524;border-color:#d4c39c;text-shadow:none}
+html[data-theme="monogram"] .ms-restore-slots{background:rgba(5,5,5,.9);
+  color:#f5f5f5;border-color:#454545}
+@media(max-width:860px){.ms-restore-slots{font-size:10px;padding:3px 6px}}
+/* Slot kompak: lane pet lega, label tidak menimpa walk */
+.ms-restore-slots{max-width:196px;font-size:10.5px;line-height:1.25;
+  padding:3px 7px;right:6px}
+.ms-restore-slots span{font-size:8px}
+.ms-restore-slots b{overflow-wrap:anywhere}
+.shipmon-arena.expanded .ms-restore-slots{top:30px}
+/* Viewport kecil 800/480: arena tidak terjepit header, inside true */
+@media(max-width:1100px){
+  body.app-shell header.app-header .header-logo{width:138px!important}
+  body.app-shell .hdr-meta{display:none}
+  body.app-shell .project-switcher{display:none}
+  body.app-shell #about-open,body.app-shell #drawer-open{display:none}
+  body.app-shell header.app-header .videotron{flex:1 1 auto;
+    min-width:250px;max-width:440px}}
+@media(max-width:759px){
+  body.app-shell header.app-header .header-logo{width:92px!important}
+  body.app-shell #project-open{display:none}
+  body.app-shell header.app-header .videotron{min-width:190px}
+  .ms-restore-slots{display:none}}
+
+/* Audit tema Rangga 18:19: token senada semua tema, nol blueish,
+   tombol header/sidebar/composer satu ukuran/warna ikon. */
+html[data-theme="hull"]{--bg:#171310;--panel:#1f1a16;--panel2:#29211b;
+  --panel3:#352a21;--surface:#211b16;--surface2:#2b221b;--preview-bg:#2b221b;
+  --text:#f5efe6;--ink:#f5efe6;--muted:#c4b5a3;--faint:#9a8874;
+  --border:#3d3227;--line:#3d3227;--line2:#544434;--icon:#e8dccb;
+  --code-bg:#171310;--terminal-bg:#120f0c;color-scheme:dark}
+html[data-theme="monogram"]{--bg:#0a0a0a;--panel:#141414;--panel2:#1d1d1d;
+  --panel3:#282828;--surface:#161616;--surface2:#222;--preview-bg:#222;
+  --text:#f5f5f5;--ink:#f5f5f5;--muted:#c9c9c9;--faint:#9a9a9a;
+  --border:#333;--line:#333;--line2:#4a4a4a;--icon:#e8e8e8;
+  --accent:#e8e8e8;--accent-ink:#111;--ok:#d9d9d9;--warn:#e8e8e8;
+  --code-bg:#0d0d0d;--terminal-bg:#080808;color-scheme:dark}
+html[data-theme="daylight"]{--accent:#c25400;--accent-ink:#fff7ed;
+  --icon:#5b4a38;--ok:#2f7d4f}
+body{background:var(--bg);color:var(--text)}
+header.app-header{background:var(--bg);color:var(--text)}
+.header-actions{display:flex;align-items:center;gap:4px}
+.header-actions .hdr-icon-btn,header.app-header .icon-btn{
+  width:32px!important;height:32px!important;min-width:32px!important;
+  min-height:32px!important;padding:0!important;border-radius:9px!important;
+  display:inline-flex;align-items:center;justify-content:center;
+  background:transparent!important;color:var(--muted)!important;
+  border:1px solid transparent!important;box-shadow:none!important}
+.header-actions .hdr-icon-btn:hover,header.app-header .icon-btn:hover{
+  background:var(--surface2)!important;color:var(--text)!important;
+  border-color:var(--border)!important}
+.header-actions .hdr-icon-btn svg,header.app-header .icon-btn svg{
+  width:17px!important;height:17px!important;stroke:currentColor;
+  stroke-width:1.8;fill:none}
+#project-switcher{height:32px!important;min-height:32px!important;
+  padding:0 26px 0 10px!important;border-radius:9px;font-size:.82rem;
+  background:var(--surface2);color:var(--text);border:1px solid var(--border)}
+nav.thumb{background:var(--surface);border-color:var(--border)}
+nav.thumb button{color:var(--muted)}
+nav.thumb button[aria-pressed="true"]{color:var(--accent)}
+nav.thumb .ico svg{width:18px;height:18px;stroke:currentColor}
+.composer-shell .icon-btn{width:32px!important;height:32px!important;
+  min-width:32px!important;min-height:32px!important;border-radius:9px!important;
+  background:transparent!important;color:var(--muted)!important;
+  border:1px solid transparent!important}
+.composer-shell .icon-btn:hover{background:var(--surface2)!important;color:var(--text)!important}
+#composer-send{background:var(--accent)!important;color:var(--accent-ink)!important;
+  border-color:var(--accent)!important;width:36px!important;height:36px!important;
+  min-width:36px!important;min-height:36px!important}
+#voice-pill{height:32px;min-height:32px;border-radius:999px;
+  background:var(--surface2);color:var(--muted);border:1px solid var(--border)}
+.ms-restore-slots{max-height:58px;overflow:hidden;line-height:1.15;font-size:10px}
+@media(max-width:1100px){
+  body.app-shell header.app-header .videotron{min-width:250px!important}
+  body.app-shell #about-open,body.app-shell #drawer-open{display:none!important}}
+@media(max-width:759px){
+  body.app-shell header.app-header .videotron{min-width:190px!important}
+  body.app-shell #project-open,body.app-shell #organism-open{display:none!important}
+  .header-actions .hdr-icon-btn{width:36px!important;height:36px!important;
+    min-width:36px!important;min-height:36px!important}}
+.view button{min-height:36px}
+.view .toggle{min-height:36px}
+@media(max-width:900px){.ms-restore-slots{display:none}}
+
+/* Pengaturan: target sentuh layak + kartu kontrol nyata; header tetap 32 */
+#view-settings button,#view-settings .btn,#view-settings select,#view-settings input[type="search"],#view-settings input[type="text"],#view-settings summary{min-height:36px!important}
+#view-settings .icon-btn{width:36px!important;height:36px!important;min-width:36px!important;min-height:36px!important}
+#view-settings input[type="checkbox"],#view-settings input[type="radio"]{width:24px!important;height:24px!important;min-width:24px!important;min-height:24px!important;accent-color:var(--accent,#e8933a);vertical-align:middle}
+#view-settings .settings-jump a{min-height:36px;display:inline-flex;align-items:center;padding:6px 10px}
+#ms-settings-real .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:8px 0}
+#ms-settings-real select{min-height:36px;padding:6px 10px;border-radius:10px}
+.ms-surface-links a{min-height:36px;display:inline-flex;align-items:center;padding:6px 12px;border:1px solid var(--border,#4a3a2c);border-radius:10px;text-decoration:none;color:inherit;background:var(--surface2,transparent)}
+html[data-motion="reduced"] *,html[data-motion="reduced"] *::before,html[data-motion="reduced"] *::after{transition:none!important;animation:none!important}
+
+/* Notif habitat: teks saja melayang, nol kotak/frame, di bawah frame habitat */
+.ms-restore-slots{display:none!important}
+#ms-notif{position:absolute;left:12px;top:7px;z-index:3;max-width:44%;pointer-events:none;
+ background:transparent!important;border:0!important;box-shadow:none!important;padding:0!important;margin:0!important;
+ font:600 11.5px/1.35 system-ui,-apple-system,"Segoe UI",sans-serif;color:#fff8ec;
+ text-shadow:0 1px 2px rgba(0,0,0,.95),0 0 7px rgba(0,0,0,.85),1px 0 2px rgba(0,0,0,.8);
+ opacity:0;transform:translateY(-3px);transition:opacity .3s ease,transform .3s ease;
+ overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+#ms-notif.show{opacity:1;transform:none}
+html[data-theme="daylight"] #ms-notif{color:#2e2113;text-shadow:0 1px 2px rgba(255,250,238,.95),0 0 7px rgba(255,250,238,.9)}
+.shipmon-arena.expanded #ms-notif{top:10px;max-width:46%}
+@media(max-width:759px){#ms-notif{max-width:62%;font-size:11px}}
+html[data-motion="reduced"] #ms-notif{transition:none!important;transform:none!important}
+
+#ms-notif.right{left:auto;right:12px;text-align:right}
+
+/* Residual 2026-12-24: wordmark header terbaca di semua tema */
+.hdr-wordmark{display:none!important}
+
+
+/* Floating panels in-frame (Rangga 19:24): satu panel melayang di
+   dalam rangka app, di bawah header/habitat, chat tetap konteks.
+   Panel fixed: membuka/menutup tidak menggeser geometri chat. */
+#ms-float-panel{position:fixed;z-index:900;
+ top:calc(var(--ms-header-bottom,72px) + 8px);right:16px;
+ width:min(760px,62vw);max-height:min(64dvh,calc(100dvh - var(--ms-header-bottom,72px) - 118px));
+ display:flex;flex-direction:column;overflow:hidden;
+ background:var(--surface,#241c16);color:var(--text,#f0e6da);
+ border:1px solid var(--border,#4a3a2c);border-radius:18px;
+ box-shadow:0 18px 48px rgba(0,0,0,.45)}
+#ms-float-panel[hidden]{display:none!important}
+.ms-float-head{display:flex;align-items:center;gap:10px;padding:10px 14px;
+ border-bottom:1px solid var(--border,#4a3a2c);flex:none}
+.ms-float-head strong{font-size:1rem}
+.ms-float-sub{color:var(--muted,#c4b39d);font-size:.8rem;flex:1}
+#ms-float-close{margin-left:auto}
+.ms-float-body{overflow:auto;padding:14px;min-height:0}
+.ms-float-body .view{display:block!important}
+.ms-float-body .rail-pane{display:block!important}
+.ms-float-card{background:var(--surface2,rgba(255,255,255,.04));
+ border:1px solid var(--border,#4a3a2c);border-radius:14px;
+ padding:14px 16px;margin:0 0 12px}
+.ms-float-card h3{margin:0 0 8px;font-size:1rem}
+.ms-float-muted{color:var(--muted,#c4b39d);font-size:.9rem}
+.ms-float-big{font-size:1.6rem;font-weight:700}
+.ms-float-grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(200px,1fr))}
+.ms-float-grid>button{min-height:48px}
+.ms-float-rows{list-style:none;margin:0;padding:0}
+.ms-float-rows li{padding:8px 0;border-bottom:1px solid var(--border,#4a3a2c);overflow-wrap:anywhere}
+.ms-float-rows li:last-child{border-bottom:0}
+.ms-float-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0}
+.ms-float-grow{flex:1;min-width:160px}
+.ms-float-editor{width:100%;min-height:38vh;background:var(--surface,transparent);
+ color:inherit;border:1px solid var(--border,#4a3a2c);border-radius:10px;
+ padding:10px;font:13px/1.55 ui-monospace,Menlo,monospace}
+.ms-float-pre{background:var(--surface,transparent);border:1px solid var(--border,#4a3a2c);
+ border-radius:10px;padding:10px;overflow:auto;max-height:52vh;
+ font:12px/1.5 ui-monospace,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+.ms-float-tablewrap{overflow:auto}
+.ms-float-table{width:100%;border-collapse:collapse;font-size:.85rem}
+.ms-float-table td,.ms-float-table th{padding:6px 8px;text-align:left;
+ border-bottom:1px solid var(--border,#4a3a2c);overflow-wrap:anywhere}
+.nav-proof .surfaces button,.ms-surface-links button{font-size:.78rem!important;
+ padding:6px 10px;min-height:34px;white-space:normal;text-align:center;
+ justify-content:center;display:inline-flex;align-items:center;gap:6px;
+ border:1px solid var(--border,#4a3a2c);border-radius:10px;
+ background:var(--surface2,transparent);color:inherit;cursor:pointer}
+.nav-proof .surfaces button[aria-expanded="true"],
+.ms-surface-links button[aria-expanded="true"]{border-color:var(--accent,#e8933a);
+ color:var(--accent,#e8933a);font-weight:700}
+/* Popover/drawer lama: floating di bawah header, tidak menutup habitat */
+.right-panel,.checkpoint-panel{top:calc(var(--ms-header-bottom,72px) + 8px)!important;
+ right:16px!important;bottom:auto!important;
+ max-height:calc(100dvh - var(--ms-header-bottom,72px) - 118px)!important;
+ border-radius:18px!important;border:1px solid var(--border,#4a3a2c)!important;
+ box-shadow:0 18px 48px rgba(0,0,0,.45)!important}
+.about-popover,.update-popover,.project-popover{
+ top:calc(var(--ms-header-bottom,72px) + 8px)!important}
+@media(max-width:759px){
+ #ms-float-panel{left:8px;right:8px;width:auto;
+  max-height:calc(100dvh - var(--ms-header-bottom,72px) - 168px)}
+ .right-panel,.checkpoint-panel{right:8px!important;left:8px;width:auto!important;
+  max-height:calc(100dvh - var(--ms-header-bottom,72px) - 168px)!important}}
+html[data-motion="reduced"] #ms-float-panel{transition:none!important}
+.ms-float-body #view-proof{position:static!important;inset:auto!important;
+ width:auto!important;transform:none!important;visibility:visible!important}
+.ms-float-body #checkpoint-card{position:static!important;width:auto!important;
+ max-height:none!important;box-shadow:none!important;border:0!important}
+.ms-float-body #checkpoint-card{transform:none!important;visibility:visible!important}
+
+/* Rangga 19:40: header lega — logo saja, versi+PARTIAL kecil
+   bertumpuk di tempat versi, nol teks besar, tinggi header tetap. */
+body.app-shell .hdr-meta{display:flex;flex-direction:column;justify-content:center;
+ gap:1px;min-width:0;flex:none}
+#hdr-state{font-size:11px;line-height:1.15;font-weight:600;max-width:150px}
+#hdr-version{display:flex;flex-direction:column;gap:0;line-height:1.1;white-space:nowrap}
+.hdr-ver-num{font-size:10px;line-height:1.1;color:var(--muted)}
+.hdr-ver-partial{font-size:9px;line-height:1.1;letter-spacing:.03em;color:var(--muted);opacity:.8}
+@media(max-width:1100px) and (min-width:760px){
+ body.app-shell .hdr-meta{display:flex!important}
+ body.app-shell #hdr-state{display:none}}
+@media(max-width:759px){body.app-shell .hdr-meta{display:none!important}}
+
+/* Rangga 01:54: versi klik ringkasan residual, nol label Beta */
+#hdr-version{cursor:pointer}
+.hdr-ver-partial{opacity:.62}
+#about-version{cursor:pointer;text-decoration:underline dotted}
+
+/* Plus-chat sticky (Rangga 20:05): + beside composer, composer sticks
+   to the bottom of the chat column while messages scroll. */
+.composer-shell{position:sticky!important;bottom:8px;z-index:6;
+ background:var(--surface)!important}
+#ms-new-chat-btn{position:sticky;left:0;flex:none;align-self:center;
+ width:32px!important;height:32px!important;min-width:32px!important;
+ min-height:32px!important;border-radius:9px!important;
+ background:var(--surface2)!important;color:var(--accent)!important;
+ border:1px solid var(--border)!important}
+#ms-new-chat-btn:hover{color:var(--text)!important;border-color:var(--accent)!important}
+#ms-new-chat-btn svg{width:17px;height:17px;stroke-width:2}
+
+/* Rangga 20:41: dot status merah/hijau ukuran tetap, nol teks. */
+#hdr-state.ms-status-dot{display:inline-block!important;flex:0 0 10px!important;
+ width:10px!important;height:10px!important;min-width:10px!important;min-height:10px!important;max-height:10px!important;align-self:center!important;
+ max-width:10px!important;border-radius:50%!important;padding:0!important;
+ margin:0 2px!important;overflow:hidden!important;font-size:0!important;
+ line-height:0!important;vertical-align:middle;box-sizing:border-box!important}
+#hdr-state.ms-status-dot.is-on{background:#22c55e!important;
+ box-shadow:0 0 0 2px rgba(34,197,94,.25)}
+#hdr-state.ms-status-dot.is-off{background:#ef4444!important;
+ box-shadow:0 0 0 2px rgba(239,68,68,.25)}
+#videotron-label{font-size:0!important}
+
+/* Rangga 20:42: palet tema semua permukaan, nol bocor.
+   Side panel/header/chat/floating/habitat ikut token tema aktif.
+   Pengecualian sadar: dot status merah/hijau perintah Rangga 20:41. */
+html[data-theme="hull"]{--accent:#f97002;--accent-ink:#fff7ed;--ok:#34d399;
+ --warn:#fbbf24;--bad:#f87171;--scrim:rgba(10,6,3,.66);
+ --focus-ring:0 0 0 3px rgba(249,112,2,.45)}
+html[data-theme="daylight"]{--warn:#b45309;--bad:#b91c1c;
+ --scrim:rgba(60,45,25,.45);--focus-ring:0 0 0 3px rgba(194,84,0,.4);
+ --shadow:0 10px 30px rgba(90,65,35,.18);--shadow-side:-18px 0 50px rgba(90,65,35,.22)}
+html[data-theme="monogram"]{--bad:#f0f0f0;--warn-tint:rgba(255,255,255,.12);
+ --scrim:rgba(0,0,0,.7);--focus-ring:0 0 0 3px rgba(245,245,245,.45)}
+body.app-shell nav.thumb,.right-panel,.checkpoint-panel,.browser-drawer,
+body.app-shell .chat-rail,#ms-float-panel,.palette,.about-popover,
+.update-popover,.project-popover,body.app-shell nav.thumb.proof-open .nav-proof{
+ background:var(--panel)!important;color:var(--text)!important;
+ border-color:var(--line2)!important}
+body.app-shell nav.thumb button{color:var(--muted)!important;background:transparent!important}
+body.app-shell nav.thumb button[aria-pressed="true"]{color:var(--accent)!important;
+ background:var(--surface2)!important;box-shadow:inset 3px 0 0 var(--accent)!important}
+body.app-shell nav.thumb .nav-label{color:var(--faint)!important}
+header.app-header{background:var(--bg)!important;color:var(--text)!important;
+ border-color:var(--border)!important}
+#view-chat>.card,.chat-log,.composer-shell,#composer{
+ background:var(--surface)!important;color:var(--text)!important;
+ border-color:var(--border)!important}
+.chat-log .msg{background:var(--surface2)!important;color:var(--text)!important}
+.chat-log .msg.me{background:var(--accent)!important;color:var(--accent-ink)!important}
+#composer-text{background:var(--surface2)!important;color:var(--text)!important;
+ border-color:var(--border)!important}
+.shipmon-arena{border-color:var(--line2)!important}
+html[data-theme="monogram"] .header-logo{filter:grayscale(1) contrast(1.05)}
+html[data-theme="monogram"] #ms-notif{color:#f5f5f5}
+html[data-theme="hull"] #ms-notif{color:#fff8ec}
+/* Dot selalu terlihat, meta sebaris, nol geser */
+body.app-shell .hdr-meta{flex-direction:row!important;align-items:center!important;gap:7px!important}
+@media(max-width:1100px){body.app-shell #hdr-state{display:inline-block!important}}
+@media(max-width:759px){body.app-shell .hdr-meta{display:flex!important}
+ body.app-shell #hdr-version{display:none!important}}
+
+/* Geto: mobile bottom sheet 50vh, reduced-motion frame diam */
+@media(max-width:759px){#ms-float-panel{left:0!important;right:0!important;top:auto!important;bottom:0!important;width:auto!important;max-height:50vh!important;height:50vh;border-radius:18px 18px 0 0}}
+@media(prefers-reduced-motion:reduce){#ms-float-panel,.shipmon-arena *{transition:none!important;animation:none!important}}
+html[data-motion="reduced"] .shipmon-arena *{animation:none!important;transition:none!important}
+
+/* v3 QC Geto: daemon chip visible, mobile bottom sheet nyata */
+.ms-daemon-chip{display:inline-flex;align-items:center;gap:8px;padding:6px 12px;border:1px solid var(--border,#4a3a2c);border-radius:999px;font-weight:700}
+.ms-daemon-chip::before{content:"";width:10px;height:10px;border-radius:50%;background:#4ade80}
+@media(max-width:759px){
+ #ms-float-panel{top:auto!important;bottom:8px;left:8px;right:8px;width:auto;max-height:50dvh;border-radius:18px 18px 12px 12px}
+ #ms-notif{max-width:46%;font-size:10.5px}
+ .right-panel,.checkpoint-panel{top:auto!important;bottom:8px!important;left:8px!important;right:8px!important;max-height:50dvh!important}
+}
+
+/* v4: mobile rail tidak menimpa chat, logo tidak gepeng, composer tidak wrap */
+.header-logo{object-fit:contain!important;aspect-ratio:auto!important;height:auto!important}
+@media(max-width:759px){
+ .chat-rail,.right-rail,.rail-panel{display:none!important}
+ .composer-shell{flex-wrap:nowrap!important}
+ .composer-shell textarea{min-width:0!important;flex:1 1 auto!important}
+ #ms-notif{max-width:46%!important}
+}
+
+/* v5 QC Geto: focus ring tegas tapi tidak tebal mencolok */
+body.app-shell :focus-visible{outline:2px solid var(--accent,#e8933a)!important;outline-offset:2px}
+
+/* v9 Geto visual residual: panel lebih kecil, Wake primary, logo rasio utuh */
+#ms-float-panel{width:min(680px,58vw);max-height:min(58dvh,calc(100dvh - var(--ms-header-bottom,72px) - 118px))}
+.ms-float-card{padding:12px 14px;margin:0 0 10px}
+.ms-float-big{font-size:1.35rem;line-height:1.2}
+.ms-float-grid{grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px}
+.ms-btn-primary{background:var(--accent,#e8933a)!important;color:var(--accent-ink,#fff7ed)!important;border:1px solid var(--accent,#e8933a)!important;font-weight:800;min-height:44px;padding:10px 16px;border-radius:10px}
+.ms-btn-primary:disabled{opacity:.38;cursor:not-allowed}
+.ms-daemon-actions button{min-height:44px}
+.ms-daemon-chip.is-resting::before{background:#f59e0b}
+body.app-shell header.app-header .header-logo{width:224px!important;height:auto!important;aspect-ratio:48/7!important;object-fit:cover!important;flex:none!important}
+@media(max-width:759px){
+ body.app-shell header.app-header .header-logo{width:118px!important}
+ #ms-float-panel{width:auto;max-height:50dvh;height:50dvh}
+ .ms-float-grid{grid-template-columns:1fr}
+ .ms-float-card{padding:12px}
+ .ms-daemon-actions button{flex:1 1 auto}
+}
+
+/* v10: pair proved/retracted, panel lebih kecil, outsider mobile */
+#ms-float-panel{width:min(640px,54vw);max-height:min(54dvh,calc(100dvh - var(--ms-header-bottom,72px) - 118px))}
+.ms-proof-pair{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0}
+.ms-proof-frame{border:1px solid var(--border,#333);border-radius:10px;padding:8px 10px;min-height:44px}
+.ms-proof-frame.is-proved{border-color:#e8933a}
+.ms-proof-frame.is-retracted{opacity:.85}
+@media(max-width:759px){
+ .ms-proof-pair{grid-template-columns:1fr}
+ #ms-float-panel{width:auto;max-height:50dvh;height:50dvh}
+ .ms-float-card{padding:10px}
+ button,.btn{min-height:44px}
+}
+
+/* v11: themes parity, reduced-motion, mobile outsider */
+html[data-theme="daylight"] .ms-proof-frame.is-proved{border-color:#c25400;background:#fff7ed}
+html[data-theme="monogram"] .ms-proof-frame.is-proved{border-color:#f5f5f5;background:#111}
+html[data-theme="monogram"] .ms-btn-primary{background:#f5f5f5!important;color:#0a0a0a!important;border-color:#f5f5f5!important}
+html[data-theme="daylight"] .ms-daemon-chip,html[data-theme="monogram"] .ms-daemon-chip{color:var(--text)}
+.ms-mem-delete{min-height:44px;margin-top:6px}
+#ms-fetch-url{min-width:0}
+@media(max-width:759px){#ms-fetch-url{flex:1 1 100%}.ms-float-row{flex-wrap:wrap}button,.btn,input,select{min-height:44px}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
+html[data-motion="reduced"] *,html[data-motion="reduced"] *::before,html[data-motion="reduced"] *::after{animation:none!important;transition:none!important}
+
+/* v14 freshness strip + outsider mobile/resize */
+.ms-fresh-strip{font-size:.82rem;line-height:1.45;margin:8px 0;padding:8px 10px;border:1px solid var(--border,#4a3a2c);border-radius:10px;overflow-wrap:anywhere}
+.ms-fresh-strip>div{padding:2px 0}
+html[data-theme="daylight"] .ms-fresh-strip{border-color:#d6c7b2;background:#fffaf2}
+html[data-theme="monogram"] .ms-fresh-strip{border-color:#444;background:#111;color:#f5f5f5}
+@media(max-width:759px){.ms-fresh-strip{font-size:.8rem}.ms-float-row button{flex:1 1 auto;min-height:44px}}
+@media(max-width:1100px) and (min-width:760px){#ms-float-panel{width:min(620px,72vw)}}
+
+/* v16 Rangga 00:46-00:47: + nempel caption Chat, teks tidak kepotong,
+   klik kanan native-style. */
+body.app-shell .chat-toolbar{flex-wrap:nowrap!important;min-width:0!important;max-width:100%!important}
+body.app-shell .chat-sticky-tab{flex:0 1 auto!important;min-width:0!important;max-width:min(340px,calc(100% - 92px))!important}
+body.app-shell .chat-sticky-title{min-width:0!important}
+body.app-shell #chat-session-new{order:2;flex:none!important;width:34px!important;height:34px!important;min-width:34px!important;min-height:34px!important;color:var(--accent)!important;border:1px solid var(--border)!important;background:var(--surface2)!important;border-radius:9px!important}
+body.app-shell .chat-toolbar-spacer{order:3;flex:1 1 0!important;min-width:0!important}
+.chat-log .msg{align-self:flex-start!important;max-width:min(92%,720px)!important;white-space:normal!important;overflow-wrap:anywhere!important;word-break:break-word!important}
+.chat-log .msg.me{align-self:flex-end!important}
+.chat-log .msg *{max-width:100%!important;overflow-wrap:anywhere!important}
+.ms-rename-input{width:min(220px,52vw);min-width:90px;height:26px;padding:2px 8px;border:1px solid var(--accent);border-radius:7px;background:var(--surface);color:var(--text);font:inherit}
+#ms-context-menu{position:fixed;z-index:9999;min-width:190px;max-width:min(280px,calc(100vw - 16px));padding:5px;border:1px solid var(--border,#4a3a2c);border-radius:11px;background:var(--panel,var(--surface,#211a14));color:var(--text,#f5efe6);box-shadow:0 16px 44px rgba(0,0,0,.5);font-size:.88rem}
+#ms-context-menu[hidden]{display:none!important}
+#ms-context-menu button{display:flex;width:100%;min-height:36px;align-items:center;gap:9px;padding:7px 10px;border:0;border-radius:7px;background:transparent;color:inherit;text-align:left;cursor:pointer;font:inherit}
+#ms-context-menu button:hover,#ms-context-menu button:focus-visible{background:var(--surface2,#33281d);outline:none}
+#ms-context-menu button[disabled]{opacity:.42;cursor:default}
+#ms-context-menu .ms-ctx-head{padding:6px 10px 5px;color:var(--muted,#b8a894);font-size:.72rem;font-weight:700;letter-spacing:.05em;text-transform:uppercase;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#ms-context-menu .ms-ctx-sep{height:1px;margin:4px 6px;background:var(--border,#4a3a2c)}
+#ms-inspect-pop{position:fixed;z-index:9998;right:12px;bottom:12px;width:min(340px,calc(100vw - 24px));max-height:50dvh;overflow:auto;padding:12px 14px;border:1px solid var(--border,#4a3a2c);border-radius:13px;background:var(--panel,var(--surface,#211a14));color:var(--text,#f5efe6);box-shadow:0 16px 44px rgba(0,0,0,.5);font-size:.85rem;line-height:1.45}
+#ms-inspect-pop[hidden]{display:none!important}
+#ms-inspect-pop h3{margin:0 28px 6px 0;font-size:.92rem}
+#ms-inspect-pop pre{white-space:pre-wrap;overflow-wrap:anywhere;margin:0;font:inherit;color:var(--muted,#cbbda8)}
+#ms-inspect-close{position:absolute;top:6px;right:6px;width:30px;height:30px;min-height:30px;padding:0;border:0;background:transparent;color:inherit;cursor:pointer}
+@media(max-width:759px){body.app-shell #chat-session-new{width:44px!important;height:44px!important;min-width:44px!important;min-height:44px!important}body.app-shell .chat-sticky-tab{max-width:calc(100% - 92px)!important;height:44px!important;min-height:44px!important}.chat-log .msg{max-width:96%!important}#ms-context-menu button{min-height:44px}}
+
+/* Rangga 01:54 25 Des: logo dotted MotherShip kecil kanan bawah habitat, mirror header/HUD, nol geser komponen */
+#videotron{position:relative}
+.ms-corner-logo{position:absolute;right:12px;bottom:10px;width:224px;height:auto;aspect-ratio:48/7;object-fit:cover;z-index:4;pointer-events:none;opacity:.96;mix-blend-mode:screen;filter:drop-shadow(0 1px 2px rgba(0,0,0,.85))}
+
+/* v21: confirm Rest/Wake permukaan utama, paritas dialog HUD */
+.ms-daemon-confirm-backdrop{position:fixed;inset:0;z-index:10000;background:rgba(10,6,3,.58);display:flex;align-items:center;justify-content:center;padding:16px}
+.ms-daemon-confirm{border:1px solid var(--accent,#e8933a);border-radius:14px;padding:16px 18px;background:var(--surface2,#33281d);color:var(--text,#f5ead9);max-width:min(420px,92vw);box-shadow:0 18px 48px rgba(0,0,0,.45)}
+.ms-daemon-confirm h3{margin:0 0 6px;font-size:1.05rem}
+.ms-daemon-confirm p{margin:0 0 4px}
+.ms-daemon-confirm button{min-height:44px}
+.ms-daemon-confirm button:focus-visible{outline:2px solid var(--accent,#e8933a)!important;outline-offset:2px}
+
+/* r3 residual Geto: logo sudut ikut tema mono/daylight (sebelumnya hanya .header-logo) */
+html[data-theme="monogram"] .ms-corner-logo{filter:grayscale(1) contrast(1.05) drop-shadow(0 1px 2px rgba(0,0,0,.85))}
+html[data-theme="daylight"] .ms-corner-logo{filter:invert(1) hue-rotate(180deg);mix-blend-mode:multiply!important}
+/* polishing: monogram dot state by label + luminance, no green/red leak */
+html[data-theme="monogram"] #hdr-state.ms-status-dot.is-on{background:#f5f5f5!important;box-shadow:0 0 0 2px rgba(245,245,245,.35)!important}
+html[data-theme="monogram"] #hdr-state.ms-status-dot.is-off{background:#6b6b6b!important;box-shadow:0 0 0 2px rgba(245,245,245,.18)!important}
+
+/* polishing2 2026-12-25 (Geto msg_20261225_10230, Oto msg_20261225_10231):
+   (a) mono nol jenuh SELURUH frame: akar 1.016 piksel jenuh y190-524
+   adalah subpixel AA teks di bawah arena (Chat/Cost/placeholder),
+   bukan layer warna. Grayscale AA + filter grayscale pada container
+   teks yang aman (tanpa fixed descendant yang harus lepas) menutup
+   seluruh permukaan teks; arena/pet/logo sudah grayscale dari token.
+   (b) logo 224x32,7 glyph 210x24 (dari 182x22,3) rasio utuh cover,
+   plate kontras di belakang wordmark (z3 di atas pet z2, di bawah
+   glyph z4) supaya tekstur dotted + pet tidak menenggelamkan glyph;
+   daylight glyph hitam murni grayscale+invert+contrast, nol fringe
+   oranye. Pet menghindar zona wordmark di shipmon.js. */
+html[data-theme="monogram"] *{-webkit-font-smoothing:antialiased!important}
+html[data-theme="monogram"] body,html[data-theme="monogram"] header.app-header{background:#0a0a0a!important}
+html[data-theme="monogram"] ::placeholder{color:#9a9a9a!important;opacity:1}
+html[data-theme="monogram"] #hud-chat,
+html[data-theme="monogram"] #hdr-status,
+html[data-theme="monogram"] #hud-controls,
+html[data-theme="monogram"] #ms-notif,
+html[data-theme="monogram"] #bg,
+html[data-theme="monogram"] #lc,
+html[data-theme="monogram"] #ctx,
+html[data-theme="monogram"] main,
+html[data-theme="monogram"] nav.thumb,
+html[data-theme="monogram"] header.app-header>*:not(.videotron),
+html[data-theme="monogram"] .shipmon-panel,
+html[data-theme="monogram"] #ms-float-panel,
+html[data-theme="monogram"] #ms-context-menu,
+html[data-theme="monogram"] #ms-inspect-pop{filter:grayscale(1)}
+#videotron:has(>.ms-corner-logo)::before{content:"";position:absolute;
+  right:8px;bottom:6px;width:232px;height:41px;border-radius:10px;
+  /* Residual2 2026-12-25 (Oto msg_10442a): plate paint layer sits
+     ABOVE habitat scenery (z0) but BELOW the pet (z2); glyph z4.
+     At z3 the plate backdrop-blurred the pet into a ghost even
+     when pet/wordmark rects were disjoint (native mini FAIL). */
+  z-index:1;pointer-events:none;background:rgba(8,6,5,.66);
+  border:1px solid rgba(255,255,255,.14);
+  backdrop-filter:blur(2px) brightness(.72)}
+html[data-theme="daylight"] #videotron:has(>.ms-corner-logo)::before{
+  background:rgba(255,253,246,.86);border-color:rgba(120,90,40,.35);
+  backdrop-filter:blur(2px) brightness(1.12)}
+html[data-theme="monogram"] #videotron:has(>.ms-corner-logo)::before{
+  background:rgba(5,5,5,.92);border-color:#454545;
+  backdrop-filter:blur(2px)}
+.ms-corner-logo{filter:contrast(1.18) brightness(1.12) drop-shadow(0 1px 2px rgba(0,0,0,.9))}
+html[data-theme="monogram"] .ms-corner-logo{filter:grayscale(1) contrast(1.2) drop-shadow(0 1px 2px rgba(0,0,0,.9))}
+html[data-theme="daylight"] .ms-corner-logo{filter:grayscale(1) invert(1) contrast(1.35);mix-blend-mode:multiply!important}
+/* Native residual 2026-12-25: fixed sidebar must never overlap
+   welcome/main text; main reserves the rail width in both states. */
+@media(min-width:760px){
+ body.app-shell main{margin-left:222px!important;width:auto!important}
+ body.app-shell.sidebar-collapsed main{margin-left:72px!important}
+ #hdr-state-label{font-size:11px;line-height:1;font-weight:600;
+  color:var(--text);background:var(--panel2);border:1px solid var(--border);
+  border-radius:999px;padding:4px 8px;white-space:nowrap;margin-left:6px}
+}
+
+/* Closing byte 2026-12-25 (quorum 4/4 native-residual):
+   (a) corner wordmark normal = clean static, video opt-in only
+       (same root cause as app-shell.css header logo);
+   (b) dot label visible at every width, not only >=760px;
+   (c) sidebar reserve = real nav right edge + 12px in both
+       states and both breakpoints, body padding no longer
+       double-counts (expanded 212px nav at left:10px ends at
+       222px; old 80px body padding + 222px main margin and the
+       84px main#main rule at 760-1099px disagreed, expanded
+       overlaid welcome/main);
+   (d) curtain panel reserves space so it never covers welcome. */
+videobody:not(.mini):not(.rollup) .ms-corner-logo{display:none!important}
+img.ms-corner-logo-static{z-index:4!important}
+html[data-logo-motion="on"] video.ms-corner-logo{display:block!important}
+html[data-logo-motion="on"] img.ms-corner-logo-static{display:none!important}
+html[data-logo-motion="on"] video.ms-corner-logo.logo-blank,
+html[data-logo-motion="on"] video.ms-corner-logo.logo-static-only{display:none!important}
+html[data-logo-motion="on"] video.ms-corner-logo.logo-blank
+  + img.ms-corner-logo-static{display:block!important}
+#hdr-state-label{font-size:11px;line-height:1;font-weight:600;
+ color:var(--text);background:var(--panel2);border:1px solid var(--border);
+ border-radius:999px;padding:4px 8px;white-space:nowrap;margin-left:6px;
+ flex:none;display:inline-block}
+@media(min-width:760px){
+ body.app-shell{padding-left:0!important}
+ body.app-shell main#main,body.app-shell main{
+  margin-left:86px!important;width:auto!important}
+ body.app-shell.sidebar-collapsed main#main,
+ body.app-shell.sidebar-collapsed main{margin-left:78px!important}}
+@media(min-width:1100px){
+ body.app-shell main#main,body.app-shell main{
+  margin-left:234px!important;width:auto!important}
+ body.app-shell.sidebar-collapsed main#main,
+ body.app-shell.sidebar-collapsed main{margin-left:78px!important}}
+body.shipmon-curtain-open main{
+ margin-top:var(--ms-curtain-reserve,0px)!important}
+@media(prefers-reduced-motion:no-preference){
+ body.app-shell main{transition:margin-top 460ms ease}}
+
+/* Byte-polishing 2026-12-25 (Oto msg_20261225_10373): reduced
+   badge top-left on every surface (HUD rollup + maxi alike, was
+   maxi-only bottom-left colliding with the status pill); status
+   pill carries state + age + source, never a bare word. */
+.ms-reduced-badge{left:10px;top:8px;bottom:auto}
+#hdr-state-label{max-width:190px;overflow:hidden;text-overflow:ellipsis}
+.shipmon-arena.expanded{max-height:calc(100dvh - 24px)!important}
+.shipmon-arena.expanded{max-width:min(620px,calc(100vw - 16px))!important}
+body.app-shell .videotron.shipmon-arena.expanded{max-width:min(620px,calc(100vw - 16px))!important}
+
+/* Residual2 2026-12-25 (Oto msg_10442a): the contrast plate must
+   track the wordmark it backs. Mini shrinks the wordmark to
+   140px (hud.html) but the plate stayed 232x41, spanning the
+   whole pet lane (x120-352 in a 360 strip) and painting over
+   the pet. Mini plate = wordmark 140x20.4 + 4px frame. */
+body.mini #videotron:has(>.ms-corner-logo)::before{
+  width:148px;height:29px;right:8px;bottom:6px}
+#videotron:has(>.ms-corner-logo)::before{
+  max-width:calc(100% - 16px)}
+
+/* residual4 maxi mark saja: corner logo habitat maxi disembunyikan, animated kecil hanya HUD rollup/mini */
+body:not(.mini):not(.rollup) .ms-corner-logo{display:none!important}
+
+/* residual6 Geto msg_10037: plate mengikuti logo animated kecil
+   96px (bukan 232px lama) — kotak hitam kosong habitat hilang. */
+body.rollup #videotron:has(>.ms-corner-logo)::before{width:104px;height:20px;right:8px;bottom:6px}
+body.mini #videotron:has(>.ms-corner-logo)::before{width:92px;height:18px;right:8px;bottom:6px}

@@ -319,12 +319,12 @@ body.app-shell.sidebar-collapsed nav.thumb .sidebar-toggle{
    and multiply drops the resulting white, Monogram goes
    grayscale. Static stays the reduced-motion, forced-
    colours, load-error and blocked-autoplay fallback. */
-:root{--logo-h:28px}
+:root{--logo-h:32px}
 body header video.header-logo.header-logo-video,
 body header img.header-logo.header-logo-static,
 body header .header-logo-static.header-wordmark{
-  width:min(calc(var(--logo-h)*8),72vw)!important;
-  height:auto!important;aspect-ratio:8/1;object-fit:contain;
+  width:min(calc(var(--logo-h)*48/7),72vw)!important;
+  height:auto!important;aspect-ratio:48/7;object-fit:cover;
   display:block;flex:0 1 auto}
 body header video.header-logo.header-logo-video{
   mix-blend-mode:screen!important}
@@ -342,11 +342,11 @@ body header .header-logo-static.header-wordmark{
   display:none!important}
 html[data-theme="daylight"] body header
   video.header-logo.header-logo-video{
-  filter:invert(1) hue-rotate(180deg)!important;
+  filter:grayscale(1) invert(1) contrast(1.35)!important;
   mix-blend-mode:multiply!important}
 html[data-theme="monogram"] body header
   video.header-logo.header-logo-video{
-  filter:grayscale(1) contrast(1.1)!important}
+  filter:grayscale(1) contrast(1.2)!important}
 body header video.header-logo-video.logo-static-only{
   display:none!important}
 body header video.header-logo-video.logo-static-only
@@ -987,7 +987,7 @@ body.app-shell .app-footer p{max-width:none;margin:0;
     order:0;flex:1 1 auto;min-width:0;pointer-events:auto}
   html body header.top .brand .header-logo{
     width:min(192px,42vw)!important;max-width:100%;
-    height:auto!important;object-fit:contain;
+    height:auto!important;aspect-ratio:48/7;object-fit:cover;
     display:block}
   html body header.top .mode-switch{order:8;flex:1 1 100%;
     min-width:0}
@@ -2299,3 +2299,481 @@ body.app-shell main .view.active{
   .ms-float-resize{display:none}}
 @media(max-width:1100px){
   body.app-shell #view-proof{width:min(480px,92vw)}}
+
+/* Videotron dotted pet (tick1650): ambient organism indicator in header right strip.
+   Redrawn only when organism seq changes; no animation loop, reduced-motion safe. */
+.videotron{display:flex;flex:0 0 auto;width:fit-content;align-items:center;gap:8px;margin-left:auto;padding:2px 10px;border:1px solid var(--border,#333);border-radius:10px}
+.videotron canvas{display:block;width:96px;height:32px}
+.videotron-label{font-size:.72rem;color:var(--muted,#888);white-space:nowrap;font-variant-numeric:tabular-nums}
+@media (max-width:759px){.videotron-label{display:none}}
+
+/* Videotron toggle (tick1700): user can hide the ambient pet from Settings. */
+.videotron[hidden]{display:none}
+
+body.app-shell header.app-header .videotron{flex:0 0 auto}
+
+/* tick1913: unverified marker + announcer in the theme system */
+.settings-unverified-marker{position:fixed;left:12px;bottom:12px;
+  z-index:9999;padding:8px 12px;border-radius:var(--radius-md,8px);
+  background:var(--warn-tint);color:var(--text);
+  border:1px solid var(--warn);font-size:13px;
+  max-width:min(92vw,480px)}
+.settings-announcer{position:absolute;width:1px;height:1px;
+  overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+
+/* tick0127 (Rangga 24 Dec 2026): logo flush left, Settings gear
+   top-right. The floating sidebar starts at top:64px, so the
+   80px rail offset above it was dead space: the header pulls
+   back over it and the centre (videotron pet) gains the room.
+   Before this, the alive pet label pushed About/Checkpoint/
+   Browser off the right edge at 1280px and every header action
+   off-screen on phones. The pet strip is now the flexible
+   centre: canvas fixed, label ellipsises instead of pushing
+   actions out. Checkpoint lives in the labelled rail/right/
+   edge Checkpoint tabs, the About menu and the palette. */
+@media(min-width:760px){
+  body.app-shell header.app-header{
+    margin-left:-80px;width:calc(100% + 80px);
+    padding-left:8px;box-sizing:border-box}
+  body.app-shell.drawer-open header.app-header,
+  body.app-shell.right-open header.app-header{
+    width:calc(100% + 80px - var(--drawer-w))}
+  body.app-shell.browser-workspace.drawer-open
+    header.app-header{width:calc(100% + 80px)}}
+body.app-shell header.app-header .videotron{
+  flex:1 1 auto;min-width:0;max-width:560px;
+  justify-content:center}
+body.app-shell header.app-header .videotron-label{
+  overflow:hidden;text-overflow:ellipsis;min-width:0}
+body.app-shell #settings-open[aria-pressed="true"]{
+  color:var(--accent);border-color:var(--accent)}
+@media(max-width:759px){
+  body.app-shell header.app-header{
+    padding-left:4px;padding-right:6px}
+  body.app-shell header.app-header .header-logo{
+    width:min(112px,calc(100vw - 278px))!important}
+  /* Status pill + organism dot duplicate the pet/rail on
+     phones; hiding them is what lets logo + pet + palette +
+     project + gear fit one row at 360px with 44px targets. */
+  body.app-shell .hdr-meta{display:none}
+  body.app-shell #organism-open{display:none}
+  body.app-shell header.app-header .videotron{
+    max-width:none;padding:2px 6px}
+  body.app-shell header.app-header .videotron canvas{
+    width:72px;height:24px}}
+
+/* MotherShip integrated arena (integrasi total 24 Dec 2026) */
+.shipmon-arena{position:relative;min-height:56px;overflow:visible}
+.shipmon-btn{position:relative;flex:0 0 auto;width:56px;height:56px;min-width:44px;min-height:44px;
+  padding:0;border:0;background:transparent;cursor:pointer;border-radius:12px;will-change:transform}
+.shipmon-btn:focus-visible{outline:2px solid var(--accent,#f97316);outline-offset:2px}
+.shipmon-btn canvas{display:block;width:56px;height:56px}
+.shipmon-chip{cursor:pointer;max-width:220px}
+.shipmon-panel{position:absolute;top:calc(100% + 8px);right:0;z-index:1200;
+  width:min(420px,92vw);max-height:min(70vh,560px);overflow:auto;
+  background:var(--surface,#161b22);color:var(--text,#e6edf3);
+  border:1px solid var(--border,#333);border-radius:16px;padding:16px;
+  box-shadow:0 18px 50px rgba(0,0,0,.45)}
+.shipmon-panel[hidden]{display:none}
+.shipmon-panel dl{display:grid;grid-template-columns:auto 1fr;gap:6px 12px;font-size:.85rem}
+.shipmon-panel dt{color:var(--muted,#888)}
+.shipmon-controls{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.shipmon-controls button{min-height:44px;padding:8px 12px;border-radius:10px;cursor:pointer}
+.shipmon-controls button:disabled{opacity:.55;cursor:not-allowed}
+.shipmon-note{font-size:.78rem;color:var(--muted,#888)}
+@media(max-width:759px){
+  .shipmon-panel{position:fixed;left:8px;right:8px;bottom:8px;top:auto;width:auto}
+  .shipmon-btn{width:48px;height:48px}
+  .shipmon-btn canvas{width:48px;height:48px}
+  body.app-shell header.app-header .videotron canvas{width:48px;height:48px}}
+@media (prefers-reduced-motion: reduce){
+  .shipmon-btn{transition:none}}
+
+/* MotherShip habitat: spaceship window, full dotted videotron (24 Dec 2026) */
+.shipmon-arena{isolation:isolate;border:2px solid #3a4356;border-radius:18px;
+  background:#050914;box-shadow:inset 0 0 0 2px #111827,inset 0 0 18px rgba(56,189,248,.18),0 2px 10px rgba(0,0,0,.35);
+  padding:2px 8px;min-width:180px}
+.shipmon-habitat{position:absolute;inset:0;width:100%;height:100%;border-radius:16px;
+  pointer-events:none;z-index:0}
+.shipmon-btn,.shipmon-chip{position:relative;z-index:1}
+.shipmon-chip{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.72rem;
+  letter-spacing:.02em;color:#bae6fd;background:rgba(2,12,27,.72);
+  border:1px solid rgba(56,189,248,.55);border-radius:8px;padding:3px 8px;
+  box-shadow:0 0 10px rgba(56,189,248,.25)}
+.shipmon-arena[data-mode="stale"]{border-color:#57534e;box-shadow:inset 0 0 0 2px #1c1917}
+.shipmon-arena[data-mode="stopped"]{border-color:#44403c;filter:saturate(.55)}
+.shipmon-arena[data-mode="alert"]{border-color:#f97316;box-shadow:inset 0 0 0 2px #431407,0 0 14px rgba(249,115,22,.45)}
+.shipmon-panel{border:2px solid #3a4356;border-radius:20px;
+  background:linear-gradient(160deg,rgba(8,15,35,.97),rgba(17,24,39,.97));
+  box-shadow:inset 0 0 0 2px #111827,inset 0 0 28px rgba(56,189,248,.16),0 18px 50px rgba(0,0,0,.55)}
+@media(max-width:759px){.shipmon-arena{min-width:132px;padding:2px 4px}
+  .shipmon-chip{max-width:120px;font-size:.66rem}}
+.shipmon-arena{min-height:64px}
+.shipmon-chip{position:absolute;right:8px;bottom:5px;max-width:46%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.shipmon-btn{z-index:2}
+@media(max-width:759px){.shipmon-chip{right:4px;bottom:3px;max-width:52%}}
+
+/* Habitat fix 11:35: pet clamped inside window, expand max 50vh,
+   compact text (Rangga 24 Dec 2026) */
+.shipmon-arena{overflow:visible}
+.shipmon-habitat{overflow:hidden}
+.shipmon-btn{position:absolute;left:0;top:50%;margin:0}
+.shipmon-panel{width:min(400px,92vw);max-height:50vh;overflow:auto;
+  padding:10px 12px;font-size:.78rem;line-height:1.35;
+  opacity:0;transform:translateY(-6px) scale(.98);
+  transform-origin:top right;pointer-events:none;
+  transition:opacity .28s ease,transform .28s ease}
+.shipmon-panel.open{opacity:1;transform:none;pointer-events:auto}
+.shipmon-panel-habitat{height:86px;border:2px solid #3a4356;border-radius:14px;
+  background:#050914;overflow:hidden;margin-bottom:8px;
+  box-shadow:inset 0 0 18px rgba(56,189,248,.18)}
+.shipmon-panel-habitat canvas{display:block;width:100%;height:100%}
+.shipmon-panel-head{display:flex;align-items:flex-start;gap:10px}
+.shipmon-panel-head>div{flex:1;min-width:0}
+.shipmon-panel h2{font-size:.95rem;line-height:1.2;margin:0}
+.shipmon-panel-head p{font-size:.72rem;color:var(--muted,#9fb3c8);margin:2px 0 0}
+.shipmon-panel dl{gap:3px 10px;font-size:.75rem;margin:8px 0}
+.shipmon-panel dd{margin:0;overflow-wrap:anywhere}
+.shipmon-traits{font-size:.72rem;color:var(--muted,#9fb3c8)}
+.shipmon-traits p{margin:4px 0;overflow-wrap:anywhere}
+.shipmon-controls{gap:6px;margin-top:8px;align-items:center}
+.shipmon-controls button,#shipmon-close{min-height:36px;padding:6px 9px;
+  font-size:.78rem;border-radius:9px;cursor:pointer}
+.shipmon-controls label{font-size:.75rem}
+.shipmon-controls input{max-width:130px;padding:6px 8px;font-size:.78rem}
+.shipmon-note{font-size:.7rem;margin:6px 0 0}
+@media(max-width:759px){
+  .shipmon-panel{position:fixed;left:8px;right:8px;top:72px;bottom:auto;
+    width:auto;max-height:50vh;transform-origin:top center}
+  .shipmon-panel-habitat{height:76px}}
+@media (prefers-reduced-motion: reduce){
+  .shipmon-panel{transition:none}}
+
+.shipmon-stats{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:8px 0 6px}
+.shipmon-stats div{background:rgba(56,189,248,.08);border:1px solid rgba(56,189,248,.25);
+  border-radius:9px;padding:5px 4px;text-align:center}
+.shipmon-stats b{display:block;font-size:.86rem;line-height:1.1;color:#e0f2fe}
+.shipmon-stats span{font-size:.64rem;color:var(--muted,#9fb3c8);text-transform:uppercase;letter-spacing:.04em}
+.shipmon-progress{font-size:.7rem;color:var(--muted,#9fb3c8);margin:2px 0 4px}
+.shipmon-bar{height:6px;border-radius:99px;background:rgba(148,163,184,.25);overflow:hidden;margin-top:3px}
+.shipmon-bar i{display:block;height:100%;border-radius:99px;
+  background:repeating-linear-gradient(90deg,#f97316 0 4px,transparent 4px 7px)}
+
+/* Wandering portal wrap: smaller header pet gives vertical room */
+.shipmon-btn{width:48px;height:48px}
+.shipmon-btn canvas{width:48px;height:48px}
+@media(max-width:759px){.shipmon-btn{width:44px;height:44px}
+  .shipmon-btn canvas{width:44px;height:44px}}
+
+.shipmon-panel{z-index:3000}
+.shipmon-panel-habitat canvas{width:100%!important;height:100%!important}
+.shipmon-chip{top:5px;bottom:auto}
+@media(max-width:759px){.shipmon-panel{font-size:.74rem}
+  .shipmon-panel dl{font-size:.72rem}.shipmon-panel h2{font-size:.9rem}}
+
+/* Theme-sensitive habitat: derived from app theme tokens */
+html[data-theme="daylight"] .shipmon-arena{background:#fdf6e9;border-color:#b8ad94;
+  box-shadow:inset 0 0 0 2px #fffdf8,inset 0 0 18px rgba(249,112,2,.16),0 2px 10px rgba(60,40,10,.18)}
+html[data-theme="daylight"] .shipmon-chip{color:#7a3400;background:rgba(255,248,240,.88);
+  border-color:rgba(179,74,0,.55);box-shadow:none}
+html[data-theme="daylight"] .shipmon-panel{background:linear-gradient(160deg,#fffdf8,#f4ead8);
+  border-color:#b8ad94;color:var(--text)}
+html[data-theme="daylight"] .shipmon-panel-habitat{background:#fdf6e9;border-color:#b8ad94}
+html[data-theme="daylight"] .shipmon-stats div{background:rgba(249,112,2,.10);border-color:rgba(179,74,0,.35)}
+html[data-theme="daylight"] .shipmon-stats b{color:#7a3400}
+html[data-theme="monogram"] .shipmon-arena{background:#050505;border-color:#454545;
+  box-shadow:inset 0 0 0 2px #141414,inset 0 0 18px rgba(255,255,255,.08)}
+html[data-theme="monogram"] .shipmon-chip{color:#f5f5f5;background:rgba(10,10,10,.85);
+  border-color:#8a8a8a;box-shadow:none}
+html[data-theme="monogram"] .shipmon-panel{background:linear-gradient(160deg,#0c0c0c,#161616);
+  border-color:#454545;color:var(--text)}
+html[data-theme="monogram"] .shipmon-panel-habitat{background:#050505;border-color:#454545}
+html[data-theme="monogram"] .shipmon-stats div{background:rgba(255,255,255,.06);border-color:#454545}
+html[data-theme="monogram"] .shipmon-stats b{color:#f5f5f5}
+html[data-theme="monogram"] .shipmon-bar i{background:repeating-linear-gradient(90deg,#f5f5f5 0 4px,transparent 4px 7px)}
+html[data-theme="graphite"] .shipmon-arena{background:#10161c;border-color:#3f474f}
+html[data-theme="beacon"] .shipmon-arena{background:#000;border-color:#8a8a8a}
+@media(max-width:759px){.shipmon-panel{right:72px}}
+
+/* Habitat v2 11:57: ONE window expanding, theme-token palette,
+   uniform dot size (Rangga 24 Dec 2026) */
+.shipmon-spacer{flex:0 0 auto}
+.shipmon-arena{background:var(--panel);border-color:var(--line2);color:var(--text);
+  box-shadow:inset 0 0 0 2px var(--bg),inset 0 0 18px color-mix(in srgb,var(--accent) 14%,transparent),0 2px 10px rgba(0,0,0,.35)}
+.shipmon-chip{color:var(--text);background:color-mix(in srgb,var(--panel) 86%,transparent);
+  border-color:color-mix(in srgb,var(--accent) 65%,var(--line2));box-shadow:none}
+.shipmon-arena[data-mode="stale"]{border-color:var(--faint);box-shadow:inset 0 0 0 2px var(--bg)}
+.shipmon-arena[data-mode="stopped"]{border-color:var(--line2);filter:saturate(.55)}
+.shipmon-arena[data-mode="alert"]{border-color:var(--accent);
+  box-shadow:inset 0 0 0 2px var(--bg),0 0 14px color-mix(in srgb,var(--accent) 45%,transparent)}
+.shipmon-panel{position:absolute;left:0;right:0;bottom:0;top:auto;width:auto;
+  max-height:62%;overflow:auto;padding:8px 12px 10px;font-size:.74rem;line-height:1.35;
+  background:color-mix(in srgb,var(--panel) 90%,transparent);color:var(--text);
+  border:0;border-top:1px solid var(--line2);border-radius:0 0 16px 16px;
+  box-shadow:none;opacity:0;transform:translateY(8px);pointer-events:none;
+  transition:opacity .3s ease,transform .3s ease;z-index:3}
+.shipmon-panel.open{opacity:1;transform:none;pointer-events:auto}
+.shipmon-panel-habitat{display:none}
+.shipmon-panel-head p,.shipmon-panel dt,.shipmon-traits,.shipmon-progress,
+.shipmon-stats span,.shipmon-note{color:var(--muted)}
+.shipmon-stats div{background:var(--panel2);border:1px solid var(--line)}
+.shipmon-stats b{color:var(--text)}
+.shipmon-bar{height:3px;background:var(--panel3)}
+.shipmon-bar i{background:repeating-linear-gradient(90deg,var(--accent) 0 3px,transparent 3px 6px)}
+html[data-theme="monogram"] .shipmon-bar i{background:repeating-linear-gradient(90deg,#f5f5f5 0 3px,transparent 3px 6px)}
+.shipmon-arena.expanded{position:fixed;top:8px;right:8px;z-index:3000;
+  width:min(560px,94vw);height:50vh;max-height:50vh;min-height:0;
+  overflow:hidden;border-radius:18px;margin:0}
+.shipmon-arena.expanded .shipmon-btn{width:72px;height:72px}
+.shipmon-arena.expanded .shipmon-btn canvas{width:72px;height:72px}
+.shipmon-arena.expanded .shipmon-chip{top:8px;right:10px;max-width:60%}
+@media(max-width:759px){
+  .shipmon-arena.expanded{left:8px;right:8px;top:8px;width:auto;height:50vh}
+  .shipmon-panel{font-size:.72rem;max-height:64%}}
+@media(prefers-reduced-motion:reduce){.shipmon-panel{transition:none}}
+
+/* habitat v2.1: stats ringkas, habitat terlihat lebih lega */
+.shipmon-arena.expanded .shipmon-panel{max-height:56%;padding:10px 12px}
+.shipmon-panel .shipmon-stats{gap:6px;margin:8px 0}
+.shipmon-panel .shipmon-stat{padding:6px 4px}
+@media(max-width:759px){.shipmon-arena.expanded .shipmon-panel{max-height:58%}}
+
+/* P1 Oto 10203: panel kontras, Why/Traits tidak kepotong */
+.shipmon-arena.expanded .shipmon-panel{max-height:62%;padding:8px 12px;
+  background:color-mix(in srgb,var(--panel) 97%,transparent);
+  backdrop-filter:blur(6px);font-size:.72rem;line-height:1.3}
+.shipmon-panel .shipmon-stats{margin:6px 0}
+.shipmon-panel .shipmon-stat{padding:4px}
+.shipmon-panel dl{gap:2px 10px;margin:6px 0}
+@media(max-width:759px){
+  .shipmon-arena.expanded .shipmon-panel{max-height:66%;padding:8px 10px;font-size:.68rem}
+  .shipmon-chip{max-width:48%}}
+
+@media(max-width:759px){
+  .shipmon-arena.expanded .shipmon-panel{max-height:74%}
+  .shipmon-chip{max-width:42%}}
+
+
+/* Habitat v3 hordeng 12:28: satu window berlabuh di header,
+   turun membuka ke bawah, tepi atas tetap (Rangga 24 Dec 2026) */
+.shipmon-arena{overflow:hidden}
+.shipmon-arena.expanded{position:fixed;z-index:3000;overflow:hidden;
+  max-height:50vh;min-height:0;margin:0;border-radius:18px;
+  box-shadow:inset 0 0 0 2px var(--bg),
+    inset 0 0 22px color-mix(in srgb,var(--accent) 16%,transparent),
+    0 22px 54px rgba(0,0,0,.5)}
+.shipmon-arena.expanded .shipmon-panel{
+  top:var(--shipmon-panel-top,168px);bottom:auto;left:0;right:0;width:auto;
+  height:calc(50vh - var(--shipmon-panel-top,168px));max-height:none;
+  overflow:auto;opacity:1;transform:none;pointer-events:auto;
+  border:0;border-top:1px solid var(--line2);border-radius:0;
+  background:color-mix(in srgb,var(--panel) 97%,transparent);
+  backdrop-filter:blur(6px);padding:8px 12px 10px;
+  font-size:.72rem;line-height:1.3}
+.shipmon-arena .shipmon-btn{transition:width .5s cubic-bezier(.22,1,.36,1),
+  height .5s cubic-bezier(.22,1,.36,1)}
+.shipmon-arena.expanded .shipmon-btn{width:64px;height:64px}
+.shipmon-arena.expanded .shipmon-btn canvas{width:64px;height:64px}
+.shipmon-arena.expanded .shipmon-chip{top:8px;bottom:auto;max-width:58%}
+.shipmon-panel h2{font-size:.9rem}
+.shipmon-panel .shipmon-stats{margin:6px 0}
+.shipmon-panel .shipmon-stat,.shipmon-panel .shipmon-stats div{padding:4px}
+.shipmon-panel dl{gap:2px 10px;margin:6px 0}
+@media(max-width:759px){
+  .shipmon-arena.expanded .shipmon-panel{font-size:.68rem;padding:7px 10px 9px}
+  .shipmon-arena.expanded .shipmon-btn{width:56px;height:56px}
+  .shipmon-arena.expanded .shipmon-btn canvas{width:56px;height:56px}
+  .shipmon-arena.expanded .shipmon-chip{max-width:62%}
+  .shipmon-panel h2{font-size:.84rem}
+  .shipmon-panel dl{font-size:.66rem;gap:1px 8px}}
+@media(prefers-reduced-motion:reduce){
+  .shipmon-arena .shipmon-btn{transition:none}}
+
+
+/* v3 anti-slop: habitat canvas full window (bukan 48px),
+   tinggi hordeng fit-content, 50vh hanya batas maks */
+.shipmon-arena canvas.shipmon-habitat{position:absolute;inset:0;
+  width:100%!important;height:100%!important;z-index:0}
+.shipmon-arena.expanded .shipmon-panel{
+  height:calc(var(--shipmon-curtain-h,50vh) - var(--shipmon-panel-top,144px));
+  max-height:calc(50vh - var(--shipmon-panel-top,144px))}
+.shipmon-panel dl{grid-template-columns:104px 1fr 104px 1fr}
+.shipmon-controls button{min-height:34px;padding:5px 9px;font-size:.72rem}
+.shipmon-controls input{padding:5px 7px;font-size:.72rem}
+@media(max-width:759px){
+  .shipmon-panel dl{grid-template-columns:96px 1fr}
+  .shipmon-panel .shipmon-stats b{font-size:.78rem}}
+
+
+/* v3 fit-content compact: lebar dipakai, tinggi seperlunya */
+.shipmon-panel dl{grid-template-columns:118px 1fr;font-size:.68rem;
+  line-height:1.28;gap:2px 10px}
+.shipmon-panel h2{font-size:.86rem}
+.shipmon-panel-head p{font-size:.66rem}
+.shipmon-panel .shipmon-stats{margin:5px 0 4px;gap:5px}
+.shipmon-panel .shipmon-stats div{padding:3px}
+.shipmon-panel .shipmon-stats b{font-size:.8rem}
+.shipmon-progress{margin:2px 0}
+.shipmon-traits{font-size:.68rem}
+@media(max-width:759px){
+  .shipmon-panel dl{grid-template-columns:92px 1fr;font-size:.66rem}
+  .shipmon-panel .shipmon-stats b{font-size:.76rem}}
+
+@media(max-width:759px){
+  .shipmon-arena.expanded .shipmon-panel{padding:6px 10px 8px}
+  .shipmon-panel h2{font-size:.8rem}
+  .shipmon-panel-head p{font-size:.62rem}
+  .shipmon-panel .shipmon-stats{margin:4px 0 3px}
+  .shipmon-panel .shipmon-stats b{font-size:.72rem}
+  .shipmon-panel .shipmon-stats span{font-size:.56rem}
+  .shipmon-panel dl{font-size:.64rem;line-height:1.22;gap:1px 8px;margin:4px 0}
+  .shipmon-progress{font-size:.64rem}}
+
+
+/* Oto 10215: hordeng di atas rail, label rail mobile utuh */
+body.shipmon-curtain-open header.app-header{position:relative;z-index:60}
+@media(max-width:759px){
+  body.app-shell .rail-tab-label{font-size:.56rem;letter-spacing:-.02em;
+    white-space:nowrap}}
+
+body.shipmon-curtain-open .right-edge-tabs{display:none}
+@media(max-width:759px){
+  .right-edge-tabs button span{font-size:.52rem;letter-spacing:-.03em;
+    white-space:nowrap}}
+
+/* Habitat v4 frame clean (Rangga 24 Dec 2026 12:54): frame solid
+   mengikuti tema, nol titik/rivet di frame. Dotted videotron
+   hanya isi habitat: MotherShip + scenery dot seragam. */
+.shipmon-arena{border:1px solid var(--line2);border-radius:16px;
+  background:var(--panel);box-shadow:0 1px 2px rgba(0,0,0,.18)}
+.shipmon-arena.expanded{border:1px solid var(--line2);border-radius:16px;
+  box-shadow:0 18px 44px rgba(0,0,0,.42)}
+.shipmon-arena[data-mode="stale"]{border-color:var(--faint);box-shadow:none}
+.shipmon-arena[data-mode="stopped"]{border-color:var(--line2);box-shadow:none}
+.shipmon-arena[data-mode="alert"]{border-color:var(--accent);
+  box-shadow:0 0 0 1px var(--accent)}
+.shipmon-panel{border:0;border-top:1px solid var(--line2)}
+
+/* v23 anti-gepeng POV 2D: pet aspect terkunci, frame clip bocor nol */
+.shipmon-arena{overflow:hidden!important;clip-path:inset(0 round 18px)}
+.shipmon-btn{aspect-ratio:1/1!important;flex:none!important}
+.shipmon-btn canvas,#videotron-pet{aspect-ratio:1/1!important;width:100%!important;height:100%!important;display:block}
+.ms-pet-ghost{position:absolute;left:0;top:0;z-index:2;pointer-events:none;aspect-ratio:1/1}
+.shipmon-habitat{width:100%;height:100%}
+
+/* v23 arena tidak boleh menyusut gepeng di header mobile */
+#videotron{flex:1 1 auto;min-width:min(220px,42vw)!important}
+.shipmon-btn{min-width:0!important;min-height:0!important}
+@media(max-width:759px){
+ #videotron{min-width:132px!important}
+ .header-wordmark,.hdr-wordmark{display:none!important}
+ header.app-header{gap:8px!important}
+ .header-logo{max-width:84px!important}}
+
+/* v24 residual (f): maxi overflowX + ikon header mobile sempit.
+   Akar maxi: main{width:min(1600px,100%)} + main#main margin-left
+   212px (sidebar) = lebar penuh digeser 212px keluar viewport
+   (scrollWidth 1492 di 1280). Lebar kini dikurangi sidebar.
+   Akar mobile: arena habitat min 132px + logo + 7 ikon 44px tidak
+   muat satu baris 390/320px, header-actions terdorong keluar
+   (right 568 di 390). Header jadi dua baris: logo+arena, lalu
+   baris ikon full-width scroll-x (semua ikon terjangkau, nol
+   terdorong keluar canvas); main turun di bawah header. */
+@media(min-width:861px){
+  body.app-shell main#main{width:calc(100% - 212px);
+    max-width:calc(100% - 212px);margin-left:212px;margin-right:0}
+}
+@media(max-width:860px){
+  body.app-shell header.app-header{flex-wrap:wrap;row-gap:4px;
+    height:auto;min-height:0}
+  body.app-shell .header-actions{order:3;flex:1 1 100%;width:100%;
+    margin-left:0;flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;
+    scrollbar-width:none;justify-content:flex-start;padding-bottom:2px}
+  body.app-shell .header-actions::-webkit-scrollbar{display:none}
+  body.app-shell .header-actions>*{flex:none}
+  body.app-shell main#main{margin-top:118px}
+}
+
+@media(max-width:860px){
+  body.app-shell header.app-header .header-logo{
+    width:132px!important;max-width:132px!important;height:auto!important;flex:none}
+}
+
+/* v25 residual verdict Oto msg_20261224_10954: header 320 utuh.
+   Seven 44px actions + gaps overflowed 320 and the first icon was
+   clipped by scroll-x. At <=400px actions shrink to fit one row:
+   7*38 + 6*3 gap = 284 <= 298 actions width, no scroll, no clip. */
+@media(max-width:400px){
+  body.app-shell .header-actions{overflow-x:visible;gap:3px;
+    flex-wrap:nowrap!important;justify-content:space-between}
+  body.app-shell .header-actions>*{flex:0 0 40px;min-width:0}
+  body.app-shell .header-actions .ms-header-panels{display:contents}
+  body.app-shell .header-actions .hdr-icon-btn{width:38px;min-width:38px;
+    height:38px;min-height:38px;padding:0}
+}
+/* v25: toast never contaminates the habitat frame. It docks below
+   the header (habitat lives in the header) on every width. */
+body.app-shell .toast{top:76px}
+@media(max-width:860px){body.app-shell .toast{top:140px}}
+
+/* Closing byte 2026-12-25 (quorum Geto msg_10309 + Leto msg_10327):
+   wordmark NORMAL state is the clean static wordmark on every
+   surface. Root cause of the glitch majority: the dot-pixel video
+   (scrambled mid-animation frames) painted OVER the clean static
+   img, so the normal frame was a double exposure, readable only
+   in fallback/reduced frames. Animated video is now opt-in only
+   (html[data-logo-motion="on"], explicit user choice); default
+   auto/off, reduced motion and forced colours stay static. */
+body header video.header-logo.header-logo-video{display:none!important}
+body header img.header-logo.header-logo-static,
+body header .header-logo-static.header-wordmark{display:block!important}
+html[data-logo-motion="on"] body header
+  video.header-logo.header-logo-video{display:block!important}
+html[data-logo-motion="on"] body header
+  img.header-logo.header-logo-static,
+html[data-logo-motion="on"] body header
+  .header-logo-static.header-wordmark{display:none!important}
+html[data-logo-motion="on"] body header
+  video.header-logo-video.logo-static-only{display:none!important}
+html[data-logo-motion="on"] body header
+  video.header-logo-video.logo-static-only
+  + img.header-logo.header-logo-static,
+html[data-logo-motion="on"] body header
+  video.header-logo-video.logo-static-only
+  + .header-logo-static.header-wordmark{display:block!important}
+/* Static wordmark follows the theme (blank/washed header on
+   daylight + monogram switch): daylight glyph goes black on the
+   cream header, monogram goes grayscale; hull keeps white/orange. */
+html[data-theme="daylight"] body header
+  img.header-logo.header-logo-static{
+  filter:grayscale(1) invert(1) contrast(1.35)!important;
+  mix-blend-mode:multiply!important}
+html[data-theme="monogram"] body header
+  img.header-logo.header-logo-static{
+  filter:grayscale(1) contrast(1.2)!important}
+@media(forced-colors:active){
+  html[data-logo-motion] body header
+    video.header-logo.header-logo-video{display:none!important}
+  html[data-logo-motion] body header
+    img.header-logo.header-logo-static,
+  html[data-logo-motion] body header
+    .header-logo-static.header-wordmark{display:block!important}}
+
+/* Byte-polishing 2026-12-25 (Oto msg_20261225_10373a): curtain
+   height is fit-content below the header (JS target), not the
+   old 50vh cap that cut the Tokens row; panel scrolls only when
+   content cannot fit, with bottom padding + scroll-padding so
+   the last row is fully reachable, never half-cut at rest. */
+.shipmon-arena.expanded{max-height:calc(100dvh - 24px)}
+.shipmon-arena.expanded .shipmon-panel{
+  height:calc(var(--shipmon-curtain-h,50vh) - var(--shipmon-panel-top,144px));
+  max-height:none;overflow:auto;scroll-padding-bottom:18px;
+  padding-bottom:18px}
+.shipmon-panel dl dd,.shipmon-panel dl dt{overflow-wrap:anywhere}
+/* Panel evidence memakai lebar curtain: dl dua pasang kolom,
+   baris Tokens + baris terbawah utuh tanpa scroll di desktop. */
+.shipmon-arena.expanded .shipmon-panel dl{
+  grid-template-columns:104px 1fr 104px 1fr}
+@media(max-width:759px){
+  .shipmon-arena.expanded .shipmon-panel dl{
+    grid-template-columns:92px 1fr}}
