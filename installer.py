@@ -213,7 +213,7 @@ def source_root():
 def read_version(root):
     text = (root / "version.py").read_text(encoding="utf-8")
     match = re.search(
-        r"^__version__\s*=\s*[\"'](\d+\.\d+\.\d+)[\"']",
+        r"^__version__\s*=\s*[\"'](\d+\.\d+\.\d+(?:-beta)?)[\"']",
         text, re.MULTILINE)
     if not match:
         raise ValueError("version.py has no readable __version__")
