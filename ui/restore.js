@@ -19,7 +19,7 @@ document.querySelectorAll('.header-logo').forEach(e=>{e.setAttribute('aria-label
    Internal tetap BETA, residual via Inspect/About. */
 (()=>{const v=document.getElementById('hdr-version');
  if(v&&!v.dataset.msStacked){v.dataset.msStacked='1';
-  const m=(v.textContent||'').trim().match(/^(v[\d.]+)/);
+  const m=(v.textContent||'').trim().match(/^(v[\d.]+(?:-[A-Za-z0-9.]+)?)/);
   v.innerHTML='<span class="hdr-ver-num">'+(m?m[1]:'v0.11.1-beta')+'</span>';}
  const a=document.getElementById('about-version');
  if(a)a.textContent='v0.11.1-beta';})();if(new URLSearchParams(location.search).get('restore')==='visual'){window.__msRestore={visualOnly:true};return;}
