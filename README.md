@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/neugi-lab/mothership/releases/tag/v0.11.0-beta"><img alt="Release v0.11.0-beta" src="https://img.shields.io/badge/release-v0.11.0-beta-orange"></a>
+  <a href="https://github.com/neugi-lab/mothership/releases/tag/v0.11.1-beta"><img alt="Release v0.11.1-beta" src="https://img.shields.io/badge/release-v0.11.1-beta-orange"></a>
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-blue"></a>
   <img alt="Linux, macOS, Windows" src="https://img.shields.io/badge/platform-Linux%20%7C%20macOS%20%7C%20Windows-lightgrey">
   <img alt="Python 3.10+" src="https://img.shields.io/badge/python-3.10%2B-yellow">
@@ -59,7 +59,7 @@ Before you run it:
   for a loopback Ollama / LM Studio style endpoint (born
   disabled, loopback-only).
 
-No administrator rights. The installer downloads the pinned v0.11.0-beta
+No administrator rights. The installer downloads the pinned v0.11.1-beta
 release archive, verifies its SHA-256 checksum, installs per-user,
 runs a health check, finishes with an offline smoke test, installs a
 desktop shortcut with the MotherShip icon (applications menu on Linux,
@@ -72,7 +72,7 @@ Re-running is safe: installs are idempotent, your data folder is
 never touched, and uninstall keeps your data unless you purge it.
 
 Prefer to inspect first? Download the archive and its `.sha256`
-sidecar from the [v0.11.0-beta release](https://github.com/neugi-lab/mothership/releases/tag/v0.11.0-beta)
+sidecar from the [v0.11.1-beta release](https://github.com/neugi-lab/mothership/releases/tag/v0.11.1-beta)
 and run the bundled installer yourself. Full details in
 [docs/INSTALL.md](docs/INSTALL.md).
 
@@ -358,9 +358,9 @@ reasoning in a single pass. Detail: docs/SNAP.md.
 
 The full source is in this repository: the harness, Snap reflex
 layer, Wingman and Drone lanes, UI, installer, and examples.
-The same source ships in the v0.11.0-beta release archive
-(`mothership-v0.11.0-beta.tar.xz` for Linux/macOS,
-`mothership-v0.11.0-beta-windows.zip` for Windows), version-pinned;
+The same source ships in the v0.11.1-beta release archive
+(`mothership-v0.11.1-beta.tar.xz` for Linux/macOS,
+`mothership-v0.11.1-beta-windows.zip` for Windows), version-pinned;
 the archive is verified against its release `.sha256` sidecar
 (same origin: proves an intact download, not the publisher)
 and every installed file against SHA256SUMS. Pin
