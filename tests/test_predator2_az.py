@@ -60,11 +60,11 @@ class Predator2AzTest(unittest.TestCase):
             text = (ROOT / rel).read_text(
                 encoding="utf-8", errors="replace")
             for found in re.findall(
-                    r"mothership-v(\d+\.\d+\.\d+)", text):
+                    r"mothership-v(\d+\.\d+\.\d+(?:-[a-z]+)?)", text):
                 if found != current:
                     stale.append((rel, found))
             for found in re.findall(
-                    r"pinned v(\d+\.\d+\.\d+)", text):
+                    r"pinned v(\d+\.\d+\.\d+(?:-[a-z]+)?)", text):
                 if found != current:
                     stale.append((rel, found))
         self.assertEqual(stale, [])

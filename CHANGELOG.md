@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.11.1-beta slice222 (experimental canon, PARTIAL)
+
+- Phone fence slice222 adopted as experimental canon after
+  Beto QC final PASS on the byte scope (package sha256
+  d2e2fabb34ddde1caf9643e9cdee6b898a8e0e9896a2371827515dd4213750ee).
+  CapabilityLease mint is not exported; takeover is the only
+  caller; rewrap via string, fork, env, or self-exec is
+  rejected.
+- PARTIAL, not stable: residual 7e trusted in-process domain,
+  keyboard IME and physical-phone WebCrypto UNVERIFIED
+  (Tinydroid/Hoody Android evidence only). Fence default OFF,
+  public relay PARKED. One-line installer now pins v0.11.1-beta, stays idempotent,
+  user data never touched.
+
 ## v0.10.24 (audit hardening, PARTIAL candidate)
 
 - Reaudit v0.10.23 findings classified and fixed with
