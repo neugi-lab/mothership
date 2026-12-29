@@ -20,9 +20,9 @@ document.querySelectorAll('.header-logo').forEach(e=>{e.setAttribute('aria-label
 (()=>{const v=document.getElementById('hdr-version');
  if(v&&!v.dataset.msStacked){v.dataset.msStacked='1';
   const m=(v.textContent||'').trim().match(/^(v[\d.]+)/);
-  v.innerHTML='<span class="hdr-ver-num">'+(m?m[1]:'v0.10.25')+'</span>';}
+  v.innerHTML='<span class="hdr-ver-num">'+(m?m[1]:'v0.11.1-beta')+'</span>';}
  const a=document.getElementById('about-version');
- if(a)a.textContent='v0.10.25';})();if(new URLSearchParams(location.search).get('restore')==='visual'){window.__msRestore={visualOnly:true};return;}
+ if(a)a.textContent='v0.11.1-beta';})();if(new URLSearchParams(location.search).get('restore')==='visual'){window.__msRestore={visualOnly:true};return;}
 if(!['hull','daylight','monogram'].includes(localStorage.getItem('ms-theme')))document.documentElement.dataset.theme='hull';document.body.classList.add('sidebar-collapsed');document.documentElement.lang='en';window.__msLang='en';const L=(en,id)=>window.__msLang==='en'?en:id;window.__msL=L;
 /* Residual 2026-12-24: terjemahan reversibel. Teks asli (English dari
    app.html) disimpan per node/atribut; bahasa aktif menentukan hasil,
@@ -558,7 +558,7 @@ const ID_MAP=[
  [/Organism pet \(videotron\)/g,'MotherShip di habitat'],
  [/On \(show in header\)/g,'Nyala (tampil di kepala)'],
  [/Off \(hide pet\)/g,'Mati (sembunyikan MotherShip)'],
- [/v0\.10\.24/g,'v0.10.25'],
+ [/v0\.10\.25/g,'v0.11.1-beta'],
  [/stale · gui belum diketahui connected=belum diketahui/g,'istirahat · tampilan belum diketahui, terhubung: belum diketahui'],
  [/\bstale\b/g,'istirahat'],[/\bfocused\b/g,'fokus'],[/\bidle\b/g,'santai'],
  [/\bsleeping\b/g,'tidur'],[/\bstopped\b/g,'berhenti'],[/\bcurious\b/g,'penasaran'],
@@ -1051,8 +1051,8 @@ function proofHub(){var names=["index","feed","editor","memory","meter","inspect
 function renderGenerated(name){
  if(name==="beta"){body.innerHTML=card(
    L("Known limitations","Batas yang diketahui"),
-   p(L("MotherShip v0.10.25 is not stable yet. What is still limited, honestly:",
-       "MotherShip v0.10.25 belum stabil. Batasnya, jujur:"))
+   p(L("MotherShip v0.11.1-beta is not stable yet. What is still limited, honestly:",
+       "MotherShip v0.11.1-beta belum stabil. Batasnya, jujur:"))
    +"<ul class=\"ms-float-rows\">"
    +[L("Provider cost is not reported yet; token cost shown is a list-price estimate, never invented, and the US$ 5 cap guard fails closed.",
         "Biaya penyedia belum dilaporkan; biaya token yang tampil adalah estimasi harga daftar, tidak dikarang, dan penjaga batas US$ 5 gagal-tertutup."),
