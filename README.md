@@ -14,6 +14,8 @@
   <img alt="By NeuGI" src="assets/badge-by-neugi.svg">
 </p>
 
+<p align="center">By <a href="https://www.neugi.com/#mothership">NeuGI</a>, Jakarta. Private, local-first Indonesian AI.</p>
+
 Rent a small VPS, run one install command, and an AI agent moves in.
 It works around the clock on hardware you own, takes orders from your
 phone, and asks for your approval before anything important. Your
@@ -49,6 +51,21 @@ already have, not a GPU bill.
    on the [Releases page](https://github.com/neugi-lab/mothership/releases).
 2. **Run the one-line installer** on your VPS. It is safe to re-run:
    updating never touches your data.
+
+   Linux and macOS:
+
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/neugi-lab/mothership/main/get.sh | sh
+   ```
+
+   Windows (PowerShell):
+
+   ```powershell
+   irm https://raw.githubusercontent.com/neugi-lab/mothership/main/get.ps1 | iex
+   ```
+
+   Both installers pin the current public beta, v0.11.2-beta, and
+   verify the download against its SHA-256 sidecar before unpacking.
 3. **Pair your phone.** Scan the QR code, confirm the security code,
    done in about 5 minutes. Your phone becomes the remote: send
    tasks, approve important actions, watch results come in.
@@ -86,7 +103,7 @@ and sharp enough to matter:
 |---|---|---|
 | **WarpBrowser** | Reads the public web for the agent, returns clean data | 4.0 MB |
 | **ShipVoyage** | Long-running coding tasks and one-command site launches, with rollback | 3.1 MB |
-| **ShipDock** | Installs and manages agent capabilities from one dock | 2.6 MB |
+| **ShipDock** | Runs agent code in a jail: scrubbed env, no network by default | 2.6 MB |
 | **PoD (Proof of Done)** | Signs and verifies receipts for finished work | 2.4 MB |
 
 Together: 12.1 MB, 15/15 tests green, public code at
@@ -109,10 +126,14 @@ ships in public, like everything so far.
 
 ## About NeuGI
 
-MotherShip is built by [NeuGI](https://neugi.com), an AI research
+MotherShip is built by [NeuGI](https://www.neugi.com/#mothership), an AI research
 lab from Indonesia building private, local-first AI: data that never
 leaves the office, the home, or the owner's server. Founded in
-Jakarta in 2025, shipping in public since day one.
+Jakarta in July 2025, shipping in public since day one.
+
+Founder/CEO: Rangga Prayoga Hermawan, rangga@neugi.com. More at
+[neugi.com/#mothership](https://www.neugi.com/#mothership). Identity: navy `#070d1f`, orange
+`#ff7a1a`, bone `#f5f0e6`.
 
 Questions and bug reports:
 [Issues](https://github.com/neugi-lab/mothership/issues).
