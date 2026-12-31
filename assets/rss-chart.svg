@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 380" font-family="ui-monospace,Menlo,monospace">
+<rect width="800" height="380" fill="#0b1020"/>
+<text x="36" y="42" fill="#f2ead9" font-size="20" font-weight="bold">Peak memory (RSS). Smaller ships further.</text>
+<text x="36" y="68" fill="#9aa3b8" font-size="13">Measured peak RSS, Rust ecosystem vs controlled Chrome comparison</text>
+<!-- scale: 646 MB = 430 px, x0=230 -->
+<text x="214" y="112" text-anchor="end" fill="#f2ead9" font-size="15">PoD</text>
+<rect x="230" y="96" width="3" height="22" fill="#ff7a1a"/><text x="242" y="112" fill="#f2ead9" font-size="15" font-weight="bold">2.4 MB</text>
+<text x="214" y="152" text-anchor="end" fill="#f2ead9" font-size="15">ShipDock</text>
+<rect x="230" y="136" width="3" height="22" fill="#ff7a1a"/><text x="242" y="152" fill="#f2ead9" font-size="15" font-weight="bold">2.6 MB</text>
+<text x="214" y="192" text-anchor="end" fill="#f2ead9" font-size="15">ShipVoyage</text>
+<rect x="230" y="176" width="3" height="22" fill="#ff7a1a"/><text x="242" y="192" fill="#f2ead9" font-size="15" font-weight="bold">3.1 MB</text>
+<text x="214" y="232" text-anchor="end" fill="#f2ead9" font-size="15">WarpBrowser</text>
+<rect x="230" y="216" width="3" height="22" fill="#8df504"/><text x="242" y="232" fill="#f2ead9" font-size="15" font-weight="bold">4.0 MB</text>
+<text x="214" y="272" text-anchor="end" fill="#f2ead9" font-size="15">MotherShip core</text>
+<rect x="230" y="256" width="108" height="22" fill="#f2ead9"/><text x="346" y="272" fill="#f2ead9" font-size="15" font-weight="bold">162 MB</text>
+<text x="214" y="312" text-anchor="end" fill="#f2ead9" font-size="15">Chrome</text>
+<rect x="230" y="296" width="430" height="22" fill="#5a6274"/><text x="668" y="312" fill="#f2ead9" font-size="15" font-weight="bold">646 MB</text>
+<text x="36" y="352" fill="#9aa3b8" font-size="13">The full Rust ecosystem totals 12.1 MB. WarpBrowser alone runs about 161x lighter than Chrome.</text>
+</svg>
